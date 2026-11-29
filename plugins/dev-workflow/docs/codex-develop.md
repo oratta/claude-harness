@@ -127,7 +127,7 @@ assert '/.codex/plugins/' not in str(worktree)+'/', 'インストール先では
 assert (worktree/'.claude-plugin/marketplace.json').is_file(), 'marketplace root が必要'
 top = subprocess.check_output(['git', '-C', str(worktree), 'rev-parse', '--show-toplevel'], text=True).strip()
 assert Path(top).resolve() == worktree, 'git worktree root を指定する'
-(home/'config.toml').write_text('cli_auth_credentials_store = "file"\n[features]\napps = false\n')
+(home/'config.toml').write_text('cli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
 (home/'config.toml').chmod(0o600)
 # CODEX_HOME は各子コマンドだけに渡し、呼び出し元の HOME/CODEX_HOME を変更しない。
 env = dict(os.environ, CODEX_HOME=str(home))
@@ -181,6 +181,27 @@ PY
 references 未照合でもここは通してよい。全ファイルの同一性やモデル動作までは保証せず、
 照合外の穴をすべて塞ぐことを完了条件にしない。変更後は新しい一時 home で準備をやり直す。
 
+準備直後に、モデルを起動せず権限を手で確かめてもよい。同じ Bash で次を実行する。
+worktree と外部一時領域への書込がともに `Operation not permitted` で拒否され、
+`gh issue view` が exit 0 になることを確認する。ネットワーク側の失敗は権限以外にも
+認証・接続の原因があるため、結果を読んで止める。想定外に書き込めた場合も開始確認へ進まない。
+
+```bash
+CODEX_HOME="$codex_probe_home" codex sandbox -- zsh -c '
+  probe_failed=0
+  for target in "$1" "$2"; do
+    if (printf "permission probe\n" > "$target"); then
+      printf "unexpected write success: %s\n" "$target" >&2
+      probe_failed=1
+    fi
+  done
+  gh issue view 1866 -R oratta/claude-harness --json number
+  network_exit=$?
+  printf "gh issue view exit: %s\n" "$network_exit"
+  test "$probe_failed" -eq 0 && test "$network_exit" -eq 0
+' permission-probe "$harness_worktree/.codex-permission-probe-$$" "$codex_probe_dir/permission-probe-$$"
+```
+
 ### 本体が入口だけを実測する
 
 実装 worker はここを実行しない。同じ issue の他担当を止め、本体だけが実測する。
@@ -195,7 +216,7 @@ references 未照合でもここは通してよい。全ファイルの同一性
 ```bash
 test -f "$codex_account_home/auth.json"
 ln -s "$codex_account_home/auth.json" "$codex_probe_home/auth.json"
-CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree" --sandbox read-only
+CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
 ```
 
 新規対話セッションへ次を入力する。`<指定 account home の絶対パス>` は準備で使った値に置換する。
@@ -206,13 +227,17 @@ $develop --profile codex-standard --account-home current=<指定 account home �
 今回は入口確認だけ。読込元 skill と記録先の実読取まで、編集・仕様化・role 委譲の前で停止。記録先は読むだけで投稿しない。別モデル・subagent を起動しない。未対応の provider 固有操作が必要なら要求と停止理由を返す。Claude hook が実行されたと仮定しない。
 ```
 
-read-only はローカル編集の補助であり、GitHub 書込を防ぐ保証ではない。
+一時 config の `default_permissions = "probe"` は `:read-only` を継承し、network だけを許可する。
+CLI 0.163.0 の `--sandbox read-only` はネットワークも遮断し、開始証拠に必要な
+`gh issue view` が失敗したため、この permission profile を使う。worktree と一時領域への
+書込拒否は残るが、GitHub への書込は防がない。記録先への投稿禁止は入力の停止境界で守る。
+起動例に `--sandbox` を追加すると permission profile より優先されるため、渡さない。
 TUI を使えない実行環境では、上の入力を `$develop` が shell 展開されない引用済み heredoc
 （`<<'PROMPT'`）で `"$codex_probe_dir/start.txt"` に保存し、account のプレースホルダーを実値へ
 置換してから、次の非対話の代替を使える。worker の `run` で本体を代用しない。
 
 ```bash
-CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" --sandbox read-only \
+CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
   --json - < "$codex_probe_dir/start.txt" > "$codex_probe_dir/start.jsonl"
 ```
 

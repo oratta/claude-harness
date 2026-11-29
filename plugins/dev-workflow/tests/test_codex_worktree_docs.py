@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -100,6 +101,14 @@ class WorktreeDocsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preparation(texts[0].replace('codex-worktree-preparation:start', 'removed'))
 
+    def test_launch_examples_preserve_permission_profile(self):
+        guide = (ROOT/GUIDE).read_text()
+        launches = re.findall(r'^CODEX_HOME=.* codex (?:exec )?-C .*$', guide, re.M)
+        self.assertEqual(len(launches), 2)
+        for launch in launches:
+            self.assertNotIn('--sandbox', launch)
+        self.assertIn('codex sandbox --', guide)
+
     def test_link_targets_and_unversioned_manifests(self):
         for relative in (GUIDE, UPDATE, RECOVERY):
             text = (ROOT/relative).read_text()
@@ -157,6 +166,12 @@ class WorktreeDocsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertIn('PREPARATION_PASSED', result.stdout)
                 self.assertEqual(len(calls), 4)
+                config = tomllib.loads(Path(calls[0]['home'], 'config.toml').read_text())
+                self.assertEqual(config['default_permissions'], 'probe')
+                self.assertEqual(config['permissions']['probe']['extends'], ':read-only')
+                self.assertIs(config['permissions']['probe']['network']['enabled'], True)
+                self.assertEqual(config['cli_auth_credentials_store'], 'file')
+                self.assertIs(config['features']['apps'], False)
                 verified = next((base/'tmp').rglob('verified.json'))
                 proof = json.loads(verified.read_text())
                 self.assertEqual(proof['source_sha256'], proof['cache_sha256'])

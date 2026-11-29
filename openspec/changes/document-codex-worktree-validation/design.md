@@ -25,7 +25,7 @@
 準備ブロックは次の順序にする。scratch と証跡はすべて `mktemp -d` の外部領域に保存する。
 
 1. worktree の HEAD・status と `codex --version` を記録し、対象が marketplace インストール先でないことを確認する。
-2. 私有一時ディレクトリに `codex-home` を作る。`CODEX_HOME` はコマンドごとの環境指定とし、呼び出し元の変数や HOME を書き換えない。最小 config は既存 worker 同様 `cli_auth_credentials_store = "file"`、`features.apps = false` とし、通常 config をコピーしない。
+2. 私有一時ディレクトリに `codex-home` を作る。`CODEX_HOME` はコマンドごとの環境指定とし、呼び出し元の変数や HOME を書き換えない。最小 config は既存 worker 同様 `cli_auth_credentials_store = "file"`、`features.apps = false` とし、通常 config をコピーしない。TOML 最上位の `default_permissions = "probe"` と `[permissions.probe]` の `extends = ":read-only"`、`[permissions.probe.network]` の `enabled = true` を加える。
 3. `CODEX_HOME="$codex_probe_home" codex plugin marketplace add "$harness_worktree" --json`、次に `codex plugin add dev-workflow@oratta-claude-harness --json` を同じ一時 home で実行する。各 exit を直後に検査し、失敗したら起動しない。
 4. `marketplace list --json` の local source/root と、add 結果の `installedPath` を読む。インストール先の `skills/develop/SKILL.md` と元 worktree の同ファイルの SHA-256 を照合する。キャッシュが別パスの実体であることも記録する。変更後の再検証は新しい一時 home へ再導入し、`local` という版名だけで同一性を判断しない。
 
@@ -37,9 +37,9 @@
 
 spec worker は Codex/Claude の別モデルや subagent を起動しない。実機による `$develop` 開始確認は R1 後の本体作業として tasks に残す。既存 main の SKILL と references を変更せずに測定する。ユーザーの #1856 待ちの指定により、Codex 本体で完走する入口をこの子で実装する必要はない。
 
-本体は上の一時 home を指定し、既知 CLI の `codex -C "$harness_worktree" --sandbox read-only` で新規の対話セッションを開く。開始依頼は **文字どおりの `$develop`** と issue URL、既存の `--profile codex-standard --account-home current=<指定 account home>` を含め、入口確認だけで停止するよう明示する。公開文書では account の値を変数/プレースホルダーで示す。`$develop` を shell 展開させず、対話入力か引用済みファイルで渡す。worker の `run` を本体の代用にしない。
+本体は上の一時 home を指定し、既知 CLI の `codex -C "$harness_worktree"`（非対話は `codex exec -C "$harness_worktree"`） で新規の対話セッションを開く。開始依頼は **文字どおりの `$develop`** と issue URL、既存の `--profile codex-standard --account-home current=<指定 account home>` を含め、入口確認だけで停止するよう明示する。公開文書では account の値を変数/プレースホルダーで示す。`$develop` を shell 展開させず、対話入力か引用済みファイルで渡す。worker の `run` を本体の代用にしない。
 
-入口確認の依頼では「読込元 skill と記録先の実読取まで、対象の編集・仕様化・role 委譲の前で停止」を指定する。read-only はローカル編集を抑える補助であり、GitHub への書込を防ぐ保証ではない。この依頼では記録先を読むだけとし、既存 coordinator と同じ issue を並行して進めない。入口の版検査へ進める場合は `procedure-freshness.md` の既存規則を適用し、古い版の exit 1 を無視しない。意図したマージ前候補に印が必要なら、対象手順を commit 後、既存 `mark-preview` と検査の `--preview-worktree` を用いる（新たな bypass は作らない）。
+入口確認の依頼では「読込元 skill と記録先の実読取まで、対象の編集・仕様化・role 委譲の前で停止」を指定する。CLI 0.163.0 の実測で `--sandbox read-only` はネットワークも遮断し、開始証拠の `gh issue view` が接続エラー（exit 1）になったため、一時 config の read-only 継承＋network 許可へ変更する。worktree と一時領域への書込拒否は残るが GitHub への書込は防がず、CLI の `--sandbox` は permission profile より優先されるため起動時に渡さない。この依頼では記録先を読むだけとし、既存 coordinator と同じ issue を並行して進めない。入口の版検査へ進める場合は `procedure-freshness.md` の既存規則を適用し、古い版の exit 1 を無視しない。意図したマージ前候補に印が必要なら、対象手順を commit 後、既存 `mark-preview` と検査の `--preview-worktree` を用いる（新たな bypass は作らない）。
 
 開始の証拠は次の **3 点を同じセッションに結び付ける**。セッションの最終文やコマンド exit 0 だけでは合格にしない。
 
