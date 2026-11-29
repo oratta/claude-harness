@@ -19,3 +19,7 @@ V が起動不可なら本体は「実行不能」と request の error を (3b)
 2. 証拠には対象 HEAD・正確なコマンド/範囲・環境/一時領域・実施日時・出力・終了コード・回答の出典が必要。本体は照合して PR に記録し、証拠 URL を残す。回答の出典は回答リンク、会話ならセッション ID・日時・原文、親経由なら既存の hold-resume の復帰手順の出典情報とする。必須記録が不足する間は保留を続け、既存結果への補足のみを求める。同じ実行の再依頼はしない。主の結果が失敗なら本体が証拠を記録し、PR の `needs-approval` を外して `agent-review:failed` に付け替え、既存の修正サイクルへ戻し、成功や独立レビュー完了とは扱わない。
 3. 同じ HEAD・同じ範囲の有効な証拠があれば再依頼しない。既存の証拠 URL を次の reviewer / G に渡す。HEAD または対象範囲が変わったときだけ新しい対象での再実行を求める。
 4. 成功結果と必須記録が揃ったら、W と別 thread の通常の read-only Codex reviewer に固定 HEAD と証拠 URL を渡す。この起動は `request --phase review --request-kind normal` を通し、残るコード/三表レビュー・可能な再実行・主の結果評価を完了させる。独立レビュー完了結果と証拠 URL が揃うまで保留し、主の結果だけで一般の動作確認代行の手順 5 に直行しない。証拠不足・独立レビュー未完了なら本体は `needs-approval` を維持する。完了したら本体がこの待ちの解消を PR に記録して `needs-approval` を外す（別の保留理由が残れば維持し、理由を明記）。本体は独立レビュー完了結果と証拠 URL を fresh G に渡し、G は既存の合格条件を再確認する。
+
+## 判定役の非起動
+
+引き継ぎ判定・論点なし確認の request が起動不可なら、本体は error を dispatch に記録する。引き継ぎ判定は `skills/pr-review-gate/stages/carryover-judge.md` 3-c の書式で `引き継ぎ判定: 判断できない` と `理由:` に error を、論点なし確認は `skills/pr-review-gate/stages/no-point-check.md` 6-0 の書式で `論点なしの確認: 判断できない` と `根拠:` に error を PR に代理投稿する。その記録 URL を fresh G（合格処理）に渡す。request の拒否を共有枠 depleted の理由に置き換えない。

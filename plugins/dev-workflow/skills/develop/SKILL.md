@@ -134,7 +134,7 @@ worktree は**本体が用意する**。`.worktreeinclude` が無いときは本
            → 本体はここで `scripts/subagent-context.sh <W の名前>` をもう一度実行して測ってから (3b) を指示する
       (3b) 再開指示に `段: finish` を書く。openspec archive → PR を Draft のまま用意（無ければ Draft で作成。Ready 化は (4) の G が pr-review-gate 手順 5 で行う）→ 仕様宣言を PR コメントに書く
            → return「工程完了: archive＋PR＋仕様宣言」（PR #N と仕様宣言のコメント URL を載せる）
-      (3a) の `画面確認: 不要` なら V を起こさず (3b) へ。`画面確認: 要る — <開く URL か起動手順> / <見る点>` なら `../../references/codex-develop-exceptions.md` を必ず Read し、開始時の指定で `request --phase implement --request-kind visual-check` を通す。起動不可も実行不能として理由を (3b) の W に渡す。許可時だけ V を `subagent_type: general-purpose`・model は request の返した値、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。W の行と worktree パスを渡し、`isolation` は付けない。
+      (3a) の `画面確認: 不要` なら V を起こさず (3b) へ。`画面確認: 要る — <開く URL か起動手順> / <見る点>` なら `../../references/codex-develop-exceptions.md` を必ず Read し、`request --phase implement --request-kind visual-check` を通す。起動不可も実行不能として理由を (3b) の W に渡す。許可時だけ V を `subagent_type: general-purpose`・model は request の返した値、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。W の行と worktree パスを渡し、`isolation` は付けない。
            V の合格は観測を (3b) の W に渡す。不合格なら (3a) に戻し、同じ画面確認の 2 回目の不合格は本体が失敗ループと数える。実行不能なら理由を (3b) の W に渡し、画面証拠は書かずゲートの保留経路へ進む。V は再開せず、再確認は新しい V を起こす。
       (3) をこれより細かく切らない（`tasks.md` の項目単位や「実装／verify／archive／PR／仕様宣言」の 5 段にしない）。
            手渡しが 1 回起きるたびに、後任は指示書と正本の節を読み直し、記録先を取り直し、`git status` / `git diff` でファイルの現状を確認する固定分を払う。

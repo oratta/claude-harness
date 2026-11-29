@@ -2138,12 +2138,22 @@ class DocumentationContracts(unittest.TestCase):
             self.assertIn('`' + reference + '`', text)
             self.assertTrue((self.root.parent.parent / reference).is_file())
         gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
-        for status, field in (('needs-carryover-judge', '理由:'),
-                              ('needs-no-point-check', '根拠:')):
+        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
+        nonlaunch = shared.split('## 判定役の非起動\n', 1)[1].split('\n## ', 1)[0]
+        for status, field, verdict in (
+                ('needs-carryover-judge', '理由:', '引き継ぎ判定: 判断できない'),
+                ('needs-no-point-check', '根拠:', '論点なしの確認: 判断できない')):
             section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
-            for value in ('error', 'dispatch', 'PR', field, '代理投稿', 'URL', 'fresh G',
+            for value in (reference, '必ず Read', '--request-kind ' + status[6:],
+                          '起動不可は共有契約で理由を記録し、URL を渡して復帰',
                           'request の返す値'):
                 self.assertIn(value, section)
+            self.assertLess(section.index('必ず Read'), section.index('--request-kind'))
+            self.assertIn(f'`{verdict}` と `{field}` に error を', nonlaunch)
+        for value in ('本体', 'error', 'dispatch', 'PR に代理投稿', '記録 URL',
+                      'fresh G（合格処理）', 'carryover-judge.md` 3-c',
+                      'no-point-check.md` 6-0'):
+            self.assertIn(value, nonlaunch)
         visual = self.skill.split('--request-kind visual-check', 1)[1].split('(3) を', 1)[0]
         for value in ('起動不可も実行不能', '理由を (3b) の W に渡す', '画面証拠は書かず'):
             self.assertIn(value, visual)
