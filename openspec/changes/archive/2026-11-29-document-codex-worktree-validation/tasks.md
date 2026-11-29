@@ -13,8 +13,8 @@
 
 ## 3. 本体による開始の実測と統合確認
 
-- [ ] 3.1 本体が担当し、追加 worker からモデルを起動しない。commit 済みの候補と新しい一時 CODEX_HOME で文書どおりに登録/導入/ハッシュを再確認後、既存 profile/account 指定の文字どおりの `$develop` を Codex 本体へ入力する。design の同一セッション3点（入力・SKILL実読込・記録先への実操作）を観測し、編集/委譲前に停止する。必要なら既存 procedure-freshness の preview 印を用いる。秘密を除いたコマンド・版/HEAD・source/cache/hash・cwd/home・セッション/時刻・各exit・停止位置を #1866 へ投稿し、証拠が揃わなければ未チェックで止める。触る範囲: plugins/dev-workflow/docs/codex-develop.md:1-30（追加する節の手順を実行）、plugins/dev-workflow/skills/develop/references/procedure-freshness.md:1-80（読取と既存CLI利用のみ）
-- [ ] 3.2 2つの unittest コマンドと `git diff --check` を実行し、実測の証拠URLを changes/1860.md へ反映する。開始だけの記録を一件完走・hook動作・品質合格としない。実ホーム設定/キャッシュ、既存 SKILL/references、role/hook/sync 実装を変更していないことを差分で確認する。触る範囲: plugins/dev-workflow/changes/1860.md（新規）、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
+- [x] 3.1 本体が担当し、追加 worker からモデルを起動しない。commit 済みの候補と新しい一時 CODEX_HOME で文書どおりに登録/導入/ハッシュを再確認後、既存 profile/account 指定の文字どおりの `$develop` を Codex 本体へ入力する。design の同一セッション3点（入力・SKILL実読込・記録先への実操作）を観測し、編集/委譲前に停止する。必要なら既存 procedure-freshness の preview 印を用いる。秘密を除いたコマンド・版/HEAD・source/cache/hash・cwd/home・セッション/時刻・各exit・停止位置を #1866 へ投稿し、証拠が揃わなければ未チェックで止める。触る範囲: plugins/dev-workflow/docs/codex-develop.md:1-30（追加する節の手順を実行）、plugins/dev-workflow/skills/develop/references/procedure-freshness.md:1-80（読取と既存CLI利用のみ）
+- [x] 3.2 2つの unittest コマンドと `git diff --check` を実行し、実測の証拠URLを changes/1860.md へ反映する。開始だけの記録を一件完走・hook動作・品質合格としない。実ホーム設定/キャッシュ、既存 SKILL/references、role/hook/sync 実装を変更していないことを差分で確認する。触る範囲: plugins/dev-workflow/changes/1860.md（新規）、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
 
 ## Workflow follow-up
 
