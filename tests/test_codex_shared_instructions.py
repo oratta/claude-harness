@@ -21,6 +21,16 @@ class Shared(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.env = dict(os.environ, HOME=str(self.root), CODEX_HOME=str(self.root/'current'),
                         CLAUDE_CONFIG_DIR=str(self.root/'.claude'))
+        # sync.sh also checks marketplace updates. Keep that independent path
+        # deterministic and never call the host Codex from temporary-home tests.
+        binary = self.root/'bin'; binary.mkdir()
+        codex = binary/'codex'
+        codex.write_text("#!/bin/sh\n"
+                         "if [ \"$*\" = 'plugin marketplace list --json' ]; then\n"
+                         "  printf '%s\\n' '{\"marketplaces\":[]}'\n"
+                         "else\n  exit 99\nfi\n")
+        codex.chmod(0o755)
+        self.env['PATH'] = str(binary)+os.pathsep+self.env['PATH']
         spec = importlib.util.spec_from_file_location('shared', SCRIPT)
         self.m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.m)
