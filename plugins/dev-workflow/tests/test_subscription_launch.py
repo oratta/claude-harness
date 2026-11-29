@@ -1,4 +1,6 @@
 """Subscription launch tests: all state belongs to temporary homes; CLIs are stubs."""
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -34,6 +36,29 @@ class Registry(unittest.TestCase):
                              [('a', temp + '/with space', False), ('b', temp, True)])
             path.write_text(json.dumps({'codex': {'enabled': False, 'accounts': entries}}))
             self.assertTrue(all(not r['enabled'] for r in usage_view.read_codex_accounts(path)))
+
+    def test_exclusion_reasons_identify_entry_and_cause(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'registry'
+            entries = [None, {'id': 'bad id', 'home': temp},
+                       {'id': 'a', 'home': 'relative'},
+                       {'id': 'a', 'home': temp},
+                       {'id': 'a', 'home': temp + '/duplicate'},
+                       {'id': 'b', 'home': '/bad\npath'}]
+            path.write_text(json.dumps({'codex': {'accounts': entries}}))
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                rows = usage_view.read_codex_accounts(path)
+            self.assertEqual([r['id'] for r in rows], ['a'])
+            for index, reason in ((1, 'invalid id'), (2, 'invalid id'),
+                                  (3, 'invalid home'), (5, 'duplicate id'),
+                                  (6, 'invalid home')):
+                self.assertIn(f'entry {index}: {reason}', errors.getvalue())
+
+    def test_readme_codex_registration_is_under_claude_startup_selection(self):
+        readme = (PLUGIN / 'README.md').read_text()
+        section = readme.split('## Claude アカウントの起動時選択\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('### Codex の登録と起動への移行', section)
 
     def test_missing_broken_and_enabled_values(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -223,6 +248,15 @@ else:
         self.assertEqual(self.recorded('launch'), [])
         self.assertNotIn('SECRET', result.stderr)
 
+    def test_invalid_only_registry_keeps_causes_alongside_register_required(self):
+        self.doc['codex']['accounts'] = [{'id': 'x', 'home': 'relative'}, {}]
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for message in ('entry 1: invalid home', 'entry 2: invalid id', 'register-required'):
+            self.assertIn(message, result.stderr)
+        self.assertEqual(self.recorded('launch'), [])
+        self.assertEqual(self.recorded('quota'), [])
+
     def test_stale_cache_cannot_select_on_refresh_failure_or_override_success(self):
         home = self.codex(failure='rpc')
         spec = importlib.util.spec_from_file_location('cache_test', SCRIPTS / 'codex-develop.py')
@@ -243,7 +277,7 @@ else:
 
     def test_provider_maximum_ties_tickets_and_securestorage(self):
         from datetime import datetime, timezone
-        self.codex(used=40)
+        codex_home = self.codex(used=40)
         for used, secure, cli in ((20, None, 'claude'), (60, '/explicit/secure', 'codex'),
                                   (40, '/explicit/secure', 'claude')):
             with self.subTest(used=used):
@@ -257,6 +291,8 @@ else:
                 self.assertEqual(launch['argv'], ['--' + cli + '-default'])
                 if cli == 'claude':
                     self.assertEqual(launch['secure'], secure)
+                else:
+                    self.assertEqual(launch['home'], str(codex_home))
                 self.assertEqual(len(self.recorded('quota')), 1)
 
     def test_claude_remains_when_codex_absent_or_fails(self):

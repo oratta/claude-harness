@@ -83,7 +83,7 @@ Codex を使わない期間は、`accounts.json` のトップレベル（`accoun
 
 オフのあいだ、develop の自動選択は Codex の使用量を読まずに Claude 既定構成を選び（reason `codex-off`）、Codex に投げる明示指定（Codex の role を含む `--profile`、旧形式の `--account`/`--model`）は戻し方を出して exit 2 で終わる。pr-review-gate の従来経路は、full 判定でも Codex を探さず呼ばず、Task サブエージェントでレビューする（`レビュー実行者: Task サブエージェント（full・Codex オフ）`）。ステータスラインは Codex 行を出さない。オフになるのは値が JSON の `false` のときだけで、`"false"`・`0`・`null` や `codex` の省略はオンとして読む。いまの設定は `python3 scripts/usage_view.py --codex-enabled` が `on` / `off` で返す。戻すときは `codex` のキーを消すか `enabled` を `true` にする。
 
-## Codex の登録と起動への移行
+### Codex の登録と起動への移行
 
 `cdx [codex-args...]` は Codex の明示登録だけから選ぶ。未登録の `CODEX_HOME` や既定 home は追加しない。まず現在使う home を登録する（既定 home なら次の例）。別 home も同じ方法で登録でき、空白入りパスは引用する。
 

@@ -508,3 +508,36 @@ assert [s["label"] for s in d["accounts"] if s["id"]=="s3"]==["S3b"], d
   [ ! -e "$WORK/codex" ]
   [ "$(jq -r '.codex.accounts[0].home' "$CLAUDE_ACCOUNTS_FILE")" = "$WORK/codex" ]
 }
+
+@test "codex: toggles the first valid entry, preserving invalid and duplicate entries" {
+  printf '{"schema":1,"accounts":[],"codex":{"accounts":[{"id":"x","home":"relative"},{"id":"x","home":"%s/codex-x"},{"id":"x","home":"%s/duplicate"}]}}' "$WORK" "$WORK" > "$CLAUDE_ACCOUNTS_FILE"
+  for action in off on; do
+    cp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before"
+    run "$CMD" codex "$action" x
+    [ "$status" -eq 0 ]
+    run python3 - "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before" "$PLUGIN_DIR/scripts" "$action" <<'PYTEST'
+import json, sys
+sys.path.insert(0, sys.argv[3])
+from usage_view import read_codex_accounts
+new = json.load(open(sys.argv[1]))
+old = json.load(open(sys.argv[2]))
+assert read_codex_accounts(sys.argv[1])[0]['enabled'] is (sys.argv[4] == 'on')
+old['codex']['accounts'][1]['enabled'] = (sys.argv[4] == 'on')
+assert new == old
+PYTEST
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "codex: toggles reject ids with no valid home without writing" {
+  for home in relative /bad$'\n'path; do
+    python3 -c 'import json,sys; json.dump({"accounts":[],"codex":{"accounts":[{"id":"x","home":sys.argv[1]}]}},open(sys.argv[2],"w"))' "$home" "$CLAUDE_ACCOUNTS_FILE"
+    cp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before"
+    for action in off on; do
+      run "$CMD" codex "$action" x
+      [ "$status" -eq 2 ]
+      cmp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before"
+      [ ! -e "${CLAUDE_ACCOUNTS_FILE}.bak" ]
+    done
+  done
+}

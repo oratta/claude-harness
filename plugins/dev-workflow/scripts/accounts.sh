@@ -119,8 +119,10 @@ case "$CMD" in
 esac
 
 PROVIDER="$PROVIDER" CODEX_PLACE="$CODEX_PLACE" ACCOUNTS_FILE="$ACCOUNTS_FILE" ACCOUNTS_HOME="$ACCOUNTS_HOME" CMD="$CMD" SLOT_ID="$ID" SLOT_LABEL="$LABEL" \
-python3 <<'PY'
+python3 - "$(cd "$(dirname "$0")" && pwd)" <<'PY'
 import json, os, shutil, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+from usage_view import codex_entry_error
 
 path = os.environ["ACCOUNTS_FILE"]
 cmd = os.environ["CMD"]
@@ -155,9 +157,11 @@ if provider == "codex":
 else:
     accounts = doc["accounts"]
 
-def find(i):
+def find(i, valid_only=False):
     for idx, s in enumerate(accounts):
         if isinstance(s, dict) and s.get("id") == i:
+            if valid_only and codex_entry_error(s):
+                continue
             return idx
     return -1
 
@@ -189,7 +193,7 @@ if cmd == "list":
                "-" if sec is None else str(sec)]
         print("\t".join(row))
 elif cmd in ("on", "off"):
-    idx = find(sid)
+    idx = find(sid, valid_only=(provider == "codex"))
     if idx < 0:
         err("no such id in registry: %s" % sid, 2)
     accounts[idx]["enabled"] = (cmd == "on")
