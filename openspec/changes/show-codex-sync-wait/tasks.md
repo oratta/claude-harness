@@ -2,10 +2,10 @@
 
 ## 1. 待ち表示と対応検証・変更記録
 
-- [ ] 1.1 design の配置で確認中・対象なしの確認完了・更新中・更新完了を stderr に追加する。開始行には配線があとであることと Ctrl-C を含め、CLI / jq / manifest 検査前や失敗後に不要な進捗・成功表示が出ないことを 1.2 / 1.3 のテストで確かめる。git pull・時間上限・シグナル処理・同期順序を変えない。触る範囲: scripts/sync.sh:42-45（利用コメント）、scripts/sync.sh:80-122（sync_codex）
-- [ ] 1.2 fake CLI に一時領域内の待機ゲートを設け、list と upgrade のそれぞれを返す前に開始通知・配線順序・Ctrl-C 案内が stderr へ出ていること、成功通知がまだ無いことを検証する。解放後は更新完了と配線を確認する。stdout / stderr を別ファイルへ出す非端末実行を使い、固定 sleep 依存を避け、失敗時も子プロセスとゲートを後片付けする。`bats tests/codex-sync.bats` が成功すること。触る範囲: tests/codex-sync.bats:3-68（fixture / fake CLI / 成功検証、新ケースもここへ追加）
-- [ ] 1.3 成功・対象なしの全出力空検査を stdout 空と経路ごとの通知検査に置き換え、繰返し時も確認→更新→完了が各1回であることを確認する。CLI 不在の全出力空検査は維持する。jq / manifest エラーは待ち表示なし、対象なし/local/他名の Git は確認だけで upgrade と更新表示なし、list / upgrade 非0・不正JSON・errors非空は既存警告と非0・配線続行・成功表示なしを検証する。`bats tests/codex-sync.bats` が成功すること。触る範囲: tests/codex-sync.bats:42-46（失敗検証）、tests/codex-sync.bats:56-135（成功・省略・異常ケース）
-- [ ] 1.4 既存 changes/1865.md に通知の開始/完了・stderr・非端末・対象なし時の扱いと実際の検証結果を追記し、design と一致することを確認する。触る範囲: plugins/dev-workflow/changes/1865.md:1-11
+- [x] 1.1 design の配置で確認中・対象なしの確認完了・更新中・更新完了を stderr に追加する。開始行には配線があとであることと Ctrl-C を含め、CLI / jq / manifest 検査前や失敗後に不要な進捗・成功表示が出ないことを 1.2 / 1.3 のテストで確かめる。git pull・時間上限・シグナル処理・同期順序を変えない。触る範囲: scripts/sync.sh:42-45（利用コメント）、scripts/sync.sh:80-122（sync_codex）
+- [x] 1.2 fake CLI に一時領域内の待機ゲートを設け、list と upgrade のそれぞれを返す前に開始通知・配線順序・Ctrl-C 案内が stderr へ出ていること、成功通知がまだ無いことを検証する。解放後は更新完了と配線を確認する。stdout / stderr を別ファイルへ出す非端末実行を使い、固定 sleep 依存を避け、失敗時も子プロセスとゲートを後片付けする。`bats tests/codex-sync.bats` が成功すること。触る範囲: tests/codex-sync.bats:3-68（fixture / fake CLI / 成功検証、新ケースもここへ追加）
+- [x] 1.3 成功・対象なしの全出力空検査を stdout 空と経路ごとの通知検査に置き換え、繰返し時も確認→更新→完了が各1回であることを確認する。CLI 不在の全出力空検査は維持する。jq / manifest エラーは待ち表示なし、対象なし/local/他名の Git は確認だけで upgrade と更新表示なし、list / upgrade 非0・不正JSON・errors非空は既存警告と非0・配線続行・成功表示なしを検証する。`bats tests/codex-sync.bats` が成功すること。触る範囲: tests/codex-sync.bats:42-46（失敗検証）、tests/codex-sync.bats:56-135（成功・省略・異常ケース）
+- [x] 1.4 既存 changes/1865.md に通知の開始/完了・stderr・非端末・対象なし時の扱いと実際の検証結果を追記し、design と一致することを確認する。触る範囲: plugins/dev-workflow/changes/1865.md:1-11
 
 ## 2. 既存同期との結合確認
 

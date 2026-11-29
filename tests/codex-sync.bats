@@ -17,6 +17,9 @@ setup() {
   SYNC="$FIXTURE/scripts/sync.sh"
   export CALLS="$BATS_TEST_TMPDIR/calls"
   export LIST_JSON="$BATS_TEST_TMPDIR/list.json" UPGRADE_JSON="$BATS_TEST_TMPDIR/upgrade.json"
+  OUT="$BATS_TEST_TMPDIR/stdout" ERR="$BATS_TEST_TMPDIR/stderr"
+  export GATES="$BATS_TEST_TMPDIR/gates"
+  mkdir -p "$GATES"
   export LIST_RC=0 UPGRADE_RC=0
   echo '{"marketplaces":[{"name":"fixture","marketplaceSource":{"sourceType":"git"}},{"name":"other","marketplaceSource":{"sourceType":"git"}}]}' > "$LIST_JSON"
   echo '{"selectedMarketplaces":["fixture"],"upgradedRoots":[],"errors":[]}' > "$UPGRADE_JSON"
@@ -25,6 +28,17 @@ setup() {
   cat > "$BIN/codex" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >> "$CALLS"
+# Optional gates let the test observe output before either CLI call returns.
+phase=""
+case "$*" in
+  'plugin marketplace list --json') phase=list ;;
+  'plugin marketplace upgrade fixture --json') phase=upgrade ;;
+esac
+if [ -n "$phase" ] && [ -e "$GATES/$phase.block" ]; then
+  echo "$$" > "$GATES/$phase.pid"
+  touch "$GATES/$phase.ready"
+  while [ ! -e "$GATES/$phase.release" ]; do sleep 0.01; done
+fi
 case "$*" in
   'plugin marketplace list --json') cat "$LIST_JSON"; exit "$LIST_RC" ;;
   'plugin marketplace upgrade fixture --json') cat "$UPGRADE_JSON"; exit "$UPGRADE_RC" ;;
@@ -34,15 +48,64 @@ SH
   chmod +x "$BIN/codex"
 }
 
+teardown() {
+  # Release both gates even after an assertion fails, then reap the test's child.
+  [ -n "${SYNC_PID:-}" ] || return 0
+  touch "$GATES/list.release" "$GATES/upgrade.release"
+  for pidfile in "$GATES"/*.pid; do
+    [ -f "$pidfile" ] || continue
+    kill "$(cat "$pidfile")" 2>/dev/null || true
+  done
+  if [ -n "${SYNC_PID:-}" ]; then
+    kill "$SYNC_PID" 2>/dev/null || true
+    wait "$SYNC_PID" 2>/dev/null || true
+  fi
+}
+
 fake_cli() { export PATH="$BIN:$PATH"; }
+run_sync() { /bin/sh "$SYNC" --no-pull > "$OUT" 2> "$ERR"; }
+assert_no_success() {
+  ! grep -q '更新が完了\|確認が完了' "$ERR" || return 1
+}
+assert_progress() {
+  [ ! -s "$OUT" ]
+  [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 3 ]
+  sed -n '1p' "$ERR" | grep -q '^\[harness-sync\] Codex marketplace の更新対象を確認中.*配線はこのあと.*Ctrl-C'
+  sed -n '2p' "$ERR" | grep -q '^\[harness-sync\] Codex marketplace を更新中.*fixture.*配線はこのあと.*Ctrl-C'
+  sed -n '3p' "$ERR" | grep -q '^\[harness-sync\] Codex marketplace の更新が完了.*fixture.*配線へ進みます'
+}
+wait_for_gate() {
+  # Bounded polling observes a handshake, rather than assuming a fixed delay.
+  local attempt=0
+  until [ -e "$GATES/$1.ready" ]; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 500 ] || return 1
+    kill -0 "$SYNC_PID" 2>/dev/null || return 1
+    sleep 0.01
+  done
+}
 assert_links() {
   [ -L "$CLAUDE_CONFIG_DIR/rules/claude-harness/example.md" ]
   [ -L "$CLAUDE_CONFIG_DIR/output-styles/example.md" ]
 }
 assert_failure() {
-  run sh "$SYNC" --no-pull
+  run run_sync
   [ "$status" -eq 1 ]
-  [[ "$output" == *"[harness-sync] Codex"* ]] || return 1
+  grep -q "^\[harness-sync\] Codex.*配線は続行" "$ERR"
+  [ ! -s "$OUT" ]
+  assert_no_success
+  case "${1:-upgrade}" in
+    none) [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 1 ] ;;
+    list|upgrade)
+      sed -n '1p' "$ERR" | grep -q '確認中.*配線はこのあと.*Ctrl-C'
+      if [ "${1:-upgrade}" = list ]; then
+        [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 2 ]
+        ! grep -q '更新中' "$ERR" || return 1
+      else
+        [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 3 ]
+        sed -n '2p' "$ERR" | grep -q '更新中.*fixture.*配線はこのあと.*Ctrl-C'
+      fi ;;
+  esac
   assert_links
 }
 # A restricted PATH exercises missing dependencies without using the host CLI.
@@ -57,13 +120,40 @@ restricted_path() {
   fake_cli
   echo 'sentinel disabled config' > "$CODEX_HOME/config.toml"
   cp "$CODEX_HOME/config.toml" "$BATS_TEST_TMPDIR/config.before"
-  run sh "$SYNC" --no-pull
+  run run_sync
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run sh "$SYNC" --no-pull
+  assert_progress
+  run run_sync
   [ "$status" -eq 0 ]
+  assert_progress
   [ "$(cat "$CALLS")" = "$(printf '%s\n' 'plugin marketplace list --json' 'plugin marketplace upgrade fixture --json' 'plugin marketplace list --json' 'plugin marketplace upgrade fixture --json')" ]
   cmp "$CODEX_HOME/config.toml" "$BATS_TEST_TMPDIR/config.before"
+  assert_links
+}
+
+@test "nonterminal progress precedes blocked list and upgrade before wiring" {
+  fake_cli
+  touch "$GATES/list.block" "$GATES/upgrade.block"
+  /bin/sh "$SYNC" --no-pull > "$OUT" 2> "$ERR" &
+  SYNC_PID=$!
+  wait_for_gate list
+  [ ! -s "$OUT" ]
+  [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 1 ]
+  grep -q '^\[harness-sync\] Codex marketplace の更新対象を確認中.*配線はこのあと.*Ctrl-C' "$ERR"
+  assert_no_success
+  [ ! -e "$CLAUDE_CONFIG_DIR/rules" ]
+  [ ! -e "$CLAUDE_CONFIG_DIR/output-styles" ]
+  touch "$GATES/list.release"
+  wait_for_gate upgrade
+  [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 2 ]
+  grep -q '^\[harness-sync\] Codex marketplace を更新中.*fixture.*配線はこのあと.*Ctrl-C' "$ERR"
+  assert_no_success
+  [ ! -e "$CLAUDE_CONFIG_DIR/rules" ]
+  [ ! -e "$CLAUDE_CONFIG_DIR/output-styles" ]
+  touch "$GATES/upgrade.release"
+  wait "$SYNC_PID"
+  SYNC_PID=""
+  assert_progress
   assert_links
 }
 
@@ -82,25 +172,30 @@ restricted_path() {
   run /bin/sh "$SYNC" --no-pull
   [ "$status" -eq 1 ]
   [[ "$output" == *"jq"* ]] || return 1
+  [[ "$output" != *"確認中"* && "$output" != *"更新中"* ]] || return 1
   assert_links
 }
 
-@test "absent or local-only target silently skips upgrade" {
+@test "absent local-only or other Git target reports confirmation and skips upgrade" {
   fake_cli
-  for payload in '{"marketplaces":[]}' '{"marketplaces":[{"name":"fixture","marketplaceSource":{"sourceType":"local"}},{"name":"other","marketplaceSource":{"sourceType":"git"}}]}'; do
+  for payload in '{"marketplaces":[]}' '{"marketplaces":[{"name":"fixture","marketplaceSource":{"sourceType":"local"}}]}' '{"marketplaces":[{"name":"other","marketplaceSource":{"sourceType":"git"}}]}'; do
     echo "$payload" > "$LIST_JSON"
-    run sh "$SYNC" --no-pull
+    run run_sync
     [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    [ ! -s "$OUT" ]
+    [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 2 ]
+    sed -n '1p' "$ERR" | grep -q '確認中.*配線はこのあと.*Ctrl-C'
+    sed -n '2p' "$ERR" | grep -q '確認が完了.*更新対象なし.*配線へ進みます'
+    ! grep -q '更新中\|更新が完了\|配線は続行' "$ERR" || return 1
   done
-  [ "$(wc -l < "$CALLS" | tr -d ' ')" -eq 2 ]
+  [ "$(wc -l < "$CALLS" | tr -d ' ')" -eq 3 ]
   assert_links
 }
 
 @test "list and upgrade nonzero exits fail while wiring continues" {
   fake_cli
   export LIST_RC=7
-  assert_failure
+  assert_failure list
   [ "$(wc -l < "$CALLS" | tr -d ' ')" -eq 1 ]
   export LIST_RC=0 UPGRADE_RC=8
   assert_failure
@@ -110,7 +205,7 @@ restricted_path() {
   fake_cli
   for payload in 'not-json' '{}' '{"marketplaces":{}}' '{"marketplaces":[{"name":"fixture"}]}' '{"marketplaces":[{"name":3,"marketplaceSource":{"sourceType":"git"}}]}'; do
     echo "$payload" > "$LIST_JSON"
-    assert_failure
+    assert_failure list
   done
   ! grep -q upgrade "$CALLS" || return 1
 }
@@ -127,10 +222,12 @@ restricted_path() {
   fake_cli
   for payload in 'not-json' '{}' '{"name":""}' '{"name":3}'; do
     echo "$payload" > "$FIXTURE/.claude-plugin/marketplace.json"
-    assert_failure
+    assert_failure none
+    ! grep -q '確認中\|更新中' "$ERR" || return 1
   done
   rm "$FIXTURE/.claude-plugin/marketplace.json"
-  assert_failure
+  assert_failure none
+  ! grep -q '確認中\|更新中' "$ERR" || return 1
   [ ! -e "$CALLS" ]
 }
 

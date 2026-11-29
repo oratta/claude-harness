@@ -42,6 +42,8 @@
 #   - Codex CLI があれば、実行元 manifest と同名の登録済み Git marketplace だけを upgrade する。
 #     snapshot・導入済み cache・移行 command skill の再生成は CLI に任せ、登録元/ref/有効無効は保持する。
 #     CLI 不在・対象なし/local 登録のみは省略。jq 不在・JSON 不正・更新失敗は警告し配線を続ける
+#     list / upgrade の待ち前と結果確定時に stderr へ通知する（非端末でも表示）。
+#     配線は Codex 更新後。手動実行を止めるには Ctrl-C。
 #   - テスト用に HOME / CODEX_HOME / CLAUDE_CONFIG_DIR で実ホームから隔離可能
 #
 # 終了コード: 0=同期完了 / 非0=pull・Codex 更新失敗 or 実ファイル衝突（配線は可能な範囲で完了）
@@ -90,6 +92,7 @@ sync_codex() {
     echo "[harness-sync] Codex marketplace 名を manifest から取得できません（配線は続行）" >&2
     return 1
   fi
+  echo "[harness-sync] Codex marketplace の更新対象を確認中です（配線はこのあと。止めるには Ctrl-C）" >&2
   if ! codex_list="$(codex plugin marketplace list --json)"; then
     echo "[harness-sync] Codex marketplace list に失敗しました（配線は続行）" >&2
     return 1
@@ -106,8 +109,10 @@ sync_codex() {
   if ! printf '%s\n' "$codex_list" | jq -e --arg name "$codex_name" '
     any(.marketplaces[]; .name == $name and .marketplaceSource.sourceType == "git")
     ' >/dev/null; then
+    echo "[harness-sync] Codex marketplace の確認が完了しました（更新対象なし。配線へ進みます）" >&2
     return 0
   fi
+  echo "[harness-sync] Codex marketplace を更新中です: ${codex_name}（配線はこのあと。止めるには Ctrl-C）" >&2
   if ! codex_upgrade="$(codex plugin marketplace upgrade "$codex_name" --json)"; then
     echo "[harness-sync] Codex marketplace upgrade に失敗しました: ${codex_name}（配線は続行）" >&2
     return 1
@@ -118,6 +123,7 @@ sync_codex() {
     echo "[harness-sync] Codex marketplace upgrade の JSON が不正か errors が非空です: ${codex_name}（配線は続行）" >&2
     return 1
   fi
+  echo "[harness-sync] Codex marketplace の更新が完了しました: ${codex_name}（配線へ進みます）" >&2
 }
 sync_codex || rc=1
 
