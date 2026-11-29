@@ -34,13 +34,15 @@
 
 ## 6. 実機証拠（本体の適用権限確認後）
 
-- [ ] 6.1 本体が適用対象ホーム、AGENTS/configの具体差分、復旧方法を提示して適用権限を確認し、主または承認された本体がsync経由で配布する。検証前後の状態をローカルで確認し、適用と復旧の手順をissue #1853へ記録する。仕様化workerは実ホームへ書かない。触る範囲: docs/codex-shared-instructions.md（1で新規、手順参照）、issue #1853（実機記録。実ホームは承認されたsyncのみ）
-- [ ] 6.2 新規Codexセッションに破壊的git・commit・主への聞き方の内容を答えさせ、出力と正本の照合結果、対象HEAD・コマンド・exit codeをissueへ貼る。通信完走を合格とせず、内容が三規則に合っていることを確認する。触る範囲: issue #1853（実機記録）、rules/（照合用、編集しない）
-- [ ] 6.3 flatmate/pontaの作業ディレクトリで実物容量検査と新規セッションを実行し、実際の人格の最後の節を答えた出力を正本と照合してissueへ記録する。固定入力だけの成功を実物成功にしない。非公開本文を公開repoへ保存せず、人格全体をissueへ転載しない。触る範囲: issue #1853（実機記録）、docs/codex-shared-instructions.md（1で新規、実物検査手順参照）
-- [ ] 6.4 選択済みaccount homeから起動したworkerに検証用変更をcommitさせ、SHA・メッセージ・コマンド・exit codeと既存履歴の日本語形式との照合結果をissueへ記録する。固定のcodex-standard/currentを維持し、本文の品質判定を実行結果と区別する。触る範囲: issue #1853（実機記録）、plugins/dev-workflow/scripts/codex-worker.py:699-745（起動経路参照）
+- [x] 6.1 本体が適用対象ホーム、AGENTS/configの具体差分、復旧方法を提示して適用権限を確認し、主または承認された本体がsync経由で配布する。検証前後の状態をローカルで確認し、適用と復旧の手順をissue #1853へ記録する。仕様化workerは実ホームへ書かない。触る範囲: docs/codex-shared-instructions.md（1で新規、手順参照）、issue #1853（実機記録。実ホームは承認されたsyncのみ）
+- [x] 6.2 新規Codexセッションに破壊的git・commit・主への聞き方の内容を答えさせ、出力と正本の照合結果、対象HEAD・コマンド・exit codeをissueへ貼る。通信完走を合格とせず、内容が三規則に合っていることを確認する。触る範囲: issue #1853（実機記録）、rules/（照合用、編集しない）
+- [x] 6.3 flatmate/pontaの作業ディレクトリで実物容量検査と新規セッションを実行し、実際の人格の最後の節を答えた出力を正本と照合してissueへ記録する。固定入力だけの成功を実物成功にしない。非公開本文を公開repoへ保存せず、人格全体をissueへ転載しない。触る範囲: issue #1853（実機記録）、docs/codex-shared-instructions.md（1で新規、実物検査手順参照）
+- [x] 6.4 選択済みaccount homeから起動したworkerに検証用変更をcommitさせ、SHA・メッセージ・コマンド・exit codeと既存履歴の日本語形式との照合結果をissueへ記録する。固定のcodex-standard/currentを維持し、本文の品質判定を実行結果と区別する。触る範囲: issue #1853（実機記録）、plugins/dev-workflow/scripts/codex-worker.py:699-745（起動経路参照）
 
 ## 7. 統合確認
 
 - [x] 7.1 `bats tests/codex-shared-instructions.bats tests/rules-sync.bats tests/agents-md-sync.bats tests/injection-budget.bats`、`python3 -B plugins/dev-workflow/tests/test_codex_worker.py`、`openspec validate share-common-rules-with-codex --type change --strict`、`git diff --check` を実行しexit 0を記録する。新設Batsを追跡後に `scripts/test.sh` の全件検査も実行し、対象HEAD・成功/総件数・exit codeを残す。触る範囲: tests/codex-shared-instructions.bats（1で新規）、tests/rules-sync.bats:1-557、tests/agents-md-sync.bats:1-73、tests/injection-budget.bats:1-1405（既存、予算値は変更しない）、plugins/dev-workflow/tests/test_codex_worker.py:1-1114（既存）、scripts/test.sh:1-60（全件発見方式参照）、issue #1853（結果記録）
 
-実装工程の検証記録: 全件は書込可能な一時 TMPDIR を使い、CI と同じ `TEST_SHARD=1/4`〜`4/4 scripts/test.sh` の和集合で実行した。1組1422・2組1415・3組1412・4組1413、合計5662/5662成功、skip 0、各exit 0。全件で検出したコメントの一覧照合と新規公開部品の登録漏れは修正し、該当スイート7件・50件と3組全体の再実行も成功した。6.1〜6.4の実ホーム適用・実機読込の証拠は依頼に従い未実施。
+実装工程の検証記録: 全件は書込可能な一時 TMPDIR を使い、CI と同じ `TEST_SHARD=1/4`〜`4/4 scripts/test.sh` の和集合で実行した。1組1422・2組1415・3組1412・4組1413、合計5662/5662成功、skip 0、各exit 0。全件で検出したコメントの一覧照合と新規公開部品の登録漏れは修正し、該当スイート7件・50件と3組全体の再実行も成功した。実装工程では6.1〜6.4を未実施として本体へ引き継いだ。仕上げ工程で本体の実施記録を確認して完了に更新した。
+
+実機証拠（対象HEAD `bafdfc8a`）: 6.1の適用権限・書き込み・退避と復旧方法は https://github.com/oratta/claude-harness/issues/1853#issuecomment-7252121191 。6.2〜6.4の回答出力・正本との照合・コマンド・exit code・検証用commitは https://github.com/oratta/claude-harness/issues/1853#issuecomment-7252154883 。初回のモデル不在とlinked worktree不在による失敗は成功扱いせず、再実行結果を採用する。commit形式の一致は確認済みだが、共通ルールだけの効果とは切り分けていない。この仕上げworkerは実ホームを操作していない。
