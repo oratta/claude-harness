@@ -501,3 +501,10 @@ assert [s["label"] for s in d["accounts"] if s["id"]=="s3"]==["S3b"], d
     [ ! -e "$WORK/new" ]
   done
 }
+
+@test "codex: --home is independent of the Claude credential directory base" {
+  CLAUDE_ACCOUNTS_HOME=relative run "$CMD" codex add work --home "$WORK/codex"
+  [ "$status" -eq 0 ]
+  [ ! -e "$WORK/codex" ]
+  [ "$(jq -r '.codex.accounts[0].home' "$CLAUDE_ACCOUNTS_FILE")" = "$WORK/codex" ]
+}

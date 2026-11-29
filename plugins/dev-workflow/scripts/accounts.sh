@@ -8,6 +8,9 @@
 #   accounts.sh add <id> [--label <label>]   認証情報の置き場所を作って登録し、ログインするコマンドを 1 行出す
 #   accounts.sh off <id>                     enabled を false にする（登録と認証情報は消さない）
 #   accounts.sh on <id>                      enabled を true にする
+#   accounts.sh codex list|on <id>|off <id>   Codex の一覧・個別オン/オフ
+#   accounts.sh codex add <id> --home <absolute-path> [--label <label>]
+#                                           home を登録するだけで、中身を変更しない
 #
 # accounts-init.sh との使い分け:
 #   accounts-init.sh は「いま居るシェルの CLAUDE_SECURESTORAGE_CONFIG_DIR の実値を登録する」手段で、
@@ -31,14 +34,16 @@ ACCOUNTS_HOME="${CLAUDE_ACCOUNTS_HOME:-$HOME/.claude-accounts}"
 
 usage() {
   cat <<'USAGE'
-usage: accounts.sh codex list|add <id> --home <absolute-path> [--label <label>]|on <id>|off <id>
+usage: accounts.sh codex list
+       accounts.sh codex add <id> --home <absolute-path> [--label <label>]
+       accounts.sh codex on|off <id>
        accounts.sh list
        accounts.sh add <id> [--label <label>]
        accounts.sh off <id>
        accounts.sh on <id>
 
   id     英数字とハイフン、1〜32 文字（add ではハイフンで始められない）
-  スロットは 8 個まで（超える add は exit 2 で拒否）
+  Claude スロットは 8 個まで（超える add は exit 2 で拒否）
   label  制御文字を含まない 16 文字以下（省略時は id）
 USAGE
 }
@@ -103,11 +108,12 @@ case "$CMD" in
     if [ "$PROVIDER" = codex ]; then
       case "$CODEX_PLACE" in /*) ;; *) die_usage "--home must be an absolute path" ;; esac
       case "$CODEX_PLACE" in *[[:cntrl:]]*) die_usage "--home must not contain control characters" ;; esac
+    else
+      case "$ACCOUNTS_HOME" in
+        /*) ;;
+        *) die_usage "CLAUDE_ACCOUNTS_HOME must be an absolute path: $ACCOUNTS_HOME" ;;
+      esac
     fi
-    case "$ACCOUNTS_HOME" in
-      /*) ;;
-      *) die_usage "CLAUDE_ACCOUNTS_HOME must be an absolute path: $ACCOUNTS_HOME" ;;
-    esac
     ;;
   *) die_usage "unknown subcommand: $CMD" ;;
 esac

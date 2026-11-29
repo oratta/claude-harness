@@ -326,3 +326,31 @@ else:
         launch, = self.recorded('launch')
         self.assertEqual(launch['home'], self.env['CODEX_HOME'])
         self.assertEqual(launch['argv'], ['--resume', 'two words'])
+
+    def test_readme_registration_path_migration_and_cld_compatibility(self):
+        home = self.codex()
+        # Register via the documented command rather than the fixture's registry helper.
+        self.doc['codex']['accounts'] = []
+        self.registry.write_text(json.dumps(self.doc))
+        result = self.subprocess.run([str(SCRIPTS / 'accounts.sh'), 'codex', 'add',
+                                     'work', '--home', str(home), '--label', 'Work'],
+                                    env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.recorded('launch'), [])
+        self.doc = json.loads(self.registry.read_text())
+        self.env['PATH'] = str(PLUGIN / 'bin') + os.pathsep + self.env['PATH']
+        result = self.subprocess.run(['bash', '-c', 'alias cdx=false; unalias cdx; cdx --resume "two words"'],
+                                    env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.recorded('launch')[0]['home'], str(home))
+        self.assertEqual(self.recorded('launch')[0]['argv'], ['--codex-default', '--resume', 'two words'])
+        self.reset_calls()
+        self.doc['codex']['accounts'][0]['enabled'] = False
+        self.doc['accounts'] = [{'id': 'a', 'securestorage': None, 'enabled': False}]
+        result = self.run_cli('sbscllm')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.recorded('launch'), [])
+        result = self.run_cli('cld')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.recorded('launch')[0]['cli'], 'claude')
+        self.assertIsNone(self.recorded('launch')[0]['secure'])
