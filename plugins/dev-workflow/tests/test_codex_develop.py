@@ -773,6 +773,16 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 preserved = m.read_codex_usages(homes, str(config), now + 200)
             self.assertEqual(preserved['a']['fetched_at'], now)
             self.assertEqual(preserved['b']['fetched_at'], now)
+            # Even an old cache fetched in the same second cannot prove this attempt succeeded.
+            for failure in (RuntimeError('offline'), TimeoutError('timeout'),
+                            RuntimeError('Codex server identity mismatch')):
+                with patch.object(m, 'probe_codex_account', side_effect=failure):
+                    strict = m.read_codex_usages(homes, str(config), now, require_fresh=True)
+                self.assertEqual(strict, {'a': None, 'b': None})
+            with patch.object(m, 'probe_codex_account', return_value=result):
+                strict = m.read_codex_usages(homes, str(config), now + 300, require_fresh=True)
+            self.assertEqual(strict['a']['fetched_at'], now + 300)
+
 
     def _reset_credit_cache(self, limits_extra):
         # One home whose app-server answers account/read and account/rateLimits/read; the

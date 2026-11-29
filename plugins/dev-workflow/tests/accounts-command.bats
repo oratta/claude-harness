@@ -457,3 +457,47 @@ assert [s["label"] for s in d["accounts"] if s["id"]=="s3"]==["S3b"], d
   run /bin/bash "$INIT" --id work-2
   [ "$status" -eq 0 ]
 }
+
+@test "codex: add quotes home without creating it; list toggles preserve unknown keys and backup" {
+  home="$WORK/a ' spaced home"
+  printf '{"schema":1,"accounts":[],"extra":42,"codex":{"enabled":true,"other":7}}' > "$CLAUDE_ACCOUNTS_FILE"
+  run --separate-stderr "$CMD" codex add work --home "$home" --label Work
+  [ "$status" -eq 0 ]
+  login="$output"
+  [ ! -e "$home" ]
+  mkdir "$WORK/bin"
+  printf '#!/bin/sh\nprintf "%%s" "$CODEX_HOME"\n' > "$WORK/bin/codex"
+  chmod +x "$WORK/bin/codex"
+  PATH="$WORK/bin:$PATH" run bash -c "$login"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$home" ]
+  run "$CMD" codex off work
+  [ "$status" -eq 0 ]
+  run "$CMD" codex list
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'work\tWork\toff\t%s' "$home")" ]
+  [ "$(jq '.codex.accounts[0].enabled' "$CLAUDE_ACCOUNTS_FILE.bak")" = null ]
+  run "$CMD" codex on work
+  [ "$status" -eq 0 ]
+  [ "$(jq '.codex.accounts[0].enabled' "$CLAUDE_ACCOUNTS_FILE")" = true ]
+  [ "$(jq '.extra + .codex.other' "$CLAUDE_ACCOUNTS_FILE")" = 49 ]
+  [ ! -e "$home" ]
+}
+
+@test "codex: invalid arguments and malformed registry never change registry backup or home" {
+  "$CMD" codex add work --home "$WORK/not-created" >/dev/null
+  before="$(cat "$CLAUDE_ACCOUNTS_FILE")"
+  for args in 'codex add work --home /other' 'codex on unknown' 'codex add bad --home relative' 'codex add missing'; do
+    # Intentional splitting of the fixed test table.
+    run $CMD $args
+    [ "$status" -eq 2 ]
+    [ "$(cat "$CLAUDE_ACCOUNTS_FILE")" = "$before" ]
+  done
+  for broken in 'invalid' '{"accounts":[],"codex":{"accounts":{}}}'; do
+    printf '%s' "$broken" > "$CLAUDE_ACCOUNTS_FILE"
+    run "$CMD" codex add new --home "$WORK/new"
+    [ "$status" -eq 1 ]
+    [ "$(cat "$CLAUDE_ACCOUNTS_FILE")" = "$broken" ]
+    [ ! -e "$WORK/new" ]
+  done
+}

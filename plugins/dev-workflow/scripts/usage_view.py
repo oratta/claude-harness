@@ -122,6 +122,33 @@ def read_codex_enabled(path):
     return not (isinstance(codex, dict) and codex.get("enabled") is False)
 
 
+def read_codex_accounts(path):
+    """Explicit launch accounts in declaration order; never synthesize current.
+
+    Keep off entries for diagnostics. Only JSON false disables an account, with
+    the provider-wide switch taking precedence. Other readers retain current.
+    """
+    codex = (_read_json(path) or {}).get("codex")
+    if not isinstance(codex, dict):
+        return []
+    entries = codex.get("accounts", [])
+    if not isinstance(entries, list):
+        sys.stderr.write("codex registry: accounts must be an array\n")
+        return []
+    rows, seen = [], set()
+    for index, entry in enumerate(entries):
+        entry = entry if isinstance(entry, dict) else {}
+        sid, home = entry.get("id"), entry.get("home")
+        if (not isinstance(sid, str) or not ID_RE.fullmatch(sid) or sid in seen
+                or not isinstance(home, str) or not os.path.isabs(home) or CTRL_RE.search(home)):
+            sys.stderr.write(f"codex registry: excluded invalid or duplicate entry {index + 1}\n")
+            continue
+        seen.add(sid)
+        rows.append(dict(entry, enabled=(codex.get("enabled") is not False
+                                        and entry.get("enabled") is not False)))
+    return rows
+
+
 def read_snapshot(path):
     document = _read_json(path)
     if document is None or document.get("schema") != 2:

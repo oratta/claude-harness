@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Select a subscription account through the shared launcher.
+set -uo pipefail
+
+# symlink を解いた自分の実体の位置から scripts を求める
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P -- "$(dirname -- "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+self_dir="$(cd -P -- "$(dirname -- "$src")" && pwd)"
+SCRIPTS="${CLAUDE_HARNESS_SCRIPTS:-$self_dir/../scripts}"
+
+exec python3 -I "$SCRIPTS/subscription-launch.py" sbscllm "$@"
