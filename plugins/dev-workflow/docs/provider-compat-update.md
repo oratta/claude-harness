@@ -24,7 +24,7 @@ Claude Code または Codex CLI の版が上がったときに、develop の手�
 3. 手動の develop（`/develop` を Claude 構成で 1 件）が、仕様化判断の記録から PR のゲートまで通る
 4. 手動の develop を Codex 構成（`docs/codex-develop.md` の手順）で 1 件通し、`codex-worker.py run` が前景で 1 ターンを完了する
 
-5. Codex を本体にして一件を、[worktree 読込手順](codex-develop.md#codex-worktree) と品質の正本 `skills/develop/SKILL.md` に従い、仕様化判断の記録から PR のゲートまで流す。項目 4 の worker 一件とは別に確認する。入口だけの実測は一件完走に数えない
+5. Codex を本体にして一件を、品質の正本 `skills/develop/SKILL.md` に従い、仕様化判断の記録から PR のゲートまで流す。[worktree 読込手順](codex-develop.md#codex-worktree) から使うのは、一時 home への導入・照合・認証リンク・開始証拠まで。入口確認専用の `default_permissions = "probe"` と停止の指示文は使わない。書込みに要る権限は、実行者が事前に承認した Codex の権限設定で別の一時 home に与える。権限設定が無ければ「未実施」と記録し、「失敗」にしない。項目 4 の worker 一件とは別に確認する。入口だけの実測は一件完走に数えない
 6. `claude -p --max-turns <正整数>` が今の版でも上限到達で停止することを、[独立 Claude 役の起動と計測](../references/claude-role-launch.md) と [既存 live-check](../scripts/claude-role-live-check.py) の capability / lifecycle 手順で確かめる。CLI の引数受理や help だけで合格にしない。要求値・termination・上限後の継続なし・所有プロセスの回収（残留なし）を実ログと対照で照合する。機械 probe は品質承認ではない。拒否・不作動なら停止し、上限を外した再試行はしない
 
 項目 6 の入力は既存 live-check の実ログ・要求値・版・exit・回収結果。上限の受理だけを実効性とする誤りを拾う。既存 probe の要求値 2、`max_turns`、exit 2、背景起動・回収・外側対照の一致は通してよい。全 CLI 動作や品質は保証せず、probe 範囲外の穴をすべて塞ぐことを完了条件にしない。
@@ -38,6 +38,8 @@ Claude Code または Codex CLI の版が上がったときに、develop の手�
 | 確認日 | provider | 確認した版 | 項目 | 結果 | 失敗時の扱い |
 |---|---|---|---|---|---|
 | YYYY-MM-DD | claude / codex | `claude --version` と `codex --version` の出力そのまま | 上の 1〜6 の番号 | 通った / 失敗 / 未実施 | 下の表の行き先 |
+
+項目 6 は、通った場合も結果の列に要求値・終了理由・上限後の観測・各 exit・回収結果（または、それらを書いた証跡の URL）を書く。書けなければ「未実施」にする。
 
 版の列は、その作業で実際にコマンドを実行して読んだ値だけを書く。確かめていない版、他の端末の値、更新の告知にあった値は書かない。
 

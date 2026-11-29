@@ -1,4 +1,5 @@
 """Execute the published preparation with a CLI double; never start a model."""
+import ast
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 GUIDE = Path('plugins/dev-workflow/docs/codex-develop.md')
@@ -33,7 +35,10 @@ def validate_docs(guide, update, recovery, change):
         'update': (update, ['5. Codex を本体にして', '6. `claude -p --max-turns',
                             '../references/claude-role-launch.md',
                             '../scripts/claude-role-live-check.py', '1〜6', '未実施',
-                            '上限を外した再試行はしない', '3〜6', '4 または 5']),
+                            '上限を外した再試行はしない', '3〜6', '4 または 5',
+                            '入口確認専用', '別の一時 home', '事前に承認',
+                            '権限設定が無ければ「未実施」',
+                            '通った場合も結果の列に要求値・終了理由・上限後の観測・各 exit・回収結果']),
         'recovery': (recovery, ['../plugins/dev-workflow/docs/codex-develop.md#codex-worktree',
                                 'claude --plugin-dir']),
         'change': (change, ['#1866', '未取得', '一件完走', 'hook', '品質']),
@@ -90,6 +95,8 @@ class WorktreeDocsTests(unittest.TestCase):
         for index, token in [(0, '同じセッション'), (0, 'procedure-freshness.md'),
                              (1, '5. Codex を本体にして'), (1, '6. `claude -p --max-turns'),
                              (1, '../scripts/claude-role-live-check.py'),
+                             (1, '権限設定が無ければ「未実施」'),
+                             (1, '通った場合も結果の列に要求値・終了理由・上限後の観測・各 exit・回収結果'),
                              (2, '../plugins/dev-workflow/docs/codex-develop.md#codex-worktree'),
                              (3, '未取得')]:
             with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
@@ -103,11 +110,72 @@ class WorktreeDocsTests(unittest.TestCase):
 
     def test_launch_examples_preserve_permission_profile(self):
         guide = (ROOT/GUIDE).read_text()
-        launches = re.findall(r'^CODEX_HOME=.* codex (?:exec )?-C .*$', guide, re.M)
+        launches = re.findall(r'^env .*CODEX_HOME=.* codex (?:exec )?-C .*$', guide, re.M)
         self.assertEqual(len(launches), 2)
         for launch in launches:
             self.assertNotIn('--sandbox', launch)
         self.assertIn('codex sandbox --', guide)
+
+    def test_launch_failure_cleanup_and_environment(self):
+        guide = (ROOT/GUIDE).read_text()
+        worker = ast.parse((ROOT/'plugins/dev-workflow/scripts/codex-worker.py').read_text())
+        dropped = next(ast.literal_eval(node.value) for node in worker.body
+                       if isinstance(node, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == 'DROPPED_ENV'
+                               for t in node.targets))
+        blocks = re.findall(r'```bash\n(.*?)\n```', guide, re.S)
+        link = next(b for b in blocks if 'ln -s ' in b)
+        launches = [b for b in blocks if re.search(r'codex (?:exec )?-C ', b)]
+        self.assertEqual(len(launches), 2)
+        self.assertNotIn('codex -C ', link)
+        cleanup = 'test -L "$codex_probe_home/auth.json" && unlink "$codex_probe_home/auth.json"'
+        self.assertIn(cleanup, guide)
+        permission = next(b for b in blocks if 'codex sandbox --' in b)
+        self.assertTrue(permission.startswith('set +e\n'))
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            account, home, bin_dir = [base/n for n in ('account', 'probe', 'bin')]
+            for path in (account, home, bin_dir):
+                path.mkdir()
+            (account/'auth.json').touch()  # Empty fixture, never real authentication.
+            cli = bin_dir/'codex'
+            cli.write_text('#!/usr/bin/env python3\nimport os, sys\n'
+                           f'assert not any(k in os.environ for k in {tuple(k for k in dropped if k != "CODEX_HOME")!r})\n'
+                           'sys.exit(7)\n')
+            cli.chmod(0o700)
+            (base/'start.txt').touch()
+            env = {**os.environ, **dict.fromkeys(dropped, 'fixture'),
+                   'PATH': str(bin_dir)+os.pathsep+os.environ['PATH'],
+                   'codex_account_home': str(account), 'codex_probe_home': str(home),
+                   'codex_probe_dir': str(base), 'harness_worktree': str(base)}
+            for launch in launches:
+                result = subprocess.run(['bash', '-c', 'set -euo pipefail\n'+link+'\n'+launch+
+                                         '\nlaunch_exit=$?\n'+cleanup+
+                                         '\nprintf "launch_exit=%s\\n" "$launch_exit"'],
+                                        env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('launch_exit=7', result.stdout)
+                self.assertFalse((home/'auth.json').is_symlink())
+                self.assertTrue((account/'auth.json').is_file())
+
+    def test_optimized_preparation_still_rejects_mismatch(self):
+        with patch.dict(os.environ, {'PYTHONOPTIMIZE': '1'}):
+            self.run_preparation('mismatch')
+
+    def test_fixture_ignores_inherited_git_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            clean = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+            clean.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+            subprocess.run(['git', 'init', '-q', str(base/'outer')], env=clean, check=True)
+            config = base/'gitconfig'
+            config.write_text('[commit]\n    gpgsign = true\n[gpg]\n    program = /nonexistent-fixture-gpg\n')
+            with patch.dict(os.environ, {'GIT_DIR': str(base/'outer/.git'),
+                                         'GIT_CONFIG_GLOBAL': str(config)}):
+                self.run_preparation()
+            result = subprocess.run(['git', '-C', str(base/'outer'), 'rev-parse', '--verify', 'HEAD'],
+                                    env=clean, capture_output=True)
+            self.assertNotEqual(result.returncode, 0, 'fixture committed to inherited GIT_DIR')
 
     def test_link_targets_and_unversioned_manifests(self):
         for relative in (GUIDE, UPDATE, RECOVERY):
@@ -141,14 +209,16 @@ class WorktreeDocsTests(unittest.TestCase):
             marketplace = base/'worktree/.claude-plugin/marketplace.json'
             marketplace.parent.mkdir()
             marketplace.write_text('{"name":"oratta-claude-harness"}')
-            subprocess.run(['git', 'init', '-q', str(base/'worktree')], check=True)
+            clean = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+            clean.update(HOME=str(base/'home'), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+            subprocess.run(['git', 'init', '-q', str(base/'worktree')], env=clean, check=True)
             subprocess.run(['git', '-C', str(base/'worktree'), '-c', 'user.name=Fixture',
                             '-c', 'user.email=fixture@example.invalid', 'commit', '-qm',
-                            'fixture', '--allow-empty'], check=True)
+                            'fixture', '--allow-empty'], env=clean, check=True)
             cli = base/'bin/codex'
             cli.write_text(FAKE)
             cli.chmod(0o700)
-            env = {**os.environ, 'HOME': str(base/'home'), 'TMPDIR': str(base/'tmp'),
+            env = {**clean, 'HOME': str(base/'home'), 'TMPDIR': str(base/'tmp'),
                    'CODEX_HOME': str(base/'home/.codex'), 'FAKE_BASE': str(base),
                    'FAKE_MODE': mode, 'PATH': str(base/'bin')+os.pathsep+os.environ['PATH'],
                    'harness_worktree': str(base/'worktree'), 'codex_account_home': str(base/'account')}

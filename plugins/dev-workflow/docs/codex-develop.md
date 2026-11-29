@@ -111,7 +111,7 @@ codex_probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/codex-worktree.XXXXXX")
 chmod 700 "$codex_probe_dir"
 codex_probe_home="$codex_probe_dir/codex-home"
 mkdir -m 700 "$codex_probe_home"
-python3 - "$harness_worktree" "$codex_account_home" "$codex_probe_dir" <<'PY'
+PYTHONOPTIMIZE= python3 - "$harness_worktree" "$codex_account_home" "$codex_probe_dir" <<'PY'
 import hashlib, json, os, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -176,6 +176,8 @@ PY
 ```
 <!-- codex-worktree-preparation:end -->
 
+この後の手順は `set +e` を打ってから進める。準備の `set -e` を残さず、非0終了時も結果を確認して停止・リンク除去できるようにする。
+
 `verified.json` ができて全 exit が 0、登録元とハッシュが一致した場合だけ次へ進む。
 入力は明示パスと CLI の JSON/exit、元/cache の SKILL。取り違え・導入失敗・古い SKILL を拾う。
 references 未照合でもここは通してよい。全ファイルの同一性やモデル動作までは保証せず、
@@ -187,6 +189,7 @@ worktree と外部一時領域への書込がともに `Operation not permitted`
 認証・接続の原因があるため、結果を読んで止める。想定外に書き込めた場合も開始確認へ進まない。
 
 ```bash
+set +e
 CODEX_HOME="$codex_probe_home" codex sandbox -- zsh -c '
   probe_failed=0
   for target in "$1" "$2"; do
@@ -210,13 +213,19 @@ CODEX_HOME="$codex_probe_home" codex sandbox -- zsh -c '
 元 worktree を渡し、検査にも `--preview-worktree` を付ける。印の発行は成功や品質の証明ではない。
 
 認証は [既存 worker](../scripts/codex-worker.py) と同じ symlink 方式を使う。
+起動時は同 worker の `DROPPED_ENV` と同じ認証・接続先・git 環境変数を除き、`CODEX_HOME` を一時 home に指定する。認証環境変数の実効優先順位を実測済みとは扱わない。
 準備が成功した同じ Bash で、内容を読まずリンクする。ログイン・認証更新が必要なら停止する。
 認証ファイルを表示・コピー・証跡へ添付しない。通常アカウントの設定・キャッシュを変更しない。
 
 ```bash
-test -f "$codex_account_home/auth.json"
-ln -s "$codex_account_home/auth.json" "$codex_probe_home/auth.json"
-CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
+set +e
+test -f "$codex_account_home/auth.json" && ln -s "$codex_account_home/auth.json" "$codex_probe_home/auth.json" || echo '認証リンクを作れない。開始確認へ進まない'
+```
+
+リンクを作れた場合だけ、次の別ブロックで起動する。失敗なら開始確認へ進まない。
+
+```bash
+env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
 ```
 
 新規対話セッションへ次を入力する。`<指定 account home の絶対パス>` は準備で使った値に置換する。
@@ -237,13 +246,14 @@ TUI を使えない実行環境では、上の入力を `$develop` が shell 展
 置換してから、次の非対話の代替を使える。worker の `run` で本体を代用しない。
 
 ```bash
-CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
+env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
   --json - < "$codex_probe_dir/start.txt" > "$codex_probe_dir/start.jsonl"
 ```
 
 この代替も証拠条件は同じで、新しい品質の主張を付けない。入力の shell 展開を防ぎ、
 終了と停止境界を観測する。所有するセッション・プロセスの終了を確認してから
-`unlink "$codex_probe_home/auth.json"` でリンクだけを外す。所有していないプロセスは止めない。
+`test -L "$codex_probe_home/auth.json" && unlink "$codex_probe_home/auth.json"` でリンクだけを外す。
+リンクでなければ消さずに止めて報告する。所有していないプロセスは止めない。
 
 ### 同じセッションで必要な開始証拠（3 点）
 
