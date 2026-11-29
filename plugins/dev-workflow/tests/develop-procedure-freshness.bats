@@ -117,6 +117,75 @@ for row, kind in zip(rows, ['issue','pr']):
 PY
 }
 
+# Wrap only the guard's Git calls, after fixture setup has finished.
+trace_git() {
+  export REAL_GIT="$(command -v git)" GIT_LOG="$BATS_TEST_TMPDIR/git.jsonl"
+  cat > "$BATS_TEST_TMPDIR/bin/git" <<'PYGIT'
+#!/usr/bin/env python3
+import json, os, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ['GIT_LOG'], 'a') as f:
+    f.write(json.dumps(args) + '\n')
+if 'cat-file' in args and os.environ.get('BATCH_FAULT'):
+    if os.environ['BATCH_FAULT'] == 'fail':
+        sys.exit(1)
+    result = subprocess.run([os.environ['REAL_GIT'], *args], input=sys.stdin.buffer.read(), stdout=subprocess.PIPE, check=True)
+    sys.stdout.buffer.write(b'\n'.join(result.stdout.splitlines()[:-1]) + b'\n')
+else:
+    os.execv(os.environ['REAL_GIT'], [os.environ['REAL_GIT'], *args])
+PYGIT
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+}
+
+@test "matching historical SKILL alone does not match different references" {
+  printf 'unknown reference\n' >> "$CACHE/references/b.md"
+  check
+  [ "$status" -eq 0 ]; [[ "$output" == *'fingerprint-not-in-main-history'* ]]
+}
+
+@test "unknown SKILL skips historical show and ls-tree with one batch and one hash" {
+  printf 'unknown skill\n' >> "$CACHE/skills/develop/SKILL.md"
+  tip=$(git -C "$REPO" rev-parse HEAD)
+  trace_git
+  check
+  [ "$status" -eq 0 ]; [[ "$output" == *'fingerprint-not-in-main-history'* ]]
+  python3 - "$GIT_LOG" "$tip" <<'PYTRACE'
+import json, sys
+rows = [json.loads(line)[2:] for line in open(sys.argv[1])]
+assert sum(row[0] == 'cat-file' and '--batch-check' in row for row in rows) == 1, rows
+assert sum(row[0] == 'hash-object' and '--no-filters' in row for row in rows) == 1, rows
+for row in rows:
+    if row[0] == 'ls-tree': assert sys.argv[2] in row, row
+    if row[0] == 'show': assert row[1].startswith(sys.argv[2] + ':'), row
+PYTRACE
+}
+
+@test "historical blob comparison uses the comparison repository SHA-256 object format" {
+  REPO="$BATS_TEST_TMPDIR/sha256-repo"
+  git init -q --bare --object-format=sha256 "$BATS_TEST_TMPDIR/sha256-origin.git"
+  git init -q -b main --object-format=sha256 "$REPO"
+  git -C "$REPO" config user.name Test
+  git -C "$REPO" config user.email test@example.com
+  git -C "$REPO" remote add origin "$BATS_TEST_TMPDIR/sha256-origin.git"
+  mkdir -p "$REPO/plugins"
+  cp -R "$CACHE" "$REPO/plugins/dev-workflow"
+  commit sha256-old
+  old_sha256=$(git -C "$REPO" rev-parse HEAD)
+  printf 'different skill\n' > "$REPO/plugins/dev-workflow/skills/develop/SKILL.md"
+  commit sha256-new
+  check
+  [ "$status" -eq 1 ]; [[ "$output" == *"$old_sha256"* ]]
+}
+
+@test "batch failure and missing response are incomplete history even with a matching commit" {
+  trace_git
+  for fault in fail truncate; do
+    export BATCH_FAULT="$fault"
+    check
+    [ "$status" -eq 0 ]; [[ "$output" == *'history-incomplete'* ]]
+  done
+}
+
 @test "missing comparison, env fallback, fetch failure and failed recording remain distinct" {
   run python3 "$SCRIPT" check --loaded-plugin-root "$CACHE" --record "$RECORD"
   [ "$status" -eq 0 ]; [[ "$output" == *'comparison-repo-unavailable'* ]]

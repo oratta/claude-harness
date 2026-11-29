@@ -149,7 +149,28 @@ def check(args, loaded):
             emit('preview', procedure_fingerprint=loaded, main_tip=tip)
             return 0
         history = git(args.comparison_repo, 'rev-list', '--first-parent', tip).decode().splitlines()
-        for oid in history[1:]:
+        # SKILL equality is necessary, but references must still match in full.
+        # hash-object uses the comparison repository's object format without filters.
+        skill_blob = run('git', '-C', str(args.comparison_repo), 'hash-object',
+                         '--no-filters', '--stdin',
+                         input=readable(args.loaded_plugin_root / SKILL)).strip()
+        queries = [f'{oid}:{PREFIX}{SKILL}'.encode() for oid in history[1:]]
+        replies = run('git', '-C', str(args.comparison_repo), 'cat-file', '--batch-check',
+                      input=b''.join(query + b'\n' for query in queries)).splitlines()
+        if len(replies) != len(queries):
+            raise ValueError('SKILL blob 照合の応答件数不一致')
+        candidates = []
+        for oid, query, reply in zip(history[1:], queries, replies):
+            if reply == query + b' missing':
+                continue
+            fields = reply.split()
+            if (len(fields) != 3 or fields[1] != b'blob' or not fields[2].isdigit()
+                    or not re.fullmatch(b'[0-9a-f]{' + str(len(skill_blob)).encode() + b'}',
+                                        fields[0])):
+                raise ValueError('SKILL blob 照合の不正な応答')
+            if fields[0] == skill_blob:
+                candidates.append(oid)
+        for oid in candidates:
             if loaded == tree_fingerprint(args.comparison_repo, oid):
                 emit('old', procedure_fingerprint=loaded, main_tip=tip, matched_commit=oid)
                 return 1
