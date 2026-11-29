@@ -109,6 +109,8 @@
 ### Requirement: Codex の登録アカウントだけを起動候補にする
 `cdx` / `sbscllm` は `codex.accounts` の有効な要素だけを Codex の起動候補としなければならない（SHALL）。未登録の `current` を暗黙に追加してはならない（MUST NOT）。不正な id・home、重複 id の後の要素は除き、理由を診断できるようにする（SHALL）。配列不在・不正・空なら候補なしとする（SHALL）。既存の `headroom.compute`、develop、statusline の `current` の列挙は変えない（MUST NOT）。
 
+**守備範囲（登録候補の検査）。** 入力元は手編集または `accounts.sh` で作られた `accounts.json` の `codex.accounts` である。防ぐ誤りは、不正な id、相対パスや改行を含む home、重複 id の後の要素、未登録の `current` を起動候補に混ぜることである。未知のキーを含む正常な登録や、空白を含む絶対パスの home は通す。登録から home の導入版・プラグインの信頼状態まで保証せず、新たな不正入力の穴を塞ぎ切ることをこの変更の完了条件にしない。
+
 #### Scenario: 登録が無ければ Codex の起動候補は無い
 - **WHEN** Codex 全体はオンで `CODEX_HOME` はあるが、`codex.accounts` が無い
 - **THEN** 新しい二つの起動コマンドはその home を暗黙の候補にせず、従来の `compute` は従来どおり `current` を扱う
@@ -124,6 +126,8 @@
 ### Requirement: Codex の登録を一覧・追加・オン・オフできる
 `accounts.sh` は Codex の登録についても一覧・追加・オン・オフの操作を提供しなければならない（SHALL）。Claude の既存の呼び方と結果は変えない（MUST NOT）。Codex の追加は id・home と任意の label を受け、ログイン用の `CODEX_HOME` を指定したコマンドを出すが、ログインやプラグイン配布を実行してはならない（MUST NOT）。オン・オフは対象要素の `enabled` だけを変え、認証情報・他の登録・provider 全体の設定は保つ（SHALL）。
 
+**守備範囲（登録操作の入力）。** 入力元は利用者が `accounts.sh` に渡す操作・id・home・label と、変更対象の `accounts.json` である。防ぐ誤りは、重複 id の追加、未知の id のオン・オフ、相対 home の追加、壊れた JSON への書き込み、および拒否時に登録簿・控え・ホームを変更することである。空白を含む絶対パスの home は通し、登録簿の未知のキーは保持する。追加を通しても認証やプラグイン導入を保証せず、新たな入力の穴を塞ぎ切ることをこの変更の完了条件にしない。
+
 #### Scenario: Codex を追加する
 - **WHEN** 空の Codex 登録に id `work` と空白を含む絶対パスの home を指定して追加する
 - **THEN** 配列末尾に登録され、出力されたログイン用コマンドをシェルで解釈したときの `CODEX_HOME` は登録値と一致する。認証処理は呼ばれない
@@ -138,6 +142,8 @@
 
 ### Requirement: Codex の個別オフは起動時の取得と選択を止める
 `codex.accounts[].enabled` が JSON の `false` のとき、そのアカウントを新しい起動コマンドの候補から外し、起動用の使用量も取得してはならない（MUST NOT）。省略・`true`・真偽値以外は既存の enabled と同じくオンとして読む（SHALL）。`codex.enabled: false` は個別設定より優先する（SHALL）。オフは home や認証・キャッシュを削除せず、起動済みのセッションも変更しない（MUST NOT）。
+
+**守備範囲（個別オフの判定）。** 入力元は手編集または `accounts.sh` で作られた登録簿の `codex.accounts[].enabled` と `codex.enabled` である。防ぐ誤りは、明示的な個別オフを取得・選択で無視すること、個別オンで provider 全体のオフを覆すこと、真偽値以外を誤ってオフと読むことである。個別 enabled の文字列 `"false"`、`0`、`null`、省略はオンとして通す。これらの書き損じをすべて検出・報告することや、新たな入力の穴を塞ぎ切ることをこの変更の完了条件にしない。
 
 #### Scenario: 最大のアカウントでも個別オフを尊重する
 - **WHEN** Codex `work` は余裕最大だが個別オフで、`personal` はオンで使用量が取れる
