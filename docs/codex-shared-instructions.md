@@ -15,7 +15,7 @@ python3 -B scripts/codex-shared-instructions.py check
 
 ## 明示同期
 
-従来の同期では Codex を変更しない。Codex へ配るときだけ `--codex` を指定する。実ホームへ適用する前に、本体は対象一覧・AGENTS/config の具体差分・復旧方法を主に提示して適用権限を確認する。以下の同期例は使い捨て HOME 専用である。
+共通区画の AGENTS.md への配布と config.toml の容量設定更新には `--codex` を指定する。フラグなしでも既存の Codex marketplace/cache 更新は引き続き実行される。実ホームへ適用する前に、本体は対象一覧・AGENTS/config の具体差分・復旧方法を主に提示して適用権限を確認する。以下の同期例は使い捨て HOME 専用である。
 
 ```sh
 task_home=$(mktemp -d)
@@ -48,9 +48,9 @@ Claude の `~/.claude/projects/*/memory/` は生成・配布・worker のいず�
 
 ```sh
 python3 -B scripts/codex-shared-instructions.py capacity --fixture
-python3 -B scripts/codex-shared-instructions.py capacity --cwd "$FLATMATE_DIR/workspace/ponta" --home "$CODEX_HOME"
+python3 -B scripts/codex-shared-instructions.py capacity --cwd "$FLATMATE_DIR/workspace/ponta" --home "${CODEX_HOME:-$HOME/.codex}"
 ```
 
-固定入力は公開生成物・生成見出しと、manifest の実測サイズを再現する決定的UTF-8ダミー本文を合算する。非公開入力の相対パス・bytes・SHA-256・測定元は `tests/fixtures/codex-shared-instructions/manifest.json` に残す。本文は保存しない。ローカル検査は home と Git root から cwd までの各階層で、非空の AGENTS.override → AGENTS → config の fallback filenames の順で一つを選ぶ。CLAUDE は fallback に設定された場合だけ選ぶ。同階層の二重計上はしない。`--profile NAME` で使用 profile、`--limit N` で境界を指定できる。実物不在は非0で明示する。
+固定入力は公開生成物・生成見出しと、manifest の実測サイズを再現する決定的UTF-8ダミー本文を合算する。非公開入力の相対パス・bytes・SHA-256・測定元は `tests/fixtures/codex-shared-instructions/manifest.json` に残す。本文は保存しない。ローカル検査は home と Git root から cwd までの各階層で、非空の AGENTS.override → AGENTS → config の fallback filenames の順で一つを選ぶ。CLAUDE は fallback に設定された場合だけ選ぶ。同階層の二重計上はしない。`--limit N` で境界を指定できる。名前付き設定の解決は未対応なので、`--profile` は既存名・不在名・空文字を含め非0で拒否し、`--limit` や `--fixture` との併用でも拒否する。未指定時は対象ホームの config.toml のトップレベル容量を使う。実物不在は非0で明示する。
 
 容量内の判定は意味的一貫性やセッションの読込成功を保証しない。承認後の実機証拠は、(1) 新規セッションの破壊的 git・commit・主への聞き方の回答、(2) ponta の人格の最後の節の回答、(3) worker の日本語 commit の SHA・メッセージを、それぞれ正本や既存履歴と照合して issue #1853 に記録する。通信完走だけを合格としない。この実装工程では実ホーム適用と三つの実機検証は未実施である。

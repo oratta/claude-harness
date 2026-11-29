@@ -1,5 +1,6 @@
 """Temporary homes only; no private instruction bodies are fixtures."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT/'scripts/codex-shared-instructions.py'
@@ -187,6 +189,166 @@ class Shared(unittest.TestCase):
         total = len((home/'AGENTS.md').read_bytes())+len('日本語末尾'.encode())
         self.cli('capacity','--cwd',child,'--home',home,'--limit',total)
         self.cli('capacity','--cwd',child,'--home',home,'--limit',total-1,ok=False)
+
+    def capacity_home(self):
+        home = self.root/'.codex'; home.mkdir()
+        (home/'AGENTS.md').write_bytes(b'home\n')
+        (home/'config.toml').write_text('project_doc_max_bytes=131072\n')
+        (home/'small.config.toml').write_text('project_doc_max_bytes=4096\n')
+        repo = self.root/'repo'; repo.mkdir()
+        (repo/'AGENTS.md').write_bytes(b'x'*9000)
+        return home, repo
+
+    def test_profile_rejected(self):
+        home, repo = self.capacity_home()
+        base = ('capacity', '--cwd', repo, '--home', home)
+        self.assertEqual(json.loads(self.cli(*base).stdout)['bytes'], 9005)
+        for profile in ('small', 'nosuch', ''):
+            for extra in ((), ('--limit', '131072'), ('--fixture',)):
+                with self.subTest(profile=profile, extra=extra):
+                    result = self.cli(*base, '--profile', profile, *extra, ok=False)
+                    self.assertIn('--profile', result.stderr)
+                    self.assertIn('unsupported', result.stderr)
+        (home/'config.toml').write_text('project_doc_max_bytes=9005\n')
+        self.cli(*base)
+        (home/'config.toml').write_text('project_doc_max_bytes=9004\n')
+        self.cli(*base, ok=False)
+
+    def test_capacity_documented_default_home(self):
+        home, repo = self.capacity_home()
+        (home/'config.toml').write_text('project_doc_max_bytes=4096\n')
+        # Selecting cwd as the home would incorrectly pass under the default limit.
+        for value in (None, ''):
+            with self.subTest(codex_home=value):
+                if value is None:
+                    self.env.pop('CODEX_HOME', None)
+                else:
+                    self.env['CODEX_HOME'] = value
+                command = ('exec "$1" -B "$2" capacity --cwd "$3" '
+                           '--home "${CODEX_HOME:-$HOME/.codex}"')
+                p = subprocess.run(['sh', '-c', command, 'capacity', sys.executable,
+                                    str(SCRIPT), str(repo)], cwd=repo, env=self.env,
+                                   capture_output=True, text=True)
+                self.assertNotEqual(p.returncode, 0, p.stdout+p.stderr)
+                result = json.loads(p.stdout)
+                self.assertEqual((result['bytes'], result['limit']), (9005, 4096))
+                self.assertIn('capacity exceeded', p.stderr)
+        self.assertIn('--home "${CODEX_HOME:-$HOME/.codex}"',
+                      (ROOT/'docs/codex-shared-instructions.md').read_text())
+
+    def test_empty_claude_config_dir(self):
+        claude = self.root/'.claude'
+        overlay = claude/'plugins/marketplaces/personal'
+        (overlay/'rules').mkdir(parents=True)
+        (overlay/'.harness-overlay').write_text('personal\n')
+        (overlay/'rules/private.md').write_text('ALLOWED-PERSONAL-RULE')
+        (claude/'harness-overlays').write_text('personal\n')
+        self.env.pop('CLAUDE_CONFIG_DIR')
+        self.cli('sync', '--codex')
+        expected = (self.root/'.codex/AGENTS.md').read_bytes()
+        self.assertIn(b'ALLOWED-PERSONAL-RULE', expected)
+        self.env['CLAUDE_CONFIG_DIR'] = ''
+        self.cli('sync', '--codex')
+        self.assertEqual((self.root/'.codex/AGENTS.md').read_bytes(), expected)
+
+    def test_generated_markers_rejected(self):
+        copy = self.root/'copy'
+        for sub in ('rules', 'scripts'):
+            shutil.copytree(ROOT/sub, copy/sub)
+        shutil.copy(ROOT/'AGENTS.md', copy/'AGENTS.md')
+        tool = copy/'scripts/codex-shared-instructions.py'
+        claude = self.root/'.claude'
+        overlay = claude/'plugins/marketplaces/personal'
+        (overlay/'rules').mkdir(parents=True)
+        (overlay/'.harness-overlay').write_text('personal\n')
+        (claude/'harness-overlays').write_text('personal\n')
+        for source in (copy/'rules/injected.md', overlay/'rules/injected.md'):
+            for marker in (self.m.BEGIN, self.m.END):
+                for existing in (False, True):
+                    with self.subTest(source=source, marker=marker, existing=existing):
+                        home = self.root/'.codex'
+                        targets = (home, self.root/'current')
+                        for target in targets:
+                            if target.exists():
+                                shutil.rmtree(target)
+                        home.mkdir()
+                        if existing:
+                            self.cli('sync', '--codex', script=tool)
+                        before = {p: p.read_bytes() for target in targets
+                                  if target.exists() for p in target.iterdir()}
+                        source.write_bytes(b'rule\n'+marker)
+                        result = self.cli('sync', '--codex', script=tool, ok=False)
+                        self.assertIn('markers', result.stderr)
+                        self.assertEqual({p: p.read_bytes() for target in targets
+                                          if target.exists() for p in target.iterdir()}, before)
+                        source.unlink()
+
+    def test_atomic_sync_failures(self):
+        home = self.root/'.codex'; home.mkdir()
+        real_fdopen, real_replace = os.fdopen, os.replace
+        for target in ('AGENTS.md', 'config.toml'):
+            for failure in ('write', 'replace', None):
+                with self.subTest(target=target, failure=failure):
+                    for name, data, mode in (('AGENTS.md', b'outside instructions', 0o640),
+                                             ('config.toml', b'model="keep"\n', 0o600)):
+                        (home/name).write_bytes(data)
+                        (home/name).chmod(mode)
+                    before = {p.name: (p.read_bytes(), p.stat().st_mode & 0o777)
+                              for p in home.iterdir()}
+                    count = 0
+                    def fdopen(*a, **kw):
+                        nonlocal count
+                        stream = real_fdopen(*a, **kw)
+                        count += 1
+                        if failure == 'write' and count == (1 if target == 'AGENTS.md' else 2):
+                            real_write = stream.write
+                            def fail(data):
+                                real_write(data[:3])
+                                raise OSError('injected partial write')
+                            stream.write = fail
+                        return stream
+                    def replace(src, dst):
+                        if failure == 'replace' and Path(dst).name == target:
+                            raise OSError('injected replace failure')
+                        return real_replace(src, dst)
+                    with mock.patch.dict(os.environ, self.env, clear=True), \
+                            mock.patch.object(self.m.os, 'fdopen', side_effect=fdopen), \
+                            mock.patch.object(self.m.os, 'replace', side_effect=replace), \
+                            mock.patch.object(sys, 'argv', [str(SCRIPT), 'sync', '--codex']), \
+                            mock.patch('sys.stderr', new_callable=io.StringIO) as stderr, \
+                            mock.patch('sys.stdout', new_callable=io.StringIO):
+                        self.assertEqual(self.m.main(), 1 if failure else 0)
+                        if failure:
+                            self.assertIn('injected', stderr.getvalue())
+                    self.assertEqual(sorted(p.name for p in home.iterdir()), sorted(before))
+                    if failure:
+                        self.assertEqual((home/target).read_bytes(), before[target][0])
+                    for name in before:
+                        self.assertEqual((home/name).stat().st_mode & 0o777, before[name][1])
+
+    def test_account_options_require_codex(self):
+        home = self.root/'registered'; home.mkdir()
+        table = self.root/'homes.json'; table.write_text(json.dumps({'a': str(home)}))
+        calls = self.root/'calls'
+        codex_script = (self.root/'bin/codex').read_text()
+        for name in ('git', 'codex'):
+            binary = self.root/'bin'/name
+            binary.write_text('#!/bin/sh\necho called >> "'+str(calls)+'"\nexit 99\n')
+            binary.chmod(0o755)
+        for option, value in (('--account-home', f'a={home}'), ('--account-home-file', table)):
+            # No --no-pull: even git must not be called before rejecting options.
+            result = subprocess.run(['sh', str(ROOT/'scripts/sync.sh'), option, str(value)],
+                                    env=self.env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('--codex', result.stderr)
+            self.assertFalse(calls.exists())
+            self.assertFalse((self.root/'.claude').exists())
+            self.assertEqual(list(home.iterdir()), [])
+        (self.root/'bin/codex').write_text(codex_script)
+        (self.root/'bin/git').unlink()
+        for option, value in (('--account-home', f'a={home}'), ('--account-home-file', table)):
+            self.sync(option, value, '--codex')
+            self.assertTrue((home/'AGENTS.md').read_bytes().startswith(self.m.BEGIN))
 
 
 if __name__ == '__main__':

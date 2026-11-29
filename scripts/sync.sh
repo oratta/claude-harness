@@ -59,18 +59,24 @@ rc=0
 # Parse in a function to retain the original argv for the Codex helper.
 NO_PULL=0
 CODEX=0
+ACCOUNT_HOME_GIVEN=0
 parse_options() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --no-pull) NO_PULL=1 ;;
       --codex) CODEX=1 ;;
       --account-home|--account-home-file)
+        ACCOUNT_HOME_GIVEN=1
         [ "$#" -ge 2 ] || { echo "[harness-sync] $1 requires a value" >&2; return 1; }
         shift ;;
       *) echo "[harness-sync] unknown option: $1" >&2; return 1 ;;
     esac
     shift
   done
+  if [ "$ACCOUNT_HOME_GIVEN" = 1 ] && [ "$CODEX" != 1 ]; then
+    echo "[harness-sync] --account-home/--account-home-file require --codex for shared instruction distribution" >&2
+    return 1
+  fi
 }
 parse_options "$@" || exit 1
 if [ "$CODEX" = 1 ]; then

@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import re
 import sys
+import stat
+import tempfile
 import tomllib
 
 BEGIN = b'<!-- BEGIN claude-harness shared instructions -->\n'
@@ -26,7 +28,10 @@ def generate(root, overlays=()):
                   '相対参照の基準は供給元リポジトリ。一般 repo や flatmate には開発場所・PR 運用を広げない。'
                   'Claude 固有の hook や Agent が Codex で実行済みとは扱わない。\n\n'.encode(),
                   (root/'AGENTS.md').read_bytes(), b'\n\n', END])
-    return b''.join(parts)
+    data = b''.join(parts)
+    if managed(data) != (0, len(data)):
+        raise ValueError('generated shared instruction markers do not enclose the block')
+    return data
 
 
 def overlays(claude):
@@ -152,13 +157,27 @@ def plan(home, block):
     return (home, block+outside, capacity_config(config.read_bytes() if config.exists() else b''))
 
 
+def atomic_write(path, data):
+    """Replace one file only after its temporary sibling has been written and closed."""
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
+    fd, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+            if mode is not None:
+                os.fchmod(stream.fileno(), mode)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def sync(args, dry_run=False):
     targets = [Path.home()/'.codex']
     if os.environ.get('CODEX_HOME'):
         targets.append(Path(os.environ['CODEX_HOME']).expanduser())
     targets.extend(account_homes(args.account_home, args.account_home_file))
     targets = list(dict.fromkeys(p.resolve() for p in targets))
-    claude = Path(os.environ.get('CLAUDE_CONFIG_DIR', str(Path.home()/'.claude')))
+    claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home()/'.claude')
     block = generate(ROOT, overlays(claude))
     plans = []
     for home in targets:
@@ -169,8 +188,8 @@ def sync(args, dry_run=False):
     if not dry_run:
         for home, agents, config in plans:
             home.mkdir(parents=True, exist_ok=True)
-            (home/'AGENTS.md').write_bytes(agents)
-            (home/'config.toml').write_bytes(config)
+            atomic_write(home/'AGENTS.md', agents)
+            atomic_write(home/'config.toml', config)
             print(f'[codex-sync] {home}')
 
 
@@ -199,6 +218,9 @@ def discover(root, cwd, fallback=()):
 
 
 def capacity(args):
+    if args.profile is not None:
+        raise ValueError('--profile is unsupported: named profile configuration cannot be resolved; '
+                         'refusing to substitute the top-level capacity')
     if args.fixture:
         manifest = json.loads((ROOT/'tests/fixtures/codex-shared-instructions/manifest.json').read_text())
         # Match the real generator's source headings/separators for private rules.
@@ -224,8 +246,6 @@ def capacity(args):
         if not cwd.is_dir() or not (home/'AGENTS.md').is_file():
             raise ValueError('local instructions unavailable (実物不在)')
         config = tomllib.loads((home/'config.toml').read_text()) if (home/'config.toml').exists() else {}
-        if args.profile:
-            config = dict(config, **config.get('profiles', {}).get(args.profile, {}))
         limit = args.limit if args.limit is not None else config.get('project_doc_max_bytes',32768)
         fallback = config.get('project_doc_fallback_filenames', [])
         if any(Path(n).name != n for n in fallback):

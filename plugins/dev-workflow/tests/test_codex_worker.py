@@ -531,7 +531,9 @@ class ForegroundTest(unittest.TestCase):
         begin = '<!-- BEGIN claude-harness shared instructions -->\n'
         end = '<!-- END claude-harness shared instructions -->\n'
         for i, text in enumerate((None, 'unmanaged', begin, end, end+begin,
-                                  begin+begin+end, begin+end+end)):
+                                  begin+begin+end, begin+end+end,
+                                  begin+'rule\n'+begin+'body\n'+end,
+                                  begin+'rule\n'+end+'body\n'+end)):
             with self.subTest(text=text):
                 agents = self.home/'AGENTS.md'
                 if text is None:
