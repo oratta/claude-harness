@@ -2111,7 +2111,8 @@ class DocumentationContracts(unittest.TestCase):
 
     def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):
         heading = '主の再実行証拠による復帰'
-        contract = (self.root / 'references/codex-develop-exceptions.md').read_text().split('## ' + heading, 1)[1]
+        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
+        contract = shared.split('## ' + heading, 1)[1]
         for value in ('固定 HEAD', '正確なコマンド/範囲', '環境/一時領域', '期待結果',
                       '実施日時', '出力', '終了コード', '回答の出典', 'セッション ID',
                       '親経由', '証拠 URL', '必須記録が不足', '補足のみ',
@@ -2128,15 +2129,14 @@ class DocumentationContracts(unittest.TestCase):
             text = (self.root / path).read_text()
             with self.subTest(path=path):
                 self.assertIn('references/codex-develop-exceptions.md', text)
-                self.assertIn('必ず', text)
+                self.assertIn('必ず適用', text)
                 self.assertIn(heading, text)
-                for value in ('一時書き込みレビュー待ち', '主の結果だけで合格にしない',
-                              '独立レビュー完了結果', '証拠 URL', 'fresh G'):
-                    self.assertIn(value, text)
-        brief = (self.root / 'skills/pr-review-gate/stages/reviewer-brief.md').read_text()
-        self.assertIn('--request-kind temp-write-review', brief)
-        self.assertIn('Claude を使える場合', brief)
-        self.assertIn('同じ固定 HEAD', brief)
+        for value in ('一時書き込みレビュー待ち', '主の結果だけで合格にしない',
+                      '独立レビュー完了結果', '証拠 URL', 'fresh G',
+                      '--request-kind temp-write-review', 'Claude を使える場合',
+                      '同じ固定 HEAD'):
+            with self.subTest(value=value):
+                self.assertIn(value, shared)
 
     def test_margin_formula_is_not_counted_here(self):
         # 週の秒数が残っていれば margin を自分で数えている（数えるのは headroom.py だけ）
