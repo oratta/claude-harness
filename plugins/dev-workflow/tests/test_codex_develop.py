@@ -201,6 +201,34 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                     self.assertEqual(result['request_kind'], kind)
                     self.assertFalse(self.out.exists())
 
+    def test_exception_roles_and_models_preserve_launch_contract(self):
+        expected = {'visual-check': ('implement', '中位', 'sonnet'),
+                    'carryover-judge': ('decider', '上位', 'opus'),
+                    'no-point-check': ('decider', '上位', 'opus'),
+                    'temp-write-review': ('impl-review', '上位', 'opus')}
+        for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
+            for kind, phase in self.EXCEPTIONS.items():
+                for classification in ((), ('--pre-class', 'sacred'),
+                                       ('--pre-class', 'contract'), ('--design-judgment',)):
+                    with self.subTest(profile=profile, kind=kind, classification=classification):
+                        result = self.call_profile(profile, '--request-kind', kind,
+                                                   *classification, phase=phase)
+                        role, tier, model = expected[kind]
+                        self.assertEqual((result['role'], result['requested_tier'],
+                                          result['executed_tier'], result['model']),
+                                         (role, tier, tier, model))
+                        if kind == 'temp-write-review':
+                            # The reviewer agent has Bash; its model must pass the model guard.
+                            payload = {'tool_name': 'Agent', 'tool_input': {
+                                'subagent_type': 'dev-workflow:reviewer', 'model': result['model']}}
+                            guard = subprocess.run(['bash', str(SCRIPT.parent / 'agent-model-guard.sh')],
+                                                   input=json.dumps(payload), text=True,
+                                                   capture_output=True, timeout=20)
+                            self.assertEqual((guard.returncode, guard.stdout), (0, ''))
+                            agent = (SCRIPT.parent.parent / 'agents/reviewer.md').read_text()
+                            self.assertRegex(agent, r'tools:.*Bash')
+                        self.assertFalse(self.out.exists())
+
     def test_normal_read_only_review_continues_on_codex(self):
         result = self.call_profile('codex-standard', phase='review')
         self.assertEqual(result['status'], 'request-written')
@@ -2100,6 +2128,36 @@ class DocumentationContracts(unittest.TestCase):
             self.assertIn('起動不可', section)
             self.assertIn('理由', section)
             self.assertIn('URL', section)
+
+    def test_exception_paths_reasons_and_hold_ownership(self):
+        reference = 'plugins/dev-workflow/references/codex-develop-exceptions.md'
+        for path in ('skills/develop/references/gate-result.md',
+                     'skills/pr-review-gate/stages/hold-resume.md',
+                     'skills/pr-review-gate/stages/reviewer-brief.md'):
+            text = (self.root / path).read_text()
+            self.assertIn('`' + reference + '`', text)
+            self.assertTrue((self.root.parent.parent / reference).is_file())
+        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
+        for status, field in (('needs-carryover-judge', '理由:'),
+                              ('needs-no-point-check', '根拠:')):
+            section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
+            for value in ('error', 'dispatch', 'PR', field, '代理投稿', 'URL', 'fresh G',
+                          'request の返す値'):
+                self.assertIn(value, section)
+        visual = self.skill.split('--request-kind visual-check', 1)[1].split('(3) を', 1)[0]
+        for value in ('起動不可も実行不能', '理由を (3b) の W に渡す', '画面証拠は書かず'):
+            self.assertIn(value, visual)
+        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
+        for value in ('待ちの所有者は本体', 'G は役を起こさず', '引き継ぎ: 主の返事待ち',
+                      '`needs-approval` を付け', '`needs-approval` を外す',
+                      '`needs-approval` を維持', '別の保留理由', '本体が以下を実行'):
+            self.assertIn(value, shared)
+        handover = (self.root / 'skills/develop/references/handover.md').read_text()
+        row = next(line for line in handover.splitlines() if line.startswith('| 待ち理由 |'))
+        self.assertIn('一時書き込みレビュー待ち', row)
+        self.assertIn('復帰手順を本体が実行する', handover)
+        resume = (self.root / 'skills/pr-review-gate/stages/hold-resume.md').read_text()
+        self.assertIn('一時書き込みレビュー待ちは本体へ返し', resume)
 
     def test_cli_absence_is_separate_from_claude_coordinator_selection(self):
         for value in ('--coordinator claude', '--coordinator cli', 'PATH',

@@ -20,7 +20,7 @@
 
 **再実行に書き込める一時ディレクトリが要る（#1401）**: 再実行に書き込める一時ディレクトリが要るテスト（bats のほか、`mktemp` を使う bash テスト、`BATS_TMPDIR` / `TMPDIR` に書くテスト、`pytest` のように一時ファイルを書くテスト）は、読み取り専用サンドボックスのレビュアー（Codex の `impl-review` 等）では一時ディレクトリに書けず、再実行が途中または開始前に失敗する。`TMPDIR` / `BATS_TMPDIR` にどのディレクトリを渡しても書けないので、指示文に書き足しても直らない（`openspec/specs/codex-worker/spec.md` が read-only role に `writableRoots` を与えることを禁じている）。だから、変えたファイルに関係するテストに、再実行に書き込める一時ディレクトリが要るテストが含まれ、再実行が要るレビューは、起こす側が Claude のレビュアー（`dev-workflow:reviewer`）に回す。Claude のレビュアーには書き込める一時ディレクトリ（scratchpad 配下など）を作って `TMPDIR` と `BATS_TMPDIR` に同じパスで渡し、`export TMPDIR=<パス> BATS_TMPDIR=<パス>` してから再実行するよう指示に書く。Codex の読み取り専用レビュアーに回したときに再実行できなかった場合は、CI と作業者の実行を再実行の代わりにせず、再実行できなかったことを要約に書き、起こす側が同じ固定 HEAD で Claude のレビュアーを起こし直す（一周目の三表の補足ではないので補足済み回数は増やさず、`review-incomplete` で止めない）。
 
-develop では上記に優先し `references/codex-develop-exceptions.md`「主の再実行証拠による復帰」を含む全文を必ず適用する。Claude を使わない構成の一時書き込みが要る関連テストに限り、主の同一固定 HEAD・同一範囲の独立再実行証拠を W と別 thread の read-only Codex レビュアーが評価する。
+develop は上記に優先し plugin 共通 `plugins/dev-workflow/references/codex-develop-exceptions.md` 全文（「主の再実行証拠による復帰」を含む）を必ず適用する。
 
 **レビュアー向け指示ブロック**（Codex の指示文と Task サブエージェントへの指示に、下の `text` ブロックをそのまま貼る。指摘の書式と深刻度の定義はここにだけ置き、他のファイルには再掲しない）:
 

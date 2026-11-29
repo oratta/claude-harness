@@ -458,9 +458,11 @@ def switches_to_decider(phase, pre_class):
     return phase in REVIEW_PHASES and bool(DECIDER_PRE_CLASSES.intersection(pre_class))
 
 
-def requested_tier(phase, pre_class, design_judgment, failure):
+def requested_tier(phase, pre_class, design_judgment, failure, request_kind='normal'):
     # Configuration, executor and automatic selection are deliberately not parameters: a route
     # that could read them would need the rule copied for it. An input not named here is inert.
+    if request_kind in EXCEPTION_KINDS:
+        return '中位' if request_kind == 'visual-check' else '上位'
     if switches_to_decider(phase, pre_class):
         return '最上位'
     if phase in WRITER_PHASES and (pre_class or design_judgment or failure == 'executor'):
@@ -494,7 +496,8 @@ def tier_fields(args, execution, switched, tier_map):
     # The stdout fields of a resolved request. The cap comes last, so `tier` is the same for
     # every configuration; `model` is the only value that depends on who executes.
     modes = read_budget_modes()
-    requested = requested_tier(args.phase, args.pre_class, args.design_judgment, args.failure)
+    requested = requested_tier(args.phase, args.pre_class, args.design_judgment, args.failure,
+                               args.request_kind)
     tier, reason = apply_budget(requested, args.phase, switched, modes, args.unmanned)
     cap = execution.get('tier_cap')
     executed = cap_tier(tier, cap)
@@ -802,7 +805,8 @@ def build_request(args):
     role = PHASES[args.phase][0]
     # A switched review runs on the decider entry but keeps the phase role in the request file:
     # the worker chooses the sandbox from that role, and the phase instructions use gh.
-    switched = not legacy and switches_to_decider(args.phase, args.pre_class)
+    switched = (not legacy and args.request_kind not in EXCEPTION_KINDS
+                and switches_to_decider(args.phase, args.pre_class))
     execution = resolve_execution(state, 'decider' if switched else role)
     # Decide before constructing a prompt or writing an executable request. An all-Codex
     # configuration (including the legacy pair) cannot silently launch a Claude exception.
@@ -826,7 +830,7 @@ def build_request(args):
     if exception:
         # The four existing exception routes use Claude even when the phase's ordinary
         # reviewer/decider is Codex. Keep the selected configuration intact for later roles.
-        execution = dict(execution, executor='claude', account='current')
+        execution = dict(execution, executor='claude', account='current', tier_cap=None)
     # The legacy pair is the one way to pin a version, so no rule, mode or table touches it.
     tiers = (dict.fromkeys(('requested_tier', 'tier', 'tier_reason', 'tier_cap', 'executed_tier',
                             'budget_modes'))
