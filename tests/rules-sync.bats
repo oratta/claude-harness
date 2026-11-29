@@ -19,8 +19,9 @@ setup() {
   # rules / output-styles だけを検査する。ホストの Codex の有無に依存させない。
   SYNC_PATH="$FAKE_CLAUDE/sync-bin"
   mkdir -p "$SYNC_PATH"
+  # bats は Bash。command -v は下の sh() 関数名を返すため、type -P で実行ファイルを選び自己参照リンクを避ける。
   for tool in sh dirname mkdir basename ln readlink rm rmdir cmp tr sed sort head grep git; do
-    ln -s "$(command -v "$tool")" "$SYNC_PATH/$tool"
+    ln -s "$(type -P "$tool")" "$SYNC_PATH/$tool"
   done
 }
 
