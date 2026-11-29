@@ -157,6 +157,51 @@ restricted_path() {
   assert_links
 }
 
+@test "source-less curated entry before or after target still upgrades and reports completion" {
+  fake_cli
+  for entries in \
+    '[{"name":"openai-curated","root":"/fixture/curated"},{"name":"fixture","marketplaceSource":{"sourceType":"git"}}]' \
+    '[{"name":"fixture","marketplaceSource":{"sourceType":"git"}},{"name":"openai-curated","root":"/fixture/curated"}]'; do
+    printf '{"marketplaces":%s}\n' "$entries" > "$LIST_JSON"
+    run run_sync
+    [ "$status" -eq 0 ]
+    assert_progress
+    assert_links
+  done
+  [ "$(cat "$CALLS")" = "$(printf '%s\n' 'plugin marketplace list --json' 'plugin marketplace upgrade fixture --json' 'plugin marketplace list --json' 'plugin marketplace upgrade fixture --json')" ]
+}
+
+@test "unrelated invalid sources do not prevent target selection or target absence" {
+  fake_cli
+  for source in 'null' '3' '"invalid"' '[]' '{"sourceType":false}'; do
+    for entries in \
+      "[{\"name\":\"other\",\"marketplaceSource\":$source},{\"name\":\"fixture\",\"marketplaceSource\":{\"sourceType\":\"git\"}}]" \
+      "[{\"name\":\"fixture\",\"marketplaceSource\":{\"sourceType\":\"git\"}},{\"name\":\"other\",\"marketplaceSource\":$source}]"; do
+      printf '{"marketplaces":%s}\n' "$entries" > "$LIST_JSON"
+      run run_sync
+      [ "$status" -eq 0 ]
+      assert_progress
+    done
+    printf '{"marketplaces":[{"name":"other","marketplaceSource":%s}]}\n' "$source" > "$LIST_JSON"
+    run run_sync
+    [ "$status" -eq 0 ]
+    grep -q '確認が完了.*更新対象なし.*配線へ進みます' "$ERR"
+    [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 2 ]
+  done
+  [ "$(grep -c '^plugin marketplace upgrade fixture --json$' "$CALLS")" -eq 10 ]
+  assert_links
+}
+
+@test "matching target missing or invalid source warns and fails while wiring continues" {
+  fake_cli
+  for entry in '{"name":"fixture"}' '{"name":"fixture","marketplaceSource":null}' '{"name":"fixture","marketplaceSource":3}' '{"name":"fixture","marketplaceSource":"git"}' '{"name":"fixture","marketplaceSource":[]}' '{"name":"fixture","marketplaceSource":{}}' '{"name":"fixture","marketplaceSource":{"sourceType":false}}' '{"name":"fixture","marketplaceSource":{"sourceType":""}}'; do
+    printf '{"marketplaces":[%s]}\n' "$entry" > "$LIST_JSON"
+    assert_failure list
+    grep -q 'list の JSON 形式が不正' "$ERR"
+  done
+  ! grep -q upgrade "$CALLS" || return 1
+}
+
 @test "missing CLI silently retains existing wiring" {
   rm "$BIN/codex"
   restricted_path
@@ -178,7 +223,7 @@ restricted_path() {
 
 @test "absent local-only or other Git target reports confirmation and skips upgrade" {
   fake_cli
-  for payload in '{"marketplaces":[]}' '{"marketplaces":[{"name":"fixture","marketplaceSource":{"sourceType":"local"}}]}' '{"marketplaces":[{"name":"other","marketplaceSource":{"sourceType":"git"}}]}'; do
+  for payload in '{"marketplaces":[]}' '{"marketplaces":[{"name":"fixture","marketplaceSource":{"sourceType":"local"}}]}' '{"marketplaces":[{"name":"other","marketplaceSource":{"sourceType":"git"}}]}' '{"marketplaces":[{"name":"openai-curated","root":"/fixture/curated"}]}'; do
     echo "$payload" > "$LIST_JSON"
     run run_sync
     [ "$status" -eq 0 ]
@@ -188,7 +233,7 @@ restricted_path() {
     sed -n '2p' "$ERR" | grep -q '確認が完了.*更新対象なし.*配線へ進みます'
     ! grep -q '更新中\|更新が完了\|配線は続行' "$ERR" || return 1
   done
-  [ "$(wc -l < "$CALLS" | tr -d ' ')" -eq 3 ]
+  [ "$(wc -l < "$CALLS" | tr -d ' ')" -eq 4 ]
   assert_links
 }
 
@@ -203,7 +248,7 @@ restricted_path() {
 
 @test "malformed and structurally invalid list JSON fails closed" {
   fake_cli
-  for payload in 'not-json' '{}' '{"marketplaces":{}}' '{"marketplaces":[{"name":"fixture"}]}' '{"marketplaces":[{"name":3,"marketplaceSource":{"sourceType":"git"}}]}'; do
+  for payload in 'not-json' '[]' '{}' '{"marketplaces":{}}' '{"marketplaces":[null]}' '{"marketplaces":[{}]}' '{"marketplaces":[{"name":""}]}' '{"marketplaces":[{"name":3,"marketplaceSource":{"sourceType":"git"}}]}'; do
     echo "$payload" > "$LIST_JSON"
     assert_failure list
   done

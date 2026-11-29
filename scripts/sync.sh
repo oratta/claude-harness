@@ -97,17 +97,19 @@ sync_codex() {
     echo "[harness-sync] Codex marketplace list に失敗しました（配線は続行）" >&2
     return 1
   fi
-  if ! printf '%s\n' "$codex_list" | jq -e '
+  if ! printf '%s\n' "$codex_list" | jq -e --arg name "$codex_name" '
     type == "object" and (.marketplaces | type == "array") and
     all(.marketplaces[];
       (.name | type == "string" and length > 0) and
-      (.marketplaceSource.sourceType | type == "string" and length > 0))
+      (if .name == $name then
+        (.marketplaceSource.sourceType | type == "string" and length > 0)
+       else true end))
     ' >/dev/null 2>&1; then
     echo "[harness-sync] Codex marketplace list の JSON 形式が不正です（配線は続行）" >&2
     return 1
   fi
   if ! printf '%s\n' "$codex_list" | jq -e --arg name "$codex_name" '
-    any(.marketplaces[]; .name == $name and .marketplaceSource.sourceType == "git")
+    any(.marketplaces[] | select(.name == $name); .marketplaceSource.sourceType == "git")
     ' >/dev/null; then
     echo "[harness-sync] Codex marketplace の確認が完了しました（更新対象なし。配線へ進みます）" >&2
     return 0
