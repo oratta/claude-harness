@@ -10,10 +10,24 @@ setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SYNC="$REPO_ROOT/scripts/sync.sh"
   FAKE_CLAUDE="$(mktemp -d)"
+  export HOME="$FAKE_CLAUDE/home"
+  export CODEX_HOME="$HOME/.codex"
+  mkdir -p "$CODEX_HOME"
   export CLAUDE_CONFIG_DIR="$FAKE_CLAUDE"
   PUB="$FAKE_CLAUDE/rules/claude-harness"
   MP="$FAKE_CLAUDE/plugins/marketplaces"
+  # rules / output-styles だけを検査する。ホストの Codex の有無に依存させない。
+  SYNC_PATH="$FAKE_CLAUDE/sync-bin"
+  mkdir -p "$SYNC_PATH"
+  # bats は Bash。command -v は下の sh() 関数名を返すため、type -P で実行ファイルを選び自己参照リンクを避ける。
+  for tool in sh dirname mkdir basename ln readlink rm rmdir cmp tr sed sort head grep git; do
+    ln -s "$(type -P "$tool")" "$SYNC_PATH/$tool"
+  done
 }
+
+# sync.sh と、それを包む sh -c にだけ制限した PATH を渡す。
+# fixture 作成や bats 自体は元の PATH のままにする。
+sh() { PATH="$SYNC_PATH" command sh "$@"; }
 
 # mk_overlay <dir名> <印の中身> [rules に置くファイル名...] — 偽の overlay を作る
 mk_overlay() {
@@ -31,6 +45,12 @@ allow() {
 
 teardown() {
   rm -rf "$FAKE_CLAUDE"
+}
+
+@test "sync shell cannot discover codex from the host PATH" {
+  run sh -c 'command -v codex'
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
 }
 
 @test "first run symlinks rules/*.md into claude-dir/rules" {
