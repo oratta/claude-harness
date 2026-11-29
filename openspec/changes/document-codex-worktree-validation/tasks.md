@@ -2,14 +2,14 @@
 
 ## 1. Codex 本体の worktree 読込手順と隔離検査
 
-- [ ] 1.1 `test_codex_worktree_docs.py` に文書の準備ブロックを一時領域で実行するテストと負例を追加する。fake codex で一時 CODEX_HOME・正しい root/selector・cache 照合・非0/不一致停止・対照 home 不変・認証未作成を検査し、対象文書の準備節が無い状態では失敗することを確認する。触る範囲: plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）、plugins/dev-workflow/tests/test_codex_hook_inventory.py:1-100（既存fixtureの読み取り参考）
-- [ ] 1.2 既存 Codex 文書へ design の隔離手順・認証リンク・開始確認の境界・証拠条件を追加し、Claude 本体の従来例を識別する。marker 付き準備ブロックは認証/モデル呼出しを含めず、`python3 -m unittest discover -s plugins/dev-workflow/tests -p 'test_codex_worktree_docs.py' -v` を通す。触る範囲: plugins/dev-workflow/docs/codex-develop.md:1-30
-- [ ] 1.3 共通文書のマージ前確認から Codex 本体の手順へリンクし、リンク先の存在と既存 Claude 手順の維持を同じテストで確認する。触る範囲: docs/worktree-recovery.md:42-50、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
+- [x] 1.1 `test_codex_worktree_docs.py` に文書の準備ブロックを一時領域で実行するテストと負例を追加する。fake codex で一時 CODEX_HOME・正しい root/selector・cache 照合・非0/不一致停止・対照 home 不変・認証未作成を検査し、対象文書の準備節が無い状態では失敗することを確認する。触る範囲: plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）、plugins/dev-workflow/tests/test_codex_hook_inventory.py:1-100（既存fixtureの読み取り参考）
+- [x] 1.2 既存 Codex 文書へ design の隔離手順・認証リンク・開始確認の境界・証拠条件を追加し、Claude 本体の従来例を識別する。marker 付き準備ブロックは認証/モデル呼出しを含めず、`python3 -m unittest discover -s plugins/dev-workflow/tests -p 'test_codex_worktree_docs.py' -v` を通す。触る範囲: plugins/dev-workflow/docs/codex-develop.md:1-30
+- [x] 1.3 共通文書のマージ前確認から Codex 本体の手順へリンクし、リンク先の存在と既存 Claude 手順の維持を同じテストで確認する。触る範囲: docs/worktree-recovery.md:42-50、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
 
 ## 2. 更新時チェックと変更記録
 
-- [ ] 2.1 互換性更新文書に Codex 本体で一件を正本どおりに流す項目と、`claude -p --max-turns` の実効性を既存 live-check/launch で確認する項目を追加する。対象provider/費用/番号参照/失敗時停止/未実施の扱いを揃え、必須項目欠落の負例を含む文書テストを通す。このタスクで実 Claude を起動しない。触る範囲: plugins/dev-workflow/docs/provider-compat-update.md:18-54、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
-- [ ] 2.2 受け入れ条件が指定した `changes/1860.md` に今回の文書変更、検証範囲、未取得の実機項目と #1866 への参照を記す。plugin.json/marketplace.json に version を足していないことと、`python3 -m unittest discover -s plugins/dev-workflow/tests -p 'test_codex_hook_inventory.py' -v` の既存導線検査を確認する。触る範囲: plugins/dev-workflow/changes/1860.md（新規）、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
+- [x] 2.1 互換性更新文書に Codex 本体で一件を正本どおりに流す項目と、`claude -p --max-turns` の実効性を既存 live-check/launch で確認する項目を追加する。対象provider/費用/番号参照/失敗時停止/未実施の扱いを揃え、必須項目欠落の負例を含む文書テストを通す。このタスクで実 Claude を起動しない。触る範囲: plugins/dev-workflow/docs/provider-compat-update.md:18-54、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
+- [x] 2.2 受け入れ条件が指定した `changes/1860.md` に今回の文書変更、検証範囲、未取得の実機項目と #1866 への参照を記す。plugin.json/marketplace.json に version を足していないことと、`python3 -m unittest discover -s plugins/dev-workflow/tests -p 'test_codex_hook_inventory.py' -v` の既存導線検査を確認する。触る範囲: plugins/dev-workflow/changes/1860.md（新規）、plugins/dev-workflow/tests/test_codex_worktree_docs.py（新規）
 
 ## 3. 本体による開始の実測と統合確認
 
