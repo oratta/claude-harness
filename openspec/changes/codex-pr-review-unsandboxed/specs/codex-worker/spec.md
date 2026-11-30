@@ -68,6 +68,8 @@ review / impl-review は Claude の PR レビュアーと同じく OS の砂場�
 ### Requirement: PR レビュー対象の前後比較を機械可読で返す
 worker は review / impl-review の開始前と終了後に cwd の HEAD と全 untracked を含む porcelain v1 の git status を比較しなければならない（MUST）。結果 JSON の review_integrity に valid / reason / before / after を返し、差または取得失敗では valid=false・exit 2 にしなければならない（MUST）。前を取得できなければ起動してはならない（MUST NOT）。無効な結果を合格の根拠にしてはならない（MUST NOT）。
 
+**守備範囲（対象の前後比較）**: ①入力元は、依頼の cwd を対象に Git 用最小環境で開始前と終了後に取得する `git rev-parse HEAD` と `git status --porcelain=v1 --untracked-files=all -z` の出力である。②拾う誤りは、HEAD の差、tracked の状態変化、untracked の追加・削除、前後いずれかの取得失敗を有効な比較として返すことである。③開始時から dirty でも前後が同一なら有効としてよい。対象外・ignored ファイル・status が同じままの内容変更・途中の変更と復元は検出せず通してよい。書き込み自体を防ぐ仕組みではなく、排他や自動復元は行わない。④これらの観測外の変更を含め、検出の穴をすべて塞ぎ切ることを、この要件の完了条件にしない。
+
 #### Scenario: HEAD と status が一致する
 - **WHEN** `git rev-parse HEAD` と `git status --porcelain=v1 --untracked-files=all -z` の前後の出力が両方取得でき、一致する
 - **THEN** review_integrity は valid=true、reason=null、before/after は取得した head/status を持ち、ほかに失敗がなければ exit 0 となる。開始時から dirty でも前後が一致すれば比較は有効とする

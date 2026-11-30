@@ -26,6 +26,8 @@ Claude の役の実行に CLI が必要な本体では、resolver は PATH に�
 ### Requirement: PR レビューの別名は同じ entry と権限で解決する
 profile の review は impl-review と同じ entry でなければならない（MUST）。phase review は impl-review を使い、worker へ review を直接指定する場合も同じ PR レビューの権限と対象比較を適用しなければならない（MUST）。一時書き込みの有無で model・effort・account の解決規則を変えてはならない（MUST NOT）。
 
+**守備範囲（PR レビューの別名解決）**: ①入力元は、開始時に指定した profile の review / impl-review entry、依頼の phase・role・request-kind と worker の role 別 policy である。②拾う誤りは、両 entry の不一致、一時書き込みの有無による解決先の変更、review の直接指定だけが専用の権限・比較を迂回することである。③両 entry が同一で、通常レビューと temp-write-review が同じ規則で解決する profile は、一時書き込みが必要なテストを含んでいても通してよい。比較の限界は `codex-worker` の要件「PR レビュー対象の前後比較を機械可読で返す」に従う。④テスト本文からの依頼種別の推測や実行中の誤動作まで含め、解決・比較の穴をすべて塞ぎ切ることを、この要件の完了条件にしない。
+
 #### Scenario: 別名で PR レビューを起動する
 - **WHEN** 同じ構成で review と impl-review を指定する
 - **THEN** entry の一致検査を保ち、Codex worker の両 role は同じ danger-full-access と review_integrity の契約に従う。spec-review / decider / explore / summarize の権限は変えない
