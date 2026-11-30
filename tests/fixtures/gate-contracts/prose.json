@@ -668,7 +668,7 @@
     {
       "source": "skills/pr-review-gate/stages/reviewer-brief.md",
       "line": 21,
-      "text": "**再実行に書き込める一時ディレクトリが要る（#1401）**: 再実行に書き込める一時ディレクトリが要るテスト（bats のほか、`mktemp` を使う bash テスト、`BATS_TMPDIR` / `TMPDIR` に書くテスト、`pytest` のように一時ファイルを書くテスト）は、読み取り専用サンドボックスのレビュアー（Codex の `impl-review` 等）では一時ディレクトリに書けず、再実行が途中または開始前に失敗する。`TMPDIR` / `BATS_TMPDIR` にどのディレクトリを渡しても書けないので、指示文に書き足しても直らない（`openspec/specs/codex-worker/spec.md` が read-only role に `writableRoots` を与えることを禁じている）。だから、変えたファイルに関係するテストに、再実行に書き込める一時ディレクトリが要るテストが含まれ、再実行が要るレビューは、起こす側が Claude のレビュアー（`dev-workflow:reviewer`）に回す。Claude のレビュアーには書き込める一時ディレクトリ（scratchpad 配下など）を作って `TMPDIR` と `BATS_TMPDIR` に同じパスで渡し、`export TMPDIR=<パス> BATS_TMPDIR=<パス>` してから再実行するよう指示に書く。Codex の読み取り専用レビュアーに回したときに再実行できなかった場合は、CI と作業者の実行を再実行の代わりにせず、再実行できなかったことを要約に書き、起こす側が同じ固定 HEAD で Claude のレビュアーを起こし直す（一周目の三表の補足ではないので補足済み回数は増やさず、`review-incomplete` で止めない）。"
+      "text": "**一時書き込みが要る再実行（#1895）**: Codex の review / impl-review は Claude の PR レビュアーと同じく砂場なしで、親の一時領域（TMPDIR / TMPPREFIX、必要なら BATS_TMPDIR）を使い関連テストを自己再実行する。対象コード・仕様・Git 状態の編集、commit/push/GitHub 投稿は禁止する。自己再実行不能は理由付きの未完了として返し、CI/W の結果で代用しない。worker は開始前と終了後の対象 HEAD / status を比較する。差・取得失敗・比較欠落は合格にせず、本文や completed だけで有効としない。対象外・ignored・status 不変の内容変更・途中の変更と復元は検出しない。"
     },
     {
       "source": "skills/pr-review-gate/stages/reviewer-brief.md",
