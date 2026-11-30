@@ -54,7 +54,7 @@ python3 <plugin>/scripts/codex-worker.py run --request /absolute/private/request
 
 外部profileは形式版2の`profiles.<name>.roles`に全canonical roleを持ち、各entryでexecutor/account/effortと任意の`tier_cap`を指定する。entryに`model`は書けず、形式版1は拒否する（書き換え方と例は`references/codex-develop-explicit.md`）。profileと旧`--account/--model`は併用不可。profileが指すaccount名が `--account-home` / `--account-home-file` の対応表に無ければ、依頼ファイルを作らずに拒否し、既定や別のCODEX_HOMEへ倒さない。workerは静的検証と`model/list`広告値による開始前検証を行う。
 
-初版は全工程fresh thread。read-only reviewerは投稿を本体に返す。実モデルによる一件完走は統合検証の証拠を参照し、fake testsだけで実運用検証済みとは扱わない。
+全工程fresh thread。PR レビュー役 review / impl-review は danger-full-access で関連テストを自己再実行し、対象編集・commit・push・GitHub 投稿はせず、本体へ結果を返す。spec-review / decider / explore / summarize の read-only は維持する。worker は前後の HEAD と全 untracked を含む NUL 区切り status を比較し、review_integrity に valid / reason / before / after（head / status）を返す。他 role は null。差は target_changed、取得失敗は snapshot_failed として valid=false / exit 2（開始前の失敗では起動しない）。既存 error_kind と本文・usage・ID は保持する。開始時 dirty でも一致なら有効だが、対象外・ignored・status 不変の内容変更・途中の変更と復元は検出できない。書き込みの防止や自動復元はしない。実モデルの証拠は changes/1895.md を参照し、fake testsだけで実運用検証済みとは扱わない。
 
 公開 PR の finish/G までの実測は sandbox 外のため未実施である。追加依頼を含む実測時は、実行コマンド、exit code、対象 HEAD、executor/account/model/CODEX_HOME/cwd、finish/G 結果と証跡 URL をこの記録へ追記する。
 
