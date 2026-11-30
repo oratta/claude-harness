@@ -42,6 +42,7 @@
 # リフレッシュしたときに無効化され、そのアカウントがログアウトしうる。使用量表示のために
 # 認証を壊すのは割に合わないので、非 active アカウントは前回値＋取得時刻の併記で扱う。
 #
+# USAGE_PROBE_SKIP_CODEX_REFRESH=1: snapshot 後の headroom write は保ち、付随 Codex 更新だけ省く。
 # テスト用オーバーライド（本番は未設定）:
 #   - USAGE_PROBE_RESPONSE_FILE:      全スロット共通で生 API JSON をこのファイルから読む
 #   - USAGE_PROBE_RESPONSE_FILE_<ID>: スロット別（id を大文字化し `-` を `_` に変換）。優先
@@ -675,7 +676,11 @@ if printf '%s\n' "$out" > "$tmp" 2>/dev/null; then
     # headroom の出力と終了コードは probe の結果に伝えない。テスト経路では、テストが
     # USAGE_PROBE_HEADROOM で明示したときだけ呼ぶ（本番の .headroom.json と ~/.codex の cache に触れないため）
     if [ "$test_mode" -eq 0 ] || [ -n "${USAGE_PROBE_HEADROOM:-}" ]; then
-      USAGE_SNAPSHOT="$SNAPSHOT" python3 -I "$(dirname "$0")/headroom.py" write --refresh-codex \
+      refresh_args=()
+      if [ "${USAGE_PROBE_SKIP_CODEX_REFRESH:-}" != 1 ]; then
+        refresh_args=(--refresh-codex)
+      fi
+      USAGE_SNAPSHOT="$SNAPSHOT" python3 -I "$(dirname "$0")/headroom.py" write ${refresh_args[@]+"${refresh_args[@]}"} \
         --now "$NOW" >/dev/null 2>&1 || true
     fi
   else
