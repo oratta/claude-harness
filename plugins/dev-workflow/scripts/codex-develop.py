@@ -308,7 +308,7 @@ def _cache_path(config_dir, home):
     return Path(config_dir) / 'codex-usage' / (digest + '.json')
 
 
-def _update_codex_cache(name, home, config_dir, now):
+def _update_codex_cache(name, home, config_dir, now, require_fresh=False):
     path = _cache_path(config_dir, home)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
@@ -337,14 +337,14 @@ def _update_codex_cache(name, home, config_dir, now):
                 value['resets'] = result['resets']
             write(path, value)
         except Exception:
-            value = previous
+            value = None if require_fresh else previous
         return name, value
 
 
-def read_codex_usages(mapping, config_dir, now):
+def read_codex_usages(mapping, config_dir, now, require_fresh=False):
     def update(name, home):
         try:
-            return _update_codex_cache(name, home, config_dir, now)
+            return _update_codex_cache(name, home, config_dir, now, require_fresh=require_fresh)
         except Exception:
             return name, None
 

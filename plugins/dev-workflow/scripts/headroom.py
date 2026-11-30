@@ -332,6 +332,30 @@ def _best(rows):
     return {'provider': best['provider'], 'account': best['account']} if best else None
 
 
+def launch_comparison(rows, now):
+    """Compare copies through the weekly reset, without reset rights.
+
+    Callers supply effective Claude rows and freshly verified Codex rows. This
+    does not alter compute's rows, deadlines, cache format or best selection.
+    """
+    cfg = settings()
+    copies = []
+    for source in sorted(rows, key=lambda r: r['provider'] != 'claude'):
+        row = dict(source)
+        if row['status'] == 'ok':
+            used, reset = row['used_pct'], row['weekly_reset_at']
+            if usage_view.finite_number(used) and usage_view.finite_number(reset):
+                hours = (reset - now) / 3600
+                rate = (cfg['normal_rate_pct_per_day'] / 24
+                        if cfg['normal_rate_pct_per_day'] is not None else
+                        used / max(WEEK_HOURS - hours, RATE_FLOOR_HOURS))
+                row['surplus_pct'] = segment_surplus(cfg['cap_7d_pct'] - used, rate, hours)
+            else:
+                row['surplus_pct'] = None
+        copies.append(row)
+    return {'accounts': copies, 'best': _best(copies)}
+
+
 def compute(now):
     cfg = settings()
     rows = _claude_rows(now, None, cfg) + _codex_rows(now, cfg)
