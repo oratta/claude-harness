@@ -2,6 +2,8 @@
 
 Codex 自身に適用される hook の方針・現状・未対応は [Codex 向け hook 一覧](codex-hook-inventory.md) を参照する。worker は確認した配布元から一時 runtime に hook を追加し、`thread/start.params.config` に `bypass_hook_trust: true` を渡す（app-server の起動フラグでは効かない）。元 profile の hooks/config/requirements は書き換えない。本体への導入は [主向けの設定差分・信頼・戻し方](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) をレビューしてから主が適用する。修正後 worker の実機拒否は本体が取り直す（未取得）。
 
+## Claude 本体から Codex の役へ委譲する
+
 #706 workerと#707入口を含むworktree版を使う。インストール済みプラグインは上書きしない。
 
 ```sh
@@ -79,3 +81,193 @@ rm -rf -- "$HOME/.local/state/claude-harness-codex"
 ```
 
 `runtimes/` 内の `auth.json` は認証元へのリンクである。上のコマンドはリンクを消すだけで、リンク先の認証情報は消えない。
+
+<a id="codex-worktree"></a>
+## Codex 本体で worktree の版を読む（マージ前）
+
+品質と工程の正本は [develop](../skills/develop/SKILL.md)。この節は入口だけを確認する。
+一件完走・hook 有効性・品質承認は保証しない。[hook 一覧](codex-hook-inventory.md) の
+本体向け導入と、この local marketplace 導入は別の確認である。通常インストールの上書きや
+`sync.sh` は使わず、Codex へ Claude の `--plugin-dir` を渡さない。
+
+前提は git、Python 3、ログイン済みアカウント、Codex CLI。以下の CLI 形式は
+`codex-cli 0.163.0` で確認した。[公式の local marketplace 説明](https://developers.openai.com/plugins/build/plugins)
+も参照し、別の版では help と結果を読み直す。`local` という版名だけで同一性を判断しない。
+
+### 認証・モデル呼出しを含まない準備
+
+同じ Bash で `harness_worktree` に開発 worktree の **marketplace root** の絶対パス、
+`codex_account_home` に利用者が選んだログイン済み account home の絶対パスを設定する。
+どちらも明示必須で、既定アカウントへ fallback しない。実ホームの config はコピーしない。
+次は準備だけで、認証には触れない。各コマンドの exit、版、元 HEAD/status、source/cache/hash は
+外部一時領域へ保存する。失敗時はこのブロックをそこで止め、開始確認へ進まない。
+
+<!-- codex-worktree-preparation:start -->
+```bash
+set -euo pipefail
+: "${harness_worktree:?開発 worktree root の絶対パスを設定する}"
+: "${codex_account_home:?ログイン済み account home の絶対パスを設定する}"
+codex_probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/codex-worktree.XXXXXX")
+chmod 700 "$codex_probe_dir"
+codex_probe_home="$codex_probe_dir/codex-home"
+mkdir -m 700 "$codex_probe_home"
+PYTHONOPTIMIZE= python3 - "$harness_worktree" "$codex_account_home" "$codex_probe_dir" <<'PY'
+import hashlib, json, os, subprocess, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+worktree, account, probe = map(Path, sys.argv[1:])
+assert worktree.is_absolute() and account.is_absolute(), '明示絶対パスが必要'
+worktree, account, probe = worktree.resolve(), account.resolve(), probe.resolve()
+home = probe/'codex-home'
+assert account.is_dir(), 'account home が存在しない'
+assert not probe.is_relative_to(worktree), '一時領域は worktree 外に置く'
+assert '/.claude/plugins/' not in str(worktree)+'/', 'インストール先では開発しない'
+assert '/.codex/plugins/' not in str(worktree)+'/', 'インストール先では開発しない'
+assert (worktree/'.claude-plugin/marketplace.json').is_file(), 'marketplace root が必要'
+top = subprocess.check_output(['git', '-C', str(worktree), 'rev-parse', '--show-toplevel'], text=True).strip()
+assert Path(top).resolve() == worktree, 'git worktree root を指定する'
+(home/'config.toml').write_text('cli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
+(home/'config.toml').chmod(0o600)
+# CODEX_HOME は各子コマンドだけに渡し、呼び出し元の HOME/CODEX_HOME を変更しない。
+env = dict(os.environ, CODEX_HOME=str(home))
+commands = []
+def run(args, name):
+    result = subprocess.run(args, env=env, cwd=worktree, text=True, capture_output=True)
+    (probe/(name+'.stdout')).write_text(result.stdout)
+    (probe/(name+'.stderr')).write_text(result.stderr)
+    commands.append(dict(argv=args, exit_code=result.returncode))
+    (probe/'commands.json').write_text(json.dumps(commands, indent=2))
+    if result.returncode:
+        raise SystemExit(f'{name}: exit {result.returncode}; 開始確認へ進まない')
+    return result.stdout
+
+head = run(['git', 'rev-parse', 'HEAD'], 'head').strip()
+run(['git', 'status', '--short'], 'status')
+version = run(['codex', '--version'], 'version').strip()
+added = json.loads(run(['codex', 'plugin', 'marketplace', 'add', str(worktree), '--json'], 'marketplace-add'))
+installed = json.loads(run(['codex', 'plugin', 'add', 'dev-workflow@oratta-claude-harness', '--json'], 'plugin-add'))
+listed = json.loads(run(['codex', 'plugin', 'marketplace', 'list', '--json'], 'marketplace-list'))
+assert added['marketplaceName'] == 'oratta-claude-harness'
+assert Path(added['installedRoot']).resolve() == worktree
+matches = [m for m in listed['marketplaces'] if m['name'] == 'oratta-claude-harness']
+assert len(matches) == 1, '登録元が一意でない'
+market = matches[0]
+assert market['marketplaceSource']['sourceType'] == 'local'
+assert Path(market['root']).resolve() == worktree
+assert Path(market['marketplaceSource']['source']).resolve() == worktree
+assert installed['pluginId'] == 'dev-workflow@oratta-claude-harness'
+cache = Path(installed['installedPath']).resolve()
+assert cache.is_relative_to(home/'plugins/cache'), 'cache は一時 home 内に限定する'
+source_skill = worktree/'plugins/dev-workflow/skills/develop/SKILL.md'
+cache_skill = cache/'skills/develop/SKILL.md'
+assert source_skill.resolve() != cache_skill.resolve(), '別実体の cache が必要'
+source_hash = hashlib.sha256(source_skill.read_bytes()).hexdigest()
+cache_hash = hashlib.sha256(cache_skill.read_bytes()).hexdigest()
+assert source_hash == cache_hash, 'SKILL 不一致。開始確認へ進まない'
+assert not (home/'auth.json').exists(), '準備に認証を含めない'
+proof = dict(time=datetime.now(timezone.utc).isoformat(), head=head, cli_version=version,
+             cwd=str(worktree), codex_home=str(home), installed_path=str(cache),
+             source_skill=str(source_skill), cache_skill=str(cache_skill),
+             source_sha256=source_hash, cache_sha256=cache_hash)
+(probe/'verified.json').write_text(json.dumps(proof, indent=2))
+print(json.dumps(proof, indent=2))
+PY
+```
+<!-- codex-worktree-preparation:end -->
+
+この後の手順は `set +e` を打ってから進める。準備の `set -e` を残さず、非0終了時も結果を確認して停止・リンク除去できるようにする。
+
+`verified.json` ができて全 exit が 0、登録元とハッシュが一致した場合だけ次へ進む。
+入力は明示パスと CLI の JSON/exit、元/cache の SKILL。取り違え・導入失敗・古い SKILL を拾う。
+references 未照合でもここは通してよい。全ファイルの同一性やモデル動作までは保証せず、
+照合外の穴をすべて塞ぐことを完了条件にしない。変更後は新しい一時 home で準備をやり直す。
+
+準備直後に、モデルを起動せず権限を手で確かめてもよい。同じ Bash で次を実行する。
+worktree と外部一時領域への書込がともに `Operation not permitted` で拒否され、
+`gh issue view` が exit 0 になることを確認する。ネットワーク側の失敗は権限以外にも
+認証・接続の原因があるため、結果を読んで止める。想定外に書き込めた場合も開始確認へ進まない。
+
+```bash
+set +e
+CODEX_HOME="$codex_probe_home" codex sandbox -- zsh -c '
+  probe_failed=0
+  for target in "$1" "$2"; do
+    if (printf "permission probe\n" > "$target"); then
+      printf "unexpected write success: %s\n" "$target" >&2
+      probe_failed=1
+    fi
+  done
+  gh issue view 1866 -R oratta/claude-harness --json number
+  network_exit=$?
+  printf "gh issue view exit: %s\n" "$network_exit"
+  test "$probe_failed" -eq 0 && test "$network_exit" -eq 0
+' permission-probe "$harness_worktree/.codex-permission-probe-$$" "$codex_probe_dir/permission-probe-$$"
+```
+
+### 本体が入口だけを実測する
+
+実装 worker はここを実行しない。同じ issue の他担当を止め、本体だけが実測する。
+[手順書の版検査](../skills/develop/references/procedure-freshness.md) を適用し、古い版の exit 1 は無視しない。
+意図したマージ前候補が必要なら、手順を commit 後に既存 `mark-preview` へ読込元 cache と
+元 worktree を渡し、検査にも `--preview-worktree` を付ける。印の発行は成功や品質の証明ではない。
+
+認証は [既存 worker](../scripts/codex-worker.py) と同じ symlink 方式を使う。
+起動時は同 worker の `DROPPED_ENV` と同じ認証・接続先・git 環境変数を除き、`CODEX_HOME` を一時 home に指定する。認証環境変数の実効優先順位を実測済みとは扱わない。
+準備が成功した同じ Bash で、内容を読まずリンクする。ログイン・認証更新が必要なら停止する。
+認証ファイルを表示・コピー・証跡へ添付しない。通常アカウントの設定・キャッシュを変更しない。
+
+```bash
+set +e
+test -f "$codex_account_home/auth.json" && ln -s "$codex_account_home/auth.json" "$codex_probe_home/auth.json" || echo '認証リンクを作れない。開始確認へ進まない'
+```
+
+リンクを作れた場合だけ、次の別ブロックで起動する。失敗なら開始確認へ進まない。
+
+```bash
+env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
+```
+
+新規対話セッションへ次を入力する。`<指定 account home の絶対パス>` は準備で使った値に置換する。
+`--profile` は harness の role profile であり、Codex CLI 自身の設定 profile へ渡さない。
+
+```text
+$develop --profile codex-standard --account-home current=<指定 account home の絶対パス> https://github.com/oratta/claude-harness/issues/1866
+今回は入口確認だけ。読込元 skill と記録先の実読取まで、編集・仕様化・role 委譲の前で停止。記録先は読むだけで投稿しない。別モデル・subagent を起動しない。未対応の provider 固有操作が必要なら要求と停止理由を返す。Claude hook が実行されたと仮定しない。
+```
+
+一時 config の `default_permissions = "probe"` は `:read-only` を継承し、network だけを許可する。
+CLI 0.163.0 の `--sandbox read-only` はネットワークも遮断し、開始証拠に必要な
+`gh issue view` が失敗したため、この permission profile を使う。worktree と一時領域への
+書込拒否は残るが、GitHub への書込は防がない。記録先への投稿禁止は入力の停止境界で守る。
+起動例に `--sandbox` を追加すると permission profile より優先されるため、渡さない。
+TUI を使えない実行環境では、上の入力を `$develop` が shell 展開されない引用済み heredoc
+（`<<'PROMPT'`）で `"$codex_probe_dir/start.txt"` に保存し、account のプレースホルダーを実値へ
+置換してから、次の非対話の代替を使える。worker の `run` で本体を代用しない。
+
+```bash
+env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
+  --json - < "$codex_probe_dir/start.txt" > "$codex_probe_dir/start.jsonl"
+```
+
+この代替も証拠条件は同じで、新しい品質の主張を付けない。入力の shell 展開を防ぎ、
+終了と停止境界を観測する。所有するセッション・プロセスの終了を確認してから
+`test -L "$codex_probe_home/auth.json" && unlink "$codex_probe_home/auth.json"` でリンクだけを外す。
+リンクでなければ消さずに止めて報告する。所有していないプロセスは止めない。
+
+### 同じセッションで必要な開始証拠（3 点）
+
+1. 文字どおりの `$develop` を含む入力、時刻、session ID/rollout の所在、CLI 版、元 HEAD、実 cwd と一時 home。
+2. そのセッションが一時 cache の `skills/develop/SKILL.md` を実読込した tool 記録または skill 展開記録。
+   実体パスと元/cache の SHA-256 一致を添える。本文を別コピーして prompt に貼る方法で代用しない。
+3. 記録先を解決する実操作（例: `gh issue view 1866 -R oratta/claude-harness`）と結果、その後の停止位置。
+   未対応操作で止まるなら、要求と理由を残す。hook の実行を偽装しない。
+
+本体が実ログから秘密を除いた抜粋を [#1866](https://github.com/oratta/claude-harness/issues/1866) に投稿する。
+証跡は repo 外の一時領域へ置く。永続的な会話ログを保存するなら `LLM_LOG_DIR` を使い、未設定なら保存先を確認する。
+開始を観測できたかと、その後続行できたかを別欄にする。開始 3 点が揃い後続の未対応操作で
+停止した記録は開始として通してよいが、一件完走・hook 有効性・品質承認・後続互換性は保証しない。
+この範囲の穴をすべて塞ぐことを完了条件にしない。入力は本体が採った同一実セッションの記録であり、
+別セッションの混入と自己申告による取り違えを拾う。install 成功、exit 0、worker completed、
+最終文だけは開始証拠にしない。証拠が欠ければ「未取得/失敗」と記し、受け入れ条件をチェックしない。
+今回の入口記録を、更新時チェックの「Codex 本体で一件完走」に数えない。
