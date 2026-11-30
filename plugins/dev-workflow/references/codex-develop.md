@@ -55,19 +55,19 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 | W: 実装・TDD・verify・修正 | implement | implement |
 | W: archive・Draft PR・仕様宣言 | finish | implement |
 | G: ゲートの照合・記録 | gate | implement |
-| G が必要とする独立 PR レビュー | review | impl-review（read-only） |
+| G が必要とする独立 PR レビュー | review | impl-review（砂場なし・対象編集禁止） |
 | 判断側の修正方針 | decider | decider（read-only） |
 
 ## 品質と transport 差分
 
 - 仕様要否、review、必須検査、archive、差戻し、次工程への進行は develop と roles の正本で管理する。adapter に別の承認台帳や品質 gate を置かない。phase は role 指示選択ラベルであり、工程順を強制しない。
-- read-only reviewer は GitHub に書かず、本体が既存正本の書式で結果を代理投稿する。投稿成功前に後続へ進まない。write role は親環境で GitHub 読み書き、commit、push、Draft PR 作成まで自分で完了する。
-- completed は transport 完了だけを表す。最終回答と error_kind を確認し、仕様承認・テスト証拠・独立 review・gate を省略しない。merge / auto-merge は禁止する。
+- reviewer は GitHub に書かず、本体が結果を代理投稿する。投稿成功前に後続へ進まない。write role は親環境で GitHub 読み書き、commit、push、Draft PR 作成まで自分で完了する。read-only の強制は spec-review / decider / explore / summarize に維持し、review / impl-review は砂場なし・対象編集禁止と自己再実行の専用契約に従う。認証固定・実行失敗の扱いは維持する。
+- completed は transport 完了だけを表す。本体は PR レビューの exit 0 / completed / error_kind=null / review_integrity.valid=true を確認してから G へ渡す。比較欠落・無効は更新版 worker で取り直し、G も無効結果を合格にしない。自己再実行不能は未完了。仕様承認・テスト証拠・独立 review・gate を省略せず、merge / auto-merge は禁止する。
 - Claude hooks は Codex に自動適用されない。対象 repo の必須検査を指示と結果に明記し、実行不能を合格扱いしない。read-only policy 以外に sandbox 保証を推定しない。
 - 停止は Agent または起動した前景 command を止める。結果 JSON を受け取れず終了した場合は、記録先と worktree から同じ工程を fresh phase としてやり直す。
 - request は private directory に置く。worker は静的検証後、thread/start 前に model/list で系統名を解決するか完全 ID を照合し、そのモデルに対して effort を検証する。結果 JSON は要求値と実効値・観測元を分け、未観測値を推測しない。
 - G が通常経路で `codex exec`、companion、または Claude reviewer を呼ぶ場面では、それを実行せず `needs-reviewer` を返す。本体は「起動と role 解決」で phase `review` を開始し、その結果を新しい G に渡す。review phase は `skills/develop/references/roles/gate-runner.md` と `skills/pr-review-gate/stages/reviewer-brief.md` を正本として request に含めるため、fresh reviewer も手順 2-1 の三表を含むレビュアー向け指示ブロックを参照する。G は返す前に、ゲート自身の着手確認と同一 PR/HEAD の重複防止を実施する。本体は G を段ごとに新しく起こし（Claude の G も再開しない）、起動指示に `レビュー経路: adapter` の 1 行を書く。この義務は `skills/develop/SKILL.md` の「Role profile の選択」節が、行による経路の判別は `skills/develop/references/roles/gate-runner.md`「レビュー経路の判別」が正本である（ここには再掲しない）。起動指示に行が無い G は従来経路として扱う（Claude の G は Codex を直接呼ぶ。Codex の G は prompt の禁止により呼ばない）。手渡しで起こされた後任 G は fresh G に含む（`skills/develop/references/roles/gate-runner.md`「レビュー経路の判別」）。
-- 4 例外を処理する前に `references/codex-develop-exceptions.md` を必ず Read し、起動不可時の非起動・dispatch と復帰契約に従う。
+- 一時書き込みレビューと残る 3 例外を処理する前に `references/codex-develop-exceptions.md` を必ず Read し、通常レビューへの復帰と起動不可時の非起動・dispatch に従う。
 - `needs-reviewer` の補足要求と terminal `review-incomplete` は、処理前に `skills/develop/references/gate-result.md` の該当 Status を必ず Read して従う。
 - burn 接続、全 account の配分、使用量集計は別 issue の範囲とする。
 - Codex が選ばれたことを理由に仕様を必須化しない。正本どおり W が理由付きで「仕様化判断: しない」を返した場合、本体は実装工程へ進む。仕様が必要な場合は正本の R1 承認条件を適用する。

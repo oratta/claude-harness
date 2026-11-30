@@ -21,12 +21,13 @@ G の return に `issue で承認済み:` があれば、CI の見張りの前�
 needs-reviewer → adapter 経路では G は full でも light でもこれを返す。本体は次の順で進む:
      ① `plugins/dev-workflow/references/codex-develop.md`「起動と role 解決」を必ず Read し、phase `review` の投げ先を選び直す。
      ② 同正本の監査項目を dispatch 記録として投稿する。投稿に成功するまでレビュアーを起動しない
-     ③ 同正本の provider 操作でレビュアーを起動する
+     ③ 同正本の provider 操作でレビュアーを起動する。Codex PR レビューは対象編集・commit/push/GitHub 投稿を禁止し、親の一時領域で関連テスト・lint を自己再実行する。再実行不能は未完了で返す。
         一周目で payload に区画があり executor が claude なら、区画ごとに 1 体ずつ並列に起こす。description は
         `Reviewer: 区画 <k>/<n> for PR #<N> (#<issue>)` とする。executor が codex なら区画を使わず差分全体を 1 つの request に渡す。
      ④ レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。review phase の executor が codex なら、worker の結果 JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` も G に渡す。resolved が未観測なら null をそのまま渡し、要求値や dispatch 時の model で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result ブロックと一緒に起動指示で渡す
         （pr-review-gate stages/prepare-reviewer.md「needs-reviewer の return」）。Codex の G は新しい phase gate を開始してその入力に渡す（codex-develop.md「品質と transport 差分」）
         全区画の要約が揃ってから、各要約の先頭に `区画 <k>/<n>` の見出しを付けてまとめ、照合と振り分けの G を 1 体だけ起こして渡す（G は見出しの有無で区画レビューかを判定する）。
+     Codex 結果は本体が exit 0 / completed / error_kind=null / review_integrity.valid=true を確認してから G へ渡す。比較欠落・無効や実行失敗は合格の根拠にしない。G も同条件を確認し、輸送成功を品質承認にしない。
      通常の初回レビュー依頼も補足要求も同じ ①〜④ で進める。`needs-reviewer` が一周目照合の補足要求である場合に限り、③ のレビュアーへ
      同じレビューの固定 HEAD・元の三表・残差・補足済み回数を payload のまま渡し、不足分だけを補わせる。補足結果は照合と振り分けの G を新しく起こして渡す（補足済み回数は G が最新の `レビュー三表:` の PR コメントから読むので、fresh thread でもリセットされない）
      補足は `一周目の区画:` の構成と既存 ID のまま、元の三表を置き換えず残差だけを補う。区画を計算し直さず、差分全体のレビューを始めない。

@@ -47,20 +47,12 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
   done
 }
 
-@test "review (#1649): launch permission controls Claude retry and owner evidence recovery" {
+@test "review (#1895): temp-writing tests use normal review and validate integrity" {
   contract="$PLUGIN_DIR/references/codex-develop-exceptions.md"
-  allowed="$(grep -F '起動許可なら' "$contract")"
-  for token in 'Claude のレビュアー' '同じ固定 HEAD' '同一パス' 'TMPDIR' 'BATS_TMPDIR' '補足済み回数を増やさず' '`review-incomplete` で止めない'; do
-    grep -qF "$token" <<<"$allowed"
-  done
-  blocked="$(grep -F '起動不可なら' "$contract")"
-  for token in 'Claude も代替の Codex 役も起こさず' '保留' 'CI/W の結果で代用せず' 'writableRoots を追加しない'; do
-    grep -qF "$token" <<<"$blocked"
-  done
-  for token in 'read-only 権限' '主の結果だけで合格にしない' '独立レビュー完了結果と証拠 URL' '必須記録が不足' '補足のみ' '修正サイクル' '同じ HEAD・同じ範囲' '再依頼しない'; do
+  for token in '通常レビューへの復帰' '同じ固定 HEAD' '主の再実行は求めない' 'review_integrity.valid=true' 'exit 0' 'completed' 'error_kind=null' '自己再実行' 'fresh G'; do
     grep -qF "$token" "$contract"
   done
-  grep -qF 'export TMPDIR=<パス> BATS_TMPDIR=<パス>' "$REVIEWER_BRIEF"
+  grep -qF '親の一時領域' "$REVIEWER_BRIEF"
 }
 
 @test "docs (#405): model example and explanation accept families and exact IDs" {
