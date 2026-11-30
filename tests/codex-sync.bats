@@ -63,6 +63,16 @@ teardown() {
 }
 
 fake_cli() { export PATH="$BIN:$PATH"; }
+@test "without codex flag marketplace list and upgrade continue without shared distribution" {
+  fake_cli
+  printf 'existing instructions\n' > "$CODEX_HOME/AGENTS.md"
+  printf 'project_doc_max_bytes=4096\n' > "$CODEX_HOME/config.toml"
+  run run_sync
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$(printf 'plugin marketplace list --json\nplugin marketplace upgrade fixture --json')" ]
+  [ "$(cat "$CODEX_HOME/AGENTS.md")" = 'existing instructions' ]
+  [ "$(cat "$CODEX_HOME/config.toml")" = 'project_doc_max_bytes=4096' ]
+}
 run_sync() { /bin/sh "$SYNC" --no-pull > "$OUT" 2> "$ERR"; }
 assert_no_success() {
   ! grep -q '更新が完了\|確認が完了' "$ERR" || return 1
