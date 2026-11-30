@@ -15,7 +15,7 @@ V が起動不可なら本体は「実行不能」と request の error を (3b)
 
 本体が以下を実行する。HEAD が変わった場合は既存の handover の再開確認に従い、古い結果を流用しない。
 
-1. 同じ固定 HEAD を確認し、W と別 thread の通常 review を `request --phase review --request-kind normal` で依頼する。コード/三表レビューと関連テスト・lint の自己再実行を完了させる。独立性・三表・全体テストを手元で回さない規則は維持する。
+1. 同じ固定 HEAD を確認し、W と別 thread の通常 review を `request --phase review --request-kind normal` で依頼する。コード/三表レビューと関連テスト・lint の自己再実行を完了させる。CI/W の結果では代用しない。独立性・三表・全体テストを手元で回さない規則は維持する。
 2. 本体は Codex worker の exit 0 / completed / error_kind=null / review_integrity.valid=true を確認してから G に渡す。比較結果の欠落・無効、実行失敗、自己再実行不能は合格にしない。旧 worker 結果は更新版で取り直す。輸送成功だけでも品質合格にはしない。
 3. 独立レビュー完了結果と証拠 URL を fresh G に渡す。G も比較の有効性を確認し、手順 5 に直行しない。本体は待ちの解消を記録して `needs-approval` を外す。別の保留理由があれば `needs-approval` を維持し、理由を明記する。
 

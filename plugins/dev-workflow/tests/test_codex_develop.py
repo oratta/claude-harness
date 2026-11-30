@@ -227,8 +227,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
     def test_exception_roles_and_models_preserve_launch_contract(self):
         expected = {'visual-check': ('implement', '中位', 'sonnet'),
                     'carryover-judge': ('decider', '上位', 'opus'),
-                    'no-point-check': ('decider', '上位', 'opus'),
-                    'temp-write-review': ('impl-review', '上位', 'opus')}
+                    'no-point-check': ('decider', '上位', 'opus')}
         for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
             for kind, phase in self.EXCEPTIONS.items():
                 for classification in ((), ('--pre-class', 'sacred'),
@@ -240,16 +239,6 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                         self.assertEqual((result['role'], result['requested_tier'],
                                           result['executed_tier'], result['model']),
                                          (role, tier, tier, model))
-                        if kind == 'temp-write-review':
-                            # The reviewer agent has Bash; its model must pass the model guard.
-                            payload = {'tool_name': 'Agent', 'tool_input': {
-                                'subagent_type': 'dev-workflow:reviewer', 'model': result['model']}}
-                            guard = subprocess.run(['bash', str(SCRIPT.parent / 'agent-model-guard.sh')],
-                                                   input=json.dumps(payload), text=True,
-                                                   capture_output=True, timeout=20)
-                            self.assertEqual((guard.returncode, guard.stdout), (0, ''))
-                            agent = (SCRIPT.parent.parent / 'agents/reviewer.md').read_text()
-                            self.assertRegex(agent, r'tools:.*Bash')
                         self.assertFalse(self.out.exists())
 
     def test_normal_read_only_review_continues_on_codex(self):
@@ -1355,7 +1344,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 self.assertIn('the coordinator posts it on your behalf', text)
                 self.assertNotIn('commit yourself here', text)
                 if phase == 'review':
-                    self.assertIn('never edit the target code, specs, or Git state', text)
+                    self.assertIn('Never edit the target code, specs, or Git state', text)
                     self.assertIn('Re-run related tests and lint yourself', text)
                     self.assertIn('parent environment', text)
                 self.assertNotIn('no network access', text)

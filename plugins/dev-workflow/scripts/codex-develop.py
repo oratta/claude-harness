@@ -704,8 +704,7 @@ def prompt(phase, instructions, state, *, plugin_root=None):
     root_note = ''
     if phase in ('gate', 'review'):
         root_note = f'''Plugin root: {plugin_root or ROOT}
-Work and changes stay in the cwd above. Plugin root is read-only: it is only where the canonical
-sources and the check scripts they name are read. Read only the details an entry conditionally points to,
+Work and changes stay in the cwd above. Plugin root is read-only: read canonical sources and their check scripts there. Read only the details an entry conditionally points to,
 resolving them at that moment: `stages/foo.md` resolves to <Plugin root>/skills/pr-review-gate/stages/foo.md
 and `skills/...` resolves to <Plugin root>/skills/... . Do not read details ahead of their condition.
 '''
