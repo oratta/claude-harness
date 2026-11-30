@@ -22,7 +22,7 @@ model は両方の start に渡し、effort は `turn/start` だけへ渡す。e
 
 ## role policy
 
-`implement` / `spec-write` と PR レビュー役 review / impl-review は `danger-full-access`（turn は `{"type":"dangerFullAccess"}`）で動く。全 role は `approvalPolicy=never`。spec-review / decider / explore / summarize は read-only で writableRoots を持たず、networkAccess は decider だけ false、残りは true。PR レビューは対象編集・commit・push・GitHub 投稿をせず、親の一時領域を使って関連テストを自己再実行する。実 Codex の検証証拠は changes/1895.md に記録する（実測前は未取得）。
+`implement` / `spec-write` と PR レビュー役 review / impl-review は `danger-full-access`（turn は `{"type":"dangerFullAccess"}`）で動く。全 role は `approvalPolicy=never`。spec-review / decider / explore / summarize は read-only で writableRoots を持たず、networkAccess は decider だけ false、残りは true。PR レビューは対象編集・commit・push・GitHub 投稿をせず、親の一時領域を使って関連テストを自己再実行する。実 Codex の検証証拠は changes/1895.md に記録する（関連テストの自己再実行・cwd 外の書き込み・対象の前後比較を実測済み）。
 
 PR レビューは開始前と App Server 終了後に Git 用最小環境で HEAD と `git status --porcelain=v1 --untracked-files=all -z` を取得する。結果の `review_integrity` は `{valid, reason, before, after}`、snapshot は `{head, status}`（NUL は JSON エスケープ）、取得不能は null。他 role は review_integrity=null。前後一致なら valid=true / reason=null（開始時 dirty でも可）、差なら reason=target_changed、取得失敗なら snapshot_failed とし valid=false / exit 2。開始前の取得失敗では起動しない。既存 error_kind が無いときだけ review_target_changed / review_snapshot_failed を入れ、本文・usage・ID・終了状態は保持する。対象外・ignored・status 不変の内容変更・途中の変更と復元は検出できず、書き込み防止や自動復元はしない。
 

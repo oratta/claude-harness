@@ -16,8 +16,8 @@
 
 ## 3. 統合と実 Codex での受け入れ確認
 
-- [ ] 3.1 実 Codex impl-review を変更後の `python3 plugins/dev-workflow/scripts/codex-worker.py run --request <repo 外の request>` 経由で起動し、`bats plugins/dev-workflow/tests/pr-state.bats` と repo 外に用意した `mktemp` を使うテスト 1 件をレビュアー自身に再実行させる。固定 HEAD・正確なコマンド・出力・各 exit 0・親から継承した一時領域・cwd 外への書き込みプローブ・worker の review_integrity.valid=true / exit 0・要求/解決/観測モデルを記録する。PR 作成後にその PR に証拠を載せるまで受け入れ完了にしない。fake 回帰や worker の completed だけを実測の代わりにしない。request・テスト・生ログは TMPDIR または mktemp -d で作った repo 外の場所に置く。触る範囲: plugins/dev-workflow/scripts/CODEX-WORKER.md:25-39（実測の参照）, plugins/dev-workflow/changes/1895.md（新規・証拠追記）
-- [ ] 3.2 `bash scripts/test.sh` と `openspec validate codex-pr-review-unsandboxed --type change --strict` を実行し、exit 0 と実測件数を記録する。特定の過去件数を期待値にせず、失敗は成功として扱わない。触る範囲: plugins/dev-workflow/changes/1895.md（新規・検査結果追記）
+- [x] 3.1 実 Codex impl-review を変更後の `python3 plugins/dev-workflow/scripts/codex-worker.py run --request <repo 外の request>` 経由で起動し、`bats plugins/dev-workflow/tests/pr-state.bats` と repo 外に用意した `mktemp` を使うテスト 1 件をレビュアー自身に再実行させる。固定 HEAD・正確なコマンド・出力・各 exit 0・親から継承した一時領域・cwd 外への書き込みプローブ・worker の review_integrity.valid=true / exit 0・要求/解決/観測モデルを記録する。PR 作成後にその PR に証拠を載せるまで受け入れ完了にしない。fake 回帰や worker の completed だけを実測の代わりにしない。request・テスト・生ログは TMPDIR または mktemp -d で作った repo 外の場所に置く。触る範囲: plugins/dev-workflow/scripts/CODEX-WORKER.md:25-39（実測の参照）, plugins/dev-workflow/changes/1895.md（新規・証拠追記）
+- [x] 3.2 `bash scripts/test.sh` と `openspec validate codex-pr-review-unsandboxed --type change --strict` を実行し、exit 0 と実測件数を記録する。特定の過去件数を期待値にせず、失敗は成功として扱わない。触る範囲: plugins/dev-workflow/changes/1895.md（新規・検査結果追記）
 
 ## Workflow follow-up
 
