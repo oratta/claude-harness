@@ -223,6 +223,26 @@ else:
     def reset_calls(self):
         self.calls.unlink(missing_ok=True)
 
+    def test_epic_selection_records_the_checked_cache_before_exec(self):
+        home = self.codex()
+        output = self.root / 'selection.json'
+        self.env['EPIC_CODEX_SELECTION'] = str(output)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        selected = json.loads(output.read_text())
+        self.assertEqual(selected['account'], 'work')
+        self.assertEqual(selected['home'], str(home))
+        self.assertEqual(selected['plugin_root'], str(self.cache(home)))
+        self.assertRegex(selected['fingerprint'], r'^sha256:[0-9a-f]{64}$')
+        self.assertEqual(self.recorded('launch')[0]['home'], str(home))
+
+    def test_epic_selection_write_failure_stops_launch(self):
+        self.codex()
+        self.env['EPIC_CODEX_SELECTION'] = str(self.root / 'absent' / 'selection.json')
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.recorded('launch'), [])
+
     def test_old_or_unknown_maximum_is_excluded_for_both_modes(self):
         old = self.codex('old', used=1)
         unknown = self.codex('unknown', used=2)

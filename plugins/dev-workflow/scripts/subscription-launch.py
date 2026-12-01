@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 
@@ -58,7 +59,7 @@ def installed_procedures(home, timeout):
     return cache, worktree
 
 
-def procedure_statuses(homes):
+def procedure_statuses(homes, selections):
     if not homes:
         return {}
     freshness = procedure_check()
@@ -86,6 +87,8 @@ def procedure_statuses(homes):
                                            lambda: freshness.valid_preview(args, loaded))
         if status in ('same', 'preview'):
             statuses[sid] = None
+            selections[sid] = dict(account=sid, home=str(Path(home).resolve()),
+                                   plugin_root=str(cache), fingerprint=loaded)
         elif status == 'old':
             statuses[sid] = 'procedure-old'
         else:
@@ -127,7 +130,8 @@ def collect(mode, now):
             if eligible_for_procedure_check(row):
                 candidates[sid] = account['home']
         rows.append(row)
-    procedures = procedure_statuses(candidates)
+    selections = {}
+    procedures = procedure_statuses(candidates, selections)
     for index, row in enumerate(rows):
         sid = row['account']
         if row['provider'] == 'codex' and procedures.get(sid):
@@ -135,7 +139,21 @@ def collect(mode, now):
     notes = [] if accounts else ['codex:register-required']
     if unattended and not accounts:
         notes.append('codex:unattended')
-    return headroom.launch_comparison(rows, now), accounts, notes
+    return headroom.launch_comparison(rows, now), accounts, notes, selections
+
+
+def write_selection(path, selection):
+    target = Path(path)
+    if not target.is_absolute():
+        raise ValueError('selection path must be absolute')
+    with tempfile.NamedTemporaryFile(mode='w', dir=target.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(selection, handle)
+            handle.close()
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def five_hour_limited(row):
@@ -168,7 +186,7 @@ def main(argv):
         return 2
     try:
         headroom.settings()  # Reject configuration errors before any update or launch.
-        result, accounts, notes = collect(mode, int(time.time()))
+        result, accounts, notes, selections = collect(mode, int(time.time()))
     except headroom.ConfigError as exc:
         sys.stderr.write(f'{mode}: {exc}\n')
         return 2
@@ -193,6 +211,14 @@ def main(argv):
         defaults = env.get('CLD_DEFAULT_ARGS', '')
     words = [word for word in re.split(r'[ \t\n]+', defaults) if word]
     cli = 'codex' if provider == 'codex' else 'claude'
+    if mode == 'cdx' and (output := env.pop('EPIC_CODEX_SELECTION', None)):
+        try:
+            write_selection(output, selections[sid])
+        except (OSError, ValueError):
+            sys.stderr.write(f'{mode}: cannot record epic selection\n')
+            return 1
+    if mode == 'cdx' and env.pop('EPIC_CODEX_PREFLIGHT', '') == '1':
+        return 0
     try:
         os.execvpe(cli, [cli, *words, *args], env)
     except OSError:
