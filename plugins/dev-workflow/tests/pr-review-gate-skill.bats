@@ -944,8 +944,6 @@ $(nonblocking_para '段 C（')"
 
 @test "merge (#1912): the PR's own record issue and children that have sub-issues are not matched, in the stage file and the spec" {
   spec="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  [ -d "${PLUGIN_DIR}/../../openspec/changes/unit-criteria-followup" ] &&
-    spec="${PLUGIN_DIR}/../../openspec/changes/unit-criteria-followup/specs/dev-workflow-pr-review-gate/spec.md"
   for f in "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md" "$spec"; do
     has_all "$(cat "$f")" 'いまの PR の記録先 issue 自身でなく' '`sub_issues_summary.total` が 1 以上でない' '`null` や空は 0 とみなす'
   done
@@ -953,8 +951,6 @@ $(nonblocking_para '段 C（')"
 
 @test "merge (#1912): an in-progress needs-approval child stays in the check, and a new child is made only when every match is in progress" {
   spec="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  [ -d "${PLUGIN_DIR}/../../openspec/changes/unit-criteria-followup" ] &&
-    spec="${PLUGIN_DIR}/../../openspec/changes/unit-criteria-followup/specs/dev-workflow-pr-review-gate/spec.md"
   for f in "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md" "$spec"; do
     c="$(cat "$f")"
     has_all "$c" '`needs-approval` の付いた子を含む）' '作業中でなく `needs-approval` の付いていない子を足せる先とする' \
