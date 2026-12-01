@@ -15,10 +15,8 @@ setup() {
   [ -f "$MOD" ]
 }
 
-@test "hooks.json: the command hooks remain next to modules" {
-  jq -e 'keys == ["hooks", "modules"]' "$HOOKS_JSON"
-  # 登録ごとの中身は各 hook のテストが見る。ここは modules と同居できていることだけを見る。
-  jq -e '[.hooks[][].hooks[] | select(.type == "command")] | length > 0' "$HOOKS_JSON"
+@test "hooks.json: registers the mod and nothing else" {
+  jq -e '. == {"modules": ["./register.ts"]}' "$HOOKS_JSON"
 }
 
 @test "register.ts: imports only the claude-code types and targets only Artifact" {

@@ -4,7 +4,7 @@
 
 ## 1. 検査と配置
 
-- [ ] 1.1 `tests/hooks-json-top-level-keys.bats` を先に書く。`git ls-files -- 'plugins/*/hooks/hooks.json'` を列挙し（`plugins/dev-workflow/hooks/codex/hooks.json` は明示的に除く）、6 件以上あることを確かめ、`jq -e 'if has("modules") then (keys - ["description","modules"]) == [] else (keys - ["description","hooks"]) == [] end'` で判定する。`modules` と `hooks` が同居した fixture が落ちることも 1 件で確かめる。テスト名は ASCII、`[[ ]]` には `|| return 1` を付ける。確認: dev-workflow の違反で落ちる（Red）。 触る範囲: tests/hooks-json-top-level-keys.bats（新規）
+- [ ] 1.1 `tests/hooks-json-top-level-keys.bats` を先に書く。`git ls-files -- 'plugins/*/hooks/hooks.json'` を列挙し（`plugins/dev-workflow/hooks/codex/hooks.json` は明示的に除く）、6 件以上あることを確かめ、`jq -e 'if has("modules") then (keys - ["description","modules"]) == [] else (keys - ["description","hooks"]) == [] end'` で判定する。`modules` と `hooks` が同居した fixture が落ちること、`{"hooks":{},"x":1}` が落ちること、最上位キーは規則どおりで `.hooks` の内側が誤った fixture が通ることも 1 件ずつで確かめる。テスト名は ASCII、`[[ ]]` には `|| return 1` を付ける。確認: dev-workflow の違反で落ちる（Red）。 触る範囲: tests/hooks-json-top-level-keys.bats（新規）
 - [ ] 1.2 dev-workflow の hooks.json から `"modules": ["./register.ts"],` の行だけを Edit で消す。確認: `git diff --exit-code origin/main -- plugins/dev-workflow/hooks/hooks.json` が exit 0。 触る範囲: plugins/dev-workflow/hooks/hooks.json:2-2
 - [ ] 1.3 `register.ts`・`artifact-defer.bats`・`changes/1903.md` を `git mv` で `plugins/tool-defer/` の `hooks/`・`tests/`・`changes/` へ移す。`register.ts` の中身は変えない。確認: `git diff --exit-code origin/main -- plugins/dev-workflow` が exit 0。 触る範囲: plugins/dev-workflow/hooks/register.ts:1-9、plugins/dev-workflow/tests/artifact-defer.bats:1-54、plugins/dev-workflow/changes/1903.md:1-10
 - [ ] 1.4 `plugins/tool-defer/tests/artifact-defer.bats` の 2 本目（`the command hooks remain next to modules`）を `jq -e '. == {"modules": ["./register.ts"]}'` の検査に置き換える。残り 3 本は変えない。確認: hooks.json が無い間は落ちる（Red）。 触る範囲: plugins/dev-workflow/tests/artifact-defer.bats:18-22（移動後は plugins/tool-defer/tests/artifact-defer.bats:18-22）
@@ -22,7 +22,7 @@
 - [ ] 3.1 scratchpad の空ディレクトリに `git archive HEAD plugins/tool-defer` を展開し、`--plugin-dir <写し>/plugins/tool-defer` の対話セッションと `--plugin-dir` なしの対話セッションを比べる（作業フォルダ・モデル・最初の発言・導入済みプラグインは同じ。dev-workflow は `--plugin-dir` で渡さない）。確認: 最初の応答の `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` の差が 10,000 以上、対象側で ToolSearch のあと `Artifact` の `action=list` が成功。 触る範囲: なし（scratchpad だけ）
 - [ ] 3.2 隔離した設定先で、HEAD の写しを marketplace に足して `tool-defer` を install する。実際の `~/.claude` は書き換えない。確認: 確認が出ず、有効になり、対話セッションで効く。 触る範囲: なし（scratchpad だけ）
 - [ ] 3.3 一時 `CODEX_HOME` で HEAD の dev-workflow を入れ、`hooks/list` を取る。`tool-defer` も有効にした場合も取る。確認: dev-workflow だけなら 17 件・警告なし、`tool-defer` を足しても 17 件が残る。 触る範囲: なし（scratchpad だけ）
-- [ ] 3.4 `plugins/tool-defer/changes/1903.md` を書き直す（新しい計測値・導入の手順・別プラグインにした理由・dev-workflow の hooks.json に差分が無く Codex で 17 件のままであること。`develop-channel-mode.bats が落ちる` の記述は消す）。確認: 3.1〜3.3 の値と一致する。 触る範囲: plugins/dev-workflow/changes/1903.md:1-10（移動後は plugins/tool-defer/changes/1903.md）
+- [ ] 3.4 `plugins/tool-defer/changes/1903.md` を書き直す（有効にした場合としない場合の両方のトークン値・mod を読まない古い Claude Code では確かめていない旨と `claude plugin validate plugins/tool-defer` の結果・導入の手順・別プラグインにした理由・dev-workflow の hooks.json に差分が無く Codex で 17 件のままであること。`develop-channel-mode.bats が落ちる` の記述は消す）。確認: 3.1〜3.3 の値と一致する。 触る範囲: plugins/dev-workflow/changes/1903.md:1-10（移動後は plugins/tool-defer/changes/1903.md）
 
 ## 4. 全体の検査
 
@@ -30,5 +30,5 @@
 
 ## Workflow follow-up
 
-- PR 本文の置き場・計測値・検証結果を書き換え、dev-workflow 前提の記述を消す。「マージ後にすること」に導入コマンドを載せる。
+- PR 本文の置き場・計測値・検証結果を書き換え、dev-workflow 前提の記述を消す。有効にした場合としない場合の両方のトークン値（受け入れ条件 1）と、mod を読まない古い Claude Code では確かめていない旨および `claude plugin validate plugins/tool-defer` の結果（受け入れ条件 2 の後半）を書く。「マージ後にすること」に導入コマンドを載せる。
 - `openspec archive defer-artifact-tool --yes` のあと、仕様宣言を `仕様: 更新した` の形で取り直す。
