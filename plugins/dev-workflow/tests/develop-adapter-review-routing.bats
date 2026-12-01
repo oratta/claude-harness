@@ -36,32 +36,23 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
 step4() { develop_procedures; }
 startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 
-@test "review (#1649): temporary-directory routing covers bash and pytest as well as bats" {
+@test "review (#1649): temp-writing tests use the shared exception contract" {
   for file in "$CODEX_DEVELOP" "$REVIEWER_BRIEF"; do
-    paragraph="$(grep -F '#1401' "$file")"
-    echo "$paragraph" | grep -qF '再実行に書き込める一時ディレクトリが要るテスト'
-    echo "$paragraph" | grep -qF 'bats のほか、`mktemp` を使う bash テスト'
-    echo "$paragraph" | grep -qF '`BATS_TMPDIR` / `TMPDIR` に書くテスト'
-    echo "$paragraph" | grep -qF '`pytest` のように一時ファイルを書くテスト'
-    echo "$paragraph" | grep -qE '関係するテストに.*一時ディレクトリが要るテスト.*Claude のレビュアー'
+    grep -qF 'references/codex-develop-exceptions.md' "$file"
+    grep -qF '必ず' "$file"
+  done
+  contract="$PLUGIN_DIR/references/codex-develop-exceptions.md"
+  for token in 'bats' '`mktemp`' 'bash' 'TMPDIR' 'BATS_TMPDIR' 'pytest' '--request-kind temp-write-review'; do
+    grep -qF -- "$token" "$contract"
   done
 }
 
-@test "review (#1649): bats still routes to Claude with writable temp paths and read-only policy intact" {
-  for file in "$CODEX_DEVELOP" "$REVIEWER_BRIEF"; do
-    paragraph="$(grep -F '#1401' "$file")"
-    echo "$paragraph" | grep -qF 'bats のほか'
-    echo "$paragraph" | grep -qF '書けず'
-    echo "$paragraph" | grep -qF 'Claude のレビュアー'
-    echo "$paragraph" | grep -qF '`TMPDIR`'
-    echo "$paragraph" | grep -qF '`BATS_TMPDIR`'
-    echo "$paragraph" | grep -qF 'read-only role に `writableRoots` を与え'
+@test "review (#1895): temp-writing tests use normal review and validate integrity" {
+  contract="$PLUGIN_DIR/references/codex-develop-exceptions.md"
+  for token in '通常レビューへの復帰' '同じ固定 HEAD' '主の再実行は求めない' 'review_integrity.valid=true' 'exit 0' 'completed' 'error_kind=null' '自己再実行' 'fresh G'; do
+    grep -qF "$token" "$contract"
   done
-  paragraph="$(grep -F '#1401' "$REVIEWER_BRIEF")"
-  echo "$paragraph" | grep -qF 'export TMPDIR=<パス> BATS_TMPDIR=<パス>'
-  echo "$paragraph" | grep -qF '同じ固定 HEAD'
-  echo "$paragraph" | grep -qF '補足済み回数は増やさず'
-  echo "$paragraph" | grep -qF '`review-incomplete` で止めない'
+  grep -qF '親の一時領域' "$REVIEWER_BRIEF"
 }
 
 @test "docs (#405): model example and explanation accept families and exact IDs" {

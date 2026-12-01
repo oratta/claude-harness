@@ -1,0 +1,38 @@
+# Tasks
+
+対象は proposal の「この change」列のみ。全項目は R1 の APPROVE 後の実装段で行う。行番号は HEAD `39adaccff8e578f452dce8ad92727004aaf42605` で読み直した値であり、編集前に該当範囲を再確認する。テストの HOME / 設定 / snapshot / session / probe state・lock / Codex home はリポジトリ外の一時領域に隔離し、quota と指揮役 CLI はスタブを用いる。実ログイン・実アカウント操作はしない。
+
+## 1. Codex の登録と操作
+
+- [x] 1.1 `usage_view.py` に Codex 明示登録を読む処理を追加する。id/home/宣言順、個別オフ、全体オフ優先、欠落・空・不正配列、重複 id の後の除外をテストする。CODEX_HOME と同じオフ home が current で復活しないこと、未登録の認証済み home も足さないことを確かめる。既存 read_slots / read_codex_enabled は維持する。検査: `python3 -m unittest discover -s plugins/dev-workflow/tests -p test_subscription_launch.py` の登録読み取りケース。触る範囲: plugins/dev-workflow/scripts/usage_view.py:35-122、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+- [x] 1.2 `accounts.sh codex list|add|on|off` を追加し、add は `--home` と任意の `--label` を受ける。空白入り home、ログイン用コマンドの shell 引用、追加と on/off、.bak、未知キー保存を検査する。重複 id・未知 id・相対 home 等の引数エラーは exit 2、壊れた登録簿は exit 1 で何も変更しない。認証・配布は呼ばず home の中身も変更しない。検査: `bats plugins/dev-workflow/tests/accounts-command.bats` の新しい Codex ケースと既存 Claude ケース。触る範囲: plugins/dev-workflow/scripts/accounts.sh:6-183、plugins/dev-workflow/tests/accounts-command.bats:1-110、plugins/dev-workflow/tests/accounts-command.bats:388-459
+- [x] 1.3 README に Codex の明示登録・一覧・オン/オフ、既定 home の登録、home ごとの認証と dev-workflow / hook の導入・信頼の手動確認を追記する。未確認 home は個別オフまたは全体オフ、登録は導入保証ではない、と書く。検査: 掲載した accounts コマンドを隔離した登録簿と CLI スタブで実行し、登録値・一覧・非実行を確認する（1.2 のテストに含める）。触る範囲: plugins/dev-workflow/README.md:60-84、plugins/dev-workflow/tests/accounts-command.bats:1-110
+
+## 2. リセット権なしの比較と今回の取得成功
+
+- [x] 2.1 headroom に起動用の比較口を追加する。週次リセットまでの式、両 provider の権利加算・失効期限の無視、既存 cap/rate、5 時間枠 89.9/90/未知、余裕 0、off/missing/stale、同点順序を検査する。比較前後の既存行・compute の結果を保つ。検査: `python3 -m unittest discover -s plugins/dev-workflow/tests -p test_headroom.py` の新旧ケースが通る。触る範囲: plugins/dev-workflow/scripts/headroom.py:150-231、plugins/dev-workflow/scripts/headroom.py:263-341、plugins/dev-workflow/tests/test_headroom.py:124-173、plugins/dev-workflow/tests/test_headroom.py:321-574
+- [x] 2.2 Codex の既存 home 別更新に、今回の失敗を旧キャッシュへ縮退させない呼び出し経路を足す。主体照合・ロック・キャッシュ書式は再利用し、既存 read_codex_usages 呼び出しの挙動は維持する。古いリセット済みキャッシュ、成功、RPC 失敗・タイムアウト・主体不一致と、旧キャッシュが同秒の取得時刻を持つ失敗を検査する。検査: `python3 -m unittest discover -s plugins/dev-workflow/tests -p test_codex_develop.py` と `python3 -m unittest discover -s plugins/dev-workflow/tests -p test_subscription_launch.py` で、既存は旧値保持・新経路は選択不可を確認する。触る範囲: plugins/dev-workflow/scripts/codex-develop.py:269-341、plugins/dev-workflow/tests/test_codex_develop.py:749-776、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+- [x] 2.3 Claude probe から付随する Codex current 更新を抑止する `USAGE_PROBE_SKIP_CODEX_REFRESH=1` を追加する。snapshot と headroom write は維持し、通常 probe の既定の `--refresh-codex` と成功/失敗の意味は保つ。新しい起動口経由の off・未登録・無人 Codex の app-server 呼び出しがゼロであることを統合試験で確認する。検査: `bats plugins/dev-workflow/tests/usage-probe-headroom.bats` の既存と追加ケース、`test_subscription_launch.py` の取得呼び出し記録。触る範囲: plugins/dev-workflow/scripts/usage-probe.sh:45-54、plugins/dev-workflow/scripts/usage-probe.sh:673-680、plugins/dev-workflow/tests/usage-probe-headroom.bats:1-94、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+- [x] 2.4 README に新しい比較はリセット権抜きの surplus_pct で、margin やアカウント間の絶対容量補正ではないと説明する。Codex は今回の更新失敗で除外、Claude は既存の実効値を使うことも書く。検査: 2.1 の数値例と 2.2 の失敗ケースの期待値に一致し、既存 cld の説明と結果を変更していないことを diff と `bats plugins/dev-workflow/tests/account-selector.bats` で確認する。触る範囲: plugins/dev-workflow/README.md:37-58、plugins/dev-workflow/tests/account-selector.bats:631-760
+
+## 3. cdx と共通の起動処理
+
+- [x] 3.1 `bin/cdx` と共通 `scripts/subscription-launch.py` を追加し、Codex 明示登録の更新・比較・home を設定した exec を接続する。最大選択、登録ゼロ、全件オフ・欠測・取得失敗・短期枠逼迫とその混在、既定 home の明示登録をスタブで確認する。候補なしは stderr に各理由、exit 1、指揮役 CLI 起動ゼロとする。検査: `python3 -m unittest discover -s plugins/dev-workflow/tests -p test_subscription_launch.py`。触る範囲: plugins/dev-workflow/bin/cdx（新規）、plugins/dev-workflow/scripts/subscription-launch.py（新規）、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+- [x] 3.2 CDX_DEFAULT_ARGS の語分割と利用者引数の順序・境界、symlink 解決、CLAUDE_HARNESS_SCRIPTS の差し替えを実装する。既定引数の glob・eval・コマンド置換なし、設定エラー exit 2、CLI 終了状態の伝播、秘密を含まない起動前一行を検査する。モデル等を固定しない。検査: 同 unittest の argv / env / stderr / child status 記録。触る範囲: plugins/dev-workflow/bin/cdx（新規）、plugins/dev-workflow/scripts/subscription-launch.py（新規）、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+- [x] 3.3 README に .zshrc の PATH と任意の CDX_DEFAULT_ARGS、Codex 側の設定、登録・導入確認を先に行ってから旧 cdx エイリアスを削除して現シェルで unalias する移行手順を置く。更新失敗時の確認済み CODEX_HOME による codex 直接起動と、この経路には CDX_DEFAULT_ARGS が適用されないことを記す。検査: 同 unittest の PATH / 設定例・直接起動ケースを隔離シェルで実行し、引数と home を確認する。触る範囲: plugins/dev-workflow/README.md:37-84、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+
+## 4. sbscllm と provider 横断の起動
+
+- [x] 4.1 `bin/sbscllm` を追加し、共通処理で Claude / Codex の最大を選ぶ。両方が最大になる例、権利があっても Codex が勝つ例、同点、Claude securestorage の設定/unset、Codex home、選択 provider だけの既定引数を検査する。Codex が全件失敗または未登録でも適格な Claude があれば起動する。検査: `python3 -m unittest discover -s plugins/dev-workflow/tests -p test_subscription_launch.py`。触る範囲: plugins/dev-workflow/bin/sbscllm（新規）、plugins/dev-workflow/scripts/subscription-launch.py（新規）、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+- [x] 4.2 sbscllm の全引数拒否と既存の無人印判定を接続する。引数ありは probe 前に cld/cdx を案内して exit 2、無人の印は Codex の取得・選択を止める。印の値の表、Claude が残る例、候補ゼロ exit 1 を試験する。使用量用 app-server / claude --version と指揮役起動を別に数える。検査: 同 unittest の呼び出し記録、stderr と終了コード。触る範囲: plugins/dev-workflow/bin/sbscllm（新規）、plugins/dev-workflow/scripts/subscription-launch.py（新規）、plugins/dev-workflow/tests/test_subscription_launch.py（新規）
+- [x] 4.3 README に sbscllm の用途・引数拒否・診断・候補なしを追記し、古い / 未導入 home が選ばれ得る暫定運用を明記する。モデル既定の根拠は #1850、版検知と除外は #1860/#1864、無人の Codex 制限を外すのは歯止め整備後、実機二つの出力は配布後の主の作業、と書く。`changes/1851.md` に作ったものと残る条件を記録する。検査: proposal の受け入れ条件対応表と README / 変更記録を照合し、4.1/4.2 の観測可能な出力と一致することを確認する。触る範囲: plugins/dev-workflow/README.md:37-84、plugins/dev-workflow/changes/1851.md（新規）
+
+## 5. 統合と互換性の確認
+
+- [x] 5.1 全てスタブと一時ホームで、登録→取得→比較→各実行ファイル→指揮役環境の流れを通す。新口は全件除外で止まり、既存 cld は同じ入力で従来どおり縮退し、compute/current・develop の既存結果を保つことを確認する。検査: `python3 -m unittest discover -s plugins/dev-workflow/tests -p test_subscription_launch.py`、`python3 -m unittest discover -s plugins/dev-workflow/tests -p test_headroom.py`、`python3 -m unittest discover -s plugins/dev-workflow/tests -p test_codex_develop.py`、`bats plugins/dev-workflow/tests/accounts-command.bats plugins/dev-workflow/tests/account-selector.bats plugins/dev-workflow/tests/usage-probe-headroom.bats`。触る範囲: plugins/dev-workflow/tests/test_subscription_launch.py（新規）、plugins/dev-workflow/tests/test_headroom.py:433-646、plugins/dev-workflow/tests/test_codex_develop.py:749-776、plugins/dev-workflow/tests/account-selector.bats:312-760
+- [x] 5.2 `openspec validate subscription-cli-launch --type change --strict`、`bats tests/openspec-specs-format.bats`、`git diff --check` を通す。仕様3本と実装・README・変更記録の対応、今回の未達条件、範囲外ファイル非変更を確認して verify 結果を記録する。触る範囲: openspec/changes/subscription-cli-launch/proposal.md（本 change で新規）、openspec/changes/subscription-cli-launch/design.md（本 change で新規）、openspec/changes/subscription-cli-launch/tasks.md（本 change で新規）、openspec/changes/subscription-cli-launch/specs/usage-account-registry/spec.md（本 change で新規）、openspec/changes/subscription-cli-launch/specs/dev-workflow-headroom/spec.md（本 change で新規）、openspec/changes/subscription-cli-launch/specs/subscription-cli-launch/spec.md（本 change で新規）、plugins/dev-workflow/changes/1851.md（新規）
+
+## Workflow follow-up
+
+- 実装＋verify を本体へ返し、別工程の archive と PR 更新・仕様宣言へ進む。PR は `Refs #1851` とし、issue を閉じない。作業者は merge / auto-merge をしない。
+- 本 change の成功でモデル既定、古い home の自動除外、主の実機二つの条件を達成済みにしない。待ちのある分は新しい issue を起票・起動せず親へ返す。

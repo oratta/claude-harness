@@ -21,14 +21,14 @@ G の return に `issue で承認済み:` があれば、CI の見張りの前�
 needs-reviewer → adapter 経路では G は full でも light でもこれを返す。本体は次の順で進む:
      ① `plugins/dev-workflow/references/codex-develop.md`「起動と role 解決」を必ず Read し、phase `review` の投げ先を選び直す。
      ② 同正本の監査項目を dispatch 記録として投稿する。投稿に成功するまでレビュアーを起動しない
-     ③ 同正本の provider 操作でレビュアーを起動する
+     ③ 同正本の provider 操作でレビュアーを起動する。Codex は plugin の `references/codex-develop-exceptions.md` を必ず Read して従う。
         一周目で payload に区画があり executor が claude なら、区画ごとに 1 体ずつ並列に起こす。description は
         `Reviewer: 区画 <k>/<n> for PR #<N> (#<issue>)` とする。executor が codex なら区画を使わず差分全体を 1 つの request に渡す。
-     ④ レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。review phase の executor が codex なら、worker の結果 JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` も G に渡す。resolved が未観測なら null をそのまま渡し、要求値や dispatch 時の model で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result ブロックと一緒に起動指示で渡す
-        （pr-review-gate stages/prepare-reviewer.md「needs-reviewer の return」）。Codex の G は新しい phase gate を開始してその入力に渡す（codex-develop.md「品質と transport 差分」）
-        全区画の要約が揃ってから、各要約の先頭に `区画 <k>/<n>` の見出しを付けてまとめ、照合と振り分けの G を 1 体だけ起こして渡す（G は見出しの有無で区画レビューかを判定する）。
+     ④ レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。Codex では worker JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` も渡す。未観測の resolved は null とし、要求値・dispatch の model で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result とともに渡す（pr-review-gate stages/prepare-reviewer.md「needs-reviewer の return」）。Codex の G は新しい phase gate の入力に渡す（codex-develop.md「品質と transport 差分」）。
+        全区画の要約が揃ったら、各要約の先頭に `区画 <k>/<n>` の見出しを付け、G を 1 体だけ起こして渡す。G は見出しで区画レビューかを判定する。
+     Codex 結果は同正本「品質と transport 差分」を必ず Read し、本体・G の確認に従う。
      通常の初回レビュー依頼も補足要求も同じ ①〜④ で進める。`needs-reviewer` が一周目照合の補足要求である場合に限り、③ のレビュアーへ
-     同じレビューの固定 HEAD・元の三表・残差・補足済み回数を payload のまま渡し、不足分だけを補わせる。補足結果は照合と振り分けの G を新しく起こして渡す（補足済み回数は G が最新の `レビュー三表:` の PR コメントから読むので、fresh thread でもリセットされない）
+     同じレビューの固定 HEAD・元の三表・残差・補足済み回数を payload のまま渡し、不足分だけを補わせ、④ で fresh G に渡す。補足済み回数は最新の `レビュー三表:` の PR コメントから読むため fresh thread でもリセットしない。
      補足は `一周目の区画:` の構成と既存 ID のまま、元の三表を置き換えず残差だけを補う。区画を計算し直さず、差分全体のレビューを始めない。
      一周目に区画があり補足の executor が claude なら、残差のある区画だけを 1 体ずつ並列に起こし、description を
      `Reviewer: 補足 区画 <k>/<n> for PR #<N> (#<issue>)` とする。一周目に区画があり executor が codex なら、
@@ -68,20 +68,20 @@ needs-fix-check → 2 周目以降の周の終わりに残った指摘の直し�
 
 ## needs-carryover-judge
 
-needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover-check.sh が終了コード 4 を返した（G が判定に回す条件は pr-review-gate の `stages/carryover-judge.md` 手順 3-c の「終了コード 4 の判定役」）。
-     本体は PR トークン上限を測ってから、`stages/carryover-judge.md` 手順 3-c の依頼の書き方で subagent_type: dev-workflow:decider・model: `opus` の判定役を起こし
-     （入力は G の return の前 HEAD・新しい HEAD・前の宣言・EVIDENCE_PR_CHANGED= のファイルから作る。作業の文脈は渡さない）、判定の記録を PR に代理投稿し（書式は 3-c が正本）、
-     判定と判定の記録の URL を渡して合格処理の G を新しく起こす。SHARED_BUDGET_MODE=depleted なら判定役を起こさず、3-c の書式で
-     `引き継ぎ判定: 判断できない` の記録を投稿して同じく合格処理の G を新しく起こす（G が手順 6 で主に聞く）。
-     本体は判定を受けて自分で宣言を投稿せず、ラベルを付けず、主に聞かない（引き継ぐか主に聞くかは合格処理の G が決める）。
-     ただし、判定を受けて起こした合格処理の G が同じ前 HEAD・新しい HEAD・根拠ファイルの組で再び needs-carryover-judge を返したときは、
-     判定役を起こし直さず、投稿した記録の URL を添えて主に聞く（G 側の止めが外れたときに opus の判定役を繰り返し起こさないため）
+needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover-check.sh が終了コード 4 を返した（条件は `stages/carryover-judge.md` 3-c）。
+     本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind carryover-judge` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、`stages/carryover-judge.md` 手順 3-c の依頼の書き方で subagent_type: dev-workflow:decider・model: `opus`（request の返す値）の判定役を起こし
+     判定の記録を PR に 3-c の書式で代理投稿し、
+     合格処理の G を新しく起こす（判定と記録の URL を渡す）。SHARED_BUDGET_MODE=depleted なら起こさず、3-c の書式で
+     `引き継ぎ判定: 判断できない` を投稿し、記録の URL を fresh G に渡す（G が手順 6 で主に聞く）。
+     宣言を投稿せず、ラベルを付けず、主に聞かない。
+     ただし、合格処理の G が同じ前 HEAD・新しい HEAD・根拠ファイルの組で再び needs-carryover-judge を返したときは、
+     判定役を起こし直さず、記録の URL を添えて主に聞く
 
 ## needs-no-point-check
 
-needs-no-point-check → 論点なしの宣言を決める役の確認に回す（`stages/no-point-check.md` 6-0 が正本）。本体は PR トークン上限を測り、subagent_type: dev-workflow:decider・model: `opus` の確認役に
-     宣言の本文と PR の差分だけを渡し、確認の記録を PR に投稿して合格処理の G を新しく起こす。SHARED_BUDGET_MODE=depleted なら起こさず `論点なしの確認: 判断できない` を投稿する。
-     本体はラベルを付けず、主に聞かない。同じ宣言・同じ HEAD で再び返ったら確認役を起こし直さず、記録の URL を添えて主に聞く
+needs-no-point-check → 論点なしの宣言を決める役が確認する（`stages/no-point-check.md` 6-0 が正本）。本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind no-point-check` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、subagent_type: dev-workflow:decider・model: `opus`（request の返す値）の確認役に
+     宣言の本文と PR の差分だけを渡し、確認の記録を PR に投稿する。SHARED_BUDGET_MODE=depleted なら起こさず `論点なしの確認: 判断できない` を投稿する。どちらも合格処理の G を新しく起こす（記録の URL を渡す）。
+     ラベルを付けず、主に聞かない。同じ宣言・同じ HEAD で再び返ったら起こし直さず、記録の URL を添えて主に聞く
 
 ## needs-decider
 

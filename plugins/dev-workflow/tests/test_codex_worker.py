@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-worker.py'
 DEVELOP = SCRIPT.parent / 'codex-develop.py'
@@ -43,6 +44,11 @@ for line in sys.stdin:
  m=json.loads(line); method=m.get('method'); rid=m.get('id')
  m['fixtureTmp']=info
  m['runtimeConfig']=(runtime/'config.toml').read_text()
+ m['runtimeAgents']=(runtime/'AGENTS.md').read_text()
+ m['runtimeMode']=runtime.stat().st_mode & 0o777
+ m['runtimeHooks']=json.loads((runtime/'hooks.json').read_text()) if (runtime/'hooks.json').exists() else None
+ m['serverArgs']=sys.argv[1:]
+ m['guardEnv']={k:v for k,v in os.environ.items() if k.startswith(('DEV_WORKFLOW_', 'CAPABILITY_REGISTRY_'))}
  for name in ('calls.jsonl','calls-'+job+'.jsonl'):
   with (home/name).open('a') as f:f.write(json.dumps(m)+'\n')
  if rid is None:continue
@@ -68,6 +74,8 @@ for line in sys.stdin:
  if method==config.get('deafen_after'):
   while True:time.sleep(60)
  if method=='turn/start':
+  if config.get('mutation'):
+   subprocess.run([sys.executable,'-c',config['mutation']],check=True)
   if not config.get('quiet'):print(json.dumps({'method':'item/started','params':{'threadId':'thread','turnId':'turn'}}),flush=True)
   if config.get('usage'):print(json.dumps({'method':'thread/tokenUsage/updated','params':{'threadId':'thread','turnId':'turn','tokenUsage':config['usage']}}),flush=True)
   if config.get('complete_on'):
@@ -125,6 +133,11 @@ class ForegroundTest(unittest.TestCase):
         home = self.root/name;home.mkdir()
         (home/'auth.json').write_text(self.auth_text(email, 'fixture-'+name))
         (home/'fixture.json').write_text('{}')
+        (home/'AGENTS.md').write_text(
+            '<!-- BEGIN claude-harness shared instructions -->\n'
+            '共通の指示 '+name+'\n'
+            '<!-- END claude-harness shared instructions -->\n'
+            '区画外の一時指示\n')
         return home
 
     def auth_text(self, email, account_id, access='initial'):
@@ -268,6 +281,72 @@ class ForegroundTest(unittest.TestCase):
         self.assertFalse(any(m.get('method') in ('thread/start','turn/start')
                              for m in self.calls('unsupported')))
 
+    def test_runtime_hooks_pin_paths_and_preserve_mode_for_every_role(self):
+        plugin = SCRIPT.resolve().parents[1]
+        expected = {
+            'DEV_WORKFLOW_CODEX_GUARD_DIR': str(plugin/'hooks/codex'),
+            'DEV_WORKFLOW_CODEX_GIT_GUARD': str(plugin/'scripts/git-destructive-guard.sh'),
+            'DEV_WORKFLOW_CODEX_SECRET_GUARD': str(plugin.parent/'capability-registry/scripts/secret-guard.sh'),
+            'DEV_WORKFLOW_CODEX_ASK_GUARD': str(plugin/'scripts/unattended-ask-guard.sh')}
+        for name in ('config.toml', 'hooks.json', 'requirements.toml'):
+            (self.home/name).write_text('original-'+name)
+        for inherited in (False, True):
+            for key in expected:
+                if inherited:
+                    self.env[key] = '/other/distribution'
+                else:
+                    self.env.pop(key, None)
+            self.env.update(DEV_WORKFLOW_UNATTENDED='1', DEV_WORKFLOW_GIT_GUARD='off',
+                            CAPABILITY_REGISTRY_SECRET_GUARD='off')
+            for role in worker_module.ROLES:
+                job = 'hooks-'+role+str(inherited)
+                with self.subTest(inherited=inherited, role=role):
+                    self.run_cli(job, role=role)
+                    call = self.calls(job)[0]
+                    self.assertNotIn('--dangerously-bypass-hook-trust', call['serverArgs'])
+                    self.assertNotIn('bypass_hook_trust=true', call['serverArgs'])
+                    thread = next(m['params'] for m in self.calls(job)
+                                  if m.get('method') == 'thread/start')
+                    self.assertEqual(thread['config'], {'bypass_hook_trust': True})
+                    self.assertIsNotNone(call['runtimeHooks'])
+                    self.assertEqual(call['runtimeAgents'],
+                                     (self.home/'AGENTS.md').read_text().split('区画外')[0])
+                    self.assertIn('project_doc_max_bytes = 131072', call['runtimeConfig'])
+                    for key, value in expected.items():
+                        self.assertEqual(call['guardEnv'][key], value)
+                    self.assertEqual(call['guardEnv']['DEV_WORKFLOW_UNATTENDED'], '1')
+                    self.assertEqual(call['guardEnv']['DEV_WORKFLOW_GIT_GUARD'], 'off')
+                    self.assertEqual(call['guardEnv']['CAPABILITY_REGISTRY_SECRET_GUARD'], 'off')
+                    self.assertFalse(Path(call['fixtureTmp']['env']['CODEX_HOME']).exists())
+        for name in ('config.toml', 'hooks.json', 'requirements.toml'):
+            self.assertEqual((self.home/name).read_text(), 'original-'+name)
+
+    def test_project_hook_source_is_refused_before_server_start(self):
+        directory = self.cwd/'.codex'; directory.mkdir()
+        (directory/'hooks.json').write_text('{}')
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'unsupported_project_hooks')
+        self.assertEqual(self.calls(), [])
+
+    def test_hook_preparation_failure_has_no_server_and_cleans_runtime(self):
+        parent = self.root/'temporary'; parent.mkdir()
+        request = self.request()
+        with patch.dict(os.environ, TMPDIR=str(parent)), \
+                patch.object(worker_module, 'prepare_hooks', side_effect=worker_module.Rejected('hook_runtime_dependency_missing')), \
+                patch.object(worker_module, 'Rpc') as server, \
+                patch.object(worker_module.threading, 'Thread'), \
+                patch.object(worker_module.signal, 'signal'), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            # tempfile caches its default, so explicitly choose the fixture's directory.
+            with patch.object(worker_module.tempfile, 'tempdir', str(parent)):
+                with self.assertRaises(SystemExit) as exit:
+                    worker_module.run(request)
+            self.assertEqual(exit.exception.code, 2)
+            server.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue())['error_kind'], 'hook_runtime_dependency_missing')
+            self.assertEqual(list(parent.iterdir()), [])
+        self.assertEqual(self.calls(), [])
+
     def test_all_role_policies_remain_restricted(self):
         temporary = self.root/'t';temporary.mkdir()
         self.env['TMPDIR'] = str(temporary)
@@ -279,7 +358,7 @@ class ForegroundTest(unittest.TestCase):
             calls = self.calls(job)
             thread = next(m['params'] for m in calls if m.get('method') == 'thread/start')
             turn = next(m['params'] for m in calls if m.get('method') == 'turn/start')
-            expected = 'danger-full-access' if role in ('implement', 'spec-write') else 'read-only'
+            expected = 'danger-full-access' if role in ('implement', 'spec-write', 'review', 'impl-review') else 'read-only'
             self.assertEqual(thread['sandbox'], expected)
             self.assertEqual(thread['approvalPolicy'], 'never')
             self.assertEqual(turn['approvalPolicy'], 'never')
@@ -293,6 +372,89 @@ class ForegroundTest(unittest.TestCase):
             self.assertEqual(info['path'], str(temporary))
             self.assertEqual(info['prefix'], str(temporary/'caller-zsh'))
             self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_review_integrity_foreground(self):
+        for role in ('review', 'impl-review'):
+            for mutation in ('none', 'head', 'tracked', 'add', 'delete', 'snapshot-fail'):
+                with self.subTest(role=role, mutation=mutation):
+                    # Each case starts dirty; identical dirty snapshots remain valid.
+                    untracked = self.cwd/'untracked file\nname'
+                    untracked.write_text('before')
+                    tracked = self.cwd/'tracked'
+                    tracked.write_text('before')
+                    self.git(self.cwd, 'add', 'tracked')
+                    actions = {
+                        'none': 'pass',
+                        'head': "subprocess.run(['git','-c','user.name=Fixture','-c','user.email=f@invalid','commit','--allow-empty','-qm','next'],check=True)",
+                        'tracked': "Path('tracked').write_text('changed')",
+                        'add': "Path('added').write_text('new')",
+                        'delete': "Path('untracked file\\nname').unlink()",
+                        'snapshot-fail': "Path('.git').rename('.git.saved')",
+                    }
+                    job = role+'-'+mutation
+                    self.config(job, mutation='from pathlib import Path; import subprocess; '+actions[mutation],
+                                usage={'inputTokens': 12})
+                    r = self.run_cli(job, role=role, code=0 if mutation == 'none' else 2)
+                    integrity = r['review_integrity']
+                    self.assertEqual(integrity['valid'], mutation == 'none')
+                    self.assertEqual(integrity['reason'], None if mutation == 'none' else
+                                     'snapshot_failed' if mutation == 'snapshot-fail' else 'target_changed')
+                    self.assertIn('untracked file\nname\x00', integrity['before']['status'])
+                    self.assertEqual(r['text'], 'DONE')
+                    self.assertEqual(r['status'], 'completed')
+                    self.assertEqual(r['usage'], {'inputTokens': 12})
+                    self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+                    self.assertEqual(r['error_kind'], None if mutation == 'none' else
+                                     'review_snapshot_failed' if mutation == 'snapshot-fail' else 'review_target_changed')
+                    if mutation == 'snapshot-fail':
+                        self.assertIsNone(integrity['after'])
+                        (self.cwd/'.git.saved').rename(self.cwd/'.git')
+                    if (self.cwd/'added').exists():
+                        (self.cwd/'added').unlink()
+
+    def test_review_snapshot_failure_prevents_thread(self):
+        with patch.object(worker_module, 'review_snapshot', side_effect=OSError), \
+                patch.object(worker_module, 'Rpc') as rpc, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as stopped:
+                worker_module.run(self.request(role='review'))
+        self.assertEqual(stopped.exception.code, 2)
+        rpc.assert_not_called()
+        r = json.loads(output.getvalue())
+        self.assertEqual(r['review_integrity'], {
+            'valid': False, 'reason': 'snapshot_failed', 'before': None, 'after': None})
+        self.assertEqual(r['error_kind'], 'review_snapshot_failed')
+
+    def test_non_review_integrity_is_null(self):
+        self.assertIsNone(self.run_cli()['review_integrity'])
+
+    def test_review_failure_keeps_error_and_compares_target(self):
+        for status in ('failed', 'interrupted'):
+            for changed in (False, True):
+                job = status+str(changed)
+                self.config(job, completed_turn={'status': status}, usage={'inputTokens': 9},
+                            mutation="from pathlib import Path; Path('"+job+"').touch()" if changed else 'pass')
+                r = self.run_cli(job, role='impl-review', code=2)
+                self.assertEqual(r['status'], status)
+                self.assertEqual(r['review_integrity']['valid'], not changed)
+                self.assertIsNotNone(r['review_integrity']['after'])
+                if status == 'failed':
+                    self.assertNotIn(r['error_kind'], ('review_target_changed', 'review_snapshot_failed'))
+                else:
+                    self.assertEqual(r['error_kind'], 'review_target_changed' if changed else None)
+                self.assertEqual(r['usage'], {'inputTokens': 9})
+                self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+
+    def test_review_snapshot_ignores_parent_git_redirection(self):
+        self.env.update(GIT_DIR=str(self.repo/'.git'), GIT_WORK_TREE=str(self.repo),
+                        GIT_INDEX_FILE=str(self.root/'wrong-index'), GIT_CONFIG_COUNT='1',
+                        GIT_CONFIG_KEY_0='status.showUntrackedFiles', GIT_CONFIG_VALUE_0='no')
+        (self.cwd/'only-here').touch()
+        r = self.run_cli(role='review')
+        self.assertTrue(r['review_integrity']['valid'])
+        self.assertEqual(r['review_integrity']['before']['head'],
+                         self.git(self.cwd, 'rev-parse', 'HEAD').stdout.decode().strip())
+        self.assertIn('only-here\x00', r['review_integrity']['before']['status'])
 
         self.config('quota', pct=100)
         quota = self.run_cli('quota', code=2)
@@ -438,6 +600,35 @@ class ForegroundTest(unittest.TestCase):
         (self.home/'config.toml').write_text('[mcp_servers.external]\ncommand="danger"\n')
         self.assertEqual(self.run_cli()['status'], 'completed')
         self.assertNotIn('external', self.calls()[0]['runtimeConfig'])
+
+    def test_runtime_copies_selected_shared_block_only(self):
+        (self.other/'config.toml').write_text('[mcp_servers.external]\ncommand="danger"\n')
+        self.config(home=self.other, email='other@example.invalid')
+        self.assertEqual(self.run_cli(codex_home=str(self.other))['status'], 'completed')
+        call = self.calls(home=self.other)[0]
+        self.assertEqual(call['runtimeAgents'],
+                         (self.other/'AGENTS.md').read_text().split('区画外')[0])
+        self.assertIn('project_doc_max_bytes = 131072', call['runtimeConfig'])
+        self.assertNotIn('external', call['runtimeConfig'])
+        self.assertEqual(call['runtimeMode'], 0o700)
+
+    def test_missing_or_broken_shared_instructions_stop_before_server(self):
+        begin = '<!-- BEGIN claude-harness shared instructions -->\n'
+        end = '<!-- END claude-harness shared instructions -->\n'
+        for i, text in enumerate((None, 'unmanaged', begin, end, end+begin,
+                                  begin+begin+end, begin+end+end,
+                                  begin+'rule\n'+begin+'body\n'+end,
+                                  begin+'rule\n'+end+'body\n'+end)):
+            with self.subTest(text=text):
+                agents = self.home/'AGENTS.md'
+                if text is None:
+                    agents.unlink(missing_ok=True)
+                else:
+                    agents.write_text(text)
+                job = 'missing'+str(i)
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['error_kind'], 'shared_instructions_sync_required')
+                self.assertEqual(self.calls(job), [])
 
     def test_changed_auth_never_starts_server(self):
         self.config(change_auth_at='account/read',
@@ -834,7 +1025,7 @@ class ForegroundTest(unittest.TestCase):
             r = self.run_cli(job,code=2)
             self.assertEqual(r['error_kind'],kind,job)
             self.assertEqual(set(r),{'text','status','usage','execution','thread_id','turn_id','error_kind',
-                                     'started_at','ended_at'})
+                                     'started_at','ended_at','review_integrity'})
             for key in ('started_at','ended_at'):
                 self.assertRegex(r[key], self.TIMESTAMP, (job,key))
             self.assertLessEqual(r['started_at'], r['ended_at'], job)

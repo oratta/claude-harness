@@ -11,6 +11,7 @@ import os
 import re
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import sys
 import time
@@ -36,6 +37,9 @@ PHASES = {
     'explore': ('explore', 'worker/common.md'),
     'summarize': ('summarize', 'worker/common.md'),
 }
+# Exceptions retain the canonical phase/role settings, but need Claude's existing
+# verification route. Callers classify them before requesting a role.
+EXCEPTION_KINDS = ('visual-check', 'carryover-judge', 'no-point-check')
 # The writers run with no OS sandbox and inherit the parent environment, exactly like the
 # Claude subagent each one mirrors, so they finish their own GitHub work. Every other role
 # is readOnly and cannot write anywhere, so the coordinator posts its verdict for it.
@@ -44,6 +48,12 @@ WRITER_TRANSPORT = '''This worker has network access and the parent environment:
 comments, push, PR creation and commit yourself here, and do not return needs-coordinator for
 them. The coordinator performs only operations already recorded as ones it could not align.'''
 READER_TRANSPORT = '''This worker is read-only: never write to GitHub, push, or commit. Return the review verdict and
+its evidence; the coordinator posts it on your behalf, then starts a fresh phase with it.'''
+PR_REVIEW_TRANSPORT = '''This PR reviewer runs without an OS sandbox and inherits the parent environment,
+including TMPDIR/TMPPREFIX for temporary test writes. Never edit the target code, specs, or Git state;
+never write to GitHub, push, or commit. Re-run related tests and lint yourself against the fixed HEAD.
+Use temporary files outside the cwd under the parent's temporary directory or mktemp -d.
+If self-verification is unavailable, return incomplete with evidence. Return the review verdict and
 its evidence; the coordinator posts it on your behalf, then starts a fresh phase with it.'''
 # The tiers from lowest to highest. Tier names are the only thing that crosses from the rule to
 # the executors; model-tier-map.json alone turns a tier into a model name.
@@ -142,7 +152,17 @@ def all_codex_threshold():
 
 
 def select_configuration(claude_margin, codex_margin, codex_enabled=True,
-                         threshold=ALL_CODEX_THRESHOLD_DEFAULT):
+                         threshold=ALL_CODEX_THRESHOLD_DEFAULT, claude_available=True):
+    if not claude_available:
+        if not codex_enabled:
+            reason = 'Codex is off'
+        elif codex_margin is None:
+            reason = 'Codex margin is missing (or no registered account)'
+        elif codex_margin < 0:
+            reason = 'Codex margin is negative'
+        else:
+            return 'codex-standard', 'claude-cli-unavailable'
+        raise RuntimeError('claude CLI is unavailable on PATH: ' + reason)
     # Codex off (accounts.json "codex"."enabled": false) is the user's setting, not a
     # headroom result, so it has its own reason whatever the margins are.
     if not codex_enabled:
@@ -294,7 +314,7 @@ def _cache_path(config_dir, home):
     return Path(config_dir) / 'codex-usage' / (digest + '.json')
 
 
-def _update_codex_cache(name, home, config_dir, now):
+def _update_codex_cache(name, home, config_dir, now, require_fresh=False):
     path = _cache_path(config_dir, home)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
@@ -323,14 +343,14 @@ def _update_codex_cache(name, home, config_dir, now):
                 value['resets'] = result['resets']
             write(path, value)
         except Exception:
-            value = previous
+            value = None if require_fresh else previous
         return name, value
 
 
-def read_codex_usages(mapping, config_dir, now):
+def read_codex_usages(mapping, config_dir, now, require_fresh=False):
     def update(name, home):
         try:
-            return _update_codex_cache(name, home, config_dir, now)
+            return _update_codex_cache(name, home, config_dir, now, require_fresh=require_fresh)
         except Exception:
             return name, None
 
@@ -359,7 +379,7 @@ def _run_usage_probe(snapshot_path):
         pass
 
 
-def automatic_selection(mapping, now=None):
+def automatic_selection(mapping, now=None, *, claude_available=True):
     config_dir, snapshot_path = usage_paths()
     threshold = all_codex_threshold()
     _run_usage_probe(snapshot_path)
@@ -379,7 +399,7 @@ def automatic_selection(mapping, now=None):
     if not codex_enabled:
         codex['enabled'] = False
     selected, reason = select_configuration(claude['margin'], codex['margin'], codex_enabled,
-                                           threshold)
+                                           threshold, claude_available)
     return selected, {'selection_mode': 'automatic', 'configuration': selected,
         'reason': reason,
         'claude': {'account': claude['account'], 'margin': claude['margin'],
@@ -444,9 +464,11 @@ def switches_to_decider(phase, pre_class):
     return phase in REVIEW_PHASES and bool(DECIDER_PRE_CLASSES.intersection(pre_class))
 
 
-def requested_tier(phase, pre_class, design_judgment, failure):
+def requested_tier(phase, pre_class, design_judgment, failure, request_kind='normal'):
     # Configuration, executor and automatic selection are deliberately not parameters: a route
     # that could read them would need the rule copied for it. An input not named here is inert.
+    if request_kind in EXCEPTION_KINDS:
+        return '中位' if request_kind == 'visual-check' else '上位'
     if switches_to_decider(phase, pre_class):
         return '最上位'
     if phase in WRITER_PHASES and (pre_class or design_judgment or failure == 'executor'):
@@ -480,7 +502,8 @@ def tier_fields(args, execution, switched, tier_map):
     # The stdout fields of a resolved request. The cap comes last, so `tier` is the same for
     # every configuration; `model` is the only value that depends on who executes.
     modes = read_budget_modes()
-    requested = requested_tier(args.phase, args.pre_class, args.design_judgment, args.failure)
+    requested = requested_tier(args.phase, args.pre_class, args.design_judgment, args.failure,
+                               args.request_kind)
     tier, reason = apply_budget(requested, args.phase, switched, modes, args.unmanned)
     cap = execution.get('tier_cap')
     executed = cap_tier(tier, cap)
@@ -681,8 +704,7 @@ def prompt(phase, instructions, state, *, plugin_root=None):
     root_note = ''
     if phase in ('gate', 'review'):
         root_note = f'''Plugin root: {plugin_root or ROOT}
-Work and changes stay in the cwd above. Plugin root is read-only: it is only where the canonical
-sources and the check scripts they name are read. Read only the details an entry conditionally points to,
+Work and changes stay in the cwd above. Plugin root is read-only: read canonical sources and their check scripts there. Read only the details an entry conditionally points to,
 resolving them at that moment: `stages/foo.md` resolves to <Plugin root>/skills/pr-review-gate/stages/foo.md
 and `skills/...` resolves to <Plugin root>/skills/... . Do not read details ahead of their condition.
 '''
@@ -705,12 +727,12 @@ return needs-reviewer/needs-decider with the exact request; the coordinator disp
 Claude Agent/SendMessage/Skill/opsx operations in canonical references are provider-specific:
 use repository CLI equivalents for openspec only where available; do not pretend a Claude hook ran.
 If required verification/permissions/tools are unavailable return blocked with evidence.
-{WRITER_TRANSPORT if role in WRITER_ROLES else READER_TRANSPORT}
+{WRITER_TRANSPORT if role in WRITER_ROLES else PR_REVIEW_TRANSPORT if role in ('review', 'impl-review') else READER_TRANSPORT}
 Never merge or enable auto-merge. Do not claim quality success from transport completion.
 Fresh context: do not apply Claude transcript counters or assume usage=0 means empty context.
 References below retain quality criteria; Claude model names/escalation are not Codex model selection.
 Return a concise result with phase, artifacts, test commands and exit codes, review verdict where
-applicable, and blockers. Reviewer: read-only, review the coordinator's fixed HEAD/artifacts only.
+applicable, and blockers. Reviewer: review the coordinator's fixed HEAD/artifacts only; do not edit them.
 
 REQUEST:
 {instructions}
@@ -763,6 +785,7 @@ def build_request(args):
     check = subprocess.run(['git', '-C', str(cwd), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, env=clean_env())
     if check.returncode or Path(check.stdout.strip()).resolve() != cwd:
         raise RuntimeError('cwd must be the repository/worktree root')
+    claude_available = args.coordinator == 'claude' or shutil.which('claude') is not None
     selection = None
     if args.profile:
         config = load_profile(args.profile, args.profile_file, set(mapping))
@@ -779,7 +802,7 @@ def build_request(args):
         selection = {'selection_mode': 'explicit', 'configuration': 'legacy',
                      'reason': 'explicit-account-model'}
     else:
-        selected, selection = automatic_selection(mapping)
+        selected, selection = automatic_selection(mapping, claude_available=claude_available)
         config = load_profile(selected, None, None)
         config = bind_codex_account(config, selection['codex']['account'], set(mapping))
         state = {'cwd': str(cwd), 'execution_config': config,
@@ -787,8 +810,32 @@ def build_request(args):
     role = PHASES[args.phase][0]
     # A switched review runs on the decider entry but keeps the phase role in the request file:
     # the worker chooses the sandbox from that role, and the phase instructions use gh.
-    switched = not legacy and switches_to_decider(args.phase, args.pre_class)
+    switched = (not legacy and args.request_kind not in EXCEPTION_KINDS
+                and switches_to_decider(args.phase, args.pre_class))
     execution = resolve_execution(state, 'decider' if switched else role)
+    # Decide before constructing a prompt or writing an executable request. An all-Codex
+    # configuration (including the legacy pair) cannot silently launch a Claude exception.
+    exception = args.request_kind in EXCEPTION_KINDS
+    config = state.get('execution_config')
+    uses_claude = config is not None and any(
+        entry['executor'] == 'claude' for entry in config['roles'].values())
+    error = None
+    if exception and not uses_claude:
+        error = args.request_kind + ': Claude-free configuration; owner confirmation required'
+    elif (exception or execution['executor'] == 'claude') and not claude_available:
+        error = args.request_kind + ': claude CLI is unavailable on PATH'
+    if error:
+        result = {'status': 'blocked', 'launchable': False, 'phase': args.phase,
+                  'request_kind': args.request_kind, 'role': execution['role'],
+                  'error': error, 'selection': selection}
+        if config is not None:
+            result.update(execution_config=config,
+                          execution_config_hash=state['execution_config_hash'])
+        return result
+    if exception:
+        # The four existing exception routes use Claude even when the phase's ordinary
+        # reviewer/decider is Codex. Keep the selected configuration intact for later roles.
+        execution = dict(execution, executor='claude', account='current', tier_cap=None)
     # The legacy pair is the one way to pin a version, so no rule, mode or table touches it.
     tiers = (dict.fromkeys(('requested_tier', 'tier', 'tier_reason', 'tier_cap', 'executed_tier',
                             'budget_modes'))
@@ -800,7 +847,8 @@ def build_request(args):
     if execution['executor'] == 'claude':
         result = {'status': 'agent-required', 'phase': args.phase, 'role': execution['role'],
                 'executor': execution['executor'], 'account': execution['account'],
-                'effort': execution.get('effort'), 'head': head, 'selection': selection} | tiers
+                'effort': execution.get('effort'), 'head': head, 'selection': selection,
+                'request_kind': args.request_kind} | tiers
         if 'execution_config' in state:
             result.update(execution_config=state['execution_config'],
                           execution_config_hash=state['execution_config_hash'])
@@ -836,6 +884,10 @@ def main():
     request.add_argument('--cwd', required=True)
     request.add_argument('--account')
     request.add_argument('--model')
+    request.add_argument('--request-kind', choices=('normal', 'temp-write-review') + EXCEPTION_KINDS,
+                         default='normal', help='caller classification of the requested check')
+    request.add_argument('--coordinator', choices=('claude', 'cli'), default='claude',
+                         help='Claude Agent coordinator (default), or a coordinator requiring CLI')
     request.add_argument('--profile')
     request.add_argument('--profile-file')
     request.add_argument('--account-home', action='append', default=[], metavar='NAME=PATH',
@@ -863,7 +915,10 @@ def main():
 
 if __name__ == '__main__':
     try:
-        print(json.dumps(main(), ensure_ascii=False))
+        result = main()
+        print(json.dumps(result, ensure_ascii=False))
+        if result.get('status') == 'blocked':
+            sys.exit(2)
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
         print(json.dumps({'status': 'blocked', 'error': str(exc)}, ensure_ascii=False))
         sys.exit(2)
