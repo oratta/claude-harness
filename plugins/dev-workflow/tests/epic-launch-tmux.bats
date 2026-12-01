@@ -830,9 +830,20 @@ codex_pane() {
   run tm start "$WT" cdx 'fixture prompt' child
   [ "$status" -eq 1 ]
   [ "$output" = 'failed send %5' ]
+  grep -qF 'resend: EPIC_DISPATCH_CHILD_CLI=codex bash ' "$BATS_TEST_TMPDIR/stderr"
   [ "$(calls 'send-keys.*cdx')" -eq 1 ]
   ! grep -q -- '--prompt-suggestions' "$STUB_LOG"
   [ "$(calls 'send-keys.*fixture')" -eq 1 ]
+}
+
+@test "Codex pane: readiness failure names Codex and preserves its CLI in the retry command" {
+  codex_pane
+  echo 'unrecognized prompt' > "$STUB_CFG/screen"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  grep -qF 'Codex did not reach an input prompt in pane %5 within ' "$BATS_TEST_TMPDIR/stderr"
+  grep -qF 'create: EPIC_DISPATCH_CHILD_CLI=codex bash ' "$BATS_TEST_TMPDIR/stderr"
 }
 
 @test "Codex pane: keepalive declines unknown, shell, selection and draft screens" {

@@ -337,11 +337,13 @@ shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # 先にペインと入力欄の状態を確かめる（届いているのに送ると二重に送る）。送り直しは deliver（relaunch 0。Claude Code が
 # 動いているペインがちょうど 1 つのときだけ、入力待ちを確かめてから送る）
 resend_hint() {
+  local provider_prefix=""
+  [ "$child_cli" != codex ] || provider_prefix="EPIC_DISPATCH_CHILD_CLI=codex "
   {
     echo "the prompt may not have reached pane $1 (worktree $2)."
     echo "the pane and the worktree are still there (not closed or removed), and the prompt may still sit in the input line."
     echo "check the input line and whether a turn started before resending: tmux capture-pane -p -t $1"
-    echo "resend: bash $(shq "$0") deliver $(shq "$2") 0 $(shq "$3") $(shq "$4") $(shq "$5")"
+    echo "resend: ${provider_prefix}bash $(shq "$0") deliver $(shq "$2") 0 $(shq "$3") $(shq "$4") $(shq "$5")"
   } >&2
 }
 
@@ -349,11 +351,13 @@ resend_hint() {
 # 記録とワークツリーは残るので launch の再実行では skipped になる。先にワークツリーのペインを確かめる（Claude Code が
 # 既に動いていれば作らず、上の送り直しにする。作ると同じ子が二重に走る）。残ったペインがシェルだけなら閉じてから start で作り直す
 recreate_hint() {
+  local provider_prefix=""
+  [ "$child_cli" != codex ] || provider_prefix="EPIC_DISPATCH_CHILD_CLI=codex "
   {
     echo "no agent session is running in $1 (relaunching launch skips this child: the record and worktree remain)."
     echo "check that no pane is already running claude there before creating one: tmux list-panes -a -F '#{pane_id} #{pane_current_path} #{pane_current_command}'"
     [ -z "${4-}" ] || echo "close the stuck pane if it is not running claude: tmux kill-pane -t $4"
-    echo "create: bash $(shq "$0") start $(shq "$1") $(shq "$2") $(shq "$3") $(shq "${1##*/}")"
+    echo "create: ${provider_prefix}bash $(shq "$0") start $(shq "$1") $(shq "$2") $(shq "$3") $(shq "${1##*/}")"
   } >&2
 }
 
@@ -381,7 +385,11 @@ start_session() {
     sleep 1
   done
   if [ "$i" -ge "$tries" ]; then
-    echo "$child_cli did not reach an input prompt in pane $pane within ${ready}ms" >&2
+    if [ "$child_cli" = codex ]; then
+      echo "Codex did not reach an input prompt in pane $pane within ${ready}ms" >&2
+    else
+      echo "Claude Code did not reach an input prompt in pane $pane within ${ready}ms (looked for: $READY_PATTERN)" >&2
+    fi
     recreate_hint "$wt" "$cmd" "$prompt" "$pane"
     START_RESULT="failed ready $pane"; return 1
   fi

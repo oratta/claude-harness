@@ -11992,12 +11992,7 @@ codex_dispatch_launch_fixture() {
   export CLAUDE_ACCOUNTS_FILE="$registry"
   run dispatch launch --cli codex 1122 11
   [ "$status" -eq 0 ]
-  # Reuse the startup input and add a stopping final in that same turn.
-  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$old.jsonl"
-  jq -cs '.[-1] as $end | .[:-1][],
-    ($end | .payload += {type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",
-      phase:"final_answer",content:[{type:"Text",text:"状態: 主の返事待ち — 確認"}]}}),
-    $end' "$rollout" > "$rollout.tmp" && mv "$rollout.tmp" "$rollout"
+  codex_fixture_stop "$old"
   gh_seq 11 open
   run dispatch wait --watch-stopped --timeout 0 11
   [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
@@ -12007,8 +12002,28 @@ codex_dispatch_launch_fixture() {
   [ "$status" -eq 1 ]; [ "$output" = 'failed 11 saved-account' ]
   [ "$(calls '^orca terminal close')" -eq 0 ]
   [ "$(rec_get 11 codex_thread_id)" = "$old" ]
+  codex_fixture_relaunch "$old" "$new"
+  : > "$STUB_LOG"
+  EPIC_TEST_PINNED_RELAUNCH=1 run dispatch reply --relaunch --as owner 1122 11 返信
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched 11' ]
+  [ "$(first_line '^cdx preflight')" -lt "$(first_line '^orca terminal close')" ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+  [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+}
+
+codex_fixture_stop() {
+  # Add a stopping final to the completed startup turn.
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$1.jsonl"
+  jq -cs '.[-1] as $end | .[:-1][],
+    ($end | .payload += {type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",
+      phase:"final_answer",content:[{type:"Text",text:"状態: 主の返事待ち — 確認"}]}}),
+    $end' "$rollout" > "$rollout.tmp" && mv "$rollout.tmp" "$rollout"
+}
+
+codex_fixture_relaunch() {
   # Execute the terminal's start command during creation, before the new first input.
-  sed "s/$old/$new/" "$STUB_CFG/codex-input" > "$STUB_CFG/codex-relaunch-input"
+  sed "s/$1/$2/" "$STUB_CFG/codex-input" > "$STUB_CFG/codex-relaunch-input"
   cat > "$STUB_CFG/hook_send_term-11" <<'SH'
 bash "$STUB_CFG/codex-relaunch-input" "$(cat "$STUB_CFG/sent_term-11")"
 SH
@@ -12021,13 +12036,6 @@ if [ "$1 $2" = "terminal create" ]; then
 fi
 SH
   chmod +x "$STUB_BIN/orca"
-  : > "$STUB_LOG"
-  EPIC_TEST_PINNED_RELAUNCH=1 run dispatch reply --relaunch --as owner 1122 11 返信
-  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
-  [ "$status" -eq 0 ]; [ "$output" = 'relaunched 11' ]
-  [ "$(first_line '^cdx preflight')" -lt "$(first_line '^orca terminal close')" ]
-  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
-  [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
 }
 
 @test "child CLI: invalid values are rejected before contacting the launcher" {
@@ -12103,22 +12111,44 @@ SH
 }
 
 @test "child CLI: reply and relaunch use the saved Codex CLI" {
-  make_stub orca
-  capture_child_cli
-  set_current 1122
-  put_record 11 child_cli=codex stop=stopped
-  codex_orca_fixture
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/account candidates.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  codex_fixture_stop "$old"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
   echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  codex_fixture_relaunch "$old" "$new"
+  EPIC_DISPATCH_CHILD_CLI=claude run dispatch reply --relaunch --as parent 1122 11 再開
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
+  [ "$status" -eq 0 ]
+  [ "$output" = 'relaunched 11' ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
+  grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-deliver"
+  ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver"
+  jq -e --arg wt "$CODEX_TEST_WT" --arg home "$CODEX_FIXTURE_HOME" --arg thread "$new" '
+    .child_cli == "codex" and .session == "term-11" and .worktree == $wt
+    and .codex_home == $home and .codex_thread_id == $thread' "$(rec_of 1122 11)"
+  codex_fixture_stop "$new"
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  export EPIC_TEST_ACTIVE_CODEX_THREAD="$new"
+  cat >> "$STUB_BIN/lsof" <<'SH'
+if [ "$1" = -p ]; then
+  printf 'n%s/sessions/rollout-fixture-%s.jsonl\n' "$CODEX_FIXTURE_HOME" "$EPIC_TEST_ACTIVE_CODEX_THREAD"
+fi
+SH
   EPIC_DISPATCH_CHILD_CLI=claude EPIC_DISPATCH_MODEL='' run dispatch reply --as owner 1122 11 回答
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
   [ "$status" -eq 0 ]
   [ "$output" = 'sent 11' ]
   [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
-  EPIC_DISPATCH_CHILD_CLI=claude run dispatch reply --relaunch --as parent 1122 11 再開
-  [ "$status" -eq 0 ]
-  [ "$output" = 'relaunched 11' ]
-  grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-deliver"
-  ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver"
-  jq -e '.child_cli == "codex" and .session == "term-11"' "$(rec_of 1122 11)"
 }
 
 codex_orca_fixture() {
@@ -12155,4 +12185,23 @@ SH
   [ "$status" -eq 0 ]
   [ "$output" = 'skipped input-not-empty' ]
   [ "$(calls '^orca terminal send ')" -eq 2 ]
+}
+
+@test "Codex terminal: Orca verifies keepalive in the rollout, refuses other screens, and closes" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  for screen in 'shell $' 'unrecognized' 'Choose how you want to use Codex.'; do
+    orca_screen "$screen"
+    run orca_keepalive keepalive /work/issue-11 reserved
+    [ "$status" -eq 0 ]
+    [[ "$output" = skipped\ * ]]
+  done
+  [ "$(calls '^orca terminal send ')" -eq 1 ]
+  run orca_keepalive close /work/issue-11 child
+  [ "$status" -eq 0 ]
+  [ "$(calls '^orca terminal close ')" -eq 1 ]
 }
