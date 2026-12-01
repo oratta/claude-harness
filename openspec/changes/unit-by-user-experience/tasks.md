@@ -16,9 +16,9 @@
 
 ## 3. 基準と分割の文書
 
-- [ ] 3.1 文書の検査を先に書く: 表の目印が 1 か所、4 文書の参照、固定例 4 つの行き先、トリップワイヤーの文言、容量の分割の求め、pr-token-budget の選択肢。旧い容量超過・不明の検査を更新する。触る範囲: plugins/dev-workflow/tests/epic-granularity-workflow.bats:7-115、plugins/dev-workflow/tests/develop-skill.bats:530-560、plugins/dev-workflow/tests/develop-skill.bats:685-696、plugins/dev-workflow/tests/develop-roles.bats:200-215
+- [ ] 3.1 文書の検査を先に書く: 表の目印が 1 か所、4 文書の参照、固定例 4 つの行き先、トリップワイヤーの文言、容量の分割の求め、pr-token-budget の選択肢、epic.md と epic-granularity.md に approval_wait=true の子へ起票のとき needs-approval を付け、親（本体）が主の承認を受けたときに外す文があること。旧い容量超過・不明の検査を更新する。触る範囲: plugins/dev-workflow/tests/epic-granularity-workflow.bats:7-115、plugins/dev-workflow/tests/develop-skill.bats:530-560、plugins/dev-workflow/tests/develop-skill.bats:685-696、plugins/dev-workflow/tests/develop-roles.bats:200-215
 - [ ] 3.2 epic-granularity.md に基準の表と固定例 4 つを置き、承認待ちの子に needs-approval を付ける 1 文を足し、入力例・結果の読み方・記録と増分を書き換え、「A だけを容量で割った」を直す。触る範囲: plugins/dev-workflow/skills/develop/references/epic-granularity.md:1-72
-- [ ] 3.3 epic.md の条件・作り方（approval_wait=true の子に起票のとき needs-approval を付け、承認が出たら外す 1 文を含む）と、途中で足された子・承認の 2 項目を直す。触る範囲: plugins/dev-workflow/skills/develop/references/epic.md:7-20、plugins/dev-workflow/skills/develop/references/epic.md:50-58（「別セッション方式とサブエージェント方式に共通」）
+- [ ] 3.3 epic.md の条件・作り方（approval_wait=true の子に起票のとき needs-approval を付け、親（本体）が主の承認を受けたときに外す 1 文を含む）と、途中で足された子・承認の 2 項目を直す。触る範囲: plugins/dev-workflow/skills/develop/references/epic.md:7-20、plugins/dev-workflow/skills/develop/references/epic.md:50-58（「別セッション方式とサブエージェント方式に共通」）
 - [ ] 3.4 spec-decision.md Step C を直す。触る範囲: plugins/dev-workflow/skills/develop/references/spec-decision.md:71-80
 - [ ] 3.5 トリップワイヤー 1 をテンプレート・W の共通・SKILL.md で揃え、worker/spec.md の分割判定を直す（テンプレートは長さを増やさない）。触る範囲: plugins/dev-workflow/templates/escalation-tripwires.md:20-38、plugins/dev-workflow/skills/develop/references/roles/worker/common.md:29、plugins/dev-workflow/skills/develop/references/roles/worker/spec.md:65-70、plugins/dev-workflow/skills/develop/SKILL.md:225
 
@@ -28,7 +28,7 @@
 - [ ] 4.2 triage-epic.md の表・合流の 4 手順・作業中の確かめを直す。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/triage-epic.md:5-18
 - [ ] 4.3 triage-nonblocking.md の候補探しの段落を直す（42 行目: 合流の候補の子の本文を読む例外。43 行目: 打ち切りの再実行の理由。45 行目: 失敗しても合流は当て、止めるのは段 C の外の issue の 2 行と段 D）。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/triage-nonblocking.md:38-45
 - [ ] 4.4 SKILL.md「範囲外の問題の起票」に短い 4 手順と参照、候補探しが失敗しても合流は当てる 1 文を足す（`候補探し:` の既存の文は残す。1145 行目の検査が固定している）。触る範囲: plugins/dev-workflow/skills/develop/SKILL.md:76-86
-- [ ] 4.5 検査を先に書き（parent-pass-criteria.md は、決まった文の返事・9 条件より先・PR トークン上限の止まりを除く・親が動くを出さない・通る例にあり通らない例に無い）、epic-stop.md・epic-child-stop.md・pr-token-budget.md・parent-pass-criteria.md に容量の分割の求めの規則を足す。表の行は 9 つのまま。触る範囲: plugins/dev-workflow/tests/epic-dispatch.bats:4255-4447、plugins/dev-workflow/skills/develop/references/parent-pass-criteria.md:37-43、plugins/dev-workflow/skills/develop/references/parent-pass-criteria.md:67-76、plugins/dev-workflow/skills/develop/references/epic-stop.md:9-22、plugins/dev-workflow/skills/develop/references/epic-child-stop.md:45-55、plugins/dev-workflow/skills/develop/references/pr-token-budget.md:29-40
+- [ ] 4.5 検査を先に書き（parent-pass-criteria.md は、決まった文の返事・9 条件より先・PR トークン上限の止まりを除く・親が動くを出さない・通る例にあり通らない例に無い。epic-stop.md の手順 8 は、「同じ件を既に一度通していれば」の文を残した直後に、容量の分割の求めの部分だけの例外がある）、epic-stop.md・epic-child-stop.md・pr-token-budget.md・parent-pass-criteria.md に容量の分割の求めの規則を足す。表の行は 9 つのまま。触る範囲: plugins/dev-workflow/tests/epic-dispatch.bats:4125-4140、plugins/dev-workflow/tests/epic-dispatch.bats:4255-4447、plugins/dev-workflow/skills/develop/references/epic-stop.md:7（手順 8）、plugins/dev-workflow/skills/develop/references/parent-pass-criteria.md:37-43、plugins/dev-workflow/skills/develop/references/parent-pass-criteria.md:67-76、plugins/dev-workflow/skills/develop/references/epic-stop.md:9-22、plugins/dev-workflow/skills/develop/references/epic-child-stop.md:45-55、plugins/dev-workflow/skills/develop/references/pr-token-budget.md:29-40
 
 ## 5. 仕上げ
 
