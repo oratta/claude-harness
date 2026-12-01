@@ -24,7 +24,7 @@
 - [ ] 3.7 `changes/1900.md` の 7 行目（上限の問いは「続けるか、範囲外として閉じるか」の 2 つ）と 9 行目（容量で 11 group に割られ、今の基準では 6 group の実例）を直す。検証: 目視。触る範囲: plugins/dev-workflow/changes/1900.md:7-9
 - [ ] 3.8 `changes/1912.md` を書く。検証: 変更の記録の検査が通る。触る範囲: plugins/dev-workflow/changes/1912.md（新規）
 
-- [ ] 3.9 `openspec/specs/dev-workflow-escalation-tripwires/spec.md` の「#### Scenario: 再計算の量が不足している」を「#### Scenario: 量が不明でも止めない」に直接直す（中身は変えない。delta を作れない理由は design の決定 6）。検証: 旧い題名が無く、`openspec validate --specs` の結果が変更前と変わらない。触る範囲: openspec/specs/dev-workflow-escalation-tripwires/spec.md:40-42（Scenario の題名の行）
+- [ ] 3.9 `openspec/specs/dev-workflow-escalation-tripwires/spec.md` の「#### Scenario: 再計算の量が不足している」を「#### Scenario: 量が不明でも止めない」に直接直す（中身は変えない。delta を作れない理由は design の決定 6）。検証: 旧い題名が無く、`openspec validate --specs` の結果が変更前と変わらない。触る範囲: openspec/specs/dev-workflow-escalation-tripwires/spec.md:44-44（Scenario の題名の行）
 
 ## 4. 全体の確認
 
