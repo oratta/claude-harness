@@ -10,9 +10,9 @@
 3. issue・PR は必要な項目だけ取り、コメントは 1 行目の一覧から選んで読む
 4. 大きくて保存ファイルに回った出力は、必要な行だけ読み、全部読み直さない
 
-親への適用は `references/epic-loop.md` の冒頭に 1 文で置く。
+親エピックの本体にも当てる（SKILL.md の規則 2 に「親エピックの本体にも」と書き、`references/epic-loop.md` の冒頭にも 1 文置く）。`epic-loop.md` に足した分は、同じファイルの既存文を意味を変えずに削って差し引き 0 バイト以下にする（`tests/develop-epic-scene-budget.txt` の予算は上げない）。
 
 ## Impact
-- 変更: `plugins/dev-workflow/skills/develop/SKILL.md`、`plugins/dev-workflow/skills/develop/references/epic-loop.md`、`plugins/dev-workflow/tests/develop-skill.bats`、`tests/develop-startup-budget.txt`（SKILL.md の実測が増える分）、`plugins/dev-workflow/changes/1902.md`
+- 変更: `plugins/dev-workflow/skills/develop/SKILL.md`、`plugins/dev-workflow/skills/develop/references/epic-loop.md`、`plugins/dev-workflow/tests/develop-skill.bats`、`tests/develop-startup-budget.txt`（SKILL.md の実測が増える分だけ）。親の場面別予算 `tests/develop-epic-scene-budget.txt` は上げない、`plugins/dev-workflow/changes/1902.md`
 - 範囲外: 分け方の基準（#1900）、並列の衝突（#1877）、使用量の計測（エピック #1901 の完了条件）
 - 効果が悪ければこの PR だけを取り消す
