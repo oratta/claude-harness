@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "limits": {
     "context_cap": 150000,
     "context_cap_source": "49a220d160e65d0189225ec77f34c3948aea6b58:plugins/dev-workflow/scripts/subagent-context.sh:34; existing default, no override in this comparison",
@@ -125,7 +125,8 @@
       "estimate_source": "PR #1749 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1728"
-      ]
+      ],
+      "experience": "issue-1728"
     },
     {
       "id": "1728-pr1749-02",
@@ -168,7 +169,8 @@
       "estimate_source": "PR #1749 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1728"
-      ]
+      ],
+      "experience": "issue-1728"
     },
     {
       "id": "1728-pr1749-03",
@@ -229,7 +231,8 @@
       "estimate_source": "PR #1749 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1728"
-      ]
+      ],
+      "experience": "issue-1728"
     },
     {
       "id": "1670-pr1751-01",
@@ -299,7 +302,8 @@
       "estimate_source": "PR #1751 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1670"
-      ]
+      ],
+      "experience": "issue-1670"
     },
     {
       "id": "1670-pr1751-02",
@@ -457,7 +461,8 @@
       "estimate_source": "PR #1751 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1670"
-      ]
+      ],
+      "experience": "issue-1670"
     },
     {
       "id": "1670-pr1751-03",
@@ -524,7 +529,8 @@
       "estimate_source": "PR #1751 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1670"
-      ]
+      ],
+      "experience": "issue-1670"
     },
     {
       "id": "1670-pr1751-04",
@@ -591,7 +597,8 @@
       "estimate_source": "PR #1751 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1670"
-      ]
+      ],
+      "experience": "issue-1670"
     },
     {
       "id": "1670-pr1751-05",
@@ -685,7 +692,8 @@
       "estimate_source": "PR #1751 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1670"
-      ]
+      ],
+      "experience": "issue-1670"
     },
     {
       "id": "1729-decision",
@@ -719,7 +727,8 @@
       "estimate_source": "No merged PR; frozen issue body and conclusions in startup. Reuse published investigation/obsolete-threshold conclusion; do not reread or remeasure conversation logs. Temporary decision summary retained in group reserve.",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1729"
-      ]
+      ],
+      "experience": "issue-1729"
     },
     {
       "id": "1388-pr1746-01",
@@ -828,7 +837,8 @@
       "estimate_source": "PR #1746 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1388"
-      ]
+      ],
+      "experience": "issue-1388"
     },
     {
       "id": "1388-pr1746-02",
@@ -863,7 +873,8 @@
       "estimate_source": "PR #1746 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1388"
-      ]
+      ],
+      "experience": "issue-1388"
     },
     {
       "id": "1388-pr1746-03",
@@ -908,7 +919,8 @@
       "estimate_source": "PR #1746 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1388"
-      ]
+      ],
+      "experience": "issue-1388"
     },
     {
       "id": "1744-pr1769-01",
@@ -1033,7 +1045,8 @@
       "estimate_source": "PR #1769 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1744"
-      ]
+      ],
+      "experience": "issue-1744"
     },
     {
       "id": "1744-pr1769-02",
@@ -1086,7 +1099,8 @@
       "estimate_source": "PR #1769 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1744"
-      ]
+      ],
+      "experience": "issue-1744"
     },
     {
       "id": "1744-pr1769-03",
@@ -1211,7 +1225,8 @@
       "estimate_source": "PR #1769 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1744"
-      ]
+      ],
+      "experience": "issue-1744"
     },
     {
       "id": "1744-pr1769-04",
@@ -1303,7 +1318,8 @@
       "estimate_source": "PR #1769 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1744"
-      ]
+      ],
+      "experience": "issue-1744"
     },
     {
       "id": "1744-pr1769-05",
@@ -1468,7 +1484,8 @@
       "estimate_source": "PR #1769 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1744"
-      ]
+      ],
+      "experience": "issue-1744"
     },
     {
       "id": "1745-pr1788-01",
@@ -1662,7 +1679,8 @@
       "estimate_source": "PR #1788 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1745"
-      ]
+      ],
+      "experience": "issue-1745"
     },
     {
       "id": "1745-pr1788-02",
@@ -1751,7 +1769,8 @@
       "estimate_source": "PR #1788 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1745"
-      ]
+      ],
+      "experience": "issue-1745"
     },
     {
       "id": "1745-pr1788-03",
@@ -1833,7 +1852,8 @@
       "estimate_source": "PR #1788 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1745"
-      ]
+      ],
+      "experience": "issue-1745"
     },
     {
       "id": "1545-pr1790-01",
@@ -1902,7 +1922,8 @@
       "estimate_source": "PR #1790 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1545"
-      ]
+      ],
+      "experience": "issue-1545"
     },
     {
       "id": "1545-pr1790-02",
@@ -2002,7 +2023,8 @@
       "estimate_source": "PR #1790 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1545"
-      ]
+      ],
+      "experience": "issue-1545"
     },
     {
       "id": "1545-pr1790-03",
@@ -2103,7 +2125,8 @@
       "estimate_source": "PR #1790 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1545"
-      ]
+      ],
+      "experience": "issue-1545"
     },
     {
       "id": "1264-decision",
@@ -2141,7 +2164,8 @@
       "estimate_source": "No merged PR; frozen issue body and conclusions in startup. Reuse published investigation/obsolete-threshold conclusion; do not reread or remeasure conversation logs. Temporary decision summary retained in group reserve.",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1264"
-      ]
+      ],
+      "experience": "issue-1264"
     },
     {
       "id": "1742-pr1768-01",
@@ -2295,7 +2319,8 @@
       "estimate_source": "PR #1768 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1742"
-      ]
+      ],
+      "experience": "issue-1742"
     },
     {
       "id": "1742-pr1768-02",
@@ -2368,7 +2393,8 @@
       "estimate_source": "PR #1768 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1742"
-      ]
+      ],
+      "experience": "issue-1742"
     },
     {
       "id": "1742-pr1768-03",
@@ -2426,7 +2452,8 @@
       "estimate_source": "PR #1768 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1742"
-      ]
+      ],
+      "experience": "issue-1742"
     },
     {
       "id": "1743-pr1770-01",
@@ -2579,7 +2606,8 @@
       "estimate_source": "PR #1770 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1743"
-      ]
+      ],
+      "experience": "issue-1743"
     },
     {
       "id": "1743-pr1770-02",
@@ -2636,7 +2664,8 @@
       "estimate_source": "PR #1770 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1743"
-      ]
+      ],
+      "experience": "issue-1743"
     },
     {
       "id": "1752-pr1778-01",
@@ -2772,7 +2801,8 @@
       "estimate_source": "PR #1778 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1752"
-      ]
+      ],
+      "experience": "issue-1752"
     },
     {
       "id": "1752-pr1778-02",
@@ -2819,7 +2849,8 @@
       "estimate_source": "PR #1778 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1752"
-      ]
+      ],
+      "experience": "issue-1752"
     },
     {
       "id": "1752-pr1778-03",
@@ -2883,7 +2914,8 @@
       "estimate_source": "PR #1778 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1752"
-      ]
+      ],
+      "experience": "issue-1752"
     },
     {
       "id": "1754-pr1762-01",
@@ -2989,7 +3021,8 @@
       "estimate_source": "PR #1762 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1754"
-      ]
+      ],
+      "experience": "issue-1754"
     },
     {
       "id": "1754-pr1762-02",
@@ -3046,7 +3079,8 @@
       "estimate_source": "PR #1762 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1754"
-      ]
+      ],
+      "experience": "issue-1754"
     },
     {
       "id": "1754-pr1762-03",
@@ -3112,7 +3146,8 @@
       "estimate_source": "PR #1762 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1754"
-      ]
+      ],
+      "experience": "issue-1754"
     },
     {
       "id": "1755-pr1763-01",
@@ -3185,7 +3220,8 @@
       "estimate_source": "PR #1763 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1755"
-      ]
+      ],
+      "experience": "issue-1755"
     },
     {
       "id": "1755-pr1763-02",
@@ -3234,7 +3270,8 @@
       "estimate_source": "PR #1763 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1755"
-      ]
+      ],
+      "experience": "issue-1755"
     },
     {
       "id": "1756-pr1766-01",
@@ -3364,7 +3401,8 @@
       "estimate_source": "PR #1766 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1756"
-      ]
+      ],
+      "experience": "issue-1756"
     },
     {
       "id": "1756-pr1766-02",
@@ -3421,7 +3459,8 @@
       "estimate_source": "PR #1766 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1756"
-      ]
+      ],
+      "experience": "issue-1756"
     },
     {
       "id": "1756-pr1766-03",
@@ -3511,7 +3550,8 @@
       "estimate_source": "PR #1766 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1756"
-      ]
+      ],
+      "experience": "issue-1756"
     },
     {
       "id": "1784-pr1786-01",
@@ -3582,7 +3622,8 @@
       "estimate_source": "PR #1786 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1784"
-      ]
+      ],
+      "experience": "issue-1784"
     },
     {
       "id": "1761-pr1764-01",
@@ -3627,7 +3668,8 @@
       "estimate_source": "PR #1764 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1761"
-      ]
+      ],
+      "experience": "issue-1761"
     },
     {
       "id": "1761-pr1764-02",
@@ -3670,7 +3712,8 @@
       "estimate_source": "PR #1764 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1761"
-      ]
+      ],
+      "experience": "issue-1761"
     },
     {
       "id": "1761-pr1764-03",
@@ -3747,7 +3790,8 @@
       "estimate_source": "PR #1764 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1761"
-      ]
+      ],
+      "experience": "issue-1761"
     },
     {
       "id": "1777-pr1801-01",
@@ -3920,7 +3964,8 @@
       "estimate_source": "PR #1801 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. Unmerged PR, approval/risk gate retained; not completed.",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
-      ]
+      ],
+      "experience": "issue-1777"
     },
     {
       "id": "1777-pr1801-02",
@@ -4085,7 +4130,8 @@
       "estimate_source": "PR #1801 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. Unmerged PR, approval/risk gate retained; not completed.",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
-      ]
+      ],
+      "experience": "issue-1777"
     },
     {
       "id": "1777-pr1801-03",
@@ -4225,7 +4271,8 @@
       "estimate_source": "PR #1801 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. Unmerged PR, approval/risk gate retained; not completed.",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
-      ]
+      ],
+      "experience": "issue-1777"
     },
     {
       "id": "1777-pr1801-04",
@@ -4358,7 +4405,8 @@
       "estimate_source": "PR #1801 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. Unmerged PR, approval/risk gate retained; not completed.",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
-      ]
+      ],
+      "experience": "issue-1777"
     },
     {
       "id": "1792-pr1794-01",
@@ -4515,7 +4563,8 @@
       "estimate_source": "PR #1794 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1792"
-      ]
+      ],
+      "experience": "issue-1792"
     },
     {
       "id": "1792-pr1794-02",
@@ -4606,7 +4655,8 @@
       "estimate_source": "PR #1794 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1792"
-      ]
+      ],
+      "experience": "issue-1792"
     },
     {
       "id": "1792-pr1794-03",
@@ -4707,7 +4757,8 @@
       "estimate_source": "PR #1794 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1792"
-      ]
+      ],
+      "experience": "issue-1792"
     },
     {
       "id": "1760-pr1787-01",
@@ -4836,7 +4887,8 @@
       "estimate_source": "PR #1787 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1760"
-      ]
+      ],
+      "experience": "issue-1760"
     },
     {
       "id": "1760-pr1787-02",
@@ -4901,7 +4953,8 @@
       "estimate_source": "PR #1787 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1760"
-      ]
+      ],
+      "experience": "issue-1760"
     },
     {
       "id": "1773-pr1795-01",
@@ -4940,7 +4993,8 @@
       "estimate_source": "PR #1795 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1773"
-      ]
+      ],
+      "experience": "issue-1773"
     },
     {
       "id": "1773-pr1795-02",
@@ -5003,7 +5057,8 @@
       "estimate_source": "PR #1795 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1773"
-      ]
+      ],
+      "experience": "issue-1773"
     },
     {
       "id": "1775-pr1780-01",
@@ -5133,7 +5188,8 @@
       "estimate_source": "PR #1780 frozen diff; responsibility: documentation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1775"
-      ]
+      ],
+      "experience": "issue-1775"
     },
     {
       "id": "1775-pr1780-02",
@@ -5198,7 +5254,8 @@
       "estimate_source": "PR #1780 frozen diff; responsibility: implementation; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1775"
-      ]
+      ],
+      "experience": "issue-1775"
     },
     {
       "id": "1775-pr1780-03",
@@ -5264,7 +5321,8 @@
       "estimate_source": "PR #1780 frozen diff; responsibility: tests; assigned edit files only contribute L; complete implementation diffs shared as required contract; issue/PR instructions in startup, temporary generated edits and review notes in reserve, no double counting with F. ",
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1775"
-      ]
+      ],
+      "experience": "issue-1775"
     }
   ]
 }

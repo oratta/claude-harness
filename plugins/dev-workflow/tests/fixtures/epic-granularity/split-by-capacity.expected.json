@@ -1,0 +1,238 @@
+{
+  "boundaries": [
+    "different_experience",
+    "different_repo",
+    "approval_wait_singleton"
+  ],
+  "coefficient_source": "https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012",
+  "coefficient_version": "1799-v1-policy-0.8",
+  "coefficients": {
+    "guard_basis": "停止例の実測/見積もりの中央値。信頼区間ではない",
+    "guard_multiplier": 1.6,
+    "planning_basis": "0.8 は本 change の政策値（20% の余裕）。測定結果ではない",
+    "planning_fraction": 0.8,
+    "record_intercept": 8200000,
+    "record_per_line": 18650,
+    "source": "https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012",
+    "total_intercept": 9900000,
+    "total_per_token": 49.9,
+    "uncertainty": "累計回帰は停止しなかった件からの外挿。実測/見積もりは0.9〜4.2倍。実時間・実消費・精度を保証しない。既存の実測停止判定を維持する",
+    "version": "1799-v1-policy-0.8"
+  },
+  "context": {
+    "reserve_tokens": 10000,
+    "reserve_tokens_source": "anonymized source of reserve_tokens",
+    "startup_tokens": 40000,
+    "startup_tokens_source": "anonymized source of startup_tokens"
+  },
+  "groups": [
+    {
+      "C": 113763,
+      "E": 12489500,
+      "F": 58763,
+      "L": 230,
+      "S": 19983200,
+      "T": 12832274,
+      "approval_wait": false,
+      "context_margin": 6237,
+      "depends_on": [],
+      "expected_cap_checks": 0,
+      "expected_handoffs": 0,
+      "experience": "A",
+      "id": "G001",
+      "item_ids": [
+        "i01"
+      ],
+      "minor_items": [],
+      "record_margin": 4016800,
+      "repo": "example/app",
+      "sanctuary": false,
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "C": 149928,
+      "E": 18084500,
+      "F": 83928,
+      "L": 530,
+      "S": 28935200,
+      "T": 14088008,
+      "approval_wait": false,
+      "context_margin": -29928,
+      "depends_on": [],
+      "expected_cap_checks": 1,
+      "expected_handoffs": 1,
+      "experience": "B",
+      "id": "G002",
+      "item_ids": [
+        "i02",
+        "i03",
+        "i04"
+      ],
+      "minor_items": [],
+      "record_margin": -4935200,
+      "repo": "example/app",
+      "sanctuary": false,
+      "source_issues": [
+        "https://github.com/example/app/issues/2"
+      ]
+    },
+    {
+      "C": 188161,
+      "E": 19390000,
+      "F": 121161,
+      "L": 600,
+      "S": 31024000,
+      "T": 15945934,
+      "approval_wait": false,
+      "context_margin": -68161,
+      "depends_on": [
+        "G001"
+      ],
+      "expected_cap_checks": 1,
+      "expected_handoffs": 1,
+      "experience": "C",
+      "id": "G003",
+      "item_ids": [
+        "i05",
+        "i06",
+        "i07"
+      ],
+      "minor_items": [],
+      "record_margin": -7024000,
+      "repo": "example/app",
+      "sanctuary": true,
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "C": 91797,
+      "E": 10438000,
+      "F": 32797,
+      "L": 120,
+      "S": 16700800,
+      "T": 11536571,
+      "approval_wait": false,
+      "context_margin": 28203,
+      "depends_on": [],
+      "expected_cap_checks": 0,
+      "expected_handoffs": 0,
+      "experience": "F",
+      "id": "G004",
+      "item_ids": [
+        "i08"
+      ],
+      "minor_items": [],
+      "record_margin": 7299200,
+      "repo": "example/app",
+      "sanctuary": true,
+      "source_issues": [
+        "https://github.com/example/app/issues/3"
+      ]
+    },
+    {
+      "C": 129091,
+      "E": 15846500,
+      "F": 69091,
+      "L": 410,
+      "S": 25354400,
+      "T": 13347641,
+      "approval_wait": false,
+      "context_margin": -9091,
+      "depends_on": [
+        "G003"
+      ],
+      "expected_cap_checks": 1,
+      "expected_handoffs": 1,
+      "experience": "D",
+      "id": "G005",
+      "item_ids": [
+        "i09",
+        "i10"
+      ],
+      "minor_items": [],
+      "record_margin": -1354400,
+      "repo": "example/app",
+      "sanctuary": false,
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "C": 145095,
+      "E": 14354500,
+      "F": 60095,
+      "L": 330,
+      "S": 22967200,
+      "T": 12898741,
+      "approval_wait": false,
+      "context_margin": -25095,
+      "depends_on": [
+        "G001",
+        "G002",
+        "G003",
+        "G004",
+        "G005"
+      ],
+      "expected_cap_checks": 0,
+      "expected_handoffs": 1,
+      "experience": "E",
+      "id": "G006",
+      "item_ids": [
+        "i11",
+        "i12",
+        "i13",
+        "i14"
+      ],
+      "minor_items": [
+        {
+          "experience": "G",
+          "item_id": "i12",
+          "minor_reason": "20 行の文書直しで、単独で取り消す見込みが薄い"
+        }
+      ],
+      "record_margin": 1032800,
+      "repo": "example/app",
+      "sanctuary": true,
+      "source_issues": [
+        "https://github.com/example/app/issues/1",
+        "https://github.com/example/app/issues/4",
+        "https://github.com/example/app/issues/5"
+      ]
+    }
+  ],
+  "limits": {
+    "context_cap": 150000,
+    "context_cap_source": "anonymized source of context_cap",
+    "context_planning_cap": 120000,
+    "record_cap": 30000000,
+    "record_cap_source": "anonymized source of record_cap",
+    "record_planning_cap": 24000000
+  },
+  "measurement_targets": {
+    "C": "W保持文脈",
+    "E_S": "本体を除くClaudeサブエージェント＋Codex",
+    "T": "本体＋Claudeサブエージェント"
+  },
+  "schema_version": 2,
+  "split_comparison": {
+    "difference": 41000000,
+    "groups_E_total": 90603000,
+    "single_E": 49603000
+  },
+  "status": "planned",
+  "uncertainty": "累計回帰は停止しなかった件からの外挿。実測/見積もりは0.9〜4.2倍。実時間・実消費・精度を保証しない。既存の実測停止判定を維持する",
+  "warnings": [
+    "Declared quantities, experiences and source authority are not verified."
+  ],
+  "worker_slots": {
+    "available": 1,
+    "launch_authorized": false,
+    "max_parallel": 2,
+    "note": "snapshot only; recheck epic-worker-slots.md before launch",
+    "occupied": 1,
+    "source": "anonymized source of worker_slots"
+  }
+}
