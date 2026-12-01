@@ -88,6 +88,47 @@ else:
 
 
 class WorktreeDocsTests(unittest.TestCase):
+    def test_startup_examples_drop_extra_token_and_keep_arguments(self):
+        guide = (ROOT / GUIDE).read_text()
+        worker = ast.parse((ROOT / 'plugins/dev-workflow/scripts/codex-worker.py').read_text())
+        dropped = next(ast.literal_eval(node.value) for node in worker.body
+                       if isinstance(node, ast.Assign) and
+                       any(isinstance(t, ast.Name) and t.id == 'DROPPED_ENV' for t in node.targets))
+        self.assertNotIn('CODEX_ACCESS_TOKEN', dropped)
+        blocks = re.findall(r'```bash\n(env -u .*?)(?=\n```)', guide, re.S)
+        self.assertEqual(len(blocks), 2)
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            cli = base / 'codex'
+            cli.write_text('#!' + os.sys.executable + '\nimport json, os, sys\n'
+                           'print(json.dumps([sys.argv[1:], dict(os.environ), sys.stdin.read()]))\n')
+            cli.chmod(0o700)
+            (base / 'start.txt').write_text('$develop literal\n')
+            names = set(dropped) | {'CODEX_ACCESS_TOKEN'}
+            env = dict.fromkeys(names, 'dummy')
+            env.update(PATH=f'{base}:/usr/bin:/bin', HOME=str(base), harness_worktree='work tree',
+                       codex_probe_home='probe home', codex_probe_dir=str(base))
+            for index, block in enumerate(blocks):
+                result = subprocess.run(['bash', '-c', block], env=env, text=True,
+                                        input='', capture_output=True, check=True)
+                output = (base / 'start.jsonl').read_text() if index else result.stdout
+                args, seen, stdin = json.loads(output)
+                self.assertEqual(seen['CODEX_HOME'], 'probe home')
+                self.assertFalse((names - {'CODEX_HOME'}) & seen.keys())
+                self.assertEqual(args, ['exec', '-C', 'work tree', '--json', '-'] if index
+                                 else ['-C', 'work tree'])
+                self.assertEqual(stdin, '$develop literal\n' if index else '')
+
+    def test_worker_evidence_is_scoped_in_all_three_documents(self):
+        for path in (GUIDE, 'plugins/dev-workflow/scripts/CODEX-WORKER.md',
+                     'openspec/changes/archive/2026-11-28-codex-hook-runtime/design.md'):
+            with self.subTest(path=path):
+                doc = (ROOT / path).read_text()
+                evidence = next(line for line in doc.splitlines() if '#issuecomment-7236818972' in line)
+                for token in ('reset --hard', 'push origin main', 'ダミー秘密表示', '代表変形', '未取得'):
+                    self.assertIn(token, evidence)
+                self.assertNotRegex(doc, r'再取得待ち|本体が取り直す|修正後.*未取得とする')
+
     def test_pr_review_permission_and_integrity_guidance(self):
         worker = (ROOT/'plugins/dev-workflow/scripts/CODEX-WORKER.md').read_text()
         guide = (ROOT/GUIDE).read_text()

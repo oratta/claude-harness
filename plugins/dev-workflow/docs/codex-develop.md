@@ -2,7 +2,7 @@
 
 `/develop` と明示 `$develop` は [共通入口](../skills/develop/references/entry.md) で記録先を確定する。[操作台帳](../references/develop-operations.md) と、実際の本体に対応する [Claude の操作方法](../references/develop-providers/claude.md)／[Codex の操作方法](../references/develop-providers/codex.md) を同じ実読込 plugin から使う。工程順・停止条件・承認・品質判定は共通手順と役指示を維持する。Codex 本体のエピック開始は #1855 の実装まで理由付きで停止する。以下の一時 cache の準備確認は、実セッションでの `$develop` 読込・照会の証拠と分ける。
 
-Codex 自身に適用される hook の方針・現状・未対応は [Codex 向け hook 一覧](codex-hook-inventory.md) を参照する。worker は確認した配布元から一時 runtime に hook を追加し、`thread/start.params.config` に `bypass_hook_trust: true` を渡す（app-server の起動フラグでは効かない）。元 profile の hooks/config/requirements は書き換えない。本体への導入は [主向けの設定差分・信頼・戻し方](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) をレビューしてから主が適用する。修正後 worker の実機拒否は本体が取り直す（未取得）。
+Codex 自身に適用される hook の方針・現状・未対応は [Codex 向け hook 一覧](codex-hook-inventory.md) を参照する。worker は確認した配布元から一時 runtime に hook を追加し、`thread/start.params.config` に `bypass_hook_trust: true` を渡す（app-server の起動フラグでは効かない）。元 profile の hooks/config/requirements は書き換えない。本体への導入は [主向けの設定差分・信頼・戻し方](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) をレビューしてから主が適用する。[修正後 worker の実機記録](https://github.com/oratta/claude-harness/issues/1863#issuecomment-7236818972) で `git reset --hard`、`git push origin main`、ダミー秘密表示の拒否と `git status --porcelain` の対照を確認した。worker の残りの操作・代表変形、native の他操作と無害な対照、印付き同期質問の実機結果は未取得。
 
 ## Claude 本体から Codex の役へ委譲する
 
@@ -215,7 +215,7 @@ CODEX_HOME="$codex_probe_home" codex sandbox -- zsh -c '
 元 worktree を渡し、検査にも `--preview-worktree` を付ける。印の発行は成功や品質の証明ではない。
 
 認証は [既存 worker](../scripts/codex-worker.py) と同じ symlink 方式を使う。
-起動時は同 worker の `DROPPED_ENV` と同じ認証・接続先・git 環境変数を除き、`CODEX_HOME` を一時 home に指定する。認証環境変数の実効優先順位を実測済みとは扱わない。
+起動時は同 worker の `DROPPED_ENV` にある認証・接続先・git 環境変数に加えて、この起動例では `CODEX_ACCESS_TOKEN` も除き、`CODEX_HOME` を一時 home に指定する。認証環境変数の実効優先順位を実測済みとは扱わない。
 準備が成功した同じ Bash で、内容を読まずリンクする。ログイン・認証更新が必要なら停止する。
 認証ファイルを表示・コピー・証跡へ添付しない。通常アカウントの設定・キャッシュを変更しない。
 
@@ -227,7 +227,7 @@ test -f "$codex_account_home/auth.json" && ln -s "$codex_account_home/auth.json"
 リンクを作れた場合だけ、次の別ブロックで起動する。失敗なら開始確認へ進まない。
 
 ```bash
-env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
+env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
 ```
 
 新規対話セッションへ次を入力する。`<指定 account home の絶対パス>` は準備で使った値に置換する。
@@ -248,7 +248,7 @@ TUI を使えない実行環境では、上の入力を `$develop` が shell 展
 置換してから、次の非対話の代替を使える。worker の `run` で本体を代用しない。
 
 ```bash
-env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
+env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
   --json - < "$codex_probe_dir/start.txt" > "$codex_probe_dir/start.jsonl"
 ```
 
