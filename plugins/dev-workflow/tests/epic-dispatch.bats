@@ -340,6 +340,13 @@ if [ "$1" = "-C" ]; then
     "status --porcelain")
       cat "$STUB_CFG/status_out" 2>/dev/null
       exit "$(cat "$STUB_CFG/status_exit" 2>/dev/null || echo 0)" ;;
+    "-c core.quotePath=false")
+      # launch の重なりの判定が読む子の差分（diff_<子の番号>。diff_fail_<子の番号> があれば失敗）
+      [ "${3-}" = diff ] || exit 0
+      dn="${cpath##*/issue-}"
+      [ ! -e "$STUB_CFG/diff_fail_$dn" ] || exit 128
+      cat "$STUB_CFG/diff_$dn" 2>/dev/null
+      exit 0 ;;
     "rev-parse HEAD") cat "$STUB_CFG/head" 2>/dev/null || echo aaa111; exit 0 ;;
     "merge-base --is-ancestor") exit "$(cat "$STUB_CFG/ancestor_exit" 2>/dev/null || echo 0)" ;;
     "rev-parse --path-format=absolute")
@@ -392,7 +399,25 @@ exit 0' ;;
 if [ "$1 $2" = "api user" ]; then echo "stub-user"; exit 0; fi
 # Dependency API fixture used by the child registration and parent re-read scenario.
 case "${2-}" in
+  */issues/[0-9]*)
+    # launch が読む子 issue の本文。既定は issue ごとに別のパスの欄（body_<N> で差し替え、body_fail_<N> で失敗）。
+    # 状態のポーリング（gh_<N>）の並びは消費しない
+    if [ "$#" -eq 4 ] && [ "$3 $4" = "--jq .body" ]; then
+      bn="${2##*/}"
+      [ ! -e "$STUB_CFG/body_fail_$bn" ] || exit 1
+      if [ -e "$STUB_CFG/body_$bn" ]; then cat "$STUB_CFG/body_$bn"
+      else printf "## 触るファイル\n\n- \140stub/issue-%s.sh\140\n" "$bn"; fi
+      exit 0
+    fi ;;
+esac
+case "${2-}" in
   */dependencies/blocked_by)
+    # 子ごとの blocked_by（blocked_<N>。blocked_fail_<N> があれば失敗）
+    dn="${2%/dependencies/blocked_by}"; dn="${dn##*/}"
+    if [ "$#" -eq 2 ]; then
+      [ ! -e "$STUB_CFG/blocked_fail_$dn" ] || exit 1
+      if [ -e "$STUB_CFG/blocked_$dn" ]; then cat "$STUB_CFG/blocked_$dn"; exit 0; fi
+    fi
     if [ "${3-}" = -X ] && [ "${4-}" = POST ]; then
       [ "${6-}" = issue_id=22 ] || exit 1
       cp "$STUB_CFG/dependency_22" "$STUB_CFG/registered_dependency"
@@ -742,7 +767,7 @@ run_section() { cat "$EPIC"; }
 
 # --- launch ---
 
-@test "launch: call order is current, toplevel, origin, fetch, set, list, then create, terminal create, wait and send per child" {
+@test "launch: call order is current, toplevel, origin, fetch, set, list, then body, create, terminal create, wait and send per child" {
   make_stub orca
   run dispatch launch 400 11 12
   [ "$status" -eq 0 ]
@@ -751,26 +776,28 @@ run_section() { cat "$EPIC"; }
   [ "${#lines[@]}" -eq 2 ]
   log=()
   while IFS= read -r l; do log+=("$l"); done < "$STUB_LOG"
-  [ "${#log[@]}" -eq 16 ]
+  [ "${#log[@]}" -eq 18 ]
   [ "${log[0]}" = "orca worktree current --json" ]
   [ "${log[1]}" = "git rev-parse --show-toplevel" ]
   [ "${log[2]}" = "git remote get-url origin" ]
   [ "${log[3]}" = "git fetch origin main" ]
   [ "${log[4]}" = "orca worktree set --worktree path:/work/parent --issue 400" ]
   [ "${log[5]}" = "orca worktree list --json" ]
-  [ "${log[6]}" = "orca worktree create --name issue-11 --issue 11 --base-branch origin/main --parent-worktree path:/work/parent --json" ]
-  [ "${log[7]}" = "orca terminal list --worktree path:/work/issue-11 --json" ]
-  starts_with "${log[8]}" "orca terminal create --worktree path:/work/issue-11 --command "
-  case "${log[8]}" in *' --json') ;; *) echo "terminal create must end with --json" >&2; false ;; esac
+  case "${log[6]}" in 'gh api repos/'*'/issues/11 --jq .body') ;; *) echo "${log[6]}" >&2; false ;; esac
+  [ "${log[7]}" = "orca worktree create --name issue-11 --issue 11 --base-branch origin/main --parent-worktree path:/work/parent --json" ]
+  [ "${log[8]}" = "orca terminal list --worktree path:/work/issue-11 --json" ]
+  starts_with "${log[9]}" "orca terminal create --worktree path:/work/issue-11 --command "
+  case "${log[9]}" in *' --json') ;; *) echo "terminal create must end with --json" >&2; false ;; esac
   [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
-  [ "${log[9]}" = "orca terminal wait --terminal term-11 --for tui-idle --timeout-ms 60000 --json" ]
-  starts_with "${log[10]}" "orca terminal send --terminal term-11 --text "
-  case "${log[10]}" in *' --enter --wait-submit 30 --json') ;; *) echo "send must end with --enter --wait-submit 30 --json" >&2; false ;; esac
-  [ "${log[11]}" = "orca worktree create --name issue-12 --issue 12 --base-branch origin/main --parent-worktree path:/work/parent --json" ]
-  [ "${log[12]}" = "orca terminal list --worktree path:/work/issue-12 --json" ]
-  starts_with "${log[13]}" "orca terminal create --worktree path:/work/issue-12 --command "
-  [ "${log[14]}" = "orca terminal wait --terminal term-12 --for tui-idle --timeout-ms 60000 --json" ]
-  starts_with "${log[15]}" "orca terminal send --terminal term-12 --text "
+  [ "${log[10]}" = "orca terminal wait --terminal term-11 --for tui-idle --timeout-ms 60000 --json" ]
+  starts_with "${log[11]}" "orca terminal send --terminal term-11 --text "
+  case "${log[11]}" in *' --enter --wait-submit 30 --json') ;; *) echo "send must end with --enter --wait-submit 30 --json" >&2; false ;; esac
+  case "${log[12]}" in 'gh api repos/'*'/issues/12 --jq .body') ;; *) echo "${log[12]}" >&2; false ;; esac
+  [ "${log[13]}" = "orca worktree create --name issue-12 --issue 12 --base-branch origin/main --parent-worktree path:/work/parent --json" ]
+  [ "${log[14]}" = "orca terminal list --worktree path:/work/issue-12 --json" ]
+  starts_with "${log[15]}" "orca terminal create --worktree path:/work/issue-12 --command "
+  [ "${log[16]}" = "orca terminal wait --terminal term-12 --for tui-idle --timeout-ms 60000 --json" ]
+  starts_with "${log[17]}" "orca terminal send --terminal term-12 --text "
   [ "$(calls ' --prompt ')" -eq 0 ]
   [ "$(calls '--agent')" -eq 0 ]
 }
@@ -1159,7 +1186,9 @@ launch_ignores_idle_compact() {
   make_stub orca
   run dispatch launch 400 11 12
   [ "$status" -eq 0 ]
-  [ "$(calls '^gh ')" -eq 0 ]
+  # gh を呼ぶのは、触るファイルの欄を読む子 2 件の本文の取得だけ
+  [ "$(calls '^gh api repos/[^ ]*/issues/1[12] --jq \.body$')" -eq 2 ]
+  [ "$(calls '^gh ')" -eq 2 ]
 }
 
 @test "launch: skipped children and children whose worktree create failed get no comment" {
@@ -1652,6 +1681,368 @@ launch_ignores_idle_compact() {
   [ "$status" -eq 0 ]
   [ "$output" = "launched 13" ]
   grep -q 'in use 0' "$BATS_TEST_TMPDIR/stderr"
+}
+
+# --- launch: 触るファイルの重なりの後回し（#1877） ---
+# spec: dev-workflow-develop「launch は触る予定のファイルが重なる子を後回しにする」ほか
+
+# 子 <1> の issue の本文を、残りの引数を 1 行 1 件のパスとする触るファイルの欄にする
+set_files() {
+  local n="$1"; shift
+  { printf '## 触るファイル\n\n'; printf -- '- `%s`\n' "$@"; printf '\n## 受け入れ条件\n\n- `z/w.sh`\n'; } > "$STUB_CFG/body_$n"
+}
+
+# 同じ親の open の子 <1> の記録（残りの引数は put_record に渡す）
+put_peer() { put_record "$@"; gh_seq "$1" open; }
+
+# 相手 <1> の open の blocked_by に <2> を置く
+set_blocked() {
+  printf '[{"number":%s,"state":"%s","repository_url":"https://api.github.com/repos/oratta/claude-harness"}]\n' "$2" "${3-open}" > "$STUB_CFG/blocked_$1"
+}
+
+@test "launch overlap: a child whose planned file is planned by another child is deferred with the reason, no worktree, record or note" {
+  make_stub orca
+  put_peer 11
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh b/y.sh
+  run dispatch launch --note 注意 400 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(calls '^orca worktree create')" -eq 0 ]
+  [ ! -e "$(rec_of 400 12)" ]
+  [ ! -e "$STUB_CFG/comment_12" ]
+}
+
+@test "launch overlap: of two overlapping children in one launch only the first starts, and git is not called for it" {
+  make_stub orca
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh a/z.sh
+  set_files 13 a/z.sh
+  run dispatch launch 400 11 12 13
+  [ "$status" -eq 0 ]
+  # 後回しにした子 12 は相手にしないので、12 とだけ重なる子 13 は起動する
+  [ "$output" = "$(printf 'launched 11\ndeferred 12 overlap 11=a/x.sh\nlaunched 13')" ]
+  [ "$(calls ' diff ')" -eq 0 ]
+}
+
+@test "launch overlap: a child whose worktree could not be created is not compared, one whose session failed is" {
+  make_stub orca
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  touch "$STUB_CFG/create_fail_11"
+  run dispatch launch 400 11 12
+  [ "$status" -eq 1 ]
+  [ "$output" = "$(printf 'failed 11\nlaunched 12')" ]
+  set_files 21 c/x.sh
+  set_files 22 c/x.sh
+  gh_seq 12 open
+  echo 1 > "$STUB_CFG/wait_exit_term-21"
+  run dispatch launch 400 21 22
+  [ "$status" -eq 1 ]
+  [ "$output" = "$(printf 'failed 21\ndeferred 22 overlap 21=c/x.sh')" ] || { echo "$output"; false; }
+}
+
+@test "launch overlap: children in the same other repository are compared, and the peer is written with its owner and repo" {
+  make_stub orca
+  c="$(xclone flat git@github.com:o/r.git)"
+  set_repos "repo-b=$c"
+  put_peer 11 epic=oratta/claude-harness#400 child=o/r#11 repo=o/r
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  EPIC_DISPATCH_CLONES="o/r=$c" run dispatch launch 400 o/r#12
+  [ "$output" = "deferred o/r#12 overlap o/r#11=a/x.sh" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^gh api repos/o/r/issues/12 --jq .body')" -eq 1 ]
+}
+
+@test "launch overlap: the same path in another repository is not an overlap" {
+  make_stub orca
+  put_peer 11 child=o/r#11 repo=o/r
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+}
+
+@test "launch overlap: a child that does not overlap starts as before" {
+  make_stub orca
+  put_peer 11
+  set_files 11 a/x.sh
+  echo b/y.sh > "$STUB_CFG/diff_11"
+  set_files 12 c/z.sh
+  run dispatch launch 400 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "launched 12" ]
+}
+
+@test "launch overlap: an overlap deferral uses no slot" {
+  make_stub orca
+  put_peer 11
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  EPIC_DISPATCH_MAX_PARALLEL=2 run dispatch launch 400 12 13
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'deferred 12 overlap 11=a/x.sh\nlaunched 13')" ]
+}
+
+@test "launch overlap: stopped, resumed and waiting children are compared while their issue is open or unreadable" {
+  make_stub orca
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  for st in running waiting; do
+    for stop in "" stopped stopped-seen resumed; do
+      put_peer 11 status="$st" stop="$stop"
+      run dispatch launch 400 12
+      [ "$output" = "deferred 12 overlap 11=a/x.sh" ] || { echo "$st/$stop: $output"; false; }
+    done
+  done
+  gh_seq 11 FAIL
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+}
+
+@test "launch overlap: done, another parent and an empty worktree are not compared" {
+  make_stub orca
+  set_files 11 a/x.sh
+  for kv in status=done parent_worktree=/work/other worktree=; do
+    put_peer 11 "$kv"
+    set_files 12 a/x.sh
+    run dispatch launch 400 12
+    [ "$output" = "launched 12" ] || { echo "$kv: $output"; false; }
+    rm -f "$(rec_of 400 12)"
+  done
+}
+
+@test "launch overlap: the deferred child starts once the other child's issue is closed" {
+  make_stub orca
+  put_peer 11
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  gh_seq 11 closed
+  rm -f "$STUB_CFG/ghcount_11"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+}
+
+@test "launch overlap: committed changes outside the plan are compared, with the recorded base" {
+  make_stub orca
+  put_peer 11 base=develop
+  set_files 11 a/x.sh
+  printf 'a/x.sh\nb/y.sh\n' > "$STUB_CFG/diff_11"
+  set_files 12 b/y.sh
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=b/y.sh" ]
+  [ "$(calls "^git -C $BATS_TEST_TMPDIR/work/issue-11 -c core.quotePath=false diff --name-only --no-renames origin/develop...HEAD")" -eq 1 ]
+}
+
+@test "launch overlap: a child whose diff cannot be read is unreadable" {
+  make_stub orca
+  put_peer 11
+  touch "$STUB_CFG/diff_fail_11"
+  run dispatch launch 400 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "deferred 12 overlap 11=(unreadable)" ]
+  # 理由は worktree のパスと一緒に stderr に出る（欄は読めているので欄の行は出ない）
+  grep -qF "could not diff the worktree of 11: $BATS_TEST_TMPDIR/work/issue-11 (origin/main...HEAD)" "$BATS_TEST_TMPDIR/stderr"
+  [ "$(grep -c 'could not read the touched files of' "$BATS_TEST_TMPDIR/stderr")" -eq 0 ]
+}
+
+# 候補 12 の予定を <本文> にし、<パス> を予定に持つ相手と重なる（yes）/ 重ならない（no）か
+plan_case() {
+  local want="$1" path="$2" got=no
+  set_files 11 "$path"
+  rm -f "$(rec_of 400 12)"
+  run dispatch launch 400 12
+  case "$output" in "deferred 12 overlap 11="*) got=yes ;; esac
+  [ "$got" = "$want" ] || { echo "$path: want $want, output: $output"; return 1; }
+}
+
+@test "launch overlap: the field is read under its spelling variants" {
+  make_stub orca
+  put_peer 11
+  for h in '## 触るファイル' '### 触る範囲（推定）' '## 触るファイル・関数'; do
+    printf '# x\n\n%s\n\n- `a/x.sh:10-20` と b/y.md\n- `c/*.json`\n- `./d/e/`、`<owner>/f.sh`\n\n#### 補足\n- `g/h.sh#main`\n\n## 受け入れ条件\n- `z/w.sh`\n' "$h" > "$STUB_CFG/body_12"
+    plan_case yes a/x.sh
+    plan_case yes b/y.md
+    plan_case yes c/1.json
+    plan_case yes d/e/1.sh
+    plan_case yes g/h.sh
+    plan_case no z/w.sh
+    plan_case no q/f.sh
+  done
+}
+
+@test "launch overlap: outside backticks the field is split at Japanese separators and parentheses" {
+  make_stub orca
+  put_peer 11
+  printf '## 触るファイル\n\nepic.md・epic-loop.md、a/x.sh（新規）c/*.json\r\n' > "$STUB_CFG/body_12"
+  plan_case yes r/epic.md
+  plan_case yes r/epic-loop.md
+  plan_case yes a/x.sh
+  plan_case no c/1.json
+  printf '## 触るファイル\n\n- https://example.com/a.md、b/x.sh・https://example.com/c.md（d/y.sh）\n' > "$STUB_CFG/body_12"
+  plan_case yes b/x.sh
+  plan_case yes d/y.sh
+  plan_case no r/a.md
+  plan_case no r/c.md
+}
+
+@test "launch overlap: words that are not paths leave the child unreadable" {
+  make_stub orca
+  put_peer 11
+  printf '## 触るファイル\n\n- https://example.com/a.md oratta/claude-harness#1853 `/develop` `~/x.md` 未定\n' > "$STUB_CFG/body_12"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 files-unreadable 11" ]
+}
+
+@test "launch overlap: paths are compared by whole components" {
+  make_stub orca
+  put_peer 11
+  overlap_pair() { set_files 12 "$2"; plan_case "$1" "$3"; set_files 12 "$3"; plan_case "$1" "$2"; }
+  overlap_pair yes p/q p/q/r.sh
+  overlap_pair yes q/r.sh p/q/r.sh
+  overlap_pair yes r.sh p/q/r.sh
+  overlap_pair no p/q.sh p/qq.sh
+  overlap_pair no p/q p/q2/r.sh
+}
+
+@test "launch overlap: a child without the field waits for the other children of its repository" {
+  make_stub orca
+  put_peer 11
+  put_peer 14 child=o/r#14 repo=o/r
+  echo '本文だけ' > "$STUB_CFG/body_12"
+  run dispatch launch 400 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "deferred 12 files-unreadable 11" ]
+  [ "$(calls '^orca worktree create')" -eq 0 ]
+  rm -f "$STUB_CFG/body_12"
+  touch "$STUB_CFG/body_fail_12"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 files-unreadable 11" ]
+}
+
+@test "launch overlap: a child without the field starts alone and defers the following ones" {
+  make_stub orca
+  echo '本文だけ' > "$STUB_CFG/body_11"
+  run dispatch launch 400 11 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'launched 11\ndeferred 12 overlap 11=(unreadable)')" ]
+  grep -qxF 'could not read the touched files of 11' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(grep -c 'could not .* of 12' "$BATS_TEST_TMPDIR/stderr")" -eq 0 ]
+}
+
+@test "launch overlap: a running child without the field is named on stderr as unreadable" {
+  make_stub orca
+  put_peer 11
+  echo '本文だけ' > "$STUB_CFG/body_11"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=(unreadable)" ]
+  grep -qxF 'could not read the touched files of 11' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(grep -c 'could not diff the worktree of' "$BATS_TEST_TMPDIR/stderr")" -eq 0 ]
+}
+
+@test "launch overlap: a child that waits for the candidate does not defer it" {
+  make_stub orca
+  put_peer 11 stop=stopped-seen
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  # 閉じた依存と、読めない依存は免除しない
+  set_blocked 11 12 closed
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  set_blocked 11 12
+  touch "$STUB_CFG/blocked_fail_11"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  rm -f "$STUB_CFG/blocked_fail_11"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+}
+
+@test "launch overlap: the exemption also covers an unreadable peer and an unreadable candidate" {
+  make_stub orca
+  put_peer 11
+  set_blocked 11 12
+  echo '本文だけ' > "$STUB_CFG/body_12"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+  rm -f "$(rec_of 400 12)" "$STUB_CFG/body_12"
+  echo '本文だけ' > "$STUB_CFG/body_11"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+}
+
+@test "launch overlap: children already running in parallel that overlap are reported on stderr and not stopped" {
+  make_stub orca
+  put_peer 11
+  put_peer 12
+  echo a/x.sh > "$STUB_CFG/diff_11"
+  echo a/x.sh > "$STUB_CFG/diff_12"
+  run dispatch launch 400 13
+  [ "$status" -eq 0 ]
+  [ "$output" = "launched 13" ]
+  grep -q '^overlap between running children: 11 and 12: a/x.sh$' "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  # 予定どうしの重なりだけでは出さない。一方の差分と他方の予定なら出す
+  rm -f "$STUB_CFG/diff_11" "$STUB_CFG/diff_12" "$(rec_of 400 13)"
+  set_files 11 b/y.sh
+  set_files 12 b/y.sh
+  run dispatch launch 400 13
+  ! grep -q 'overlap between running children' "$BATS_TEST_TMPDIR/stderr" || return 1
+  rm -f "$(rec_of 400 13)"
+  echo b/y.sh > "$STUB_CFG/diff_12"
+  run dispatch launch 400 13
+  grep -q '^overlap between running children: 11 and 12: b/y.sh$' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "launch overlap: an own record with an empty worktree stays, unchanged, when the child is deferred" {
+  make_stub orca
+  put_peer 11
+  set_files 11 a/x.sh
+  put_record 12 worktree= branch=
+  gh_seq 12 open
+  set_files 12 a/x.sh
+  cp "$(rec_of 1122 12)" "$BATS_TEST_TMPDIR/before"
+  run dispatch launch 1122 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  cmp "$(rec_of 1122 12)" "$BATS_TEST_TMPDIR/before"
+  grep -q 'in use 2: ' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca worktree create')" -eq 0 ]
+}
+
+# 子 12 の worktree が空の記録と Orca のワークツリー 1 つ（前の launch がパスを書く前に殺された）
+put_killed_12() {
+  rm -f "$(rec_of 1122 12)" "$(rec_of 1122 13)"
+  put_record 12 worktree= branch= "$@"
+  printf '%s\n' '{"result":{"worktrees":[{"repoId":"repo-a","path":"'"$BATS_TEST_TMPDIR"'/work/issue-12","branch":"b12","linkedIssue":12,"isArchived":false}]}}' > "$STUB_CFG/list_json"
+}
+
+@test "launch overlap: a child whose empty worktree is filled in this launch is compared with the following ones, unless it is closed, done or of another parent" {
+  make_stub orca
+  set_files 12 a/x.sh
+  set_files 13 a/x.sh b/y.sh
+  put_killed_12
+  gh_seq 12 open
+  run dispatch launch 1122 12 13
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'skipped 12\ndeferred 13 overlap 12=a/x.sh')" ]
+  [ "$(calls '^orca worktree create')" -eq 0 ]
+  # commit 済みの差分も比べる
+  set_files 12 c/z.sh
+  printf 'b/y.sh\n' > "$STUB_CFG/diff_12"
+  put_killed_12
+  run dispatch launch 1122 12 13
+  [ "$output" = "$(printf 'skipped 12\ndeferred 13 overlap 12=b/y.sh')" ]
+  for kv in status=done parent_worktree=/work/other; do
+    put_killed_12 "$kv"
+    run dispatch launch 1122 12 13
+    [ "$output" = "$(printf 'skipped 12\nlaunched 13')" ] || { echo "$kv: $output"; false; }
+  done
+  put_killed_12
+  gh_seq 12 closed
+  run dispatch launch 1122 12 13
+  [ "$output" = "$(printf 'skipped 12\nlaunched 13')" ] || { echo "closed: $output"; false; }
 }
 
 # --- launch: 状態の記録 ---
@@ -6264,7 +6655,9 @@ xnothing_made() {
   run dispatch launch 1122 genetta-inc/flatmate#1615
   [ "$status" -eq 0 ]
   [ "$output" = "skipped genetta-inc/flatmate#1615" ]
-  [ "$(calls '^git -C ')" -eq 0 ]
+  # git -C は、起動済みの子の触ったファイルを読む差分の 1 回だけ（clone 探しの remote get-url も fetch も無い）
+  [ "$(calls '^git -C [^ ]* -c core\.quotePath=false diff --name-only ')" -eq 1 ]
+  [ "$(calls '^git -C ')" -eq 1 ]
   [ "$(calls '^orca repo list')" -eq 0 ]
   [ "$(calls '^gh api repos/genetta-inc/flatmate$')" -eq 0 ]
 }
