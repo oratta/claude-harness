@@ -6000,7 +6000,7 @@ notified_in_place() {
   l4="$(printf '%s\n' "$r" | grep -E '^4\. ')"
   [ -n "$l4" ]
   n="$(printf '%s' "$l4" | awk '{ print index($0, "scripts/epic-dispatch.sh notify-closed") }')"
-  l="$(printf '%s' "$l4" | awk '{ print index($0, "解けた子を件数にかかわらず `launch`") }')"
+  l="$(printf '%s' "$l4" | awk '{ print index($0, "解けた子（承認待ちの子は除く）を件数にかかわらず `launch`") }')"
   [ "$n" -gt 0 ]
   [ "$l" -gt 0 ]
   [ "$n" -lt "$l" ]
@@ -6329,18 +6329,18 @@ resolve_relaunch_count() {
 
 @test "skill: Orca route steps 3 and 4 relaunch the deferred children with the same --note" {
   r="$(run_section)"
-  printf '%s\n' "$r" | grep -E '^3\. ' | grep -qF '依存の解けた開いた子を、最初に渡したときと同じ `--note` を付けて `launch` に渡し直す'
+  printf '%s\n' "$r" | grep -E '^3\. ' | grep -qF '依存の解けた開いた子（承認待ちの子は除く）を、最初に渡したときと同じ `--note` を付けて `launch` に渡し直す'
   printf '%s\n' "$r" | grep -E '^4\. ' | grep -qF '後回しの子も同じ `--note` で渡す'
 }
 
 @test "skill: Orca route step 4 relaunches the deferred children after a close other than completed too" {
-  printf '%s\n' "$(run_section)" | grep -E '^4\. ' | grep -qF '見送りの子を前提にしていた子を除いて、依存の解けた開いた子を `launch` に渡し直す'
+  printf '%s\n' "$(run_section)" | grep -E '^4\. ' | grep -qF '見送りの子を前提にしていた子を除いて、依存の解けた開いた子（承認待ちの子は除く）を `launch` に渡し直す'
 }
 
 @test "skill: Orca route steps 3, 4 and 7 report when only deferred children are left" {
   r="$(run_section)"
   for k in 3 4 7; do
-    printf '%s\n' "$r" | grep -E "^$k\\. " | grep -qF '後回しの子だけなら 2 の報告'
+    printf '%s\n' "$r" | grep -E "^$k\\. " | grep -qF '後回しの子か承認待ちの子だけなら 2 の報告'
   done
 }
 
@@ -10454,7 +10454,7 @@ rejudge_ready() {
   local doc="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
   for text in '依存待ちの照合' 'pending-owner' '主の返事待ちより先' \
     '動いている子から外す' 'reply --relaunch --as parent' 'relaunched' \
-    'not-stopped' 'not_planned' '未起動の子は' '送信結果' \
+    'not-stopped' 'not_planned' '未起動の子（承認待ちの子は除く）は' '送信結果' \
     '依存待ちが残る間は' 'clear' 'notify-closed / reap'; do
     grep -qF "$text" "$doc" || { echo "missing loop instruction: $text"; return 1; }
   done

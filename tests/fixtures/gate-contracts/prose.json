@@ -1628,7 +1628,7 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 115,
-      "text": "合流の行で足す前に、その子 issue が作業中かを確かめる（`develop 開始` か `実行モード:` の行があるコメントと、本文に `Closes` / `Fixes` / `Refs #<番号>`（大文字小文字不問）のある open の PR のどちらか。判定の正本は `openspec/specs/in-progress-issue-scope/spec.md`）。`gh issue view <番号> -R $R --json comments` と `gh pr list -R $R --state open --search \"<番号> in:body\" --json url,body` の 2 回で足り、issue の本文だけで作業中でないと判断しない。作業中なら足さず、この指摘だけの新しい子 issue を同じエピックの子として作り、本文に作業中の子の番号と「作業中の子の PR のマージ後に着手」を書き、作業中の子には新しい子の番号をコメントで書く（受け入れ条件は編集しない）。主に聞かない。どちらかの呼び出しが 0 以外で終わったら 1 回だけやり直し、それでも取れなければ作業中と同じに扱って新しい子 issue を作る。判定のスクリプトは作らない。"
+      "text": "合流の行で足す前に、その子 issue が作業中かを、基準に合った子（`needs-approval` の付いた子を含む）の全部で確かめる（`develop 開始` か `実行モード:` の行があるコメントと、本文に `Closes` / `Fixes` / `Refs #<番号>`（大文字小文字不問）のある open の PR のどちらか。判定の正本は `openspec/specs/in-progress-issue-scope/spec.md`）。`gh issue view <番号> -R $R --json comments` と `gh pr list -R $R --state open --search \"<番号> in:body\" --json url,body` の 2 回で足り、issue の本文だけで作業中でないと判断しない。基準に合った子がすべて作業中なら足さず、この指摘だけの新しい子 issue を同じエピックの子として作り、本文に作業中の子の番号と「作業中の子の PR のマージ後に着手」を書き、作業中の子には新しい子の番号をコメントで書く（受け入れ条件は編集しない）。主に聞かない。どちらかの呼び出しが 0 以外で終わったら 1 回だけやり直し、それでも取れなければ作業中と同じに扱って新しい子 issue を作る。判定のスクリプトは作らない。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
