@@ -58,12 +58,12 @@ LAUNCH = re.compile(r"Command running in background with ID: ([A-Za-z0-9_-]+)\."
                     r"(?: Output is being written to: (\S+?)\.(?=\s|$))?")
 
 REASON = (
-    "[dev-workflow 停止の拒否 {n}/{max}] op:role-wait（references/develop-operations.md#op-role-wait）で自分が背景起動 で起動した背景タスクが終わっていないのに、"
+    "[dev-workflow 停止の拒否 {n}/{max}] op:role-wait（references/develop-operations.md#op-role-wait）で自分が背景で起動したタスクが終わっていないのに、"
     "ターンを終えようとした: {tasks}\n"
     "完了を待つ目的でターンを終えてはならない（名前付き background サブエージェントは、"
     "自分の背景タスクが終わっても再起動されない）。このターンの中で、前景の待ちループ"
     "（Bash ツールの timeout を指定した until ループ）で完了を確認してから終えよ。\n"
-    "上限まで待ち終えた、または結果を使わないと決めたなら、op:role-stopでそのタスクを停止してから終えよ"
+    "上限まで待ち終えた、または結果を使わないと決めたなら、op:role-stop（references/develop-operations.md#op-role-stop）でそのタスクを停止してから終えよ"
     "（return には停止したタスクと、どこまで待ったかを書く）。\n"
     "待ち方の正本: {canon}"
 )

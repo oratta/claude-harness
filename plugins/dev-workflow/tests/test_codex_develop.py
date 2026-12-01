@@ -1390,7 +1390,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 target = self.root / 'stage-contract.json'
                 self.call_profile('codex-standard', phase='gate', out=target)
                 text = json.loads(target.read_text())['prompt']
-                expected = common + ['skills/pr-review-gate/' + doc for doc in docs]
+                expected = common + ['skills/pr-review-gate/' + doc for doc in docs] + ['references/develop-operations.md']
                 sources = re.findall(r'^CANONICAL SOURCE (\S+) sha256=([a-f0-9]{64})\n', text, re.M)
                 self.assertEqual([name for name, _ in sources], expected)
                 for name, digest in sources:
@@ -1431,6 +1431,18 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                     self.assertNotIn('Scratch files', head)
                     self.assertNotIn('scratchpad/', head)
 
+    def test_all_phase_prompts_use_the_coordinator_host_mapping(self):
+        for host, provider in (('claude', 'claude'), ('cli', 'codex')):
+            for phase in m.PHASES:
+                with self.subTest(host=host, phase=phase):
+                    text = m.prompt(phase, '固定 HEAD の担当工程だけを実行する。',
+                                    {'cwd': '<worktree>'}, plugin_root='<plugin>', coordinator=host)
+                    self.assertIn('Read references/develop-operations.md and references/develop-providers/' + provider + '.md', text)
+                    self.assertIn('CANONICAL SOURCE references/develop-operations.md sha256=', text)
+                    self.assertIn('The coordinator host and role executor are separate', text)
+                    self.assertNotIn('The Claude coordinator', text)
+                    self.assertIn('Never merge or enable auto-merge', text)
+
     def test_gate_launch_ignores_a_quoted_stage(self):
         self.input.write_text('レビュー経路: adapter\n段: 前提確認と重さ判定\n'
                               '> 段: 合格処理\n```markdown\n段: 保留の解除\n```\n')
@@ -1440,7 +1452,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(re.findall(r'^CANONICAL SOURCE (\S+) sha256=', text, re.M), [
             'skills/develop/references/roles/gate-runner.md',
             'skills/develop/references/return-declaration.md',
-            'skills/pr-review-gate/stages/prepare.md'])
+            'skills/pr-review-gate/stages/prepare.md', 'references/develop-operations.md'])
 
     def test_gate_legacy_and_missing_route_keep_the_bulk_sources(self):
         for instructions in ('段: 合格処理\n', 'レビュー経路: 従来\n段: 一括（従来経路）\n'):
@@ -1449,7 +1461,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             self.call_profile('codex-standard', phase='gate', out=target)
             text = json.loads(target.read_text())['prompt']
             names = re.findall(r'^CANONICAL SOURCE (\S+) sha256=', text, re.M)
-            self.assertEqual(len(names), 10)
+            self.assertEqual(len(names), 11)
             self.assertIn('skills/pr-review-gate/SKILL.md', names)
 
     def test_request_file_mode_is_0600(self):
@@ -2092,6 +2104,7 @@ class DocumentationContracts(unittest.TestCase):
     def setUp(self):
         self.root = SCRIPT.parents[1]
         self.adapter = (self.root / 'references/codex-develop.md').read_text()
+        self.claude = (self.root / 'references/develop-providers/claude.md').read_text()
         self.skill = (self.root / 'skills/develop/SKILL.md').read_text()
 
     def test_removed_transport_vocabulary_is_absent(self):
@@ -2117,7 +2130,7 @@ class DocumentationContracts(unittest.TestCase):
         documents = (self.adapter, self.skill,
                      (self.root / 'docs/codex-develop.md').read_text())
         # Positive content belongs to the resolver; negative scope stays unchanged.
-        for text in (self.adapter, documents[2]):
+        for text in (self.claude, documents[2]):
             self.assertIn('claude-write-codex-review', text)
             self.assertIn('margin', text)
         for text in documents:
@@ -2144,7 +2157,7 @@ class DocumentationContracts(unittest.TestCase):
 
     def test_exception_reference_is_required_at_each_call_site(self):
         reference = 'references/codex-develop-exceptions.md'
-        for text in (self.adapter, self.skill):
+        for text in (self.claude, self.skill):
             self.assertRegex(text, r'[^\n]*' + re.escape(reference) + r'[^\n]*必ず Read')
         gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
         for status in ('needs-carryover-judge', 'needs-no-point-check'):
@@ -2201,7 +2214,7 @@ class DocumentationContracts(unittest.TestCase):
                       '起動前に blocked・exit 2', '明示 profile',
                       'claude-write-codex-review', 'codex-off',
                       'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
-            self.assertIn(value, self.adapter)
+            self.assertIn(value, self.claude)
 
     def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):
         heading = '通常レビューへの復帰'
@@ -2236,7 +2249,8 @@ class DocumentationContracts(unittest.TestCase):
 
     def test_executor_branch_is_documented_on_exactly_one_line(self):
         # #424: `--failure executor`（失敗の段の値）は分岐ではないので数えない
-        executor_lines = [line for line in self.adapter.splitlines()
+        start = self.claude.split('## op:role-start\n', 1)[1].split('## op:role-resume\n', 1)[0]
+        executor_lines = [line for line in start.splitlines()
                           if 'executor' in line.replace('--failure executor', '')
                           .replace('first|executor|judgment', '')]
         self.assertEqual(len(executor_lines), 1)  # 分岐を書く行は 1 行だけ
@@ -2250,27 +2264,27 @@ class DocumentationContracts(unittest.TestCase):
         for value in ('SendMessage', '上限', 'fresh thread', 'requested tuple',
                       '工程完了', '停止確認', 'FABLE_BUDGET_MODE',
                       'SHARED_BUDGET_MODE'):
-            self.assertIn(value, self.adapter)
+            self.assertIn(value, self.claude)
         self.assertIn('references/codex-develop.md', self.skill)
         self.assertIn('必ず Read', self.skill)
-        self.assertIn('exhausted', self.adapter)
-        self.assertIn('depleted', self.adapter)
-        self.assertIn('requested model / applied model / reason', self.adapter)
+        self.assertIn('exhausted', self.claude)
+        self.assertIn('depleted', self.claude)
+        self.assertIn('requested model / applied model / reason', self.claude)
 
     def test_claude_roles_use_what_request_returned_and_resume_compares_tiers(self):
         for field in ('requested_model', 'tier_reason', 'executed_tier', 'tier_cap'):
-            self.assertIn(f'`{field}`', self.adapter)
-        self.assertIn('本体は上限を計算し直さない', self.adapter)
-        self.assertNotIn('再計算', self.adapter)
+            self.assertIn(f'`{field}`', self.claude)
+        self.assertIn('本体は上限を計算し直さない', self.claude)
+        self.assertNotIn('再計算', self.claude)
         # The removed example is covered by the existing canonical cap rule.
         decision = (self.root / 'skills/develop/references/decision-criteria.md').read_text()
         self.assertIn('`haiku` の役割（explore と summarize）', decision)
         self.assertIn('上限なので最安を上げない', decision)
-        self.assertNotIn('applied=sonnet に固定', self.adapter)
-        self.assertIn('その段の `--failure` の値を含む。実行先オプションも同じ）で `request` を呼び直し', self.adapter)
-        self.assertIn('呼び直しで書かれた依頼ファイルは使わず捨てる', self.adapter)
+        self.assertNotIn('applied=sonnet に固定', self.claude)
+        self.assertIn('その段の `--failure` の値を含む。実行先オプションも同じ）で `request` を呼び直し', self.claude)
+        self.assertIn('呼び直しで書かれた依頼ファイルは使わず捨てる', self.claude)
         for flag in ('--pre-class', '--design-judgment', '--failure', '--unmanned'):
-            self.assertIn(flag, self.adapter)
+            self.assertIn(flag, self.claude)
             self.assertIn(flag, (self.root / 'docs/codex-develop.md').read_text())
 
 
