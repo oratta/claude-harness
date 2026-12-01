@@ -118,6 +118,46 @@ Codex 明示時は保存 account home/cwd/thread と現行 turn の対応を共�
 - **WHEN** 保存した Codex account/cwd/thread/turn に一致する rollout が一本あり、その停止発言 ID を照合でき、ほかの送る条件を満たす
 - **THEN** その一本だけで判定する。別 thread の新しい活動を期限根拠にせず、停止 ID 不一致や複数候補なら skipped no-transcript で送らない
 
+### Requirement: 声かけの判定は選んだ 1 本のログだけから読む
+
+声かけの判定に使う会話ログの読み取り（質問、主の答え、最後のリクエスト）は、選んだ 1 本だけから行わなければならない（MUST）。子 CLI が Claude または未指定の場合、最後のキャッシュの書き込みの時刻と枠の長さもその 1 本からだけ読み、ほかのログのキャッシュの書き込みを採用してはならない（MUST NOT）。子 CLI が明示 Codex の場合、選んだ rollout の最後の確認済み本体リクエストを使い、送信の可否は `dev-workflow-develop` の「子の声かけには最後のリクエストと停止期間の期限を適用する」または「作業待ちの声かけは同じ待ちの初回開始から最大12時間に限る」に従う（MUST）。親の `wait` の待ち時間の上限の既定を決める読み取りは対象外で、親 CLI が Claude または未指定の場合は今までどおり置き場の全ログを読む。
+
+#### Scenario: キャッシュの書き込みは選んだログのものだけを使う
+- **WHEN** 子 CLI が Claude または未指定で、本体のログの最後のキャッシュの書き込みは 5 分の枠で、過去の `cli` のログに 1 時間の枠の書き込みがある
+- **THEN** 起動部品の `keepalive` は呼ばれず、`skipped cache-unknown` になる
+
+### Requirement: 会話ログによる skipped の理由は次の語に限る
+
+会話ログによって送らないときの `skipped` の理由は次の語に限る（MUST）。`no-transcript`（本体のログなし）・`cache-unknown`（子 CLI が Claude または未指定で、選んだログの最後のキャッシュの書き込みが 1 時間の枠でないか読めない）・`cache-future`（子 CLI が Claude または未指定で、その時刻が今より未来）・`expired`（停止済み子は止まりから `EPIC_DISPATCH_OWNER_WAIT_SEC` 秒（既定43200）以上、または基点を読めない。作業待ちは初回開始が不正・未来、または初回開始から min(43200, 同設定) 秒以上）・`answered`（親が通した判断がある、または主が答えた。作業待ちでは記録後の通常入力・元作業通知・新しい通常発言も含む）・`no-question`（停止済み子だけ）・`out-of-window`（最後のリクエストからの経過が送る範囲にない）・`too-large`（停止済み子の会話量が起動し直しの閾値以上。作業待ちには適用しない）・`pending`（前の声かけに返事が来ていない）。
+
+#### Scenario: 送らなかった理由が記録から読める
+- **WHEN** 起動部品が `skipped dialog` を返す、止まりから 43200 秒を過ぎている、画面は送れるが親が通した判断が既にある、をそれぞれ用意する
+- **THEN** 記録の `keepalive` はそれぞれ `skipped dialog`、`skipped expired`、`skipped answered` で終わる
+
+### Requirement: 作業待ちの送信は登録された現行 CLI 一本で判定する
+
+作業待ち送信は登録された一本の現行 CLI 会話を読み、最後の通常の子発言が保存済みと同じ作業待ち行・状態行であることを要求する（MUST）。記録の session は端末ハンドルであり会話選択に使ってはならない（MUST NOT）。成功リクエスト・前回未応答・後続入力/通知の判定はこの一本だけから読み、会話が曖昧・不正・欠落・別セッションの場合は送らない（MUST NOT）。停止済み子の stop_uuid による既存の選択は変更してはならない（MUST NOT）。
+
+子 CLI が Claude または未指定の場合は turn_input.transcript_path と session_id が指す会話を読み、TTL もこの一本だけから判定し、sidechain/SDK しか無い場合は送らない（MUST）。子の発言と usage は sessionId 一致かつ entrypoint=cli の行だけを数え（MUST）、入力の行は sessionId が別のときだけ除き、sessionId や entrypoint が欠けていても入力として数えて送らない側に倒す（MUST）。
+
+子 CLI が明示 Codex の場合は保存 account home/cwd/thread と現行 turn を照合した rollout 一本を共用読取口で読み、保存した作業待ち行・状態行をその rollout の正規化した発言と照合する（MUST）。Claude 形式の usage・sessionId・entrypoint は要求せず、`dev-workflow-develop` の「作業待ちの声かけは同じ待ちの初回開始から最大12時間に限る」の送信条件に従う（MUST）。
+
+#### Scenario: stop_uuid を要求せず現行ログを選ぶ
+- **WHEN** Claude または CLI 未指定の子の有効な作業待ちに turn_input.transcript_path の現行 CLI ログがあり、session_id と marker/状態が一致するが stop_uuid は無い。別の古い CLI と SDK のログもある
+- **THEN** 現行一本だけで判定し、別ログの usage は採用しない。stop_uuid が無いだけでは作業待ちを拒否しない
+
+#### Scenario: 読めない現在を過去ログで補わない
+- **WHEN** Claude または CLI 未指定の子について、現行 path が欠落・読取不能、session_id 不一致、通常発言の marker と記録が不一致、または現在の有効な CLI usage が無いが、古いログに1h書込がある
+- **THEN** 作業待ち送信を0回にし、過去ログから TTL や最後の発言を借りない
+
+#### Scenario: 項目の欠けた入力は数え、欠けた子の発言は数えない
+- **WHEN** Claude または CLI 未指定の子について、現行ログの作業待ちの発言のあとに、sessionId や entrypoint の無い通常入力・元作業の通知がある。別の場合として、作業待ちの発言や usage の行が entrypoint=cli でないか sessionId を欠く
+- **THEN** 前者は記録後の入力として `skipped answered`、後者はその行を子の発言・usage に数えず、作業待ちの発言が見つからなければ `skipped no-transcript` で、どちらも送信0回
+
+#### Scenario: 送らない理由は決まった順で一つだけ書く
+- **WHEN** 作業待ち送信の判定で複数の理由に同時に当たる
+- **THEN** expired（初回開始の不正・未来・上限以上）、子 CLI に応じた現行ログの欠落・読取不能による no-transcript、answered、記録と同じ作業待ちの発言が無い no-transcript、pending、cache-unknown（Claude または CLI 未指定の子のみ）、cache-future（Claude または CLI 未指定の子のみ）、out-of-window（読めないか未来の成功リクエストを含む）の順で最初に当たった理由だけを記録する
+
 ## ADDED Requirements
 
 ### Requirement: 子の CLI を明示して同じ操作で扱う
