@@ -641,7 +641,7 @@ review phase の executor が `codex` のときは、本体は worker の結果 
 
 `route <child>...` は stdout にちょうど 1 行を出して exit 0 で終わらなければならない（MUST）。判定は次の順で、最初に当たったものを出す: (1) エピックの子のセッション（環境変数 `EPIC_DISPATCH_PARENT_EPIC` があるか、今のワークツリーを `worktree` に持つ状態の記録がある）なら `nested`、(2) 引数の子が 0 件なら `subagent`、(3) 環境変数 `EPIC_DISPATCH_LAUNCHER` が `orca` か `tmux` ならその値（部品が使えるかを確かめ、使えなければ stderr に理由を出して `subagent`）、(4) Orca の部品の `here` が exit 0（`orca` が PATH にあり、今いるディレクトリが Orca 管理のワークツリー）なら `orca`、(5) 環境変数 `TMUX` が空でなく `tmux` コマンドが PATH にあれば `tmux`、(6) それ以外は `subagent`。`EPIC_DISPATCH_LAUNCHER` が `orca`・`tmux`・空のどれでもなければ stderr に使い方を出して exit 1 で終わる。子の番号が数字でなければ stderr に使い方を出して exit 1 で終わる（SHALL）。`launch` と `adopt` は、同じ順の (3)〜(5) で使う起動部品を決め、決められなければ exit 1 で終わる。
 
-`launch [--note <text>] [--base <branch>] <epic> <child>...` は、起動部品が Orca のとき、次の順で呼び出さなければならない（MUST。tmux の部品のときの呼び出しは capability `dev-workflow-epic-state` の要件「tmux の部品は…」が決める。部品の選び方は要件「記録の launcher ごとに起動部品を選ぶ」）: `orca worktree current --json`（今の repo の `repoId` を得る）→ `git rev-parse --show-toplevel` → `git fetch origin <base>` → `orca worktree set --worktree path:<親> --issue <epic>` → `orca worktree list --json` → 子ごとに `orca worktree create --name issue-<N> --issue <N> --base-branch origin/<base> --parent-worktree path:<親> --json` → 子の端末を用意する（`orca terminal list --worktree path:<子> --json` で端末を数え、0 個のときだけ `orca terminal create --worktree path:<子> --command <cmd> --json` で作る。ちょうど 1 つのときは作らずにその端末を使う。詳細は要件「launch は worktree create が作った空のシェルの端末を子のセッションの端末に使い、子のワークツリーの端末を 1 つに保つ」）→ `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms <ready> --json` → `orca terminal send --terminal <handle> --text <prompt> --enter --wait-submit <submit> --json`。worktree create に `--agent` と `--prompt` を渡してはならない（MUST NOT。`--agent` で起動すると子セッションのモデルを指定できず Claude Code の既定モデルで動くため。`--prompt` は Orca 1.4.209 では指示が子の入力欄に届かず、送信と併用すると指示が 2 回届くおそれがあるため）。`<子>` は worktree create の JSON 出力の `result.worktree.path` とする（MUST）。`<cmd>` は `<claude-cmd> --model <model>` で（`--dangerously-skip-permissions` などの許可に関わる引数は付けてはならない（MUST NOT）。付けるのは `<claude-cmd>` 側に任せる）、`<claude-cmd>` の既定は `plugins/dev-workflow/bin/cld` の絶対パス（スクリプト自身の位置から求め、空白の有無によらず常に単一引用符で包む。`bin/cld` が無いか実行できないときだけ従来の `cld`。ログイン zsh のシェル関数には頼らない）で環境変数 `EPIC_DISPATCH_CLAUDE_CMD` で変えられ、クォートせずそのまま置く（MUST。`--command` の文字列は Orca が開いたログインシェルに打ち込まれるのでシェル関数も解決され、`'<絶対パス>/bin/cld-account' b` のような引数付きも書けるため。名前だけで書くなら子のシェルの PATH に `bin` が要る）。`<model>` はシェルに打ち込まれても 1 語のまま渡るよう単一引用符で囲む（MUST。`opus[1m]` のような値がグロブとして解釈されないため）。`<model>` の既定は `opus` で、環境変数 `EPIC_DISPATCH_MODEL` で変えられる（MUST）。`launch` と、子の端末を作るすべての経路（`reply`・`notify-closed`・`wait --resolve` の起動し直し）を実行したシェルの環境に `CLD_DEFAULT_ARGS` が設定されていれば（空文字を除く）、その値を単一引用符で包んだ代入 `CLD_DEFAULT_ARGS='<値>'` を、`EPIC_DISPATCH_PARENT_EPIC=<epic>` の直後、`<claude-cmd>` の前に置かなければならない（MUST。先頭が `EPIC_DISPATCH_PARENT_EPIC=<epic>` である既存要件「エピックの並列起動は 1 段で止める」の規定は変えない。子の端末が Orca の既存シェルへの文字列送信でも tmux の新しいウィンドウでも、シェルの種類や `.zshrc` の読み込みに頼らず、親の環境の値が子の `claude` に届くようにするため）。値が未設定か空なら代入を付けない（子は `CLD_DEFAULT_ARGS` の既定フラグ、とくに `--dangerously-skip-permissions` を持たず許可の確認画面で止まる。この挙動と、親の環境に `CLD_DEFAULT_ARGS` を置くことは前提とする。`EPIC_DISPATCH_CLAUDE_CMD` が未設定のときは、`launch` が 1 回の実行につき 1 度だけ、その旨を stderr に出す（SHALL）。同じく既定の `bin/cld` が実行できず従来の `cld` に戻るときも stderr に理由を 1 度出す（SHALL））。`--command` の文字列は `EPIC_DISPATCH_PARENT_EPIC=<epic>[ CLD_DEFAULT_ARGS='<値>'] <claude-cmd> --settings '{"idleCompaction":false}' --model <model>` の形になり（起動部品が末尾に `--prompt-suggestions false` を足す。要件は capability `dev-workflow-epic-state`）、以下のシナリオが `--command` について書く起動コマンドは、先頭の環境変数の代入に続くコマンド部分（`<claude-cmd>` 以降）を指す（以降 `<cld>` は既定の `bin/cld` の絶対パスを指す）。この要件のシナリオと、この spec の他の要件（「エピックの並列起動は 1 段で止める」「launch は worktree create が作った空のシェルの端末を子のセッションの端末に使い、子のワークツリーの端末を 1 つに保つ」「子のセッションはアイドル時のコンパクトを切って起動する」）のシナリオが、代入に続くコマンド部分の先頭の語として書く `cld` は、既定の `bin/cld` の絶対パスを指す。`<handle>` は、端末を作ったときは terminal create の JSON 出力の `result.terminal.handle`、使い回したときはその端末のハンドルとする（MUST）。`<ready>` の既定は 60000（ミリ秒）で環境変数 `EPIC_DISPATCH_READY_TIMEOUT_MS` で、`<submit>` の既定は 30（秒）で環境変数 `EPIC_DISPATCH_SUBMIT_WAIT` で変えられる（SHALL）。`<親>` は `git rev-parse --show-toplevel` で求めた親ワークツリーの絶対パスで、親の指定は create と set の両方で `path:` を使わなければならない（MUST。`worktree:<id>` は set で `selector_not_found` になるため）。`<base>` の既定は `main` で、環境変数 `EPIC_DISPATCH_BASE` で既定を変えられ、`--base` が環境変数より優先する（MUST）。`<prompt>` は `/develop #<N>` で始まり、エピック番号を含み、`--note` があればその文を含む（SHALL）。子を `launched <N>` とするのは、worktree create が exit 0 で終わり、子のワークツリーのパスが取れ、端末を用意でき（terminal create が exit 0 で終わりハンドルが取れた、または使い回した端末が Claude Code になった）、`terminal wait` が exit 0 で終わり、`terminal send` が exit 0 で終わってその JSON 出力のどこかの `stages` 配列に `turn_started` が含まれるときだけでなければならない（MUST）。どれか 1 つでも満たさなければ `failed <N>` とし（MUST）、子のワークツリーのパスが取れていて、端末を作る経路でハンドルが取れていなければ（terminal create の失敗を含む）、端末を手で起動し直すための `orca terminal create --worktree path:<子> --command <cmd> --json` を stderr に出すに続けて、最初の指示を送るための `orca terminal send --terminal <作り直した端末のハンドル> --text <prompt> --enter --wait-submit <submit> --json` を stderr に出す（SHALL。ワークツリーは残るので、再実行ではその子は `skipped <N>` になり端末が作られないため）。端末を用意できたあと（`terminal wait` か `terminal send` の段）で失敗し、ハンドルが取れていれば、指示を手で送り直すための `orca terminal send --terminal <handle> --text <prompt> --enter --wait-submit <submit> --json` を stderr に出し、あわせて「送る前に `orca terminal read --terminal <handle>` で入力欄とターンの状態を確かめる」旨の案内を出す（SHALL。送信が非 0 やターン未観測で終わっても指示が届いていることがあり、確かめずに送ると 2 回届くため）。`terminal send` の JSON 出力に送り直し用の ID（キー `retryRequestId` または `retryRequest` の文字列値）があれば、送り直しのコマンドに `--retry-request <id>` を付ける（SHALL）。ワークツリーは残すので、再実行ではその子は `skipped <N>` になり、指示を送り直さない（SHALL）。一覧に、同じ `repoId` で `linkedIssue` が `<N>` の archive されていないワークツリーがある子には create を呼ばず `skipped <N>` を出さなければならない（MUST。再開時や取り違えで同じ子を二重に起動しないため）。`orca` が PATH に無いときは何も呼ばずに exit 1 で終わり、`orca worktree current`・`git fetch`・`orca worktree set`・`orca worktree list` のどれかが失敗したとき（`jq` が無くて一覧を読めないときを含む）は子を 1 件も作らずに exit 1 で終わらなければならない（MUST）。stdout には子ごとに `launched <N>`・`skipped <N>`・`failed <N>` のどれか 1 行だけを出し、`orca` 自身の出力は stderr に流す（SHALL）。1 件の失敗で残りの子の起動を止めず、`failed` が 0 件なら exit 0、1 件でもあれば exit 1 で終わる（MUST）。
+`launch [--note <text>] [--base <branch>] <epic> <child>...` は、起動部品が Orca のとき、次の順で呼び出さなければならない（MUST。tmux の部品のときの呼び出しは capability `dev-workflow-epic-state` の要件「tmux の部品は…」が決める。部品の選び方は要件「記録の launcher ごとに起動部品を選ぶ」）: `orca worktree current --json`（今の repo の `repoId` を得る）→ `git rev-parse --show-toplevel` → `git fetch origin <base>` → `orca worktree set --worktree path:<親> --issue <epic>` → `orca worktree list --json` → 子ごとに、本文を読む `gh api <子 issue> --jq .body`（要件「launch は触る予定のファイルが重なる子を後回しにする」）→ `orca worktree create --name issue-<N> --issue <N> --base-branch origin/<base> --parent-worktree path:<親> --json` → 子の端末を用意する（`orca terminal list --worktree path:<子> --json` で端末を数え、0 個のときだけ `orca terminal create --worktree path:<子> --command <cmd> --json` で作る。ちょうど 1 つのときは作らずにその端末を使う。詳細は要件「launch は worktree create が作った空のシェルの端末を子のセッションの端末に使い、子のワークツリーの端末を 1 つに保つ」）→ `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms <ready> --json` → `orca terminal send --terminal <handle> --text <prompt> --enter --wait-submit <submit> --json`。worktree create に `--agent` と `--prompt` を渡してはならない（MUST NOT。`--agent` で起動すると子セッションのモデルを指定できず Claude Code の既定モデルで動くため。`--prompt` は Orca 1.4.209 では指示が子の入力欄に届かず、送信と併用すると指示が 2 回届くおそれがあるため）。`<子>` は worktree create の JSON 出力の `result.worktree.path` とする（MUST）。`<cmd>` は `<claude-cmd> --model <model>` で（`--dangerously-skip-permissions` などの許可に関わる引数は付けてはならない（MUST NOT）。付けるのは `<claude-cmd>` 側に任せる）、`<claude-cmd>` の既定は `plugins/dev-workflow/bin/cld` の絶対パス（スクリプト自身の位置から求め、空白の有無によらず常に単一引用符で包む。`bin/cld` が無いか実行できないときだけ従来の `cld`。ログイン zsh のシェル関数には頼らない）で環境変数 `EPIC_DISPATCH_CLAUDE_CMD` で変えられ、クォートせずそのまま置く（MUST。`--command` の文字列は Orca が開いたログインシェルに打ち込まれるのでシェル関数も解決され、`'<絶対パス>/bin/cld-account' b` のような引数付きも書けるため。名前だけで書くなら子のシェルの PATH に `bin` が要る）。`<model>` はシェルに打ち込まれても 1 語のまま渡るよう単一引用符で囲む（MUST。`opus[1m]` のような値がグロブとして解釈されないため）。`<model>` の既定は `opus` で、環境変数 `EPIC_DISPATCH_MODEL` で変えられる（MUST）。`launch` と、子の端末を作るすべての経路（`reply`・`notify-closed`・`wait --resolve` の起動し直し）を実行したシェルの環境に `CLD_DEFAULT_ARGS` が設定されていれば（空文字を除く）、その値を単一引用符で包んだ代入 `CLD_DEFAULT_ARGS='<値>'` を、`EPIC_DISPATCH_PARENT_EPIC=<epic>` の直後、`<claude-cmd>` の前に置かなければならない（MUST。先頭が `EPIC_DISPATCH_PARENT_EPIC=<epic>` である既存要件「エピックの並列起動は 1 段で止める」の規定は変えない。子の端末が Orca の既存シェルへの文字列送信でも tmux の新しいウィンドウでも、シェルの種類や `.zshrc` の読み込みに頼らず、親の環境の値が子の `claude` に届くようにするため）。値が未設定か空なら代入を付けない（子は `CLD_DEFAULT_ARGS` の既定フラグ、とくに `--dangerously-skip-permissions` を持たず許可の確認画面で止まる。この挙動と、親の環境に `CLD_DEFAULT_ARGS` を置くことは前提とする。`EPIC_DISPATCH_CLAUDE_CMD` が未設定のときは、`launch` が 1 回の実行につき 1 度だけ、その旨を stderr に出す（SHALL）。同じく既定の `bin/cld` が実行できず従来の `cld` に戻るときも stderr に理由を 1 度出す（SHALL））。`--command` の文字列は `EPIC_DISPATCH_PARENT_EPIC=<epic>[ CLD_DEFAULT_ARGS='<値>'] <claude-cmd> --settings '{"idleCompaction":false}' --model <model>` の形になり（起動部品が末尾に `--prompt-suggestions false` を足す。要件は capability `dev-workflow-epic-state`）、以下のシナリオが `--command` について書く起動コマンドは、先頭の環境変数の代入に続くコマンド部分（`<claude-cmd>` 以降）を指す（以降 `<cld>` は既定の `bin/cld` の絶対パスを指す）。この要件のシナリオと、この spec の他の要件（「エピックの並列起動は 1 段で止める」「launch は worktree create が作った空のシェルの端末を子のセッションの端末に使い、子のワークツリーの端末を 1 つに保つ」「子のセッションはアイドル時のコンパクトを切って起動する」）のシナリオが、代入に続くコマンド部分の先頭の語として書く `cld` は、既定の `bin/cld` の絶対パスを指す。`<handle>` は、端末を作ったときは terminal create の JSON 出力の `result.terminal.handle`、使い回したときはその端末のハンドルとする（MUST）。`<ready>` の既定は 60000（ミリ秒）で環境変数 `EPIC_DISPATCH_READY_TIMEOUT_MS` で、`<submit>` の既定は 30（秒）で環境変数 `EPIC_DISPATCH_SUBMIT_WAIT` で変えられる（SHALL）。`<親>` は `git rev-parse --show-toplevel` で求めた親ワークツリーの絶対パスで、親の指定は create と set の両方で `path:` を使わなければならない（MUST。`worktree:<id>` は set で `selector_not_found` になるため）。`<base>` の既定は `main` で、環境変数 `EPIC_DISPATCH_BASE` で既定を変えられ、`--base` が環境変数より優先する（MUST）。`<prompt>` は `/develop #<N>` で始まり、エピック番号を含み、`--note` があればその文を含む（SHALL）。子を `launched <N>` とするのは、worktree create が exit 0 で終わり、子のワークツリーのパスが取れ、端末を用意でき（terminal create が exit 0 で終わりハンドルが取れた、または使い回した端末が Claude Code になった）、`terminal wait` が exit 0 で終わり、`terminal send` が exit 0 で終わってその JSON 出力のどこかの `stages` 配列に `turn_started` が含まれるときだけでなければならない（MUST）。どれか 1 つでも満たさなければ `failed <N>` とし（MUST）、子のワークツリーのパスが取れていて、端末を作る経路でハンドルが取れていなければ（terminal create の失敗を含む）、端末を手で起動し直すための `orca terminal create --worktree path:<子> --command <cmd> --json` を stderr に出すに続けて、最初の指示を送るための `orca terminal send --terminal <作り直した端末のハンドル> --text <prompt> --enter --wait-submit <submit> --json` を stderr に出す（SHALL。ワークツリーは残るので、再実行ではその子は `skipped <N>` になり端末が作られないため）。端末を用意できたあと（`terminal wait` か `terminal send` の段）で失敗し、ハンドルが取れていれば、指示を手で送り直すための `orca terminal send --terminal <handle> --text <prompt> --enter --wait-submit <submit> --json` を stderr に出し、あわせて「送る前に `orca terminal read --terminal <handle>` で入力欄とターンの状態を確かめる」旨の案内を出す（SHALL。送信が非 0 やターン未観測で終わっても指示が届いていることがあり、確かめずに送ると 2 回届くため）。`terminal send` の JSON 出力に送り直し用の ID（キー `retryRequestId` または `retryRequest` の文字列値）があれば、送り直しのコマンドに `--retry-request <id>` を付ける（SHALL）。ワークツリーは残すので、再実行ではその子は `skipped <N>` になり、指示を送り直さない（SHALL）。一覧に、同じ `repoId` で `linkedIssue` が `<N>` の archive されていないワークツリーがある子には create を呼ばず `skipped <N>` を出さなければならない（MUST。再開時や取り違えで同じ子を二重に起動しないため）。`orca` が PATH に無いときは何も呼ばずに exit 1 で終わり、`orca worktree current`・`git fetch`・`orca worktree set`・`orca worktree list` のどれかが失敗したとき（`jq` が無くて一覧を読めないときを含む）は子を 1 件も作らずに exit 1 で終わらなければならない（MUST）。stdout には子ごとに `launched <N>`・`skipped <N>`・`failed <N>` のどれか 1 行だけを出し、`orca` 自身の出力は stderr に流す（SHALL）。1 件の失敗で残りの子の起動を止めず、`failed` が 0 件なら exit 0、1 件でもあれば exit 1 で終わる（MUST）。
 
 `wait [--interval <sec>] [--timeout <sec>] <child>...` は、子ごとに `gh api repos/{owner}/{repo}/issues/<N> --jq .state` で state を確かめるポーリングを繰り返し、stdout にちょうど 1 行を出して終わらなければならない（MUST）。子ごとの結果は、出力が `closed` なら閉じている、`open` なら開いている、`gh` が非 0 で終わったか出力がそれ以外（空文字を含む）なら失敗とする（MUST）。1 件以上の子が閉じていれば `closed <N>...`（閉じていた子の番号）で exit 0、上限時間に達したら `timeout <N>...`（閉じていない子の番号）で exit 2、失敗したポーリングが 3 回続いたら `error gh <N>...`（3 回目で失敗した子の番号）で exit 1 で終わる（MUST）。失敗したポーリングとは、1 件以上の子が失敗し、かつ閉じた子が 1 件も無いポーリングを言い、一部の子だけが失敗してほかの子が `open` の場合も含む（MUST）。失敗の無いポーリングがあれば数え直す（SHALL）。閉じた子がいるポーリングでは、ほかの子の失敗より `closed` を優先する（SHALL）。間隔と上限は秒で、間隔の既定は 300、上限の既定は要件「上限を明示しない wait は親の会話キャッシュの有効期限で上限を決める」が決める（3000 か 21600）。環境変数 `EPIC_DISPATCH_INTERVAL` / `EPIC_DISPATCH_TIMEOUT` で既定を変えられ、フラグが環境変数より優先する（MUST）。ポーリングのあとで経過時間が上限に達しているか、経過時間と間隔の和が上限を超えるなら、眠らずに `timeout` で終わる（MUST。`--timeout 0` は間隔によらず 1 回だけ確かめて終わる）。子が 0 件、番号が数字でない、間隔・上限が非負整数でないときは stderr に使い方を出して exit 1 で終わる（SHALL）。
 
@@ -663,7 +663,7 @@ review phase の executor が `codex` のときは、本体は worker の結果 
 
 #### Scenario: launch は fetch してから path: で親を渡して子を作る
 - **WHEN** 一覧に子のワークツリーが無く、子のワークツリーの端末が 0 個のスタブ環境で `epic-dispatch.sh launch 400 11 12` を実行する
-- **THEN** 呼び出しの記録は `orca worktree current --json`、`git rev-parse --show-toplevel`、`git fetch origin main`、`orca worktree set --worktree path:<親> --issue 400`、`orca worktree list --json`、子ごとに `orca worktree create`（`--name issue-<N> --issue <N> --base-branch origin/main --parent-worktree path:<親> --json`。`--agent` も `--prompt` も含まない）、`orca terminal list --worktree path:<子> --json`、`orca terminal create --worktree path:<子> --command "<cld> --model 'opus'" --json`、`orca terminal wait --terminal <handle> --for tui-idle`、`orca terminal send --terminal <handle> --text "/develop #<N> ..." --enter --wait-submit 30 --json` を子 11・子 12 の順に繰り返し、stdout は `launched 11` と `launched 12`、exit 0
+- **THEN** 呼び出しの記録は `orca worktree current --json`、`git rev-parse --show-toplevel`、`git fetch origin main`、`orca worktree set --worktree path:<親> --issue 400`、`orca worktree list --json`、子ごとに `gh api repos/{owner}/{repo}/issues/<N> --jq .body`、`orca worktree create`（`--name issue-<N> --issue <N> --base-branch origin/main --parent-worktree path:<親> --json`。`--agent` も `--prompt` も含まない）、`orca terminal list --worktree path:<子> --json`、`orca terminal create --worktree path:<子> --command "<cld> --model 'opus'" --json`、`orca terminal wait --terminal <handle> --for tui-idle`、`orca terminal send --terminal <handle> --text "/develop #<N> ..." --enter --wait-submit 30 --json` を子 11・子 12 の順に繰り返し、stdout は `launched 11` と `launched 12`、exit 0
 
 #### Scenario: 子セッションのモデルを環境変数で変えられる
 - **WHEN** `EPIC_DISPATCH_MODEL='opus[1m]'` のスタブ環境で `epic-dispatch.sh launch 400 11` を実行する
@@ -3194,7 +3194,7 @@ develop の `references/epic-loop.md` の「通常進行の手順」の Orca 経
 
 「枠を使っている子」は、`orca worktree list --json` のワークツリーのうち、`repoId` が今のワークツリーと同じ・`parentWorktreeId` が今のワークツリーの id（`orca worktree current --json` の `.result.worktree.id`）・`isArchived` が true でない・`linkedIssue` があるもので、さらに次をすべて満たすものとする（MUST）: `workspaceStatus` が `completed` でない（完了の印が無い）／`comment` が `epic-stopped` でも `epic-stopped-seen` でもない（主の返事待ちで止まった印が無い）／`gh api repos/{owner}/{repo}/issues/<linkedIssue> --jq .state` が `closed` でない。`gh` が非 0 で終わったか出力が `open` / `closed` 以外のときは、その子を枠を使っている子として数え、stderr にその子を出す（MUST。メモリを守る側に倒す）。今のワークツリーの id が取れないときは枠を使っている子を 0 件とし、stderr にその旨を出す（SHALL）。
 
-引数の子は先頭から順に処理し、同じ呼び出しで処理済みの番号と、一覧に同じ子のワークツリーがある子は、今までどおり `skipped <N>` を出して空き枠を減らさない（MUST）。それ以外の子は、空き枠が 1 以上なら `orca worktree create` 以降に進み、結果が `launched` でも `failed` でも空き枠を 1 減らす（MUST）。空き枠が 0 なら `orca worktree create` を呼ばず、注意書きも投稿せず、stdout に `deferred <N>` の 1 行を出す（MUST）。`deferred` は失敗ではなく、`failed` が 0 件なら exit 0 で終わる（MUST）。`launch` は stderr に、上限・その出どころ（`EPIC_DISPATCH_MAX_PARALLEL` か物理メモリか既定の 2 か）・枠を使っている子の番号を 1 行で出す（SHALL。全部が後回しになったときに、何が枠を塞いでいるかを主に示すため）。`EPIC_DISPATCH_MAX_PARALLEL` の値が誤っているときは、`orca` も `git` も呼ばず、子を 1 件も作らずに exit 1 で終わる（MUST）。
+引数の子は先頭から順に処理し、同じ呼び出しで処理済みの番号と、一覧に同じ子のワークツリーがある子は、今までどおり `skipped <N>` を出して空き枠を減らさない（MUST）。それ以外の子は、要件「launch は触る予定のファイルが重なる子を後回しにする」の判定を先に受け、そこで後回しになれば空き枠を減らさない（MUST）。後回しにならなければ、空き枠が 1 以上なら `orca worktree create` 以降に進み、結果が `launched` でも `failed` でも空き枠を 1 減らす（MUST）。空き枠が 0 なら `orca worktree create` を呼ばず、注意書きも投稿せず、stdout に `deferred <N>` の 1 行を出す（MUST）。`deferred` は失敗ではなく、`failed` が 0 件なら exit 0 で終わる（MUST）。`launch` は stderr に、上限・その出どころ（`EPIC_DISPATCH_MAX_PARALLEL` か物理メモリか既定の 2 か）・枠を使っている子の番号を 1 行で出す（SHALL。全部が後回しになったときに、何が枠を塞いでいるかを主に示すため）。`EPIC_DISPATCH_MAX_PARALLEL` の値が誤っているときは、`orca` も `git` も呼ばず、子を 1 件も作らずに exit 1 で終わる（MUST）。
 
 この要件の入力は、`orca worktree current --json` の `id` と `repoId`、`orca worktree list --json` の `repoId`・`parentWorktreeId`・`isArchived`・`linkedIssue`・`workspaceStatus`・`comment`、`gh` が返す子 issue の state、本体が渡す子の番号の並びである。拾いたい誤りは、上限を超えて子を起動すること、閉じた子・完了の印の子・止まった子が枠を塞いで後回しの子がいつまでも起動されないこと、後回しにした子が出力に出ずに親が見失うことである。次は通してよく、この要件では止めない: 主の返事待ちから戻った子（`epic-resumed`）の分だけ一時的に上限を超えること／`launch` が数えたあと、起動するまでのあいだに子が閉じること／別の親ワークツリーから同じリポジトリで起動された子は数えないこと／`failed` で create まで進まなかった子にも空き枠を使うこと。すり抜ける入力が見つかるたびに塞ぐことは、この要件の完了条件としない。
 
@@ -3243,7 +3243,7 @@ develop の `references/epic-loop.md` の「通常進行の手順」の Orca 経
 ### Requirement: 親は枠が空いたら後回しの子を起動し、サブエージェント方式でも同じ上限を当てる
 develop の手順書は、別セッション方式の通常進行を `references/epic-loop.md`、停止処理の手順 8 を `references/epic-stop.md`、サブエージェント方式を `references/epic-worker-slots.md` に分け、次を書かなければならない（MUST）。これは要件「エピックの条件・作り方・回し方・完了条件を規定する」の回し方を書き換えず、上限と後回しの子の扱いを足すものである（「解けた子を件数にかかわらず `launch` する」は、`launch` に渡す子の選び方として今までどおりで、件数を抑えるのは `launch` である）。
 
-**Orca 経路**: `epic-loop.md` の手順 1 に、`launch` の出力に `deferred <N>`（上限に達したので起動しなかった子。後回しの子）があること、上限は `EPIC_DISPATCH_MAX_PARALLEL`（無ければ物理メモリから決める既定値）であることを書く。手順 2 に、後回しの子は `wait` の位置引数（動いている子）にも `--watch-done`（片付け待ちの子）にも入れないことを書く。`epic-loop.md` の手順 3（`done` を処理したあと）と `epic-stop.md` の手順 8（`stopped` を処理したあと）に、後回しの子が残っていれば、2 に戻る前に依存の解けた開いた子を `launch` に渡し直す（起動済みの子は `skipped`、枠がまだ無ければまた `deferred`）ことを書く。手順 4 の依存グラフを読み直して解けた子を `launch` する処理が後回しの子も含むことを書く。`completed` 以外で閉じたときも枠は空くので、見送りの子を前提にしていた子を除いて、後回しの子が残っていれば 2 に戻る前に依存の解けた開いた子を `launch` に渡し直すことを書く。後回しの子を `launch` に渡し直すときは、最初に渡したときと同じ `--note` を付けること（後回しの子には注意書きが投稿されていない）を書く。`launch` のあと動いている子も片付け待ちの子も 0 件なのに後回しの子が残るときは、`wait` を呼ばずに主に報告し、報告に `launch` の stderr の枠を使っている子の行を添えることを書く。後回しの子の一覧はどこにも保存せず、起動し直した親（手順 7）は依存の解けた開いた子を `launch` に渡した出力で後回しの子を知ることを書く。
+**Orca 経路**: `epic-loop.md` の手順 1 に、`launch` の出力に `deferred <N>`（上限に達したか、重なりの相手と触る予定のファイルが重なる・触る予定のファイルが読めないために起動しなかった子。後回しの子。上限以外は行に理由が続く）があること、上限は `EPIC_DISPATCH_MAX_PARALLEL`（無ければ物理メモリから決める既定値）であることを書く。手順 2 に、後回しの子は `wait` の位置引数（動いている子）にも `--watch-done`（片付け待ちの子）にも入れないことを書く。`epic-loop.md` の手順 3（`done` を処理したあと）と `epic-stop.md` の手順 8（`stopped` を処理したあと）に、後回しの子が残っていれば、2 に戻る前に依存の解けた開いた子を `launch` に渡し直す（起動済みの子は `skipped`、枠がまだ無ければまた `deferred`）ことを書く。手順 4 の依存グラフを読み直して解けた子を `launch` する処理が後回しの子も含むことを書く。`completed` 以外で閉じたときも枠は空くので、見送りの子を前提にしていた子を除いて、後回しの子が残っていれば 2 に戻る前に依存の解けた開いた子を `launch` に渡し直すことを書く。後回しの子を `launch` に渡し直すときは、最初に渡したときと同じ `--note` を付けること（後回しの子には注意書きが投稿されていない）を書く。`launch` のあと動いている子も片付け待ちの子も 0 件なのに後回しの子が残るときは、`wait` を呼ばずに主に報告し、報告に `launch` の stderr の枠を使っている子の行と、理由の付いた `deferred` の行を添えることを書く。依存待ちの子が残り、その前提を見張っているあいだは、報告は出したうえで見張りを続けることも書く。後回しの子の一覧はどこにも保存せず、起動し直した親（手順 7）は依存の解けた開いた子を `launch` に渡した出力で後回しの子を知ることを書く。
 
 **サブエージェント方式**: `epic-worker-slots.md` に、開始時に `scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし（exit 1 なら stderr を添えて設定の誤りとして報告して止まる）、エピックの全部の子をまたいで、枠を使っている W の総数をその上限までに抑えることを書く（MUST）。W 1 体（名前付きで起こし SendMessage で再開する 1 系列）は、起こしてから、その W が担う change のループが終わる（PR がマージされる・記録先が閉じる）か、主の返事待ちで保留に入るまで、1 枠を使う。主の返事待ちは本体が `needs-approval` を付けて待つ場面（W の停止・G の保留のどちらも）とし、そこで枠を返す。コンテキスト上限で手渡した後任の W は前任の枠を引き継ぐ。1 つの子の中で change ごとに W を並列に起こすときは、その W ごとに 1 枠を使う。本体は、新しい子の最初の W を起こす前・同じ子の中で別の change の W を起こす前・保留から戻る W を再開する前に、そのつど空き枠（上限から枠を使っている W の数を引き、0 未満なら 0）を確かめ、空き枠が 0 なら起こさず再開もせずに待ちに回すことを書く（MUST）。枠が空いたら、待ちに回したもののうち、保留から戻る W の再開を先に、そのあと同じ子の中の別の change の W、そのあと依存の解けた新しい子の最初の W の順で起こすことを書く（SHALL。主の返事を受けた件と始まっている子を先に進めるため）。
 
@@ -3261,7 +3261,7 @@ develop の手順書は、別セッション方式の通常進行を `references
 
 #### Scenario: 後回しの子だけが残ったら主に報告する
 - **WHEN** `references/epic-loop.md` の Orca 経路の手順を読む
-- **THEN** 動いている子も片付け待ちの子も 0 件で後回しの子が残るとき、`wait` を呼ばずに `launch` の stderr を添えて主に報告することが書かれている
+- **THEN** 動いている子も片付け待ちの子も 0 件で後回しの子が残るとき、`wait` を呼ばずに `launch` の stderr と理由の付いた `deferred` の行を添えて主に報告することと、依存待ちの子の前提を見張っているあいだは報告を出したうえで見張りを続けることが書かれている
 
 #### Scenario: サブエージェント方式に同じ上限が書かれている
 - **WHEN** `references/epic-worker-slots.md` のサブエージェント方式の段落を読む
@@ -6906,3 +6906,155 @@ SKILL.md「範囲外の問題の起票」は、候補探しが再試行しても
 #### Scenario: 2 度目の止まりにほかの件が混ざる
 - **WHEN** 容量を理由にした分割の求めと、既に一度通したほかの件が同じ止まりに混ざり、親が起こされる
 - **THEN** 親はほかの件を今までどおり主に上げる
+
+### Requirement: launch の重なりの判定の守備範囲
+
+`launch` の重なりの判定の要件（下の 8 つ）の入力は、人・本体・issueify が書いた子 issue の本文の欄、状態の記録、記録の worktree の git の差分、`dependencies/blocked_by` とする（MUST）。拾う誤りは、同じファイルを変える予定の子を同時に起動すること、読めない子を同じリポジトリの子と同時に起動すること、後回しの理由が出力に出ないこと、候補を待つ相手を理由に候補が起動できなくなることである。下の Scenario の入力は通してよく、すり抜ける入力が見つかるたびに塞ぐことは完了条件にしない。dev-workflow-develop と dev-workflow-epic-state の `launch` を実行するすべての Scenario の子は、特に書かないかぎり、欄が読めて互いに重ならないものとする。
+
+#### Scenario: 通してよい入力
+- **WHEN** 別の親ワークツリーの子、読めない記録の子、記録の無い起動部品のワークツリー、未 commit の変更、欄に無い変更、起動後に書き換えられた欄、空白を含むパス、拡張子の無い裸のファイル名、パスの形をした別の語（`2.1` など）、間接の依存、要件「触る予定のファイルは子 issue の触るファイルの欄から読む」の読み方に合わない書き方の欄（題名が「触るファイル」「触る範囲」で始まらないなど）のどれかがある
+- **THEN** それだけを理由に重なりを見落とすか余分に後回しにすることを許す
+
+#### Scenario: 広い記載で後回しが増える
+- **WHEN** 欄に広いディレクトリか、多くの場所にある裸のファイル名がある
+- **THEN** 後回しが増えることを許す
+
+### Requirement: launch は触る予定のファイルが重なる子を後回しにする
+
+`launch` は、`skipped` にも `failed`（別リポジトリの解決の失敗を含む）にもならなかった子ごとに、空き枠の判定の前に、その子の触る予定のファイルを、同じリポジトリの重なりの相手（同じ回にワークツリーまで作れた子を含む）の予定と差分に突き合わせなければならない（MUST。同じ回の子は予定だけ）。重なれば新しい枠・記録・注意書きを使わず、`deferred <N> overlap <相手>=<候補側のパス>,… …` の 1 行を出す（MUST）。相手が読めないときは `<相手>=(unreadable)` とする。`<相手>` は、エピックと同じリポジトリの子は番号、別のリポジトリの子は `<owner>/<repo>#<番号>` と書く（MUST）。重なりの後回しは終了コードに影響しない（MUST）。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: 重なりの相手と同じファイルを触る予定の子を後回しにする
+- **WHEN** 重なりの相手 11 と候補 12 の予定がどちらも `a/x.sh` を含む状態で `launch 400 12` を実行する
+- **THEN** stdout は `deferred 12 overlap 11=a/x.sh`、子 12 のワークツリーも記録も注意書きも作られず、exit 0
+
+#### Scenario: 同じ回に渡した子どうしは先の子だけを起動する
+- **WHEN** 予定が重なる子 11・12 で `launch 400 11 12` を実行する
+- **THEN** stdout は `launched 11` と `deferred 12 overlap 11=<パス>` の 2 行
+
+#### Scenario: 別のリポジトリの相手は owner と repo を付けて書く
+- **WHEN** 同じ別リポジトリ `o/r` の子 11 と 12 の予定が重なり、子 11 が重なりの相手である状態で `launch 400 o/r#12` を実行する
+- **THEN** stdout は `deferred o/r#12 overlap o/r#11=<パス>`
+
+#### Scenario: 後回しにした子と作れなかった子は相手にしない
+- **WHEN** 先の子が後回しになったか、ワークツリーの作成に失敗したあとで、その子とだけ重なる子を判定する
+- **THEN** 重なりでは後回しにならない
+
+#### Scenario: 重ならない子は今までどおり起動する
+- **WHEN** 重なりの相手 11 と予定も差分も重ならない子 12 で `launch 400 12` を実行する
+- **THEN** stdout は `launched 12`
+
+#### Scenario: 重なりの後回しは枠を使わない
+- **WHEN** 空き枠 1 で、重なりの相手と重なる子 12 と、重ならない子 13 を `launch 400 12 13` で渡す
+- **THEN** stdout は `deferred 12 overlap …` と `launched 13` の 2 行
+
+### Requirement: 重なりの相手は状態の記録で決める
+
+重なりの相手は、全エピックを横断して、`parent_worktree` が今のワークツリーで、`status` が `done` でなく、`worktree` が空でなく、issue の state が `closed` でない記録の子とする（MUST。state を読めない子と、止まった印のある子を含み、判定する子自身の記録は除く）。枠を使う子の数え方は変えない（MUST）。読めない記録・記録の無い起動部品のワークツリー・別の親ワークツリーが起動した子とは比べない。既存の手順の「動いている子」の意味は変えない。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: 止まっている子とマージ待ちの子も相手にする
+- **WHEN** 予定が候補と重なる子の記録が、`status` が `running` か `waiting`、`stop` が空・`stopped`・`stopped-seen`・`resumed` のいずれかで、issue が open である
+- **THEN** どの場合も候補は後回しになる
+
+#### Scenario: 相手が閉じたあとの launch で起動する
+- **WHEN** 重なりで後回しにした子を、相手の issue が `closed` になってから再び `launch` に渡す
+- **THEN** `launched <N>` になる
+
+#### Scenario: 別の親ワークツリーの子とは比べない
+- **WHEN** 予定が重なる子の記録の `parent_worktree` が別のワークツリーである
+- **THEN** 重なりでは後回しにならない
+
+### Requirement: 重なりの相手のブランチの差分も触るファイルに数える
+
+`launch` は、重なりの相手の触るファイルに、記録の `worktree` の `origin/<記録の base>...HEAD` で変わったファイル（commit 済みの分。名前の変更は変更前と変更後の両方）を加えなければならない（MUST）。git が失敗した子は、読めない子とする（MUST）。未 commit の変更は見ない。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: 予定外のファイルへ広がった子を差分で拾う
+- **WHEN** 重なりの相手 11 の予定に無い `b/y.sh` が子 11 の差分にあり、候補 12 の予定が `b/y.sh` を含む
+- **THEN** stdout は `deferred 12 overlap 11=b/y.sh`
+
+#### Scenario: 差分を取れない子は読めない子とする
+- **WHEN** 重なりの相手 11 の worktree で git が失敗し、同じリポジトリの候補 12 の予定が読める
+- **THEN** stdout は `deferred 12 overlap 11=(unreadable)`
+
+### Requirement: 触る予定のファイルは子 issue の触るファイルの欄から読む
+
+`launch` は、子 issue の本文の、題名が「触るファイル」か「触る範囲」で始まる見出し（階層 1〜6）から、同じか上の階層の次の見出しまでを欄として、複数あれば合わせて読まなければならない（MUST）。バッククォートの中は空白で区切り、外は空白・「、」「・」「,」「。」・括弧で区切る。URL・`owner/repo#N`・`/` か `~` で始まる語は先に除く（MUST）。行番号・`#` 以降・先頭の `./`・末尾の `/` を落とし、`*`・`?`・`{`・`<` を含む成分から後ろを切ったあと、末尾が「.」と英数字 1〜8 文字の語と、バッククォートの中で切る前に `/` を含んでいた語をパスとする（MUST）。パスが 1 つも取れないか本文を取れない子は、読めない子とする（MUST）。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: 書式の違う欄を読む
+- **WHEN** 欄が `## 触るファイル`・`### 触る範囲（推定）`・`## 触るファイル・関数` のどれかで、中に `` `a/x.sh:10-20` ``、`b/y.md`、`` `c/*.json` `` がある
+- **THEN** 予定は `a/x.sh`・`b/y.md`・`c` である
+
+#### Scenario: バッククォートの外は区切って読む
+- **WHEN** 欄に `epic.md・epic-loop.md、a/x.sh（新規）` とバッククォート無しで書かれている
+- **THEN** 予定は `epic.md`・`epic-loop.md`・`a/x.sh` である
+
+#### Scenario: パスでない語は拾わない
+- **WHEN** 欄に `https://example.com/a.md`、`oratta/claude-harness#1853`、`` `/develop` `` だけがある
+- **THEN** その子は読めない子になる
+
+#### Scenario: 次の見出しから先は欄に入れない
+- **WHEN** `## 触るファイル` のあとの `## 受け入れ条件` に `` `z/w.sh` `` がある
+- **THEN** 予定に `z/w.sh` は入らない
+
+### Requirement: パスの重なりは成分の並びで比べる
+
+`launch` は、同じリポジトリの子どうしだけを比べ、一方のパスの成分（`/` で区切った部分）の並びが、他方の成分の連続した並びとして現れるとき重なりとしなければならない（MUST）。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: ディレクトリと略記は重なりになる
+- **WHEN** `p/q` と `p/q/r.sh`、`q/r.sh` と `p/q/r.sh`、`r.sh` と `p/q/r.sh` をそれぞれ比べる
+- **THEN** どれも重なりになる
+
+#### Scenario: 成分の途中の一致は重なりにしない
+- **WHEN** `p/q.sh` と `p/qq.sh`、`p/q` と `p/q2/r.sh` をそれぞれ比べる
+- **THEN** どれも重なりにならない
+
+#### Scenario: 別のリポジトリの同じパスは重なりにしない
+- **WHEN** 重なりの相手と候補のリポジトリが違い、予定のパスが同じである
+- **THEN** 重なりでは後回しにならない
+
+### Requirement: 触る予定のファイルが読めない子は同じリポジトリの子と同時に動かさない
+
+`launch` は、候補が読めない子で、同じリポジトリに重なりの相手がいれば、起動せずに `deferred <N> files-unreadable <相手>…` の 1 行を出さなければならない（MUST）。いなければ起動し、そのあとの同じリポジトリの子を、相手が読めない重なりとして後回しにする（MUST）。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: ほかの子が動いている間は起動しない
+- **WHEN** 同じリポジトリの子 11 が動いている状態で、欄の無い子 12 を `launch 400 12` で渡す
+- **THEN** stdout は `deferred 12 files-unreadable 11` で、ワークツリーは作られず、exit 0
+
+#### Scenario: 重なりの相手がいなければ単独で起動する
+- **WHEN** 重なりの相手がいない状態で、欄の無い子 11 と予定の読める子 12 を `launch 400 11 12` で渡す
+- **THEN** stdout は `launched 11` と `deferred 12 overlap 11=(unreadable)` の 2 行
+
+### Requirement: 候補の完了を待っている相手とは重なりで後回しにしない
+
+`launch` は、重なる相手（読めない相手と、読めない候補の相手を含む）の open の `dependencies/blocked_by` に候補が直接あるとき、その相手を理由に候補を後回しにしてはならない（MUST NOT）。依存を読めないときは免除しない（MUST）。間接の依存は見ない（親が直接の依存を張って解く）。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: 候補を待って止まった相手とは重なっても起動する
+- **WHEN** 重なりの相手 11 の open の `blocked_by` に 12 があり、11 と 12 の予定が重なる状態で `launch 400 12` を実行する
+- **THEN** stdout は `launched 12`
+
+#### Scenario: 依存を読めなければ後回しのまま
+- **WHEN** 同じ状態で `blocked_by` の取得が失敗する
+- **THEN** stdout は `deferred 12 overlap 11=<パス>`
+
+### Requirement: すでに並列の子どうしの重なりは止めずに知らせる
+
+`launch` は、同じリポジトリの重なりの相手どうしで、一方の差分が他方の予定か差分と重なるとき、stderr に `overlap between running children:` で始まり、両方の子と重なったパスを含む行を出さなければならない（MUST）。子を止めず、終了コードに影響しない（MUST）。`wait` では知らせない。守備範囲は要件「launch の重なりの判定の守備範囲」のとおり。
+
+#### Scenario: 並列の子の重なりを stderr に出す
+- **WHEN** 重なりの相手 11・12 の差分がどちらも `a/x.sh` を含む状態で、重ならない子 13 を `launch 400 13` で渡す
+- **THEN** stderr に `overlap between running children:` と 11・12・`a/x.sh` を含む行が出て、stdout は `launched 13`、exit 0
+
+### Requirement: エピックの手順書は触るファイルの欄を必須にし、重なりの後回しの扱いを定める
+
+`references/epic.md` は、エピックの子 issue に `## 触るファイル` の欄を必須とし、repo 相対の実パス（ワイルドカードや広いディレクトリでない）で書くことを定めなければならない（MUST）。`references/epic-loop.md` の手順 1 は、これから渡す子と重なりの相手のうち、欄が無いか読めないものの issue に、欄を書き足してから `launch` に渡すこと、相手が候補を間接に待っているときは、親が直接の依存を張ってから渡し直すこと、`overlap between running children` の行を受けても子を止めないことを定めなければならない（MUST）。状態表の規定は、後回しの子を `未起動（#N と <ファイル> が重なる）` と書き、相手が主の返事待ちのときだけ括弧の中の末尾に `。#N は主の返事待ち`、依存待ちのときだけ `。#N は依存待ち` を足すことを定める（MUST）。`tests/develop-skill.bats` でこれらの記述を確かめる（MUST）。
+
+#### Scenario: 必須化と後回しの扱いが手順書にある
+- **WHEN** `references/epic.md` の「作り方」と `references/epic-loop.md` の手順 1・状態表の規定を読む
+- **THEN** 欄の必須・実パスの書き方・書き足してから渡すこと・間接の依存を直接に張ること・並列の重なりで止めないこと・主の返事待ちか依存待ちの相手を載せる書き方がある
+
+### Requirement: サブエージェント方式の W の並列でも同じ重なりの判定をする
+
+`references/epic-worker-slots.md` は、新しい子の最初の W か同じ子の別の change の W を起こす前に、空き枠に加えて、触る予定のファイルを、動いている W と主の返事待ちで保留中の W の予定と差分に突き合わせ、重なるか予定が読めないなら `launch` と同じ規則（候補を直接待っている相手の免除を含む）で待ちに回すことを定めなければならない（MUST）。予定は、粒度計算の group の `files`、無ければその change の tasks.md の `触る範囲`、どちらも無ければ子 issue の欄から取る（MUST）。`references/epic-subagent.md` はこれを指す（MUST）。`tests/develop-skill.bats` で記述を確かめる（MUST）。
+
+#### Scenario: サブエージェント方式の判定が手順書にある
+- **WHEN** `references/epic-worker-slots.md` と `references/epic-subagent.md` を読む
+- **THEN** 比べる相手（保留中の W を含む）・予定の取り先・重なりと読めないときの待ち・直接の依存の免除があり、`epic-subagent.md` が `epic-worker-slots.md` の判定を指している
