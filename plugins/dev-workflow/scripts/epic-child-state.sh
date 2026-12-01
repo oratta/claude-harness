@@ -151,7 +151,7 @@ def codex_sync(r, expected_turn, source):
     spec.loader.exec_module(reader)
     session = reader.read_session(r['codex_home'], r['worktree'], r['codex_thread_id'])
     current = session['turns'][-1]
-    if current['id'] != expected_turn:
+    if expected_turn and current['id'] != expected_turn:
         return
     extension(r)
     previous = r.get('turn_input')
@@ -304,7 +304,7 @@ PY
 # Sync from either the child at completion or the parent before a state decision.
 # The saved tuple is read under the same lock as the generation update.
 if [ "${1-}" = --sync-codex ]; then
-  [ "$#" -eq 3 ] && [ -n "$3" ] || exit 2
+  [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ -n "$3" ]; } || exit 2
   RECORD="$2"
   es_check_env || exit 2
   CUR="$(es_read "$RECORD")" || exit 2
@@ -313,7 +313,7 @@ if [ "${1-}" = --sync-codex ]; then
   trap 'es_unlock "$RECORD"' EXIT
   CUR="$(es_read "$RECORD")" || exit 2
   [ "$(jq -r '.child_cli // "claude"' <<< "$CUR")" = codex ] || exit 0
-  NEW="$(python3 -I -c "$PY_SRC" sync-codex "$3" "$DIR/codex-session-read.py" <<< "$CUR")" || {
+  NEW="$(python3 -I -c "$PY_SRC" sync-codex "${3-}" "$DIR/codex-session-read.py" <<< "$CUR")" || {
     echo "epic-child-state: could not verify Codex rollout" >&2
     exit 2
   }

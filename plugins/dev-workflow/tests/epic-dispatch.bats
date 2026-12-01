@@ -2529,6 +2529,30 @@ stderr_has() {
   grep -qxF -- "$1" "$BATS_TEST_TMPDIR/stderr" || { echo "stderr:"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
 }
 
+@test "Codex saved conversation: wait syncs the terminal state and child-log reports its event ID" {
+  make_stub orca
+  local wt="$BATS_TEST_TMPDIR/work/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  local home="$BATS_TEST_TMPDIR/codex" at=2026-11-30T00:00:00Z
+  put_record 11 child_cli=codex "codex_home=$home" "codex_thread_id=$thread"
+  mkdir -p "$home/sessions"
+  jq -cn --arg a "$at" --arg w "$wt" --arg t "$thread" '
+    def row($type; $payload): {type:$type,timestamp:$a,payload:$payload};
+    def event($payload): row("event_msg"; $payload + {turn_id:"turn-1"});
+    row("session_meta"; {id:$t,cwd:$w}),
+    event({type:"task_started"}),
+    event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:"親エピック #1122の判断（主の承認ではない）: 確認"}]}}),
+    event({type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",phase:"final_answer",content:[{type:"Text",text:"状態: 主の返事待ち — 確認してください"}]}}),
+    event({type:"task_complete"})' > "$home/sessions/rollout-test-$thread.jsonl"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 0 ]
+  [[ "$output" == stopped\ 11* ]]
+  jq -e '.turn_input.generation == 1 and .stop_uuid == "msg_stop"' "$(rec_of 1122 11)"
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  jq -e '.uuid == "msg_stop" and .stop_uuid == "msg_stop"' <<< "$output"
+}
+
 @test "wait limit: a parent writing the 1h cache waits 3000 seconds" {
   put_parent_cache s1 3 0 1200
   gh_seq 11 closed

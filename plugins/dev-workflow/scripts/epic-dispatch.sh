@@ -1219,6 +1219,7 @@ deliver_reply() {
   child_cli="$(es_child_cli "$rec")" || { echo "failed $n state-unreadable"; return 1; }
   path="$(es_get "$rec" worktree)"
   [ -n "$path" ] || { echo "failed $n no-worktree"; return 1; }
+  sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
   # 送る直前に、子がまだ止まっているかを確かめる（主が子のタブで答えて再開済みなら、重ねて送らない）。
   # 止まっていなければ送らず `skipped <child> not-stopped` を出して 2 を返す
   # closed_notify が 1 なら、止まっていない子は skipped にせず relaunch を 0 にして送る
@@ -1239,7 +1240,7 @@ deliver_reply() {
   # 記録がまだ stopped-seen でも、子が mark resumed を呼ばず会話ログだけで先へ進んでいる（止まりの発言より新しい発言か
   # 入力がある）ことがある。会話ログを読めたときだけ、その子も再開済みとして送らない（読めなければ今までどおり送る）。
   # 状態記録で有効な依存待ちの停止は、会話ログの進みで止めない（pending-owner と同じ）。
-  if [ "$child_cli" = claude ] && [ -z "${6-}" ] && [ "$(es_get "$rec" stop)" = stopped-seen ] && [ -n "$(es_get "$rec" stop_uuid)" ] \
+  if [ -z "${6-}" ] && [ "$(es_get "$rec" stop)" = stopped-seen ] && [ -n "$(es_get "$rec" stop_uuid)" ] \
     && ! received_dependency_stop "$rec"; then
     json="$(record_log_json "$rec")" || json=""
     if [ -n "$json" ] && log_moved "$json" "$(es_get "$rec" stop_uuid)"; then
@@ -1881,9 +1882,11 @@ PY
 # Only a normal continuing poll calls this. Recheck local state and substantive
 # input after remote reads, then use the launcher's own screen reobservation.
 keepalive_child() {
-  local n="$1" f wt name childcomments epiccomments epic repo enum text now out why turn
+  local n="$1" f wt name childcomments epiccomments epic repo enum text now out why turn child_cli
   child_record "$PARENT_TOP" "$n" || return 0
   f="$ES_HIT"
+  child_cli="$(es_child_cli "$f")" || return 0
+  sync_child "$f" || { keepalive_note "$f" "skipped no-transcript"; return 0; }
   # 受領済みの返事待ちでなければ、作業待ちの別経路だけを見る（#1777。停止済み子の条件は流用しない）
   turn="$(wait_received "$f")" || { keepalive_background "$n" "$f"; return 0; }
   # 声かけは主の返事待ちだけ。依存待ちの停止には送らない。
@@ -1904,6 +1907,7 @@ keepalive_child() {
     || { keepalive_note "$f" "skipped ${why:-no-transcript}"; return 0; }
   child_record "$PARENT_TOP" "$n" || return 0
   [ "$ES_HIT" = "$f" ] || return 0
+  sync_child "$f" || { keepalive_note "$f" "skipped no-transcript"; return 0; }
   [ "$(es_get "$f" worktree)" = "$wt" ] || return 0
   [ "$(es_get "$f" launcher)" = "$name" ] || return 0
   why="$(keepalive_candidate "$f" "$childcomments" "$epiccomments" "$(date +%s)" "$text")" \
@@ -2076,11 +2080,21 @@ keepalive_note() {
 }
 
 # 記録（<f>）の子の会話ログを child-log-read.py で読む。読めなければ何も出さずに 1
+sync_child() {
+  [ "$(es_child_cli "$1")" = codex ] || return 0
+  "$LAUNCHER_DIR/epic-child-state.sh" --sync-codex "$1"
+}
+
 record_log_json() {
   local w
   w="$(es_get "$1" worktree)"
   [ -n "$w" ] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
+  if [ "$(es_child_cli "$1")" = codex ]; then
+    python3 "$LAUNCHER_DIR/child-log-read.py" --codex "$(es_get "$1" codex_home)" "$w" \
+      "$(es_get "$1" codex_thread_id)" 2>/dev/null
+    return $?
+  fi
   child_log_json "$(transcript_dir "$w")"
 }
 
@@ -2172,6 +2186,7 @@ resume_moved() {
   local n="$1" f rc=0
   child_record "$PARENT_TOP" "$n" 2>/dev/null || return 0
   f="$ES_HIT"
+  sync_child "$f" 2>>"$errf" || return 3
   # 旧版の受領済み記録は再受領しない。owner 入力か受領より後の入力なら再開、現在の停止なら受領キーを補う。
   if es_read "$f" | jq -e "$WAIT_TURN_DEFS"'
     .stop == "stopped-seen" and .stop_turn == null and valid_input' >/dev/null 2>&1; then
@@ -2633,6 +2648,7 @@ cmd_pending_owner() {
   local n su json
   for n in "$@"; do
     child_record "$PARENT_TOP" "$n" || continue
+    sync_child "$ES_HIT" || continue
     [ "$(es_get "$ES_HIT" stop)" = stopped-seen ] || continue
     [ "$(es_get "$ES_HIT" status)" != "done" ] || continue
     su="$(es_get "$ES_HIT" stop_uuid)"
@@ -2741,7 +2757,7 @@ STOP_TEXT_CUT='.text |= .[((length - $max) | if . < 0 then 0 else . end):]'
 #   崩せないように JSON で出し、親は text を読むときに jq で取り出す。uuid と stop_uuid は [0-9a-f-] だけを残す
 child_log_line() {
   local json
-  json="$(child_log_json "$1")" || return 1
+  json="$(record_log_json "$1")" || return 1
   printf '%s' "$json" | python3 -c '
 import datetime, json, sys
 
@@ -2763,11 +2779,12 @@ print("\t".join(col(owner["at"], owner["text"]) + col(log["text_at"], log["text"
 
 # child-log --last の 1 人分の JSON を 1 行出す。読めなければ 1（<子> <dir> <記録の stop_uuid>）
 child_log_last() {
-  local json max
-  json="$(child_log_json "$2")" || return 1
+  local json max cli
+  json="$(record_log_json "$2")" || return 1
+  cli="$(es_child_cli "$2")" || return 1
   max="$(stop_text_max)"
-  printf '%s' "$json" | jq -c --argjson max "$max" --arg child "$1" --arg stop_uuid "$3" "$STOP_TEXT_CUT"' |
-    def id: gsub("[^0-9a-f-]"; "");
+  printf '%s' "$json" | jq -c --argjson max "$max" --arg child "$1" --arg stop_uuid "$3" --arg cli "$cli" "$STOP_TEXT_CUT"' |
+    def id: if $cli == "codex" then select(test("^[A-Za-z0-9_-]*$")) else gsub("[^0-9a-f-]"; "") end;
     {child: $child, uuid: (.uuid | id), at, stop_uuid: ($stop_uuid | id), last_input_at, questions, text}' 2>/dev/null
 }
 
@@ -2777,7 +2794,7 @@ cmd_child_log() {
   [ "$#" -ge 1 ] || usage
   check_children "$@"
   need_parent
-  local n rc wt dir line
+  local n rc line
   for n in "$@"; do
     rc=0
     child_record "$PARENT_TOP" "$n" || rc=$?
@@ -2786,16 +2803,13 @@ cmd_child_log() {
       continue
     fi
     if [ "$rc" -ne 0 ]; then echo "unreadable $n"; continue; fi
-    wt="$(es_get "$ES_HIT" worktree)"
-    if [ -z "$wt" ] || ! command -v python3 >/dev/null 2>&1; then echo "unreadable $n"; continue; fi
-    dir="$(transcript_dir "$wt")"
     if [ "$last" -eq 1 ]; then
-      if line="$(child_log_last "$n" "$dir" "$(es_get "$ES_HIT" stop_uuid)")" && [ -n "$line" ]; then
+      if line="$(child_log_last "$n" "$ES_HIT" "$(es_get "$ES_HIT" stop_uuid)")" && [ -n "$line" ]; then
         printf '%s\n' "$line"
       else
         echo "unreadable $n"
       fi
-    elif line="$(child_log_line "$dir")" && [ -n "$line" ]; then
+    elif line="$(child_log_line "$ES_HIT")" && [ -n "$line" ]; then
       printf '%s\t%s\n' "$n" "$line"
     else
       echo "unreadable $n"
@@ -2821,6 +2835,7 @@ ghpr() {
 }
 
 cmd_reap() {
+  local child_cli
   [ "$#" -ge 1 ] || usage
   check_children "$@"
   need_parent
@@ -2841,6 +2856,7 @@ cmd_reap() {
       *) echo "gone $n"; continue ;;
     esac
     f="$ES_HIT"
+    child_cli="$(es_child_cli "$f")" || { echo "kept $n state-unreadable"; continue; }
     path="$(es_get "$f" worktree)"
     # 子のワークツリーがもう無ければ記録を消して gone
     if [ -z "$path" ] || [ ! -d "$path" ]; then

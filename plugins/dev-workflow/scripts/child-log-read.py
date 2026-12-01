@@ -340,7 +340,7 @@ def codex_log(args):
     reader = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(reader)
-    if len(args) not in (4, 5):
+    if len(args) not in (3, 4, 5):
         return 1
     try:
         session = reader.read_session(*args[:4])
