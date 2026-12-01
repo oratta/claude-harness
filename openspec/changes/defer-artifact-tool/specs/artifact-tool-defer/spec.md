@@ -46,7 +46,7 @@ git 管理下の `plugins/*/hooks/hooks.json` は `modules` と `hooks` を同�
 
 #### Scenario: command hook を持つプラグインが Codex で読まれ続ける
 - **WHEN** dev-workflow を Codex のプラグインとして有効にし、`hooks/list` を取る
-- **THEN** `hooks/list` の件数は `plugins/dev-workflow/hooks/hooks.json` の `.hooks` に登録した command の件数と一致し、解析の警告は出ない
+- **THEN** `hooks/list` の件数は `plugins/dev-workflow/hooks/hooks.json` の `.hooks` に登録した command のうち Codex が対応するイベントのもの（codex-cli 0.163.0 では `PreModelSwitch` を除く全部）の件数と一致し、解析の警告は出ない
 
 #### Scenario: 内側の形は検査しない
 - **WHEN** 最上位キーは規則どおりで、`.hooks` の内側に誤りがあるファイルを検査する
