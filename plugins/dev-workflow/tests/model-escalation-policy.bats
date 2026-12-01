@@ -328,7 +328,7 @@ model_section() {
 
 @test "role profile section: request gets the tier inputs on every route, including Claude default" {
   sec="$(codex_procedures)"
-  grep -qF 'Claude 既定の経路を含む全経路' <<<"$sec"
+  grep -qF '既定構成を含む全経路' <<<"$sec"
   for flag in '--pre-class' '--design-judgment' '--failure' '--unmanned'; do
     grep -qF -- "$flag" <<<"$sec" || { echo "missing $flag"; return 1; }
   done

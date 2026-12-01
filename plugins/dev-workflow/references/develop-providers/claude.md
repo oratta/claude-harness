@@ -126,7 +126,7 @@ CLAUDE_PLUGIN_ROOT があればその絶対パスを使う。なければ読ん�
 <a id="op-idle-config"></a>
 ## op:idle-config
 
-Claude の本体は、role 選択・工程・返事待ちより前に、現在の git worktree root を `<worktree>` として `python3 <plugin>/scripts/develop-idle-compaction.py --check <worktree>` を実行する（`<plugin>` はこの reference から `../../..` の絶対パス）。親・子・単発、interactive / unmanned を分けず、新セッションでの引き継ぎ・compact 後の再読でも同じ入口を使う。委譲された Codex worker は Claude の実設定を変更せず、本体が適用する。
+Claude の本体は、role 選択・工程・返事待ちより前に、現在の git worktree root を `<worktree>` として `python3 <plugin>/scripts/develop-idle-compaction.py --check <worktree>` を実行する（`<plugin>` はこの対応ファイルのあるディレクトリから `../..` の絶対パス）。親・子・単発、interactive / unmanned を分けず、新セッションでの引き継ぎ・compact 後の再読でも同じ入口を使う。委譲された Codex worker は Claude の実設定を変更せず、本体が適用する。
 
 - exit 0: disk 上は false 済み。書き込まない
 - exit 2: `python3 <plugin>/scripts/develop-idle-compaction.py --apply <worktree>` で `.claude/settings.local.json` の最上位 `idleCompaction` だけを boolean false にする。無ければそのキーだけのファイルを作る。書く前に共有 `info/exclude` へ同ファイルの 1 行を足し（既にあれば足さない）、porcelain に出さない。書けなければ設定も書かず失敗

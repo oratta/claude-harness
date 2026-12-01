@@ -31,7 +31,7 @@ setup() {
   HANDOVER="${PLUGIN_DIR}/skills/develop/references/handover.md"
   # channel だけで使う 3 小節（聞き方・リスク許容・主への発言）は SKILL.md から references/ へ移した（#1221）
   CHANNEL="${PLUGIN_DIR}/skills/develop/references/channel.md"
-  CMD="${PLUGIN_DIR}/commands/develop.md"
+  CMD="${PLUGIN_DIR}/skills/develop/references/entry.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   gate_test_docs
 }
@@ -65,7 +65,7 @@ refute() {
   local row; row="$(printf '%s\n' "$s" | grep -F '| **channel**')"
   [ -n "$row" ]
   printf '%s\n' "$row" | grep -qF '(0)〜(4)'
-  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く（AskUserQuestion は使わない）'
+  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く（[op:owner-ask](../../references/develop-operations.md#op-owner-ask) は使わない）'
 }
 
 @test "mode decision: script inputs, result table, failure and retained instructions" {
@@ -101,7 +101,7 @@ refute() {
 @test "reading rule: every file mentioning AskUserQuestion is listed by its plugin-relative path" {
   local s; s="$(section 'channel の聞き方' "$CHANNEL")"
   local files f rel n=0
-  files="$(cd "$PLUGIN_DIR" && grep -rl --exclude-dir=tests --exclude-dir=changes 'AskUserQuestion' . | sed 's|^\./||' | sort)"
+  files="$(cd "$PLUGIN_DIR" && grep -rlE --exclude-dir=tests --exclude-dir=changes 'AskUserQuestion|op:owner-ask' . | sed 's|^\./||' | sort)"
   [ -n "$files" ]
   while IFS= read -r rel; do
     [ "$rel" = "skills/develop/SKILL.md" ] && continue
@@ -111,6 +111,10 @@ refute() {
     [ "$rel" = "scripts/unattended-ask-guard.sh" ] && continue
     # Codex の拒否出力変換であり、channel の質問手順ではない（#1862）
     [ "$rel" = "hooks/codex/pretool-guard.py" ] && continue
+    # Definitions and the vocabulary checker are not question call sites.
+    case "$rel" in
+      references/develop-operations.md|references/develop-providers/*.md|scripts/check-develop-operations.py) continue ;;
+    esac
     n=$((n + 1))
     if ! printf '%s\n' "$s" | grep -qF "\`$rel\`"; then
       echo "読み替えの列挙に無い: $rel" >&2
@@ -128,7 +132,7 @@ refute() {
   listed="$(printf '%s\n' "$s" | grep -oE '^- `[^`]+`$' | sed -E 's/^- `(.*)`$/\1/')"
   [ "$(printf '%s\n' "$listed" | grep -c .)" -eq "$n" ]
   while IFS= read -r f; do
-    grep -qF 'AskUserQuestion' "$PLUGIN_DIR/$f" || { echo "AskUserQuestion に触れない: $f" >&2; return 1; }
+    grep -qE 'AskUserQuestion|op:owner-ask' "$PLUGIN_DIR/$f" || { echo "AskUserQuestion に触れない: $f" >&2; return 1; }
   done <<< "$listed"
 }
 
@@ -139,20 +143,20 @@ refute() {
   # 各行が interactive の文脈か、channel を明示して除いているか、Orca 経路の子の節の行であること
   local child; child="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
   while IFS= read -r line; do
-    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
+    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|(AskUserQuestion|op:owner-ask[^ ]*) (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
     if printf '%s\n' "$child" | grep -qF -- "$line"; then continue; fi
     echo "interactive の文脈と読めない行: $line" >&2
     return 1
-  done < <(grep -F 'AskUserQuestion' "$SKILL")
+  done < <(grep -E 'AskUserQuestion|op:owner-ask' "$SKILL")
 }
 
 @test "AskUserQuestion lines in commands/develop.md (except allowed-tools) are interactive-only or say it is not called" {
   local line
   while IFS= read -r line; do
-    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
+    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|(AskUserQuestion|op:owner-ask[^ ]*) (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
     echo "interactive の文脈と読めない行: $line" >&2
     return 1
-  done < <(grep -F 'AskUserQuestion' "$CMD" | grep -v '^allowed-tools:')
+  done < <(grep -E 'AskUserQuestion|op:owner-ask' "$CMD" | grep -v '^allowed-tools:')
 }
 
 # --- リスク許容と主への発言 ---
@@ -240,7 +244,7 @@ refute() {
 # --- commands/develop.md ---
 
 @test "command: mode follows SKILL.md, channel asks branches 2 and 5 and issueify approval in the channel" {
-  grep -qF 'SKILL.md「実行モード」の決め方' "$CMD"
+  grep -qF 'モードは SKILL.md「実行モード」で一度決める' "$CMD"
   local m
   for m in '**② 数字のみだが issue が存在しない**' '**⑤ 引数なし**' '**承認ゲート（両経路共通）**'; do
     grep -F -- "$m" "$CMD" | grep -qF 'channel ではチャンネルに送ってターンを終え'

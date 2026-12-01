@@ -1588,7 +1588,7 @@ judge_body() {
 @test "carryover judge (#1238): 3-c has the judge subsection with the decider type and opus" {
   body="$(judge_body)"
   [ -n "$body" ] || { echo "no judge subsection"; return 1; }
-  echo "$body" | grep -qF '`subagent_type: dev-workflow:decider`'
+  echo "$body" | grep -qF '担当種別 `dev-workflow:decider`'
   echo "$body" | grep -qF '`model: opus`'
 }
 
@@ -2569,7 +2569,7 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 @test "no-point (#1653): hold.md step 6-0 has the check before asking the owner, with the roles that start the decider" {
   s="$(no_point_section)"
   [ -n "$s" ]
-  echo "$s" | grep -qF 'subagent_type: dev-workflow:decider'
+  echo "$s" | grep -qF '担当種別 `dev-workflow:decider`'
   echo "$s" | grep -qF 'model: opus'
   echo "$s" | grep -qF '`needs-approval` を付けずに Status `needs-no-point-check`・`次の段: 合格処理`'
   echo "$s" | grep -qF 'develop の外のゲートは自分で決める役を起こす'

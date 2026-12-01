@@ -87,6 +87,22 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "operations: Claude mapping retains concrete tool settings and event contracts" {
+  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
+  local token
+  for token in 'Agent ツール' 'SendMessage' 'AskUserQuestion' 'isolation: "worktree"' \
+    'isolation: "remote" は禁止' 'WorktreeCreate / SessionStart' '/wt-setup' \
+    'TaskStop' 'run_in_background' 'Monitor' 'CLAUDE_PLUGIN_ROOT' \
+    'UserPromptSubmit' 'SubagentStart' 'dev-workflow:worker' 'dev-workflow:gate-runner' \
+    'dev-workflow:reviewer' 'dev-workflow:decider' 'general-purpose' \
+    '[消費記録 アカウント=claude:<登録名>]'; do
+    grep -qF -- "$token" "$provider" || { echo "missing Claude contract: $token"; return 1; }
+  done
+  # The idle-config instructions moved up one directory from develop/references.
+  grep -qF 'この対応ファイルのあるディレクトリから `../..`' "$provider"
+  [ -f "$(dirname "$provider")/../../scripts/develop-idle-compaction.py" ]
+}
+
 @test "operations: an added Agent invocation fails" {
   run python3 -B - <<'PY'
 import importlib.util, os

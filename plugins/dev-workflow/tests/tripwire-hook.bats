@@ -143,7 +143,8 @@ PY
 }
 
 @test "template: intro documents hook-based default and optional manual copy" {
-  grep -q 'SessionStart' "$TEMPLATE"
+  grep -qF 'op:context-refresh' "$TEMPLATE"
+  grep -qF 'SessionStart' "$PLUGIN_DIR/references/develop-providers/claude.md"
   grep -Eq 'オプション|プラグイン未導入' "$TEMPLATE"
 }
 

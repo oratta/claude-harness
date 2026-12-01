@@ -213,7 +213,17 @@ class WorktreeDocsTests(unittest.TestCase):
                 path.write_text('unchanged')
             source = base/'worktree/plugins/dev-workflow/skills/develop/SKILL.md'
             source.parent.mkdir(parents=True)
-            source.write_text('fixture skill\n')
+            source.write_bytes((ROOT/'plugins/dev-workflow/skills/develop/SKILL.md').read_bytes())
+            plugin = base/'worktree/plugins/dev-workflow'
+            references = ('skills/develop/references/entry.md',
+                          'references/develop-operations.md',
+                          'references/develop-procedure-targets.json',
+                          'references/develop-providers/claude.md',
+                          'references/develop-providers/codex.md')
+            for name in references:
+                target = plugin/name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT/'plugins/dev-workflow'/name).read_bytes())
             marketplace = base/'worktree/.claude-plugin/marketplace.json'
             marketplace.parent.mkdir()
             marketplace.write_text('{"name":"oratta-claude-harness"}')
@@ -254,6 +264,13 @@ class WorktreeDocsTests(unittest.TestCase):
                 proof = json.loads(verified.read_text())
                 self.assertEqual(proof['source_sha256'], proof['cache_sha256'])
                 self.assertNotEqual(proof['source_skill'], proof['cache_skill'])
+                cached = Path(proof['cache_skill']).read_text()
+                self.assertIn('name: develop', cached)
+                self.assertIn('references/entry.md', cached)
+                self.assertIn('op:plugin-root', cached)
+                cache = Path(proof['cache_skill']).parents[2]
+                for name in references:
+                    self.assertEqual((cache/name).read_bytes(), (plugin/name).read_bytes())
             else:
                 self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertNotIn('PREPARATION_PASSED', result.stdout)

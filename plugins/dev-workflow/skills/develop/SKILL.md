@@ -34,7 +34,7 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 
 ## Role profile の選択
 
-新しい role の起動・同じ role の再開の直前は、[op:plugin-root](../../references/develop-operations.md#op-plugin-root) で同じ実読込pluginの `references/codex-develop.md` を読み、[op:role-start](../../references/develop-operations.md#op-role-start) / [op:role-resume](../../references/develop-operations.md#op-role-resume) の入力・監査・再開条件に従う。
+新しい role の起動・同じ role の再開の直前は、既定構成を含む全経路で [op:plugin-root](../../references/develop-operations.md#op-plugin-root) で同じ実読込pluginの `references/codex-develop.md` を必ず Read し、[op:role-start](../../references/develop-operations.md#op-role-start) / [op:role-resume](../../references/develop-operations.md#op-role-resume) の入力・監査・再開条件に従う。
 
 G の起動指示（段ごとに新しく起こす G と、手渡しで起こす後任 G のすべて）には、起動形を問わず常に `レビュー経路: adapter` の 1 行を書く（自動選択・明示 profile・旧形式のどれも adapter で解決するので、今が adapter 経路かを評価しない）。Codex の G では request の instructions（`--input` の指示ファイル）にも書く。develop の本体は `レビュー経路: 従来` を書かない（develop の本体以外の呼び出し元のための値）。G は再開せず段ごとに新しく起こすので、起動指示に行が無い G は従来経路（full は G が Codex を直接呼ぶ）として動く。どの段の起動指示でも行を省略しない（`references/roles/gate-runner.md`「レビュー経路の判別」）。
 
