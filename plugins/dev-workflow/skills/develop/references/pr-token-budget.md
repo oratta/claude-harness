@@ -26,7 +26,7 @@ scripts/pr-token-measure.sh --repo <owner>/<repo> <記録先番号> [PR 番号] 
 
 `--codex-home` には codex-develop の account と CODEX_HOME の対応表（`--account-home` / `--account-home-file`）の全パスを渡す（`${CODEX_HOME:-$HOME/.codex}` はラッパーが足す）。上限（Claude 分と Codex 分の合計）は `--cap`（記録先の最新の `PR トークン上限:` コメントの値）> 環境変数 `DEV_WORKFLOW_PR_TOKEN_CAP` > 既定の順で、既定は数えたリクエストのモデルで [token-thresholds.md](token-thresholds.md) の表から引く（今はどれも 30,000,000）。表・上書きの不正や共通処理を読めないときも exit 1（計測できない）。stderr の `pr-token-budget:` の `unknown_model` / `revalidation_required` の行では spawn・再開・委譲を止めず、自分で再検証せず、記録先の作業の最後の主への報告に再検証が要る旨とその行を書く。計測は adapter（`references/codex-develop.md`）と `scripts/codex-worker.py` に置かない。
 
-**exit 2（上限超）**: spawn / SendMessage / Codex への委譲をしない。PR があれば PR、無ければ記録先に `needs-approval` を付け（引き継ぎの「ラベルの付け先」と同じ）、`references/handover.md` どおり引き継ぎを残し、主に「続けるか、範囲外として閉じるか」を問う。問いには合計（Claude 分と Codex 分の内訳）・体数・上限・残工程（次に起こそうとした役割と、そのあと残る工程）・推奨（どちらを選ぶかとその理由）を添える。unmanned も止まり、問いを記録先にコメントしてサイクルを終える。
+**exit 2（上限超）**: spawn / SendMessage / Codex への委譲をしない。PR があれば PR、無ければ記録先に `needs-approval` を付け（引き継ぎの「ラベルの付け先」と同じ）、`references/handover.md` どおり引き継ぎを残し、主に「続けるか、範囲外として閉じるか」を問う。問いには合計（Claude 分と Codex 分の内訳）・体数・上限・残工程（次に起こそうとした役割と、そのあと残る工程）・推奨（どちらを選ぶかとその理由）を添える。容量を理由に分割する選択肢・推奨を置かない（分けるかは `references/epic-granularity.md` の基準で決める）。unmanned も止まり、問いを記録先にコメントしてサイクルを終える。
 
 - 「続ける」: 記録先に 1 行目が `PR トークン上限: <新上限>` のコメントを投稿し、以後この記録先の計測に `--cap <新上限>` を渡す。新上限は「その時点の合計 ＋ 直前の計測で上限に使った値（出力の `cap`）」
 - 「範囲外として閉じる」: この記録先について以後サブエージェントを起こさず、Codex にも委譲しない。残作業を記録先にコメントしてサイクルを終える

@@ -16,11 +16,11 @@
 
 ## 3. 基準と分割の文書
 
-- [ ] 3.1 文書の検査を先に書く: 表の目印が 1 か所、4 文書の参照、固定例 4 つの行き先、トリップワイヤーの文言、容量の分割の求め、pr-token-budget の選択肢、epic.md と epic-granularity.md に approval_wait=true の子へ起票のとき needs-approval を付け、親（本体）が主の承認を受けたときに外す文があること。旧い容量超過・不明の検査を更新する。触る範囲: plugins/dev-workflow/tests/epic-granularity-workflow.bats:7-115、plugins/dev-workflow/tests/develop-skill.bats:530-560、plugins/dev-workflow/tests/develop-skill.bats:685-696、plugins/dev-workflow/tests/develop-roles.bats:200-215
-- [ ] 3.2 epic-granularity.md に基準の表と固定例 4 つを置き、承認待ちの子に needs-approval を付ける 1 文を足し、入力例・結果の読み方・記録と増分を書き換え、「A だけを容量で割った」を直す。触る範囲: plugins/dev-workflow/skills/develop/references/epic-granularity.md:1-72
-- [ ] 3.3 epic.md の条件・作り方（approval_wait=true の子に起票のとき needs-approval を付け、親（本体）が主の承認を受けたときに外す 1 文を含む）と、途中で足された子・承認の 2 項目を直す。触る範囲: plugins/dev-workflow/skills/develop/references/epic.md:7-20、plugins/dev-workflow/skills/develop/references/epic.md:50-58（「別セッション方式とサブエージェント方式に共通」）
-- [ ] 3.4 spec-decision.md Step C を直す。触る範囲: plugins/dev-workflow/skills/develop/references/spec-decision.md:71-80
-- [ ] 3.5 トリップワイヤー 1 をテンプレート・W の共通・SKILL.md で揃え、worker/spec.md の分割判定を直す（テンプレートは長さを増やさない）。触る範囲: plugins/dev-workflow/templates/escalation-tripwires.md:20-38、plugins/dev-workflow/skills/develop/references/roles/worker/common.md:29、plugins/dev-workflow/skills/develop/references/roles/worker/spec.md:65-70、plugins/dev-workflow/skills/develop/SKILL.md:225
+- [x] 3.1 文書の検査を先に書く: 表の目印が 1 か所、4 文書の参照、固定例 4 つの行き先、トリップワイヤーの文言、容量の分割の求め、pr-token-budget の選択肢、epic.md と epic-granularity.md に approval_wait=true の子へ起票のとき needs-approval を付け、親（本体）が主の承認を受けたときに外す文があること。旧い容量超過・不明の検査を更新する。触る範囲: plugins/dev-workflow/tests/epic-granularity-workflow.bats:7-115、plugins/dev-workflow/tests/develop-skill.bats:530-560、plugins/dev-workflow/tests/develop-skill.bats:685-696、plugins/dev-workflow/tests/develop-roles.bats:200-215
+- [x] 3.2 epic-granularity.md に基準の表と固定例 4 つを置き、承認待ちの子に needs-approval を付ける 1 文を足し、入力例・結果の読み方・記録と増分を書き換え、「A だけを容量で割った」を直す。触る範囲: plugins/dev-workflow/skills/develop/references/epic-granularity.md:1-72
+- [x] 3.3 epic.md の条件・作り方（approval_wait=true の子に起票のとき needs-approval を付け、親（本体）が主の承認を受けたときに外す 1 文を含む）と、途中で足された子・承認の 2 項目を直す。触る範囲: plugins/dev-workflow/skills/develop/references/epic.md:7-20、plugins/dev-workflow/skills/develop/references/epic.md:50-58（「別セッション方式とサブエージェント方式に共通」）
+- [x] 3.4 spec-decision.md Step C を直す。触る範囲: plugins/dev-workflow/skills/develop/references/spec-decision.md:71-80
+- [x] 3.5 トリップワイヤー 1 をテンプレート・W の共通・SKILL.md で揃え、worker/spec.md の分割判定を直す（テンプレートは長さを増やさない）。触る範囲: plugins/dev-workflow/templates/escalation-tripwires.md:20-38、plugins/dev-workflow/skills/develop/references/roles/worker/common.md:29、plugins/dev-workflow/skills/develop/references/roles/worker/spec.md:65-70、plugins/dev-workflow/skills/develop/SKILL.md:225
 
 ## 4. 合流と上限の文書
 

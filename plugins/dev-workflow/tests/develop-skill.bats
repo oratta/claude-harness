@@ -535,7 +535,8 @@ refute() {
   e="$(section 'エピックの扱い' "$EPIC")"
   grep -qF 'epic-granularity.md' <<<"$e"
   grep -q '粒度計算が複数 group' <<<"$e"
-  grep -q 'capability 数や順序依存だけでは分けない' <<<"$e"
+  grep -qF '単独で取り消せるユーザー体験の変更' <<<"$e"
+  grep -q 'capability 数・順序依存・消費容量・空き W 枠だけでは分けない' <<<"$e"
 }
 
 @test "epic: creation binds Closes to children and wires dependencies via blocked_by" {
@@ -565,7 +566,8 @@ refute() {
 @test "epic (#1647): children added mid-run are not launched until the owner is asked, and approval covers only children listed at that time" {
   common="$(sed -n '/^\*\*別セッション方式とサブエージェント方式に共通\*\*:/,/^### 完了条件/p' "${SKILL_DIR}/references/epic.md")"
   for token in '回している途中で足された子' '起票と依存の紐付けまで' '起動する前に主へ 1 問で聞く' \
-               '`launch` に渡さない' '全部やってよい' 'その発言の時点で挙がっていた子にだけ効く'; do
+               '`launch` に渡さない' '全部やってよい' 'その発言の時点で挙がっていた子にだけ効く' \
+               '承認済みの未起動の子に合流した分' '`合流:` の 1 行を事後の記録' '起動を聞いている子に合流した分'; do
     grep -qF "$token" <<<"$common" || { echo "missing: $token"; return 1; }
   done
   grep -qF '`未起動（主の判断待ち）`' "${SKILL_DIR}/references/epic-loop.md" || return 1
@@ -688,9 +690,11 @@ refute() {
   w1="$(awk '/^1\. /{f=1} /^2\. /{f=0} f' "$TRIPWIRES")"
   grep -q '規模超過' <<<"$w1"
   grep -q '本体に return' <<<"$w1"
-  grep -q '再計算' <<<"$w1"
-  grep -q '容量超過／配置不能' <<<"$w1"
-  grep -q '量が不明' <<<"$w1"
+  grep -q '再計画' <<<"$w1"
+  grep -q '別のユーザー体験' <<<"$w1"
+  grep -q '別リポジトリ' <<<"$w1"
+  grep -q '承認待ち' <<<"$w1"
+  ! grep -q '配置不能' <<<"$w1" || return 1
   grep -qF 'epic-granularity.md' <<<"$w1"
   grep -q '上限を広げない' <<<"$w1"
   ! grep -q 'workflow 型へ' <<<"$w1" || return 1

@@ -335,7 +335,7 @@ class PlannerTests(unittest.TestCase):
 
     def test_reference_example(self):
         doc = (ROOT / 'skills/develop/references/epic-granularity.md').read_text()
-        example = json.loads(doc.split('```json\n', 1)[1].split('```', 1)[0])
+        example = json.loads(doc.split('## 入力を作って実行する', 1)[1].split('```json\n', 1)[1].split('```', 1)[0])
         g, = self.plan(example)['groups']
         self.assertEqual((g['F'], g['L'], g['T'], g['E'], g['S'], g['C']),
                          (1000, 100, 9949900, 10065000, 16104000, 51000))
