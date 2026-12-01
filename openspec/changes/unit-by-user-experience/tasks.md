@@ -4,15 +4,15 @@
 
 ## 1. 計算器
 
-- [ ] 1.1 テストを先に書く: schema 2・experience・minor_of の入力検査、group 間の循環、体験と境界の group、見込み回数の境界（C=120,000/120,001、S=24,000,000/24,000,001、枠 0 以下、計画用上限 0）、split_comparison、exit 2 と消したフィールドが無いこと。旧い容量・境界・関係・並列のテストを置き換える。触る範囲: plugins/dev-workflow/tests/test_epic_granularity.py:17-35、plugins/dev-workflow/tests/test_epic_granularity.py:70-265
-- [ ] 1.2 validate に schema_version 2・experience・minor_of・minor_reason を足す。触る範囲: plugins/dev-workflow/scripts/epic-granularity.py:48-140（acyclic・validate）
-- [ ] 1.3 group 作り・見込み回数・split_comparison・出力と終了コードを書き換え、使わなくなった関数を消す。触る範囲: plugins/dev-workflow/scripts/epic-granularity.py:147-355（Planner・main）
+- [x] 1.1 テストを先に書く: schema 2・experience・minor_of の入力検査、group 間の循環、体験と境界の group、見込み回数の境界（C=120,000/120,001、S=24,000,000/24,000,001、枠 0 以下、計画用上限 0）、split_comparison、exit 2 と消したフィールドが無いこと。旧い容量・境界・関係・並列のテストを置き換える。触る範囲: plugins/dev-workflow/tests/test_epic_granularity.py:17-35、plugins/dev-workflow/tests/test_epic_granularity.py:70-265
+- [x] 1.2 validate に schema_version 2・experience・minor_of・minor_reason を足す。触る範囲: plugins/dev-workflow/scripts/epic-granularity.py:48-140（acyclic・validate）
+- [x] 1.3 group 作り・見込み回数・split_comparison・出力と終了コードを書き換え、使わなくなった関数を消す。触る範囲: plugins/dev-workflow/scripts/epic-granularity.py:147-355（Planner・main）
 
 ## 2. 固定データ
 
-- [ ] 2.1 実例を匿名化した入力と期待 JSON を作り、6 group・E・派生 2 つ（i04 を承認待ち／別 repo）・非公開の語が無いことをテストする。元は scratchpad の in.json（原文を repo に置かない）。機械の検査は 2 語と元の URL で、ほかの原文が残っていないことは作るときに見比べて確かめる。触る範囲: plugins/dev-workflow/tests/fixtures/epic-granularity/split-by-capacity.json（新規）、plugins/dev-workflow/tests/fixtures/epic-granularity/split-by-capacity.expected.json（新規）、plugins/dev-workflow/tests/test_epic_granularity.py:307-340
-- [ ] 2.2 #1701・#1732 に experience を足して期待 JSON を作り直し（3 group・24 group）、sanctuary 一致と margin が 0 以上の検査を外す。#1732 は 21 体験で、#1777 の承認待ち 4 項目が 4 group になるので 24（#1264 の承認待ちは 1 項目で 1 group、repo は 1 つ）。触る範囲: plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1701.json:1-末尾、plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1701.expected.json:1-末尾、plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1732.json:1-末尾、plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1732.expected.json:1-末尾、plugins/dev-workflow/tests/test_epic_granularity.py:307-345（test_historical_fixtures）
-- [ ] 2.3 比較記録を新しい結果と仮定に書き換え、#1732 の 21 と 24 の差の内訳（上の 2.2）を書く。触る範囲: plugins/dev-workflow/docs/epic-granularity-validation.md:1-124
+- [x] 2.1 実例を匿名化した入力と期待 JSON を作り、6 group・E・派生 2 つ（i04 を承認待ち／別 repo）・非公開の語が無いことをテストする。元は scratchpad の in.json（原文を repo に置かない）。機械の検査は 2 語と元の URL で、ほかの原文が残っていないことは作るときに見比べて確かめる。触る範囲: plugins/dev-workflow/tests/fixtures/epic-granularity/split-by-capacity.json（新規）、plugins/dev-workflow/tests/fixtures/epic-granularity/split-by-capacity.expected.json（新規）、plugins/dev-workflow/tests/test_epic_granularity.py:307-340
+- [x] 2.2 #1701・#1732 に experience を足して期待 JSON を作り直し（3 group・24 group）、sanctuary 一致と margin が 0 以上の検査を外す。#1732 は 21 体験で、#1777 の承認待ち 4 項目が 4 group になるので 24（#1264 の承認待ちは 1 項目で 1 group、repo は 1 つ）。触る範囲: plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1701.json:1-末尾、plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1701.expected.json:1-末尾、plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1732.json:1-末尾、plugins/dev-workflow/tests/fixtures/epic-granularity/epic-1732.expected.json:1-末尾、plugins/dev-workflow/tests/test_epic_granularity.py:307-345（test_historical_fixtures）
+- [x] 2.3 比較記録を新しい結果と仮定に書き換え、#1732 の 21 と 24 の差の内訳（上の 2.2）を書く。触る範囲: plugins/dev-workflow/docs/epic-granularity-validation.md:1-124
 
 ## 3. 基準と分割の文書
 

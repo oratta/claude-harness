@@ -380,13 +380,45 @@ class PlannerTests(unittest.TestCase):
                         self.assertEqual(sum(line.startswith('-') and not line.startswith('---')
                                              for line in lines), o['deletions'])
 
+    def fixture(self, name):
+        directory = ROOT / 'tests/fixtures/epic-granularity'
+        return [json.loads((directory / (name + suffix)).read_text()) for suffix in ['.json', '.expected.json']]
+
+    def test_split_by_capacity_fixture(self):
+        data, expected = self.fixture('split-by-capacity')
+        r = self.plan(data)
+        self.assertEqual(r, expected)
+        self.assertEqual([g['item_ids'] for g in r['groups']],
+                         [['i01'], ['i02', 'i03', 'i04'], ['i05', 'i06', 'i07'], ['i08'],
+                          ['i09', 'i10'], ['i11', 'i12', 'i13', 'i14']])
+        self.assertEqual([m['item_id'] for m in r['groups'][-1]['minor_items']], ['i12'])
+        self.assertEqual((r['split_comparison']['single_E'], r['split_comparison']['groups_E_total']),
+                         (49603000, 90603000))
+        for change in [dict(approval_wait=True), dict(repo='example/other')]:
+            variant = copy.deepcopy(data)
+            variant['items'][3].update(change)
+            groups = [g['item_ids'] for g in self.plan(variant)['groups']]
+            self.assertEqual(len(groups), 7)
+            self.assertIn(['i04'], groups)
+            self.assertIn(['i02', 'i03'], groups)
+
+    def test_split_by_capacity_fixture_is_anonymous(self):
+        for value in self.fixture('split-by-capacity'):
+            text = json.dumps(value, ensure_ascii=False).lower()
+            for word in ['genetta', 'flatmate']:
+                self.assertNotIn(word, text)
+            urls = {u for i in value.get('items', value.get('groups')) for u in i['source_issues']}
+            self.assertTrue(urls)
+            for url in urls:
+                self.assertTrue(url.startswith('https://github.com/example/app/issues/'), url)
+
     def test_historical_fixtures(self):
-        for epic in [1701, 1732]:
+        for epic, count in [(1701, 3), (1732, 24)]:
             with self.subTest(epic=epic):
-                directory = ROOT / 'tests/fixtures/epic-granularity'
-                data = json.loads((directory / f'epic-{epic}.json').read_text())
+                data, expected = self.fixture(f'epic-{epic}')
                 r = self.plan(data)
-                self.assertEqual(r, json.loads((directory / f'epic-{epic}.expected.json').read_text()))
+                self.assertEqual(r, expected)
+                self.assertEqual(len(r['groups']), count)
                 ids = [i for g in r['groups'] for i in g['item_ids']]
                 self.assertCountEqual(ids, [i['id'] for i in data['items']])
                 self.assertEqual(len(ids), len(set(ids)))
@@ -394,24 +426,23 @@ class PlannerTests(unittest.TestCase):
                 edges = {g['id']: g['depends_on'] for g in r['groups']}
                 owner = {i: g['id'] for g in r['groups'] for i in g['item_ids']}
                 for i in data['items']:
+                    url, = i['source_issues']
+                    self.assertEqual(i['experience'], 'issue-' + url.rsplit('/', 1)[-1])
                     for dep in i['depends_on']:
                         if owner[i['id']] != owner[dep]:
                             self.assertIn(owner[dep], edges[owner[i['id']]])
-                seen = set()
                 def visit(n, path):
                     self.assertNotIn(n, path)
                     for dep in edges[n]:
                         visit(dep, path | {n})
-                    seen.add(n)
                 for g in r['groups']:
                     visit(g['id'], set())
                     members = [lookup[i] for i in g['item_ids']]
-                    self.assertEqual(len({i['repo'] for i in members}), 1)
-                    self.assertEqual(len({i['sanctuary'] for i in members}), 1)
+                    self.assertEqual(len({(i['repo'], i['experience']) for i in members}), 1)
                     if any(i['approval_wait'] for i in members):
                         self.assertEqual(len(members), 1)
-                    self.assertGreaterEqual(g['context_margin'], 0)
-                    self.assertGreaterEqual(g['record_margin'], 0)
+                    self.assertGreaterEqual(g['expected_handoffs'], 0)
+                    self.assertGreaterEqual(g['expected_cap_checks'], 0)
 
 
 if __name__ == '__main__':
