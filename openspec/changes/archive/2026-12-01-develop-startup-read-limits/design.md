@@ -27,7 +27,11 @@ SKILL.md に「各節が定める Read・確認（工程直前の読み直し、
 3. `bats tests/develop-epic-scene-budget.bats` が exit 0。削り過ぎで予算の 1.1 倍の下限（予算が実測の 1.1 倍を超えると fail）に当たらないことも同じテストで確かめる
 
 ## 検査
-`develop-skill.bats` に次を足す: SKILL.md の骨格内に 4 つの規則と「親エピックの本体にも」の語句がある／3 つのパスが予算ファイルの 3 行と一致／各節の Read・確認を弱めない文がある／作業ツリー・HEAD の状態確認を除く旨がある／`author_association` を一覧に含める旨がある／`epic-loop.md` に親への適用がある。
+`plugins/dev-workflow/tests/develop-skill.bats` に次の 4 テスト（名前は `startup reads:` で始まる）を足した。
+- `startup reads: the skeleton has the 4 read-limit rules and stays within 5000 bytes (#1902)` — 骨格内に 4 つの規則・「親エピックの本体にも」・軽い通し方と作業ツリー・HEAD の状態確認の除外・`author_association` の一覧の語句があり、5000 バイト以内
+- `startup reads: the 3 files named in SKILL.md match the startup budget file (#1902)` — 3 つのパスが `tests/develop-startup-budget.txt` の 3 行と一致し、SKILL.md が予算ファイルを指さない
+- `startup reads: the rules do not excuse skipping the per-section Reads (#1902)` — 各節の Read・確認を省く理由にならない旨の文がある
+- `startup reads: epic-loop applies the rules to the parent and exempts parent-merge-inputs.sh (#1902)` — `epic-loop.md` の冒頭に親への適用と `parent-merge-inputs.sh` の除外がある
 
 ## 捨てた案
 - 規則を `references/` の新ファイルに置く案: 起動時に読む対象を増やす規則に反する
