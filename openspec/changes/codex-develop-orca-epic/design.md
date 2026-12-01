@@ -40,13 +40,19 @@ Claude 側は現行の Monitor・背景実行・TaskStop とログを操作対�
 
 Codex 親のキャッシュ期限は Claude の ttl 判定から推測せず、Codex の実ログを使う。親 provider 未指定は Claude のままで、Claude の cache_ttl_of・5m=21600秒・1h/unknown=3000秒と明示 timeout の優先順位を変えない。明示 Codex の既定上限は最後の本体リクエストから25分までの残り秒（最大1500秒、0未満は0）とする。文書上の30分より5分前に本体へ戻す政策値で、約70分強の手元計測を保証にしない。account/cwd/thread と時刻を確認できない場合は0秒で既存 timeout に戻し、読取不能を記録して停止する（即時の掛け直しを繰り返さない）。Codex 対応に書くキャッシュ維持が必要な明示待機もこの残り秒以下にし、共通本文の Claude 用21600秒をそのまま Codex へ渡さない。声かけの予約文と返事は通常の入力・主の返事・承認・本体リクエストの新たな期限根拠として数えない。Monitor の有無を推測して手順書を複製する案は採らない。
 
-既存契約の改定は次の MODIFIED に限定し、要件全文と既存 Scenario を維持して Codex の適用範囲を足す。
+Codex 子への声かけは、停止済みと作業待ちのどちらも、保存 rollout の最後の確認済み本体リクエストから 1500 秒以上 1800 秒未満に送る。Codex の文書上の 30 分のうち最後の 5 分を使う。予約文と返事の往復は基点から除き、同じ停止または作業待ちの同じ基点で二度送らない。基点が不明・未来、範囲外、前回の声かけが未応答なら送らない。停止期間上限、回答済みの除外、停止済み子の会話量除外、作業待ちの初回開始と上限は引き続き使う。Claude または CLI 未指定の子は 3000 秒以上 3600 秒未満の窓を使う。
+
+停止済み子は `sync_child` 後に、保存 home/cwd/thread と現行 turn の完了を共用読取口で確認し、停止発言の `final` の非空 ID と `stop_uuid` を照合する。欠落・複数・不一致は `skipped no-transcript` とする。送信直前に世代・停止 ID・未回答を確認し直す。作業待ちは `keepalive_background` の現行世代・同じ待ちの照合を使う。いずれも前景入力待ち・空欄・確認画面なしを再観測し、送信後の予約文が保存 thread に届けば `sent`、未到達なら `failed send` とする。
+
+既存契約の改定は次の MODIFIED に限定し、既存 Scenario を維持して Codex の適用範囲を足す。
 
 | capability / 要件 | Claude の既定契約 | 明示 Codex の適用 |
 |---|---|---|
 | dev-workflow-epic-state / 止まった子への声かけは本体の会話ログ 1 本で判定する | entrypoint=cli、非 sidechain、最新時刻の一意性と stop_uuid の検証 | 保存 account/cwd/thread/turn と停止イベント ID の一致する rollout 一本。後続の同じログを使う判定も provider の正規化した読取へ接続 |
 | dev-workflow-develop / child-log は最新の会話ログと子の発言を決まった規則で選ぶ | 既存の Claude ログ選択・固定文往復の除外 | 保存 thread 一本を同じ出力へ対応。主の入力の数え方と本人承認の照合を区別 |
 | dev-workflow-develop / 上限を明示しない wait は親の会話キャッシュの有効期限で上限を決める | cache_ttl_of と21600/3000秒 | 最後の本体リクエストから25分以内、最大1500秒、不明0秒 |
+| dev-workflow-develop / 子の声かけには最後のリクエストと停止期間の期限を適用する | 3000 秒以上 3600 秒未満、停止期間上限 | 1500 秒以上 1800 秒未満、同じ停止・基点につき一度 |
+| dev-workflow-develop / 作業待ちの声かけは同じ待ちの初回開始から最大12時間に限る | 1h TTL、3000 秒以上 3600 秒未満、初回開始からの上限 | 1500 秒以上 1800 秒未満、同じ作業待ち・基点につき一度 |
 | dev-workflow-owner-reply-check / owner-reply-check.sh は会話ログに主の発言が実在するかを終了コードで返す | 二引数・指定 Claude projects の JSONL のみ | provider/account/cwd/thread を明示し、同じ本人入力/locate/relayed と出力・終了コードへ対応。暗黙のログ探索なし |
 
 手順書の混入検査の契約は develop-provider-operations「対象一覧と禁止表現を検査する」へ集約する。追跡本文・固定一覧・既知出力 fixture を入力に、既知の禁止語、操作集合/anchor/リンク、対象の漏れを検査する。本体別対応の具体名と実装配線の語は通す。操作名が合っていても対応本文の意味が誤っている文書は通り得ることを fixture と段落で明示する。全同義語・未観測分岐・意味の全誤りを塞ぐことを完了条件にせず、実機とレビューを別に必要とする。manual-codex-develop はこの共通段落を参照し、別の混入検査を定義しない。
@@ -56,6 +62,12 @@ Codex 親のキャッシュ期限は Claude の ttl 判定から推測せず、C
 launch に子 CLI の明示指定を追加する。未指定は従来の Claude、Codex は既存 bin/cdx と `$develop` を使い、CLD_DEFAULT_ARGS・Claude 専用 settings/model は渡さない。CDX_DEFAULT_ARGS と account home の既存契約を使う。CLI の指定は Orca/tmux という launcher の指定と別にし、状態に保存する任意欄を追加する。旧記録の欄なしは Claude。reply/relaunch/close/wait は保存した CLI を使い、途中の親の環境から選び直さない。モデルや compaction の設定は当該 CLI の既存引数・有効設定に従い、不明な Claude 設定を Codex に翻訳して渡さない。
 
 cdx は親の CODEX_HOME を継承するだけではなく、登録簿から選んだ home で上書きする。初回の選択結果の登録 account/home・実読込 plugin root/指紋と、起動後の cwd/thread を子の状態へ対応付ける。再起動は保存 home だけを候補にする外部の一時登録簿を既存 CLAUDE_ACCOUNTS_FILE で指定し、同じ cdx を使う。保存 home が不適格なら停止し、別アカウントを選び直さない。通常登録簿の書換えや独自の preview 配布/選択 override は追加しない。
+
+実装の接続点は `epic-dispatch.sh` の `agent_setup` と launch/relaunch の成功分岐。子の起動試行ごとに repo 外の専用一時領域を用意し、選択結果の出力先と実際の `CLAUDE_ACCOUNTS_FILE` をクォートして Orca/tmux の対話シェルの cdx に渡す。`subscription-launch.py` の `procedure_statuses` が適格判定に使った cache root/指紋を保持し、`main` が選択済み ID・正規化 home・root/指紋を `execvpe` の直前に原子的に書く。書けなければ起動を止める。
+
+`epic-launch-codex.py` の `foreground`・`delivered` と `epic-launch-codex.sh` の `codex_confirm` で、送信前の一意な PID・cwd・DB の home を選択結果と照合し、初回入力後に同じ PID/home/cwd の rollout 一本で送信後の同一本文を確認して実 thread ID を試行へ返す。通常の reply/keepalive は送信前から保存 thread に限定する。端末部品の stdout 契約を保ち、launch/relaunch の成功分岐で試行と worktree を照合してから `es_modify` 一回で端末・worktree・account/home・root/指紋・thread を保存する。turn・入力世代は既存の `epic-child-state.sh` に任せる。観測欠落・複数・不一致・保存失敗では、分かった端末と失敗段階を残して失敗を返す。入力済みの可能性があるため自動再送しない。
+
+reply で再起動し得る `deliver` には、現登録簿の保存 ID/home に一致する一件だけを含み、オフ設定を保持した一時登録簿を渡す。再起動前は同じ cdx の適格判定を通して保存先を利用できることを確認してから既存端末を閉じる。登録消失・home 変更・不適格は理由付き失敗とし、再起動成功時に新しい端末と実 thread をまとめて保存する。
 
 Codex の会話は記録した account home の sessions のうち cwd/thread が一致する一本を明示的に選び、thread/turn、時刻、ユーザー入力、assistant 最終発言、作業中と終了を既存 child-log 出力契約へ対応させる。Codex の rollout を Claude の私有 JSONL だとみなさない。親の主本人の返事照合も同じ provider の読取口を使い、引用・ツール出力・通知・親経由の文を本人の承認にしない。親経由の返事は現行の停止 URL・日時・権限の照合を通す。再開後の旧 thread/世代の状態で送り直さない。
 
