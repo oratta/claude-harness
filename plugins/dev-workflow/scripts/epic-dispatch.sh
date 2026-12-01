@@ -1882,7 +1882,8 @@ def pages(raw):
 try:
     now = int(os.environ["NOW"])
     force, idle = os.environ["FORCE"], os.environ["IDLE"]
-    if not force.isdecimal() or not idle.isdecimal(): reject("out-of-window")
+    codex_reader = os.environ["CODEX_READER"]
+    if not force.isdecimal() or (not codex_reader and not idle.isdecimal()): reject("out-of-window")
     rec = json.load(open(os.environ["REC"]))
     if rec.get("stop") != "stopped-seen" or rec.get("status") == "done": reject("not-stopped")
     if rec.get("launch_failed"): reject("launch-failed")
@@ -1891,7 +1892,7 @@ try:
     stops = [c for c in child if trusted(c) and c.get("body", "").splitlines()[:1] == ["子の停止: 主の返事待ち"]]
     stop = stops[-1] if stops else None
     uuid = rec.get("stop_uuid") or ""
-    if os.environ["CODEX_READER"] and not uuid: reject()
+    if codex_reader and not uuid: reject()
     if not uuid and stop is None: reject("expired")
     url = stop.get("html_url") if stop else None
     if not uuid and not url: reject("expired")
@@ -1906,8 +1907,8 @@ try:
         if uuid:
             if any(re.search(" 発言 " + re.escape(uuid) + r"( |$)", line) for line in lines): reject("answered")
         elif url in body and (lines or (c in child and body.startswith("親の判断: 通した"))): reject("answered")
-    if os.environ["CODEX_READER"]:
-        os.execv(sys.executable, [sys.executable, "-B", os.environ["CODEX_READER"], "--keepalive",
+    if codex_reader:
+        os.execv(sys.executable, [sys.executable, "-B", codex_reader, "--keepalive",
                 os.environ["REC"], "stopped", str(now), os.environ["OWNER_WAIT"], force,
                 os.environ["KEEPALIVE_TEXT"]])
     # The main conversation's log was chosen by the caller (main_transcript); only that file is read.
