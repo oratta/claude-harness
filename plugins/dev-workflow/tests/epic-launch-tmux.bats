@@ -38,7 +38,11 @@ case "$1" in
   new-window)
     cat "$STUB_CFG/new_window_out" 2>/dev/null || echo %5
     exit "$(cat "$STUB_CFG/new_window_exit" 2>/dev/null || echo 0)" ;;
-  send-keys) exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
+  send-keys)
+    if [ "${4-}" = "-l" ] && [ -e "$STUB_CFG/record_codex_input" ] && [ "${6-}" != cdx ]; then
+      bash "$STUB_CFG/codex-input" "$6"
+    fi
+    exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
   capture-pane)
     [ ! -e "$STUB_CFG/capture_exit" ] || exit "$(cat "$STUB_CFG/capture_exit")"
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
@@ -809,4 +813,58 @@ PYCODE
   put_pane %5 bash
   put_log 2999-01-01T00:00:00Z reserved
   keepalive_matrix_tmux connection
+}
+
+codex_pane() {
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture "$(cd "$WT" && pwd -P)"
+  put_pane %5 codex
+  echo codex > "$STUB_CFG/pane_cmd"
+  printf '› \033[2mAsk Codex to do anything\033[0m\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen"
+}
+
+@test "Codex pane: starts without Claude flags but requires a rollout input" {
+  codex_pane
+  put_log "2099-01-01T00:00:00Z" 'fixture prompt'
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls 'send-keys.*cdx')" -eq 1 ]
+  ! grep -q -- '--prompt-suggestions' "$STUB_LOG"
+  [ "$(calls 'send-keys.*fixture')" -eq 1 ]
+}
+
+@test "Codex pane: keepalive declines unknown, shell, selection and draft screens" {
+  codex_pane
+  for screen in shell unknown selection draft busy; do
+    case "$screen" in
+      shell) printf '%%5\t%s\tzsh\n' "$WT" > "$STUB_CFG/panes" ;;
+      unknown) put_pane %5 codex; echo 'unrecognized prompt' > "$STUB_CFG/screen" ;;
+      selection) printf 'Choose how you want to use Codex.\n  Press enter to continue\n' > "$STUB_CFG/screen" ;;
+      draft) printf '› my unfinished input\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen" ;;
+      busy) printf '• Working (2s • esc to interrupt)\n›\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen" ;;
+    esac
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]
+    [[ "$output" = skipped\ * ]]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+}
+
+@test "Codex pane: confirms launch, reply and keepalive from new rollout inputs and closes the pane" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  run tm start "$WT" cdx '$develop #5' child
+  [ "$status" -eq 0 ]
+  [ "$output" = 'started %5' ]
+  run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+  run tm close "$WT" child
+  [ "$status" -eq 0 ]
+  [ "$(calls '^tmux kill-pane')" -eq 1 ]
 }

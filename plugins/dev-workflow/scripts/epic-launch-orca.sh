@@ -31,6 +31,9 @@
 # サブコマンドと出力の契約の正本は openspec の dev-workflow-epic-state spec
 # 「起動部品は epic-launch-<名前>.sh の 1 本ずつで、同じサブコマンドと出力の契約を持つ」。
 set -uo pipefail
+child_cli="${EPIC_DISPATCH_CHILD_CLI:-claude}"
+# shellcheck source=plugins/dev-workflow/scripts/epic-launch-codex.sh
+source "${BASH_SOURCE[0]%/*}/epic-launch-codex.sh"
 
 usage() {
   cat >&2 <<'EOF'
@@ -99,6 +102,12 @@ retry_id() {
 # 含む端末（Claude Code はタイトルを書き換えるので agentIdentity を先に見る）がちょうど 1 つのときだけ
 # そのハンドルを stdout に出す。決められなければ何も出さない
 pick_session_term() {
+  if [ "$child_cli" = codex ]; then
+    printf '%s' "$1" | jq -r '
+      [.result.terminals[] | select(.agentIdentity == "codex")]
+      | if length == 1 then .[0].handle // empty else empty end' 2>/dev/null
+    return 0
+  fi
   printf '%s' "$1" | jq -r '[.result.terminals[] | select(.agentIdentity == "claude")] as $a
     | (if ($a | length) > 0 then $a
        else [.result.terminals[] | select((.title // "") | tostring | contains("Claude Code"))] end)
@@ -119,7 +128,19 @@ pick_session_term_screen() {
   if [ -n "$h" ]; then printf '%s\n' "$h"; return 0; fi
   one="$(printf '%s' "$1" | jq -r '.result.terminals | if type == "array" and length == 1 then (.[0].handle // empty | strings) else empty end' 2>/dev/null)"
   [ -n "$one" ] || return 1
+  if [ "$child_cli" = codex ] \
+    && printf '%s' "$1" | jq -e '.result.terminals[0].agentIdentity | strings | length > 0' >/dev/null; then
+    return 1
+  fi
   observed="$(orca terminal read --terminal "$one" --screen --json)" || return 2
+  if [ "$child_cli" = codex ]; then
+    id="$(printf '%s' "$observed" | codex_check orca)" || return 2
+    case "$id" in
+      ready|'skipped input-not-empty'|'skipped busy'|'skipped dialog') printf '%s\n' "$one"; return 0 ;;
+      'skipped unknown-state') return 1 ;;
+      *) return 2 ;;
+    esac
+  fi
   id="$(keepalive_screen_reason "$observed" orca identify)" || return 2
   case "$id" in
     claude) printf '%s\n' "$one"; return 0 ;;
@@ -268,6 +289,29 @@ PYCODE
 # keepalive observes twice and sends once to an existing session only. No create,
 # close, relaunch, wait-for-idle, input clearing or retry is permitted here.
 # stdout: sent/skipped <reason> (0), failed <reason> (1); arity error: usage (2).
+orca_codex_reason() {
+  local screen
+  screen="$(orca terminal read --terminal "$1" --screen --json)" || return 1
+  printf '%s' "$screen" | codex_check orca
+}
+
+orca_codex_ready() {
+  local i tries=$((ready / 1000))
+  [ "$tries" -ge 1 ] || tries=1
+  for (( i = 0; i < tries; i++ )); do
+    [ "$(orca_codex_reason "$1")" = ready ] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+orca_codex_send() {
+  local wt="$1" handle="$2" text="$3" pid since
+  pid="$(codex_check foreground "$wt")" && since="$(codex_send_time)" || return 1
+  orca terminal send --terminal "$handle" --text "$text" --enter --wait-submit "$submit" --json >&2 || return 1
+  codex_confirm "$wt" "$since" "$text" "$pid"
+}
+
 cmd_keepalive() {
   argc 2 "$#"
   local terms count handle observed reason sent rc i after pick=0
@@ -281,7 +325,11 @@ cmd_keepalive() {
   [ -n "$handle" ] || { echo 'skipped ambiguous-terminal'; return 0; }
   for (( i = 0; i < 2; i++ )); do
     observed="$(orca terminal read --terminal "$handle" --screen --json)" || { echo 'failed observe'; return 1; }
-    reason="$(keepalive_screen_reason "$observed" orca)" || { echo 'failed observe'; return 1; }
+    if [ "$child_cli" = codex ]; then
+      reason="$(printf '%s' "$observed" | codex_check orca)"
+    else
+      reason="$(keepalive_screen_reason "$observed" orca)"
+    fi || { echo 'failed observe'; return 1; }
     case "$reason" in
       ready) ;;
       failed*) echo "$reason"; return 1 ;;
@@ -289,6 +337,10 @@ cmd_keepalive() {
       *) echo 'failed observe'; return 1 ;;
     esac
   done
+  if [ "$child_cli" = codex ]; then
+    if orca_codex_send "$1" "$handle" "$2"; then echo sent; return 0; fi
+    echo 'failed send'; return 1
+  fi
   sent="$(orca terminal send --terminal "$handle" --text "$2" --enter --wait-submit "$submit" --json)"; rc=$?
   printf '%s\n' "$sent" >&2
   [ "$rc" -eq 0 ] || { echo 'failed send'; return 1; }
@@ -309,7 +361,8 @@ cmd_keepalive() {
 # 3 = 失敗（理由と手で続けるコマンドを stderr に出した。端末を増やすと二重になるので作らない）
 SHELL_HANDLE=""
 shell_start() {
-  local terms cnt h out tries i
+  local terms cnt h out tries i cli_name="Claude Code"
+  [ "$child_cli" != codex ] || cli_name=Codex
   SHELL_HANDLE=""
   if ! terms="$(orca terminal list --worktree "path:$1" --json)" \
     || ! cnt="$(printf '%s' "$terms" | jq -e '.result.terminals | if type == "array" then length else error("x") end' 2>/dev/null)"; then
@@ -338,13 +391,14 @@ shell_start() {
         echo "check: orca terminal list --worktree path:$1 --json" >&2
         return 3
       fi
-      if [ "$(pick_session_term "$terms")" = "$h" ]; then
+      if [ "$(pick_session_term "$terms")" = "$h" ] \
+        || { [ "$child_cli" = codex ] && [ "$(orca_codex_reason "$h")" = ready ]; }; then
         SHELL_HANDLE="$h"; return 0
       fi
     fi
     sleep 1
   done
-  echo "terminal $h did not become Claude Code within ${tries}s. check: orca terminal read --terminal $(shq "$h")" >&2
+  echo "terminal $h did not become $cli_name within ${tries}s. check: orca terminal read --terminal $(shq "$h")" >&2
   return 3
 }
 
@@ -440,7 +494,8 @@ cmd_create() {
 # あればそこで起動し（端末が 2 つになると deliver が ambiguous-terminal で止まる）、0 個なら端末を作る
 cmd_start() {
   argc 4 "$#"
-  local child="$1" agent_cmd="$2 --prompt-suggestions false" prompt="$3" label="$4" handle="" shell_rc=0 stage="" out rc sent
+  local child="$1" agent_cmd="$2" prompt="$3" label="$4" handle="" shell_rc=0 stage="" out rc sent
+  [ "$child_cli" = codex ] || agent_cmd+=" --prompt-suggestions false"
   shell_start "$child" "$agent_cmd" || shell_rc=$?
   if [ "$shell_rc" -eq 0 ]; then
     handle="$SHELL_HANDLE"
@@ -456,6 +511,16 @@ cmd_start() {
       recreate_hint "$child" "$agent_cmd" "$prompt"
       stage=terminal
     fi
+  fi
+  if [ -z "$stage" ] && [ "$child_cli" = codex ]; then
+    if ! orca_codex_ready "$handle"; then
+      stage=ready
+    elif orca_codex_send "$child" "$handle" "$prompt"; then
+      echo "started $handle"; exit 0
+    else
+      stage=send
+    fi
+    resend_hint "$handle" "$prompt"
   fi
   if [ -z "$stage" ] && ! orca terminal wait --terminal "$handle" --for tui-idle --timeout-ms "$ready" --json >&2; then
     resend_hint "$handle" "$prompt"
@@ -478,7 +543,8 @@ cmd_start() {
 # 子のセッションに文を届ける。端末の一覧は 1 回だけ読み、送るか、閉じて起動し直すかをその場で決める
 cmd_deliver() {
   argc 5 "$#"
-  local path="$1" relaunch="$2" msg="$3" agent_cmd="$4 --prompt-suggestions false" prompt="$5" terms tcount handle out rc sent
+  local path="$1" relaunch="$2" msg="$3" agent_cmd="$4" prompt="$5" terms tcount handle out rc sent
+  [ "$child_cli" = codex ] || agent_cmd+=" --prompt-suggestions false"
   if ! terms="$(orca terminal list --worktree "path:$path" --json)" \
     || ! tcount="$(printf '%s' "$terms" \
       | jq -e '.result.terminals | if type == "array" then length else error("terminals is not an array") end' 2>/dev/null)"; then
@@ -497,6 +563,13 @@ cmd_deliver() {
     if [ -z "$handle" ]; then
       echo "terminals in $path: $tcount, but not exactly one is Claude Code (cannot tell which one runs the child session; use reply --relaunch to start it over)" >&2
       echo "failed ambiguous-terminal"; exit 1
+    fi
+    if [ "$child_cli" = codex ]; then
+      if [ "$(orca_codex_reason "$handle")" = ready ] && orca_codex_send "$path" "$handle" "$msg"; then
+        echo sent; exit 0
+      fi
+      resend_hint "$handle" "$msg"
+      echo "failed send"; exit 1
     fi
     sent="$(orca terminal send --terminal "$handle" --text "$msg" --enter --wait-submit "$submit" --json)"
     rc=$?
@@ -519,6 +592,17 @@ cmd_deliver() {
   if [ -z "$handle" ]; then
     recreate_hint "$path" "$agent_cmd" "$prompt"
     echo "failed create"; exit 1
+  fi
+  if [ "$child_cli" = codex ]; then
+    if ! orca_codex_ready "$handle"; then
+      resend_hint "$handle" "$prompt"
+      echo "failed ready"; exit 1
+    fi
+    if orca_codex_send "$path" "$handle" "$prompt"; then
+      echo "relaunched $handle"; exit 0
+    fi
+    resend_hint "$handle" "$prompt"
+    echo "failed send"; exit 1
   fi
   if ! orca terminal wait --terminal "$handle" --for tui-idle --timeout-ms "$ready" --json >&2; then
     resend_hint "$handle" "$prompt"

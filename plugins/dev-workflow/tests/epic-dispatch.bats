@@ -11856,6 +11856,7 @@ SH
 @test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
   make_stub orca
   capture_child_cli
+  codex_orca_fixture
   EPIC_DISPATCH_MODEL='' EPIC_DISPATCH_CLAUDE_CMD='' CLD_DEFAULT_ARGS='--remote-control' \
     CDX_DEFAULT_ARGS='--model test-model' run dispatch launch --cli codex 1122 11
   [ "$status" -eq 0 ]
@@ -11881,7 +11882,8 @@ SH
   capture_child_cli
   set_current 1122
   put_record 11 child_cli=codex stop=stopped
-  set_terms 11 term-a-11
+  codex_orca_fixture
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
   EPIC_DISPATCH_CHILD_CLI=claude EPIC_DISPATCH_MODEL='' run dispatch reply --as owner 1122 11 回答
   [ "$status" -eq 0 ]
   [ "$output" = 'sent 11' ]
@@ -11892,4 +11894,40 @@ SH
   grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-deliver"
   ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver"
   jq -e '.child_cli == "codex" and .session == "term-11"' "$(rec_of 1122 11)"
+}
+
+codex_orca_fixture() {
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture /work/issue-11
+  orca_screen '›
+  GPT-6.2-Sol default · /work
+  ← for agents · ? for shortcuts'
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/sent_term-11")"
+SH
+}
+
+@test "Codex terminal: Orca turn_started alone cannot confirm reply or keepalive" {
+  keepalive_orca_setup
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture /work/issue-11
+  export EPIC_DISPATCH_CHILD_CLI=codex EPIC_DISPATCH_SUBMIT_WAIT=1
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  orca_screen '›
+  GPT-6.2-Sol default · /work
+  ← for agents · ? for shortcuts'
+  run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send' ]
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send' ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
+  orca_screen '›
+  GPT-6.2-Sol default · /work
+  ← for agents · ? for shortcuts' 'unfinished input'
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = 'skipped input-not-empty' ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
 }
