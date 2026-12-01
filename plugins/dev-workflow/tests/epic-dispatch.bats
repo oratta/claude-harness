@@ -11890,7 +11890,11 @@ orca_keepalive_bg() { EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT=1 orca_keepalive "
 capture_child_cli() {
   local copy="$BATS_TEST_TMPDIR/dispatch-plugin"
   mkdir -p "$copy/scripts"
+  ln -s "$PLUGIN_DIR/references" "$copy/references"
   cp "$SCRIPT" "$PLUGIN_DIR/scripts/epic-state.sh" "$copy/scripts/"
+  for script in subscription-launch.py epic-child-state.sh child-log-read.py codex-session-read.py; do
+    ln -s "$PLUGIN_DIR/scripts/$script" "$copy/scripts/$script"
+  done
   cat >> "$copy/scripts/epic-state.sh" <<'SH'
 if [ "${EPIC_TEST_STATE_SAVE_FAIL:-}" = 1 ]; then
   eval "$(declare -f es_modify | sed '1s/^es_modify /fixture_es_modify /')"
@@ -11904,6 +11908,14 @@ SH
   ln -s "$PLUGIN_DIR/bin/cld" "$copy/bin/cld"
   cat > "$copy/bin/cdx" <<'SH'
 #!/bin/bash
+if [ "${EPIC_CODEX_PREFLIGHT:-}" = 1 ] || [ "${EPIC_TEST_PINNED_RELAUNCH:-}" = 1 ]; then
+  jq -e --arg home "$CODEX_FIXTURE_HOME" '
+    .codex.accounts == [{id:"fixture",home:$home,enabled:true}]' "$CLAUDE_ACCOUNTS_FILE" >/dev/null || exit 1
+fi
+if [ "${EPIC_CODEX_PREFLIGHT:-}" = 1 ]; then
+  printf 'cdx preflight\n' >> "$STUB_LOG"
+  exit "${EPIC_TEST_PREFLIGHT_EXIT:-0}"
+fi
 if [ -n "${EPIC_CODEX_SELECTION:-}" ]; then
   jq -cn --arg home "$CODEX_FIXTURE_HOME" --arg root "$BATS_TEST_TMPDIR/candidate" '
     {account:"fixture", home:$home, plugin_root:$root, fingerprint:("sha256:" + ("a" * 64))}' > "$EPIC_CODEX_SELECTION"
@@ -11970,6 +11982,54 @@ codex_dispatch_launch_fixture() {
   [ "$(calls '^orca terminal send ')" -eq 1 ]
 }
 
+@test "child CLI: Codex relaunch checks the pinned registry before closing and records the new thread" {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  local registry="$BATS_TEST_TMPDIR/account candidates.json"
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home},{id:"other",home:($home + "-other")}]}}' > "$registry"
+  export CLAUDE_ACCOUNTS_FILE="$registry"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  # Reuse the startup input and add a stopping final in that same turn.
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$old.jsonl"
+  jq -cs '.[-1] as $end | .[:-1][],
+    ($end | .payload += {type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",
+      phase:"final_answer",content:[{type:"Text",text:"状態: 主の返事待ち — 確認"}]}}),
+    $end' "$rollout" > "$rollout.tmp" && mv "$rollout.tmp" "$rollout"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  : > "$STUB_LOG"
+  EPIC_TEST_PREFLIGHT_EXIT=1 run dispatch reply --relaunch --as owner 1122 11 返信
+  [ "$status" -eq 1 ]; [ "$output" = 'failed 11 saved-account' ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+  [ "$(rec_get 11 codex_thread_id)" = "$old" ]
+  # Execute the terminal's start command during creation, before the new first input.
+  sed "s/$old/$new/" "$STUB_CFG/codex-input" > "$STUB_CFG/codex-relaunch-input"
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+bash "$STUB_CFG/codex-relaunch-input" "$(cat "$STUB_CFG/sent_term-11")"
+SH
+  mv "$STUB_BIN/orca" "$STUB_BIN/orca-fixture"
+  cat > "$STUB_BIN/orca" <<'SH'
+#!/bin/bash
+"${0%/*}/orca-fixture" "$@" || exit $?
+if [ "$1 $2" = "terminal create" ]; then
+  bash -c "$(cat "$STUB_CFG/tcmd_11")"
+fi
+SH
+  chmod +x "$STUB_BIN/orca"
+  : > "$STUB_LOG"
+  EPIC_TEST_PINNED_RELAUNCH=1 run dispatch reply --relaunch --as owner 1122 11 返信
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched 11' ]
+  [ "$(first_line '^cdx preflight')" -lt "$(first_line '^orca terminal close')" ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+  [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+}
+
 @test "child CLI: invalid values are rejected before contacting the launcher" {
   make_stub orca
   run dispatch launch --cli other 1122 11
@@ -12017,6 +12077,12 @@ SH
         local record
         record="$(rec_of 1122 11)"
         jq --arg at "$at" '.stop_at = $at' "$record" > "$record.tmp" && mv "$record.tmp" "$record"
+      fi
+      if [ "$age" -eq 1500 ]; then
+        jq '.result.terminal.draft = "主が入力中"' "$STUB_CFG/screen" > "$STUB_CFG/screen_3"
+        keepalive_wait_run
+        bgw_sends 0
+        rm -f "$STUB_CFG/screen_3"
       fi
       keepalive_wait_run
       expected=0
