@@ -230,7 +230,7 @@ spawn・再開・Codex 委譲の前は毎回、必ず `references/pr-token-budge
 | モード | 起動 | 本体 | 対話 | 回す工程 |
 |---|---|---|---|---|
 | **interactive**（既定） | 人間が `/develop`・`/work-issue`・自然文で依頼 | そのセッション | [op:owner-ask](../../references/develop-operations.md#op-owner-ask) で聞ける | (0)〜(4) 全部。複数 change はその場で change ごとに回す |
-| **channel** | 印 `DEV_WORKFLOW_UNATTENDED` のあるセッション、またはチャンネル（Discord など）のメッセージで依頼（常駐の開発エージェントが、オーナーからチャンネルで開発を頼まれたときの形） | そのセッション | チャンネルで聞く（[op:owner-ask](../../references/develop-operations.md#op-owner-ask) は使わない） | (0)〜(4) 全部（G を起こし、PR の合格まで進む）。複数 change は interactive と同じ |
+| **channel** | 印 `DEV_WORKFLOW_UNATTENDED` のあるセッション、またはチャンネル（Discord など）のメッセージで依頼（常駐の開発エージェントが、オーナーからチャンネルで開発を頼まれたときの形） | そのセッション | チャンネルで聞く（[op:owner-ask](../../references/develop-operations.md#op-owner-ask) の interactive 用の質問画面は使わない） | (0)〜(4) 全部（G を起こし、PR の合格まで進む）。複数 change は interactive と同じ |
 | **unmanned**（`--unmanned`） | loop-dev-agent の憲法 Step 3 から | **憲法のメイン自身**が develop の本体を務め、W / R1 をメインが spawn する | 質問は本体が代理送信し終了（1 サイクル 1 仕事） | (0)〜(3)。worktree は憲法側が用意したものを使う。(3) で W が Draft PR の作成と `agent-review:pending` の付与（憲法 Step 3 の 5〜6 に相当）まで行う。**(4) の G は起こさず**、憲法 Step 1（レビューモード）が次サイクル以降で担う |
 
 unmanned で複数 change に割れた場合（W が change 単位で子 issue を作って `blocked_by` で順序付けし、そのサイクルを終える。割り方が判断できないほど曖昧なときは子 issue を作らず、W が質問文・理由を return し、本体が代理送信して `needs-approval` で終える）の手順は、`references/roles/worker/spec.md`「分割判定」が正本。

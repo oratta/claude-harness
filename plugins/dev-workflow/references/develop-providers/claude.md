@@ -91,7 +91,7 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 <a id="op-owner-ask"></a>
 ## op:owner-ask
 
-interactive は AskUserQuestion。channel は依頼発言の chat_id に返信ツールで送り、ターンを終える。unmanned の印があると AskUserQuestion は hook に拒否される。役は質問を return する。channel.md と handover.md の承認・再開を守る。
+interactive は AskUserQuestion。nested のエピックの子は epic-child-stop.md の既存の例外に従い、質問画面を使わず本文で質問してターンを終える。channel は依頼発言の chat_id に返信ツールで送り、ターンを終える。unmanned の印があると AskUserQuestion は hook に拒否される。役は質問を return する。channel.md と handover.md の承認・再開を守る。
 
 <a id="op-workspace-prepare"></a>
 ## op:workspace-prepare

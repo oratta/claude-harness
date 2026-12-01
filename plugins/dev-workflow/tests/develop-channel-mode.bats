@@ -65,7 +65,7 @@ refute() {
   local row; row="$(printf '%s\n' "$s" | grep -F '| **channel**')"
   [ -n "$row" ]
   printf '%s\n' "$row" | grep -qF '(0)〜(4)'
-  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く（[op:owner-ask](../../references/develop-operations.md#op-owner-ask) は使わない）'
+  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く（[op:owner-ask](../../references/develop-operations.md#op-owner-ask) の interactive 用の質問画面は使わない）'
 }
 
 @test "mode decision: script inputs, result table, failure and retained instructions" {
@@ -143,7 +143,7 @@ refute() {
   # 各行が interactive の文脈か、channel を明示して除いているか、Orca 経路の子の節の行であること
   local child; child="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
   while IFS= read -r line; do
-    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|(AskUserQuestion|op:owner-ask[^ ]*) (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
+    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)|op:owner-ask[^ ]* の interactive 用の質問画面(は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
     if printf '%s\n' "$child" | grep -qF -- "$line"; then continue; fi
     echo "interactive の文脈と読めない行: $line" >&2
     return 1
@@ -153,7 +153,7 @@ refute() {
 @test "AskUserQuestion lines in commands/develop.md (except allowed-tools) are interactive-only or say it is not called" {
   local line
   while IFS= read -r line; do
-    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|(AskUserQuestion|op:owner-ask[^ ]*) (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
+    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)|op:owner-ask[^ ]* の interactive 用の質問画面(は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
     echo "interactive の文脈と読めない行: $line" >&2
     return 1
   done < <(grep -E 'AskUserQuestion|op:owner-ask' "$CMD" | grep -v '^allowed-tools:')

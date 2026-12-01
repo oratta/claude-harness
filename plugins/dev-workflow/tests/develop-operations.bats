@@ -103,6 +103,21 @@ PY
   [ -f "$(dirname "$provider")/../../scripts/develop-idle-compaction.py" ]
 }
 
+@test "operations: channel and nested question exceptions disable only the interactive question UI" {
+  run python3 -B - <<'PY'
+import os, re
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+for name in ('SKILL.md', 'references/channel.md', 'references/entry.md', 'references/epic-child-stop.md'):
+    text = (root/'skills/develop'/name).read_text()
+    # owner-ask includes channel delivery; forbidding the whole operation would also
+    # forbid the channel question that the original procedure explicitly requires.
+    assert not re.search(r'\[op:owner-ask\]\([^)]+\)[）]? (?:は使わない|を呼ばない|を呼ばず)', text), name
+    assert 'interactive 用の質問画面' in text, name
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "operations: an added Agent invocation fails" {
   run python3 -B - <<'PY'
 import importlib.util, os
