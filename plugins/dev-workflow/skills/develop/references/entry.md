@@ -10,7 +10,7 @@ PRが存在するときはPRを記録先にして、関連 issue・既存の仕�
 
 ## 引数の解釈（5分岐）
 
-`$ARGUMENTS` から記録先を確定する。既存 issue が特定できる分岐（①③）は従来どおり。issue を特定できない分岐（②④⑤）の既定は **develop の入口 0（issue を切らず Draft PR を記録先にする）** で、issueify フォールバックは「追跡・キュー・議論が要る」とユーザーが選んだときだけ:
+呼び出し元（command または Codex のスキル入口）が渡した引数から記録先を確定する。既存 issue が特定できる分岐（①③）は従来どおり。issue を特定できない分岐（②④⑤）の既定は **develop の入口 0（issue を切らず Draft PR を記録先にする）** で、issueify フォールバックは「追跡・キュー・議論が要る」とユーザーが選んだときだけ:
 
 - **① 数字のみ（例: `42`）で issue が存在する** → カレントリポジトリの issue #42 を記録先にして develop パイプラインへ（従来どおり）
 - **② 数字のみだが issue が存在しない** → 新規作成に直行せず **typo 確認を先に行う**（番号を打った人の意図は高確率で既存 issue 参照）。`gh issue list` で近い番号・タイトルの候補を提示して意図を確認し（channel ではチャンネルに送ってターンを終え、[op:owner-ask](../../../references/develop-operations.md#op-owner-ask) の interactive 用の質問画面を呼ばない）、ユーザーが「新規に issue 化したい」と明示した場合のみ後述の issueify フォールバックへ。希望しなければ入口 0（Draft PR を記録先）へ
@@ -32,8 +32,6 @@ PRが存在するときはPRを記録先にして、関連 issue・既存の仕�
 4. **承認ゲート（両経路共通）**: ドラフトを提示してユーザーの**承認を得てから**起票する。承認なしに `gh issue create` を実行しない。channel ではチャンネルに送ってターンを終え、[op:owner-ask](../../../references/develop-operations.md#op-owner-ask) の interactive 用の質問画面を呼ばずに、チャンネルの返事で承認を受ける。
 5. **複数 issue に割れた場合**: 原子化の結果が複数 issue になったら全件を起票した上で、**着手する1件**をユーザーに選択させ、その1件だけを SKILL.md の実行に渡す。残りは起票のみ（次回の `/develop` や loop-dev-agent が拾う）。複数 PR にまたがるなら epic.md「エピックの扱い」に従いエピックとして作る。
 6. 起票された issue 番号で通常フロー（`skills/develop/SKILL.md` の入口 0 → 1 ループ）に接続する。
-
-引数 (`$ARGUMENTS`) の内容: $ARGUMENTS
 
 ## エピックの入口
 

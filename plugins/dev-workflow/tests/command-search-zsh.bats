@@ -6,11 +6,11 @@
 
 setup() {
   REPO_DIR="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
-  DOCS="${SEARCH_DOCS:-plugins/dev-workflow/commands/ci-watch.md\nplugins/dev-workflow/references/develop-providers/claude.md\nplugins/dev-workflow/commands/memory-refresh.md\nplugins/dev-workflow/commands/synced-skills-slim.md}"
+  DOCS="${SEARCH_DOCS:-plugins/dev-workflow/commands/ci-watch.md\nplugins/dev-workflow/commands/develop.md\nplugins/dev-workflow/commands/memory-refresh.md\nplugins/dev-workflow/commands/synced-skills-slim.md}"
   HOME_DIR="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME_DIR"
   # 既定の対象（SEARCH_DOCS 未設定）のときは、取り出すブロック数を期待値で固定する。差し替えのときは固定しない。
-  if [ -n "${SEARCH_DOCS:-}" ]; then EXPECT_N=; else EXPECT_N=5; fi
+  if [ -n "${SEARCH_DOCS:-}" ]; then EXPECT_N=; else EXPECT_N=4; fi
 }
 
 need_zsh() { command -v zsh >/dev/null || skip "zsh が無い"; }

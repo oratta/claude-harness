@@ -6,6 +6,48 @@ setup() {
   export PLUGIN_DIR
 }
 
+@test "operations: command root wiring is required and only the exact literal is exempt" {
+  run python3 -B - <<'PY'
+import importlib.util, os, shutil, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+s = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+literal = '${CLAUDE_PLUGIN_ROOT}'
+for name in ('commands/develop.md', 'commands/work-issue.md'):
+    assert literal in m.body((root/name).read_text()), name
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'; shutil.copytree(root, copy)
+    for name in ('commands/develop.md', 'commands/work-issue.md'):
+        path = copy/name; original = path.read_text()
+        path.write_text(original.replace(literal, '<missing>'))
+        errors = m.check(copy)
+        assert any(name in e and 'missing command plugin root' in e for e in errors), errors
+        path.write_text(original)
+assert not m.check_text('commands/develop.md', literal)
+for token in ('Agent', 'CLAUDE_PLUGIN_ROOT', '${CLAUDE_PLUGIN_ROOT:-}', '${CLAUDE_PLUGIN_ROOT:+x}'):
+    assert m.check_text('commands/develop.md', literal + '\n' + token), token
+assert m.check_text('skills/develop/references/entry.md', literal)
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'; shutil.copytree(root, copy)
+    path = copy/'commands/develop.md'; path.write_text(path.read_text() + '\nAgent\n')
+    assert any('commands/develop.md' in e and 'forbidden Agent' in e for e in m.check(copy))
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "operations: Read entry receives caller arguments without substitution placeholders" {
+  run python3 -B - <<'PY'
+import os
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+for folder in ('skills/develop', 'references/develop-providers'):
+    for path in (root/folder).rglob('*.md'):
+        assert '$ARGUMENTS' not in path.read_text(), str(path)
+assert '呼び出し元（command または Codex のスキル入口）が渡した引数' in (root/'skills/develop/references/entry.md').read_text()
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "operations: decoded hook commands discover every registered target" {
   run python3 -B - <<'PY'
 import importlib.util, json, os, shutil, subprocess, tempfile

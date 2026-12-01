@@ -36,7 +36,7 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$1"; }
 @test "command: resolves skills/develop/SKILL.md via path-discovery and runs it inline (no Skill tool)" {
   grep -q 'skills/develop' "$CMD"
   grep -q 'CLAUDE_PLUGIN_ROOT' "$PROVIDER"
-  grep -q 'plugins/dev-workflow/skills/develop' "$PROVIDER"
+  grep -q 'plugins/dev-workflow/skills/develop' "$WRAPPER"
   grep -q 'interactive' "$CMD"
   grep -qE 'Skill tool は使わない|Skill ツールは使わない' "$WRAPPER"
 }

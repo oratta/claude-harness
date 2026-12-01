@@ -116,7 +116,9 @@ skills/develop/references/pr-token-budget.md を読んで scripts/pr-token-measu
 <a id="op-plugin-root"></a>
 ## op:plugin-root
 
-CLAUDE_PLUGIN_ROOT があればその絶対パスを使う。なければ読んだ SKILL.md の実体から plugin root を解決する。slash command の探索は下記。issueify は同じ順序で skills/develop を skills/issueify に替え、同じ plugin 内だけを読む。Read tool で本文をインライン実行し Skill tool に替えない。
+コマンド本文に埋め込まれた絶対パス → 環境変数 CLAUDE_PLUGIN_ROOT → 実際に読んだ SKILL.md の実体からの解決 → `commands/develop.md` の探索、の順で plugin root を決める。空または字面のままの値は使わない。Read で読む文書内の変数の字面は置き換わらないため、work-issue 経由では work-issue 側に埋め込まれた root を引き継ぐ。Read tool で本文をインライン実行し Skill tool に替えない。
+
+issueify も、ここで解決した同じ plugin root の `skills/issueify/SKILL.md` を読む。存在しなければ共通入口の fail-soft に進み、別の clone や他プラグインを探索しない。
 
 <a id="op-context-refresh"></a>
 ## op:context-refresh
@@ -158,32 +160,4 @@ writer は gh/commit/push を自分で実行する。read-only と reviewer の�
 
 ### slash command の探索
 
-```bash
-plugin_root="${CLAUDE_PLUGIN_ROOT}"
-DW_NG=; if [ -n "${ZSH_VERSION:-}" ] && [[ ! -o nullglob ]]; then setopt nullglob; DW_NG=1; fi
-for dir in \
-  "${plugin_root:+$plugin_root/skills/develop}" \
-  ~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflow/skills/develop \
-  ~/.claude/plugins/marketplaces/*/plugins/dev-workflow/skills/develop \
-  ~/.claude/plugins/installed/*/dev-workflow/skills/develop; do
-  [ -n "$dir" ] && [ -f "$dir/SKILL.md" ] && echo "$dir/SKILL.md" && break
-done
-if [ -n "$DW_NG" ]; then unsetopt nullglob; fi
-unset DW_NG
-```
-
-### 同じplugin内のissueify探索
-
-```bash
-plugin_root="${CLAUDE_PLUGIN_ROOT}"
-DW_NG=; if [ -n "${ZSH_VERSION:-}" ] && [[ ! -o nullglob ]]; then setopt nullglob; DW_NG=1; fi
-for dir in \
-  "${plugin_root:+$plugin_root/skills/issueify}" \
-  ~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflow/skills/issueify \
-  ~/.claude/plugins/marketplaces/*/plugins/dev-workflow/skills/issueify \
-  ~/.claude/plugins/installed/*/dev-workflow/skills/issueify; do
-  [ -n "$dir" ] && [ -f "$dir/SKILL.md" ] && echo "$dir/SKILL.md" && break
-done
-if [ -n "$DW_NG" ]; then unsetopt nullglob; fi
-unset DW_NG
-```
+未解決時の探索ループは `commands/develop.md` にだけ置く。対応ファイルを読むための root が無い場合も、コマンド本文から探索を始める。

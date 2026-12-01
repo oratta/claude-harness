@@ -43,6 +43,9 @@ def body(text):
 
 
 def check_text(name, text):
+    # Only slash-command source is expanded by Claude Code; Read bodies are not.
+    if name == 'commands/develop.md':
+        text = text.replace('${CLAUDE_PLUGIN_ROOT}', '<command-plugin-root>')
     return [f'{name}:{i}: forbidden {m.group()}' for i, line in enumerate(body(text).splitlines(), 1)
             if (m := FORBIDDEN.search(line))]
 
@@ -189,6 +192,9 @@ def check(root):
     entries = json.loads((root/'references/develop-procedure-targets.json').read_text())
     expected = [item['path'] for item in entries]
     errors = check_inventory(expected, discover(root))
+    for name in ('commands/develop.md', 'commands/work-issue.md'):
+        if '${CLAUDE_PLUGIN_ROOT}' not in body((root/name).read_text()):
+            errors.append(f'{name}: missing command plugin root literal')
     for item in entries:
         path = root/item['path']
         if not path.is_file():
