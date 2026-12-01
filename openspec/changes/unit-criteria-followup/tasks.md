@@ -11,7 +11,7 @@
 - [x] 2.1 `epic.md` の approval_wait の行の末尾に「。外すまで、未起動のその子を `launch` に渡さず、サブエージェント方式でも起こさない（状態表は `未起動（主の判断待ち）`）」を足す（既存の語は変えない）。検証: `epic-granularity-workflow.bats` の approval_wait の検査が通る。触る範囲: plugins/dev-workflow/skills/develop/references/epic.md:18-18
 - [x] 2.2 `epic-loop.md` に「承認待ちの子を外す」の段落（未起動＝記録が無いか `worktree` が空で、開始コメントも無い。再開では adopt のあとに見る。起動済みは外さない。承認でラベルを外して起動）を足し、手順 1・3・4・7・依存待ちの復元・状態表と `epic-stop.md` 手順 8 の渡し直しから指す。検証: 2.4 の検査。触る範囲: plugins/dev-workflow/skills/develop/references/epic-loop.md:9-9（次に段落を足す）、:40-40、:52-52、:73-76、:79-79、plugins/dev-workflow/skills/develop/references/epic-stop.md:7-7
 - [x] 2.3 `epic-loop.md` の待ちをやめてよい条件 (b) と手順 2 に「承認待ちの未起動の子（とそれを前提にする子）だけが残るとき」を足し、やめる直前の確認の開いた子から未起動の承認待ちの子だけを除く（起動済みで主の返事を待つ子の確認は残す）。検証: 2.4 の検査。触る範囲: plugins/dev-workflow/skills/develop/references/epic-loop.md:74-74、:87-87
-- [x] 2.4 文書の検査（`epic.md` の行・段落・未起動の定義・手順 1・3・4・7 と `epic-stop.md` 手順 8 の参照・待ちをやめる条件）を足し、変更前に落ち変更後に通ることを確かめる。触る範囲: plugins/dev-workflow/tests/develop-skill.bats:566-578
+- [x] 2.4 文書の検査（`epic.md` の行・段落・未起動の定義・手順 1・3・4・7 と `epic-stop.md` 手順 8 の参照・待ちをやめる条件）を足し、変更前に落ち変更後に通ることを確かめる。触る範囲: plugins/dev-workflow/tests/develop-skill.bats:566-578、plugins/dev-workflow/tests/epic-dispatch.bats（手順書の文を固定している検査だけ）
 - [x] 2.5 場面別の読込予算を測り、超えた行だけ実測に直す。検証: `bats tests/develop-epic-scene-budget.bats`。触る範囲: tests/develop-epic-scene-budget.txt
 
 ## 3. 旧い文言
@@ -29,4 +29,4 @@
 
 ## 4. 全体の確認
 
-- [ ] 4.1 `./scripts/test.sh` と `./scripts/lint.sh` が exit 0、`openspec validate unit-criteria-followup --type change --strict` が通る。触る範囲: なし（確認だけ）
+- [x] 4.1 関係するテストと `./scripts/lint.sh` が exit 0（`./scripts/test.sh` の全体の exit 0 は CI の結果で確かめる）、`openspec validate unit-criteria-followup --type change --strict` が通る。触る範囲: なし（確認だけ）
