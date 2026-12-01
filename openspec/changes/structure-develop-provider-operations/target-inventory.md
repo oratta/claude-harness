@@ -1,7 +1,7 @@
-# 固定対象と書換候補（spec 試行 5）
+# 固定対象と書換候補（spec 試行 6）
 基準 HEAD: `b8a8bda8854737b87f33361f20e54805ece5a03c`。origin/main `6585e49c3c5d5f83bc9e95bafc2f11999b40ac50` を merge した木。行番号はこの HEAD の案内であり、実装時に読み直す。
 
-`git ls-tree -r --name-only <HEAD>` から develop 配下の Markdown、gate stages、以下の個別パスを列挙した。hooks/hooks.json の登録 script 15 本も含める。新しい procedure-freshness.md、Codex hook の定義と adapter、runtime、既存の本体別手順 5 本を加え、96 パス。下表は省略のない固定一覧。実装で追加する台帳・対応 2 ファイル・共通入口は別途 manifest に追加する。
+`git ls-tree -r --name-only <HEAD>` から develop 配下の Markdown、gate の SKILL.md・declarations.md・stages、以下の個別パスを列挙した。hooks/hooks.json の登録 script 15 本も含める。新しい procedure-freshness.md、Codex hook の定義と adapter、runtime、既存の本体別手順 5 本を加え、98 パス。下表は省略のない固定一覧。実装で追加する台帳・対応 2 ファイル・共通入口は別途 manifest に追加する。
 
 本文は frontmatter を除く Markdown（コード例込み）。hook と生成器は出力される理由文・注入文・依頼文が対象で、payload キー・matcher・イベント名・コメント・環境変数を読む実装は対象外。表の「出力」は既知の本文リテラルを調べた結果で、実装時は JSON の本文フィールドと生成済み依頼を検査する。動的 root の未展開 fallback も本文に含める。
 
@@ -77,6 +77,8 @@
 | `skills/develop/references/spec-decision.md` | 共通 | — | 82 / t4=1 |
 | `skills/develop/references/token-thresholds.md` | 共通 | — | なし |
 | `skills/develop/references/worker-recovery.md` | 共通 | — | 5,7 / t3=4 t10=1 |
+| `skills/pr-review-gate/SKILL.md` | 共通 | はい | なし |
+| `skills/pr-review-gate/declarations.md` | 共通 | はい | なし |
 | `skills/pr-review-gate/stages/authenticity-conversation.md` | 共通 | はい | なし |
 | `skills/pr-review-gate/stages/authenticity-delegated.md` | 共通 | はい | なし |
 | `skills/pr-review-gate/stages/authenticity-relayed.md` | 共通 | はい | なし |
@@ -108,7 +110,7 @@
 | `templates/escalation-tripwires.md` | 共通 | — | 5,12,13,14,60,62,82,88,89,91,93,94 / t2=1 t3=1 t4=2 t10=6 t13=2 t14=1 |
 
 ## 語ごとの出現数
-raw は例外ファイル・配線・frontmatter も含む全文検索。本文は上の判定による。合計は 43 ファイル・195 出現・153 行。旧 87 パスの 193 出現と比較すると、共通 adapter に増えた Agent 1 件と、起動時注入の未展開 root fallback 1 件を含む。
+raw は例外ファイル・配線・frontmatter も含む全文検索。本文は上の判定による。合計は 43 ファイル・195 出現・153 行。旧 87 パスの 193 出現と比較すると、共通 adapter に増えた Agent 1 件と、起動時注入の未展開 root fallback 1 件を含む。追加した gate の SKILL.md・declarations.md は16語すべて raw/本文とも0件なので、98パスへの更新でも語別件数・ヒットファイル数・出現数・行数は変わらない。
 
 | 語 | regex | raw | 本文 |
 |---|---|---:|---:|
@@ -133,6 +135,7 @@ raw は例外ファイル・配線・frontmatter も含む全文検索。本文�
 session-tripwires.sh:121-124,157-165、agent-model-guard.sh:108-111,119-122,130-134、subagent-stop-guard.sh:61-66、team-mode-warning.sh:16（systemMessage/additionalContextだけ）、unattended-ask-guard.sh:34、subagent-start-context.sh:74-76（環境変数を読むキーを除き fallback 文字列だけ）、codex-develop.py:719-740。codex-develop.py の prompt() 全体、WRITER/READER/PR_REVIEW_TRANSPORT、および取り込み元も出力検査に含める。表の他の script は今回の語集合に本文ヒットなし。codex/pretool-guard.py の AskUserQuestion 置換元は実装上の文字列であり、出力は「主への質問ツール」。転送される理由文は出力検査へ渡す。
 
 ## 追加・除外の根拠
+- skills/pr-review-gate/SKILL.md と declarations.md は prompt() の gate 依頼が取り込む共通本文で、いずれも聖域。全9 phaseと gate の adapter 4段の prompt() を生成して取り込み元17パスを照合し、98パスにすべて含まれることを確認した。両ファイルは16語の候補行がなくても発見・本文検査の対象から外さない。
 - procedure-freshness.md は共有手順なので共通本文として追加。既存 spec worker の版検査呼出しも対象に残す。
 - claude-role-launch.md、codex-develop-exceptions.md、codex-develop-explicit.md、docs/codex-develop.md、docs/codex-hook-inventory.md は本体別の具体的な手順書なので本文禁止検査の例外。操作対応から参照する。共通工程をここへ複製しない。
 - hooks/codex/hooks.json は配線、pretool-guard.py は出力、scripts/codex-hook-runtime.py は出力/導入実装として一覧に追加。runtime に新しい動作は作らない。
@@ -140,4 +143,4 @@ session-tripwires.sh:121-124,157-165、agent-model-guard.sh:108-111,119-122,130-
 - scripts/claude-role-launch.py・codex-worker.py と scripts/CODEX-WORKER.md は既存 transport の実装/契約。新しい共通手順の本文ではなく読取依存。役への canonical 指示本文は表の roles と agents/decider.md で検査する。#1609 の CLI wrapper も変更しない。
 - 実装で新設する references/develop-operations.md、references/develop-providers/claude.md、references/develop-providers/codex.md、skills/develop/references/entry.md は最終一覧へ固定する。対応 2 ファイルだけは具体的実行方法を許す。
 
-新規ファイル検出は develop/**/*.md、gate stages/**/*.md、commands/develop.md、template、既知の生成器/取り込み正本と両 hook 定義から発見した出力元を、固定 manifest と照合する。未知の追加/削除は失敗する。本体別の例外は上記の固定パスだけで、references/ 全体や scripts/ 全体を除外しない。一般の運用 docs 全体を禁止検査へ拡張しない。
+新規ファイル検出は develop/**/*.md、gate の SKILL.md・declarations.md・stages/**/*.md、commands/develop.md、template、既知の生成器/取り込み正本と両 hook 定義から発見した出力元を、固定 manifest と照合する。未知の追加/削除は失敗する。本体別の例外は上記の固定パスだけで、references/ 全体や scripts/ 全体を除外しない。一般の運用 docs 全体を禁止検査へ拡張しない。

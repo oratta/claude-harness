@@ -9,7 +9,7 @@ develop の共通手順を一つに保ち、操作の意味と Claude/Codex の�
 - **THEN** 同じ共通本文の操作名をそれぞれの対応で解決し、Codex 本体から Claude 役を起動/再開するときは提供済みの claude-role-launch の契約へ接続する。未実行 hook を実行済みと報告せず、実際の起動/検証不能は理由付きで停止する
 
 ### Requirement: 対象一覧と禁止表現を検査する
-検査は develop 配下・役指示・gate stages・template・command・hook理由/注入・生成依頼と取り込み元を固定一覧に含め、未知の追加/削除と本文の Claude 専用表現を拒否しなければならない（MUST）。具体的な本体別手順の例外は design の固定パスと理由に限り、script/ディレクトリ全体を本文検査から除外してはならない（MUST NOT）。
+検査は develop 配下・役指示・gate の SKILL.md・declarations.md・stages・template・command・hook理由/注入・生成依頼と取り込み元を、既存98パスと新設対象の固定一覧に含め、未知の追加/削除と本文の Claude 専用表現を拒否しなければならない（MUST）。gate の SKILL.md・declarations.md は共通本文・聖域として扱う（SHALL）。具体的な本体別手順の例外は design の固定パスと理由に限り、script/ディレクトリ全体を本文検査から除外してはならない（MUST NOT）。
 #### Scenario: 本文と生成出力を検査する
 - **WHEN** frontmatterを除く本文、既知hook出力の本文フィールド、全phaseの生成済み依頼と取り込み正本を検査する
 - **THEN** designの語集合（Agent、subagent_type、SendMessage、AskUserQuestion、isolation:、TaskStop、run_in_background、~/.claude/projects、/wt-setup等）の不在を確認する。実行配線のイベント名/matcher/allowed-toolsや本体別対応にある具体名は許す
@@ -30,4 +30,4 @@ develop の共通手順を一つに保ち、操作の意味と Claude/Codex の�
 本変更は単一 PR で実装し、既存batsとtest_codex_develop.pyのexit0、Claude本体の実機1件のDraft PR作成とゲート通過、Codex本体の明示入口の実読込、changes/1856.mdの記録を必要とする（SHALL）。担当別断片・未移行hash凍結・段階移行を完了の条件に加えてはならない（MUST NOT）。
 #### Scenario: 回帰と実機の証拠が揃う
 - **WHEN** #1856 の完了を照合する
-- **THEN** 正常検査0/負例非0、回帰コマンドとexit、候補HEAD/実読込plugin/Claudeの工程とDraft PR/ゲートURL、Codexの同一セッションの入力・skill読込・記録先照会、変更した文面assertionの理由を確認できる。輸送完了だけで合格にしない
+- **THEN** 正常検査0/負例非0、回帰コマンドとexit、候補HEAD/実読込plugin/Claudeの工程とDraft PR/ゲートURL、Codexの同一セッションの入力・skill読込・記録先照会、変更した文面assertionの理由を確認できる。Claudeの検証PRは候補HEAD起点の検証branchから `oratta/issue-1856` をbaseにし、1行追加だけをレビュー対象とする。既定の `--base main` はこの検証の依頼文で上書きし、既存workflowの非既定base除外を維持して自動マージを防ぐ。輸送完了だけで合格にしない

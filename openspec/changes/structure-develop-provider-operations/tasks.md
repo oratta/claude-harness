@@ -1,9 +1,9 @@
 # Tasks
-実装は PR 1 本。以下の順に同じ worktree で行い、担当別の状態断片や段階移行の検査は作らない。行番号は基準 HEAD の案内（全候補は target-inventory.md）。各編集前に該当範囲を読み直す。R1 の再承認と本体による消費見込みの判断前に実装しない。この段ではすべて未実施。
+実装は PR 1 本。以下の順に同じ worktree で行い、担当別の状態断片や段階移行の検査は作らない。行番号は基準 HEAD の案内（全候補は target-inventory.md の98パス）。各編集前に該当範囲を読み直す。R1 の再承認前に実装しない。消費上限130,000,000での続行は決定済み（design/estimate参照）。この段ではすべて未実施。
 
 ## 1. 台帳・両対応・三点の検査
 - [ ] 1.1 design の 12 操作を台帳に定義し、両対応の同名見出し/anchor、実際の request/run と Claude launcher への接続を作る。`--coordinator`、phase/role、model/tier の監査・再開/fresh、例外、review_integrity、版検査・共通ルール・hook の参照を既存正本から維持する。具体 CLI を単なる「相当操作」で省略しない。触る範囲: plugins/dev-workflow/references/develop-operations.md（新規）、plugins/dev-workflow/references/develop-providers/claude.md（新規）、plugins/dev-workflow/references/develop-providers/codex.md（新規）
-- [ ] 1.2 固定一覧・本文禁止・操作名一致の検査と一つの bats suite を作る。正常0、Agent呼出し追加/片側操作削除/未知対象追加・削除/重複・未知ID/壊れた参照の負例非0を確認する。既知 hook 本文と全 PHASES の生成済み依頼も検査に渡す。触る範囲: plugins/dev-workflow/scripts/check-develop-operations.py（新規）、plugins/dev-workflow/references/develop-procedure-targets.json（新規）、plugins/dev-workflow/tests/develop-operations.bats（新規）
+- [ ] 1.2 固定一覧・本文禁止・操作名一致の検査と一つの bats suite を作る。gate の SKILL.md・declarations.md を共通本文・聖域として既存98パスに含める。正常0、Agent呼出し追加/片側操作削除/未知対象追加・削除/重複・未知ID/壊れた参照の負例非0を確認する。既知 hook 本文と全 PHASES の生成済み依頼も検査に渡し、取り込み元がすべて固定一覧にあることを照合する。触る範囲: plugins/dev-workflow/scripts/check-develop-operations.py（新規）、plugins/dev-workflow/references/develop-procedure-targets.json（新規）、plugins/dev-workflow/tests/develop-operations.bats（新規）
 
 ## 2. 共有本文の書換
 - [ ] 2.1 固定一覧の共通 Markdown の候補を操作参照へ移す。起動種別・質問ツール・待機・worktree・account/log/root/idle の具体方法を両対応へ集め、局所の条件/引数/停止理由・工程順・独立性・G各段fresh・品質判定を保持する。gate の聖域変更は本体が承認境界を扱ってから行う。触る範囲: 下の「共有本文の編集範囲」全行（commands と adapter は次項）、plugins/dev-workflow/references/codex-develop.md:1-77
@@ -19,11 +19,11 @@
 - [ ] 5.2 `python3 -B plugins/dev-workflow/scripts/check-develop-operations.py`、`DEVELOP_ROLE=implement scripts/test.sh`（既存 bats 全体）、`python3 -B -m unittest discover -s plugins/dev-workflow/tests -p 'test_codex_develop.py'` を実行し、各 exit 0 を記録する。CLI/launcher/hooksを再利用する関連回帰も test runner に従って確認。候補commit後のHEADを固定し、実機後にコードが変われば関係する検証と版照合を取り直す。触る範囲: plugins/dev-workflow/changes/1856.md（新規、結果記録）
 
 ## 6. 実機の記録（本体が実行し、実装 W は起動しない）
-- [ ] 6.1 Claude 本体で、書換後の候補 plugin を使った小さい 1 件を Draft PR 作成からゲート通過まで流す。#1856 自体のゲートだけで代用せず、下の具体手順/証跡を満たす。触る範囲: plugins/dev-workflow/changes/1856.md（新規、証跡URL）
+- [ ] 6.1 Claude 本体で、書換後の候補 plugin を使った1行追加を、候補HEAD起点の検証branchから `oratta/issue-1856` をbaseとする Draft PR 作成からゲート通過まで流す。依頼文で既定の `--base main` を上書きし、非既定base除外で自動マージを防ぐ。#1856 自体のゲートだけで代用せず、下の具体手順/証跡を満たす。触る範囲: plugins/dev-workflow/changes/1856.md（新規、証跡URL）
 - [ ] 6.2 Codex 本体の新規セッションで文字どおり `$develop` を実行し、同じ候補 skill の実読込と記録先照会・停止位置を同一セッションで記録する。入口の fixture 比較と実セッションの開始証拠を分ける。触る範囲: plugins/dev-workflow/changes/1856.md（新規、証跡URL）
 
 ### Claude の実機を実行する人・場所・コマンド
-担当は develop 本体。`candidate` は #1856 の実装/回帰済み commit を置いたこの worktree の絶対パス、`plugin="$candidate/plugins/dev-workflow"`。本体は別の検証用 worktree（同じ repo、検証専用 branch、候補 HEAD 起点）を用意し、他担当と同時に使わない。小さい未着手の実 issue があればそれを使う。無ければ issue を増やさず、使い捨て Draft PR を記録先にする。
+担当は develop 本体。`candidate` は #1856 の実装/回帰済み commit を置いたこの worktree の絶対パス、`plugin="$candidate/plugins/dev-workflow"`。本体は別の検証用 worktree（同じ repo、検証専用 branch、候補 HEAD 起点）を用意し、他担当と同時に使わない。issue を増やさず、使い捨て Draft PR を記録先にする。候補の読込元は `$plugin`、PRの比較元は `oratta/issue-1856` と区別する。base branchを候補HEADに固定して検証中は進めず、検証branchには `docs/changes/1856-live-check.md` の1行追加だけをcommitする。
 
 検証 worktree で `claude --plugin-dir "$plugin"` を起動し、候補の docs/codex-develop.md と procedure-freshness.md を読ませる。通常の home/marketplace は変更しない。意図した候補の手順は commit 後に、同じ記録先URLに対して次を適用する（Draft PR経路ではWが作成直後に適用し、その実読込rootを使う）。
 
@@ -34,10 +34,20 @@ python3 "$plugin/scripts/develop-procedure-freshness.py" check \
   --loaded-plugin-root "$plugin" --preview-worktree "$candidate" --record "$record_url" --comparison-repo "$candidate"
 ```
 
-Claude には `/dev-workflow:develop --profile codex-standard --account-home current=/Users/oratta/.codex <小さい実issueのURL>` を渡す。使い捨ての場合は末尾を「検証専用の docs/changes/1856-live-check.md を1行追加する。issueは作らずDraft PRを記録先にし、通常工程と関連検査を通してゲートまで進める。マージもauto-mergeもしない」とする。これは実装本体と独立した検証branchの変更で、#1856 の PR へ混ぜない。
+Claude には `/dev-workflow:develop --profile codex-standard --account-home current=/Users/oratta/.codex` に続けて次の依頼文を渡し、W・G・独立レビュアーへの工程依頼にも比較元を保持する。
+
+```text
+検証専用の docs/changes/1856-live-check.md を1行追加する。issueは作らずDraft PRを記録先にし、通常工程と関連検査を通してゲートまで進める。
+この検証だけPRのbaseを oratta/issue-1856 と明示する。worker/spec.md・finish等の既定 --base main をこの依頼で上書きし、gh pr create --draft --head <検証branch> --base oratta/issue-1856 で作成する。
+独立レビューはこのbaseとの差分1行だけを対象にする。候補pluginは指定された実読込rootを使う。baseをmainへ変更せず、マージもauto-mergeの有効化もしない。
+```
+
+本体は作成直後とゲート終了時に `gh pr view <検証PR> -R oratta/claude-harness --json baseRefName,headRefName,isDraft,additions,deletions,files` と `gh pr diff <検証PR> -R oratta/claude-harness` を読み、base=`oratta/issue-1856`・検証branch・1ファイル1行追加/削除0を照合し、違えばレビューへ進めない。#1856全体の差分を独立レビューへ渡さない。
+
+自動マージ防止の根拠は既存 `.github/workflows/auto-merge.yml:127,290-311,426-445`。`BASE_BRANCH` はrepoの既定branch（現在main）で、Draftを除外した後、`base.ref != BASE_BRANCH` を無条件にスキップし、マージ直前にもbaseを再照合する。ゲートがReadyへ変え `agent-review:passed` を付けても非既定baseの除外は残るため、検証終了までbaseを変更しない。Draft作成直後はDraft除外も働く。`.github/workflows/ci.yml` は `pull_request` で検査する読取権限だけのworkflow、`revert-pr.yml` は手動起動でrevert PRを作るだけでマージしない。この検証にworkflow編集や自動マージ有効化は不要。
 
 記録には時刻、CLI版、候補HEAD/実cwd/実読込plugin-rootと内容照合、入力、mode、executor/account/requested/resolved/effective model、各phaseのdispatch/return、仕様化判断（必要ならR1）、回帰exit、Draft PR URL、同じHEADに対する独立reviewとgate passedのURLを残す。W completedだけで通さない。候補を使った証拠を #1856 に貼り、changes/1856.md にそのURLを書く。
-外部影響は検証branchのpush、Draft PR作成、検査/レビュー/宣言コメントと必要なラベル。使い捨て Draft PR は記録を残して本体が close（mergeしない）。branch削除やworktree撤去はこの手順に含めない。実issueの場合は既存の終了権限に従い、勝手にcloseしない。
+外部影響は検証branchのpush、Draft PR作成、検査/レビュー/宣言コメントと必要なラベル。使い捨て Draft PR は記録を残して本体が close（mergeしない）。branch削除やworktree撤去はこの手順に含めない。
 
 ### Codex の実機を実行する人・場所・コマンド
 担当は develop 本体。候補 worktree の `plugins/dev-workflow/docs/codex-develop.md#codex-worktree` を、インストール済み版ではなく絶対パスで読ませる。そこにある一時 CODEX_HOME/cache の準備・導入元/内容照合・permission probe・認証link・環境変数除去・終了後のlink解除をそのまま使う。account home は `/Users/oratta/.codex` を指定する。準備/認証をworkerに実行させない。
@@ -77,6 +87,8 @@ $develop --profile codex-standard --account-home current=/Users/oratta/.codex ht
 - `plugins/dev-workflow/skills/develop/references/roles/worker/common.md:1-42`（候補行は target-inventory.md）
 - `plugins/dev-workflow/skills/develop/references/spec-decision.md:1-89`（候補行は target-inventory.md）
 - `plugins/dev-workflow/skills/develop/references/worker-recovery.md:1-7`（候補行は target-inventory.md）
+- `plugins/dev-workflow/skills/pr-review-gate/SKILL.md:1-53`（共通本文・聖域。16語の候補なしでも索引の操作案内と参照を照合）
+- `plugins/dev-workflow/skills/pr-review-gate/declarations.md:1-113`（共通本文・聖域。16語の候補なしでも本文検査し、宣言書式・HEAD照合の契約は保持）
 - `plugins/dev-workflow/skills/pr-review-gate/stages/carryover-judge.md:1-36`（候補行は target-inventory.md）
 - `plugins/dev-workflow/skills/pr-review-gate/stages/no-point-check.md:1-42`（候補行は target-inventory.md）
 - `plugins/dev-workflow/skills/pr-review-gate/stages/pass.md:1-223`（候補行は target-inventory.md）

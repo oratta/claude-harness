@@ -1,6 +1,6 @@
 # Design
 ## Context
-基準 HEAD は `b8a8bda8854737b87f33361f20e54805ece5a03c`（Dispatch HEAD `776e6912` に origin/main `6585e49c` を merge、競合なし）。記録先は https://github.com/oratta/claude-harness/issues/1856 。[主の決定](https://github.com/genetta-inc/flatmate/issues/2216#issuecomment-7249256055) に従い、容量だけを理由に分割せず PR 1 本にする。[子の権限](https://github.com/genetta-inc/flatmate/issues/2216#issuecomment-7236735805) は 100,000,000 tokens。既消費 17,419,949。実行指定は `--profile codex-standard --account-home current=/Users/oratta/.codex` のまま。
+基準 HEAD は `b8a8bda8854737b87f33361f20e54805ece5a03c`（Dispatch HEAD `776e6912` に origin/main `6585e49c` を merge、競合なし）。記録先は https://github.com/oratta/claude-harness/issues/1856 。[主の決定](https://github.com/genetta-inc/flatmate/issues/2216#issuecomment-7249256055) に従い、容量だけを理由に分割せず PR 1 本にする。[親エピックの権限内の決定](https://github.com/oratta/claude-harness/issues/1856#issuecomment-7297362323) で現上限は 130,000,000 tokens、続行する。既消費 17,419,949 は見積時点の記録を据え置く。実行指定は `--profile codex-standard --account-home current=/Users/oratta/.codex` のまま。
 
 ## Goals / Non-Goals
 工程・判断・独立レビューを一つの共有手順に残し、実行方法だけを本体別にする。対象/語/行/聖域は [固定一覧](target-inventory.md)、単一 item の CLI 値と実測見込みは [見積記録](estimate.md) を参照する。以下は計画であり実機成功の主張ではない。
@@ -61,7 +61,7 @@ Codex 本体で executor=claude は既に提供済みの `references/claude-role
 | workspace-prepare/context-refresh | #1853 の repo 直下 docs/codex-shared-instructions.md。検証用の一時 home/cache と実読込を確認し、通常 home・設定・生成 AGENTS をここで変更しない |
 | role-wait/stop、launch-account | #1609 の subscription launcher と既存 provider CLI の契約を参照。wrapper/認証経路は再実装しない |
 
-本体別の具体語を許す既存 5 ファイルと出力/配線の範囲は target-inventory.md に固定する。新しい procedure-freshness.md は共通本文。共通ルール配布の生成物と transport の実装は読取依存にとどめる。
+本体別の具体語を許す既存 5 ファイルと出力/配線の範囲は target-inventory.md の98パスに固定する。gate の SKILL.md・declarations.md は共通本文・聖域として含め、候補行の有無によらず取り込み元を本文検査する。新しい procedure-freshness.md は共通本文。共通ルール配布の生成物と transport の実装は読取依存にとどめる。
 
 ### 検査は受け入れ条件 1 の三点に限る
 `check-develop-operations.py` と固定 `develop-procedure-targets.json`、一つの `develop-operations.bats` を設ける。対象一覧の一致、列挙した Claude 専用語の本文不在、台帳/両対応の操作名一致と参照解決だけを検査する。担当管理・hash 凍結・移行状態・一般 plugin registry は作らない。
@@ -72,4 +72,4 @@ Codex 本体で executor=claude は既に提供済みの `references/claude-role
 `skills/develop/references/entry.md` に既存の 5 分岐・PR の型照会・issueify fallback・承認を一度だけ置く。commands/develop.md は Claude の薄いラッパー、SKILL は `$develop` の明示起動から同じ入口を読ませ、work-issue alias も維持する。専用の root 探索は対応へ移す。エピック/通常/親を持つ子を区別し、Codex のエピックは #1855 導入まで理由付き停止。
 
 ## Validation / Risks
-実装順と実機担当/コマンド/証跡は tasks.md に書く。CLI の unplaced は計画値として記録し、分割や上限変更の理由にしない。実測見込みが 1 億を超えるため、本体は実装前に主の判断へ戻す。R1 未取得・実装/回帰/実機未実施。文字列検査では運用互換性を保証できないため、Claude の Draft PR/ゲートと Codex の同一セッションでの開始証拠を必須にする。外部への変更は検証用 Draft PR とコメント、終了後の close であり merge/auto-merge をしない。
+実装順と実機担当/コマンド/証跡は tasks.md に書く。CLI の unplaced は当時の計画値として記録し、分割や上限変更の理由にしない。現上限130,000,000での続行決定を反映し、見積は取り直さない。R1 未取得・実装/回帰/実機未実施。文字列検査では運用互換性を保証できないため、Claude の Draft PR/ゲートと Codex の同一セッションでの開始証拠を必須にする。Claude の検証PRは候補HEAD起点の検証branchから `oratta/issue-1856` をbaseとし、1行追加だけを独立レビューする。同branchを固定してbaseを変更せず、既存auto-merge.ymlの非既定base除外により自動マージを防ぐ。外部への変更は検証用 Draft PR とコメント、終了後の close であり merge/auto-merge をしない。
