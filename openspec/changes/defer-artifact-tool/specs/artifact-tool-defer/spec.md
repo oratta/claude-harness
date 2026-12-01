@@ -30,7 +30,7 @@ Claude Code 専用で、確かめた版は 2.1.333。mod を読み込まない�
 ### Requirement: hooks.json は mod と command hook を同居させない
 git 管理下の `plugins/*/hooks/hooks.json` は `modules` と `hooks` を同時に持ってはならない（MUST NOT）。最上位キーは、`modules` が無いファイルでは `description`・`hooks` だけ、`modules` があるファイルでは `description`・`modules` だけでなければならない（MUST）。リポジトリ直下の bats がこれを検査しなければならない（MUST）。codex-cli 0.163.0 は hooks.json の最上位の未知キーを拒否してファイル全体を捨てるため。
 
-守備範囲: 入力は、このリポジトリの開発者（人とエージェント）が書く git 管理下の `plugins/*/hooks/hooks.json`。拾いたい誤りは、`modules` と `hooks` の同居と、許可した以外の最上位キーの追加の 2 つ。次は通す: `.hooks` の内側の誤り／`plugins/dev-workflow/hooks/codex/hooks.json`／plugin.json の `hooks` が指す別のファイル／git 管理外のファイル。穴が見つかるたびに塞ぎ切ることを完了条件にしない。
+守備範囲: 入力は、このリポジトリの開発者（人とエージェント）が書く git 管理下の `plugins/*/hooks/hooks.json`。拾いたい誤りは、`modules` と `hooks` の同居と、許可した以外の最上位キーの追加の 2 つ。通すものは Scenario「守備範囲の外は検査しない」に置く。穴が見つかるたびに塞ぎ切ることを完了条件にしない。
 
 #### Scenario: 現状のファイルが通る
 - **WHEN** 検査が git 管理下の `plugins/*/hooks/hooks.json` を列挙する
@@ -48,6 +48,6 @@ git 管理下の `plugins/*/hooks/hooks.json` は `modules` と `hooks` を同�
 - **WHEN** dev-workflow を Codex のプラグインとして有効にし、`hooks/list` を取る
 - **THEN** `hooks/list` の件数は `plugins/dev-workflow/hooks/hooks.json` の `.hooks` に登録した command のうち Codex が対応するイベントのもの（codex-cli 0.163.0 では `PreModelSwitch` を除く全部）の件数と一致し、解析の警告は出ない
 
-#### Scenario: 内側の形は検査しない
-- **WHEN** 最上位キーは規則どおりで、`.hooks` の内側に誤りがあるファイルを検査する
-- **THEN** この検査は通り、内側の誤りは他の検査とレビューに任される
+#### Scenario: 守備範囲の外は検査しない
+- **WHEN** 最上位キーは規則どおりで `.hooks` の内側に誤りがあるファイル、`plugins/dev-workflow/hooks/codex/hooks.json`、plugin.json の `hooks` が指す別のファイル、git 管理外のファイルのどれかに誤りがある
+- **THEN** この検査は通り、その誤りは他の検査とレビューに任される
