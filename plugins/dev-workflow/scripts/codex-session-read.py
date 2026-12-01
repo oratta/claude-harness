@@ -82,6 +82,7 @@ def read_session(home, cwd, thread, expected_turn=None):
     path = candidates[0]
     turns = []
     ids = set()
+    legacy_messages = False
     with path.open("rb") as handle:
         meta = json.loads(handle.readline())
         payload = meta["payload"]
@@ -104,6 +105,8 @@ def read_session(home, cwd, thread, expected_turn=None):
             if kind != "event_msg":
                 continue
             event = payload["type"]
+            if event in ("user_message", "agent_message"):
+                legacy_messages = True
             if event == "item_completed":
                 # Tool and subagent events can arrive after the originating turn ends.
                 item = message(payload["item"], at, payload["turn_id"], offset)
@@ -127,6 +130,8 @@ def read_session(home, cwd, thread, expected_turn=None):
                     turn.update(status=("completed" if event == "task_complete" and not payload.get("error")
                                         else "aborted"), ended_at=at)
 
+    if legacy_messages and not any(turn["events"] for turn in turns):
+        raise ValueError("unsupported rollout conversation events")
     if not turns or (expected_turn is not None and turns[-1]["id"] != expected_turn):
         raise ValueError("could not verify the current rollout turn")
     return dict(path=str(path), thread_id=thread, turn_id=turns[-1]["id"], turns=turns,

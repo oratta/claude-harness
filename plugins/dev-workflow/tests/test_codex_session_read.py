@@ -150,6 +150,15 @@ class RolloutTests(unittest.TestCase):
             handle.write("{broken\n")
         self.assertEqual(self.owner(THREAD, "許容します").returncode, 2)
 
+    def test_unsupported_conversation_events_are_unreadable(self):
+        self.turn = 1
+        self.event("task_started")
+        self.add("event_msg", type="user_message", message="許容します")
+        self.event("task_complete")
+        self.write()
+        self.assertEqual(self.owner(THREAD, "許容します").returncode, 2)
+        self.assertEqual(self.child("1").returncode, 1)
+
     def test_state_sync_tracks_input_terminal_and_ignores_old_turn(self):
         record = self.home / "child.json"
         record.write_text(json.dumps(dict(schema=1, epic="a/b#1", repo="a/b", number=2,
