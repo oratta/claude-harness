@@ -20,7 +20,10 @@ Codex を呼ぶ、または呼び方を書いている手順書・スクリプ�
 
 | ファイル | 役割 | 区分 |
 |---|---|---|
-| `plugins/dev-workflow/references/codex-develop.md` | 手動 develop provider adapter の正本。委譲 3 手順と、委譲箇所と phase と role の表 | 移行済み |
+| `plugins/dev-workflow/references/develop-providers/claude.md` | Claude 本体の操作対応。委譲 3 手順と phase / role の具体的な起動・再開方法 | 移行済み |
+| `plugins/dev-workflow/references/develop-providers/codex.md` | Codex 本体の操作対応。request / run と Claude launcher への接続 | 移行済み |
+| `plugins/dev-workflow/references/develop-procedure-targets.json` | 共通本文・両対応・hook・生成依頼の検査対象一覧。呼出しは行わない | 言及のみ |
+| `plugins/dev-workflow/scripts/check-develop-operations.py` | 依頼の生成と hook fixture の本文を検査する。役の委譲は行わない | 言及のみ |
 | `plugins/dev-workflow/docs/codex-develop.md` | 手動で Codex 経路を試す人向けの使い方 | 移行済み |
 | `plugins/dev-workflow/docs/codex-hook-inventory.md` | Claude hook の Codex 向け分類と対象別の未確認状態。起動は行わない | 言及のみ |
 | `plugins/dev-workflow/scripts/CODEX-WORKER.md` | 前景コマンド `codex-worker.py run` の使い方 | 移行済み |
