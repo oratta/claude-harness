@@ -48,8 +48,8 @@ role_sec() { section "$SKILL" '本体の役割'; }
 @test "criteria(1): exit-2 non-resume is unconditional and scoped to continuation SendMessage only" {
   cap_sec | grep -qF '再開の禁止は無条件'
   # 述語まで含めて固定する。話題語だけを見ると「送らない」→「送ってよい」の反転が素通りする
-  cap_sec | grep -qF '作業の継続を指示する SendMessage（＝再開）を送らない'
-  cap_sec | grep -qF '停止を指示する SendMessage は禁止の対象外'
+  cap_sec | grep -qF '作業の継続を指示する [op:role-resume](../../../references/develop-operations.md#op-role-resume)（＝再開）を送らない'
+  cap_sec | grep -qF '停止を指示する [op:role-stop](../../../references/develop-operations.md#op-role-stop) は禁止の対象外'
 }
 
 # ②手渡しを行ってよい条件

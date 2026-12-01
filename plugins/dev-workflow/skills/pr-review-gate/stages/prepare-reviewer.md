@@ -33,6 +33,6 @@ G は手順 1（前提を揃える・HEAD SHA の固定）と手順 2-0（light 
 
 レビュー要約は照合と振り分けの G が受け取る。レビュー実行者を記録する PR コメントの投稿と、そのあとの分岐は `stages/triage.md` の「G として動くとき（develop）」節と `stages/gate-triage.md` の「段ごとの起動と入力」の「レビュアーの要約受領」に従う。
 
-出口: 本文の payload で return する。本体がレビューのあとに新しい照合と振り分けの G を起こす。
-
 `<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。
+
+出口: 本文の payload で return する。本体がレビューのあとに新しい照合と振り分けの G を起こす。

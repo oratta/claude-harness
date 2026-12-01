@@ -25,6 +25,6 @@ bash <plugin>/scripts/owner-reply-check.sh <セッション ID> <原文>
 
 守備範囲: 会話ログの改変・追記は検知しない。別セッション方式の親セッションが決まった頭（`主の返事（親エピック #` / `親エピック #`）を付けて子のターミナルに打ち込んだ文は、`owner-reply-check.sh` が主の発言として数えない。頭の無い自由な文で打ち込んだ許容は `origin.kind` が human で残り、全文を読んでも主の発言と区別できないので、今までどおり通りうる。この経路は「エージェントが投稿した PR コメントも投稿者が主になる」従来の経路より弱くしないためのもので、偽造の経路を塞ぎ切ることを目的にしない。
 
-出口: `stages/authenticity.md` を呼んだ箇所へ戻る。合格しなければ本文どおり手順 6 へ進む。
-
 `<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。
+
+出口: `stages/authenticity.md` を呼んだ箇所へ戻る。合格しなければ本文どおり手順 6 へ進む。
