@@ -104,6 +104,11 @@ def read_session(home, cwd, thread, expected_turn=None):
             if kind != "event_msg":
                 continue
             event = payload["type"]
+            if event == "item_completed":
+                # Tool and subagent events can arrive after the originating turn ends.
+                item = message(payload["item"], at, payload["turn_id"], offset)
+                if item is None:
+                    continue
             if event == "task_started":
                 turn_id = payload["turn_id"]
                 if not isinstance(turn_id, str) or not turn_id or turn_id in ids:
@@ -117,9 +122,7 @@ def read_session(home, cwd, thread, expected_turn=None):
                 if turn["status"] != "running":
                     raise ValueError("event after terminal rollout event")
                 if event == "item_completed":
-                    item = message(payload["item"], at, turn["id"], offset)
-                    if item is not None:
-                        turn["events"].append(item)
+                    turn["events"].append(item)
                 else:
                     turn.update(status=("completed" if event == "task_complete" and not payload.get("error")
                                         else "aborted"), ended_at=at)

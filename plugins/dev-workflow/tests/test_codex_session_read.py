@@ -73,7 +73,7 @@ class RolloutTests(unittest.TestCase):
                               (("background",), "child-background-cache-keepalive")]:
             prompt = self.command("child-log-read.py", "--keepalive-text", *extra).stdout.rstrip("\n")
             self.start(prompt)
-            self.finish(f"[{prefix}] 待ち:確認 | 次:待機")
+            self.finish(f"[{prefix}] | 待ち: 確認 | 次: 待機")
         self.write()
         other = self.sessions / f"rollout-other-{OTHER}.jsonl"
         other.write_text("broken unrelated rollout\n")
@@ -84,6 +84,8 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(result["last_input_at"], input_at)
         self.assertTrue(result["turn_ended"])
         self.assertEqual(self.child("1").returncode, 1)
+        self.assertEqual(self.child(str(self.turn), ident).stdout.strip(), str(self.path.resolve()))
+        self.assertEqual(self.child(str(self.turn), "msg_wrong").returncode, 1)
 
     def test_real_interrupt_breaks_keepalive_correspondence(self):
         self.start("作業して")
@@ -91,11 +93,24 @@ class RolloutTests(unittest.TestCase):
         prompt = self.command("child-log-read.py", "--keepalive-text").stdout.rstrip("\n")
         self.start(prompt)
         _, at = self.item("UserMessage", "続けて")
-        ident, _ = self.finish("[child-cache-keepalive] 待ち:確認 | 次:待機")
+        ident, _ = self.finish("[child-cache-keepalive] | 待ち: 確認 | 次: 待機")
         self.write()
         result = json.loads(self.child(str(self.turn)).stdout)
         self.assertEqual(result["uuid"], ident)
         self.assertEqual(result["owner"], dict(at=at, text="続けて"))
+
+    def test_late_tool_event_does_not_invalidate_current_conversation(self):
+        self.start("進めてください")
+        self.finish("作業報告")
+        self.start("続けて")
+        ident, _ = self.finish("作業完了")
+        self.add("event_msg", type="item_completed", turn_id="1", thread_id=THREAD,
+                 item=dict(type="McpToolCall", id="call_1", result="許容します"))
+        self.write()
+        run = self.child("2")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["uuid"], ident)
+        self.assertEqual(self.owner(THREAD, "許容します").returncode, 1)
 
     def test_owner_locate_relay_and_excludes_non_owner_input(self):
         self.start("/develop #2 （エピック #1 の子。許容します）")
@@ -169,7 +184,17 @@ class RolloutTests(unittest.TestCase):
         self.assertIsNone(third["turn_state"])
         self.event("task_complete")
         self.write()
-        self.assertEqual(sync("3")["turn_state"]["value"], "完了")
+        completed = sync("3")
+        self.assertEqual(completed["turn_state"]["value"], "完了")
+        self.assertEqual(completed, sync("3"))
+
+        self.start("続けて")
+        self.finish("状態: 完了 — 別 worker")
+        self.rows[-2]["payload"]["thread_id"] = OTHER
+        self.write()
+        run = self.command("epic-child-state.sh", "--sync-codex", record, "4")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertEqual(json.loads(record.read_text()), completed)
 
 
 if __name__ == "__main__":

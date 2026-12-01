@@ -169,16 +169,17 @@ projects_dir="${OWNER_REPLY_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pr
 
 logs=()
 if [ "$provider" = claude ]; then
-for f in "$projects_dir"/*/"$session_id".jsonl; do
-  [ -f "$f" ] && logs+=("$f")
-done
-if [ "${#logs[@]}" -eq 0 ]; then
-  echo "owner-reply-check: no conversation log for session $session_id under $projects_dir" >&2
-  exit 2
-fi
+  for f in "$projects_dir"/*/"$session_id".jsonl; do
+    [ -f "$f" ] && logs+=("$f")
+  done
+  if [ "${#logs[@]}" -eq 0 ]; then
+    echo "owner-reply-check: no conversation log for session $session_id under $projects_dir" >&2
+    exit 2
+  fi
 fi
 
-PYTHONDONTWRITEBYTECODE=1 python3 -I - "$provider" "$(dirname "$0")/codex-session-read.py" "$codex_home" "$codex_cwd" "$session_id" "$mode" "$excerpt" "$target_uuid" "$stop_at" "$stop_url" "$deleg_at" "$deleg_url" "${logs[@]}" <<'PY'
+# Bash 3.2 treats an empty array as unset under nounset.
+PYTHONDONTWRITEBYTECODE=1 python3 -I - "$provider" "$(dirname "$0")/codex-session-read.py" "$codex_home" "$codex_cwd" "$session_id" "$mode" "$excerpt" "$target_uuid" "$stop_at" "$stop_url" "$deleg_at" "$deleg_url" ${logs[@]+"${logs[@]}"} <<'PY'
 import datetime
 import importlib.util
 import json
