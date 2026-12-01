@@ -114,3 +114,5 @@ CLI は S 行までの prefix を `LLM_LOG_DIR` 内の一時領域へ切り出�
 - それ以外は unverified。reasons は固定コード（例 context-below-threshold、idle-too-short、effective-off-unconfirmed、invalid-line-range）。欠測・unknown は合格にしない。
 
 exit 0 は unexpected-boundary/unverified を含め **保存成功のみ**。exit 1 は入力の解釈/保存など収集自体の失敗。stdout は保存成功と結果区分、stderr は固定原因のみで、会話本文・tool 入出力・未知キー・依存部品の出力・エラーの入力断片を転記しない。入力したログや申告の真偽を独立に保証しない。実機結果は承認範囲内で主が別途 #1385 に記録する。
+
+`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

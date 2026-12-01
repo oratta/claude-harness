@@ -133,7 +133,7 @@ reason() {
   echo "$r" | grep -qF '/tasks/bushn690g.output'
   echo "$r" | grep -q '前景の待ちループ'
   echo "$r" | grep -qF 'ターンを終えてはならない'
-  echo "$r" | grep -qF 'TaskStop'
+  echo "$r" | grep -qF 'op:role-stop'
   echo "$r" | grep -qF 'references/subagent-waiting.md'
   echo "$r" | grep -qF '1/3'
 }
@@ -591,7 +591,7 @@ role_stop() {
     [[ "$(reason)" == *"$n/3"* ]] || return 1
     [[ "$(reason)" == *own* ]] || return 1
     [[ "$(reason)" != *sibling* ]] || return 1
-    [[ "$(reason)" == *TaskStop* ]] || return 1
+    [[ "$(reason)" == *op:role-stop* ]] || return 1
     [[ "$(reason)" == *subagent-waiting.md* ]] || return 1
     [ "$(cat "$counter")" = "$n" ]
   done

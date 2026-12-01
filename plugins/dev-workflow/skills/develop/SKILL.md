@@ -15,6 +15,10 @@ version: 2.1.0
 | ゲート実行者 | **G**（`dev-workflow:gate-runner`） | `references/roles/gate-runner.md` | pr-review-gate の手順 1〜5 |
 | 画面確認役 | **V**（`general-purpose`） | `references/roles/screen-checker.md` | 必要な場合だけ画面観測を返す |
 
+## 明示起動の入口
+
+Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](references/entry.md) にそのまま渡し、記録先・問い・引継ぎを確定してから入口0へ進む。[op:plugin-root](../../references/develop-operations.md#op-plugin-root) で同じpluginの本文を読む。PRの既存記録先を新規作成で置き換えない。Codexのエピックは共通入口の #1855 による理由付き停止に従う。
+
 ## 本体の骨格（詳細は操作前に読み直す）
 
 - **本体は Edit でコードを書かない。** テスト・実装・仕様は W が編集する。例外は軽い通し方だけ（`references/light-path.md`）。
@@ -33,7 +37,7 @@ version: 2.1.0
 
 ## Role profile の選択
 
-新しい role の起動・同じ Claude role の再開の直前には、Claude 既定の経路を含む全経路で `${CLAUDE_PLUGIN_ROOT}/references/codex-develop.md`（未設定ならこの SKILL.md から `../../references/codex-develop.md`）を絶対パスに解決して必ず Read する。「起動と role 解決」の入力・結果・監査記録・再開条件に従い、以下の spawn / SendMessage 表記にも適用する。
+新しい role の起動・同じ role の再開の直前は、既定構成を含む全経路で [op:plugin-root](../../references/develop-operations.md#op-plugin-root) で同じ実読込pluginの `references/codex-develop.md` を必ず Read し、[op:role-start](../../references/develop-operations.md#op-role-start) / [op:role-resume](../../references/develop-operations.md#op-role-resume) の入力・監査・再開条件に従う。
 
 G の起動指示（段ごとに新しく起こす G と、手渡しで起こす後任 G のすべて）には、起動形を問わず常に `レビュー経路: adapter` の 1 行を書く（自動選択・明示 profile・旧形式のどれも adapter で解決するので、今が adapter 経路かを評価しない）。Codex の G では request の instructions（`--input` の指示ファイル）にも書く。develop の本体は `レビュー経路: 従来` を書かない（develop の本体以外の呼び出し元のための値）。G は再開せず段ごとに新しく起こすので、起動指示に行が無い G は従来経路（full は G が Codex を直接呼ぶ）として動く。どの段の起動指示でも行を省略しない（`references/roles/gate-runner.md`「レビュー経路の判別」）。
 
@@ -49,8 +53,8 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 
 | 前提 | 使い方 | 無いとき |
 |---|---|---|
-| **Agent ツール** | 先頭の役割表・「本体の役割」「worktree の用意」に従って起動する | 本体になれない。親セッションに return する |
-| **SendMessage** | 名前付きで起こした W の再開（コンテキストを引き継いだまま次の工程を指示する）。G は再開しない（段ごとに新しく起こし、レビュー要約は起動指示で渡す） | 再開できないので、前任を手渡してよい状態のときだけ新しい W を spawn し、前回の return 全文をプロンプトに渡す。条件は `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」が正本で、満たさないなら spawn せず親に返す（前任が動いたまま後任を起こさない） |
+| **[op:role-start](../../references/develop-operations.md#op-role-start)** | 先頭の役割表・「本体の役割」「worktree の用意」に従って起動する | 本体になれない。親セッションに return する |
+| **[op:role-resume](../../references/develop-operations.md#op-role-resume)** | 名前付きで起こした W の再開（コンテキストを引き継いだまま次の工程を指示する）。G は再開しない（段ごとに新しく起こし、レビュー要約は起動指示で渡す） | 再開できないので、前任を手渡してよい状態のときだけ新しい W を spawn し、前回の return 全文をプロンプトに渡す。条件は `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」が正本で、満たさないなら spawn せず親に返す（前任が動いたまま後任を起こさない） |
 | **`gh`** | 記録先（issue / PR）へのコメントとラベル操作、Draft PR の作成、エピックの子の依存（`gh api repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by`、issue dependencies API） | 記録先を作れないので開始しない（記録なしで実装に進まない） |
 | **openspec CLI** | W は `openspec --version` で経路の有無を決め、`openspec new change` → R1 → TDD → `openspec validate --strict` → `openspec archive` と進める。opsx コマンドは本体や主の対話用 | 仕様化経路が発生しない（W は `仕様化判断: しない` の理由に「openspec 不在」と書き、コード直行する） |
 | **`orca`** または **`tmux`** | エピックの子を、Orca の子ワークツリーか tmux のウィンドウで独立した Claude Code セッションとして起動する（`scripts/epic-dispatch.sh launch`。`references/epic-loop.md` の別セッション方式。`tmux` は本体が tmux の中にいる場合） | エピックはサブエージェント方式で回す。`orca` はあっても本体が Orca 管理外のワークツリーにいて tmux の中にもいないときも同じ（`route` が `subagent` を返す） |
@@ -66,7 +70,7 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 - **本体はレビューを代行しない。** 仕様レビューは R1、PR レビューは G（と G が要求したレビュアー）が行う。本体が W の return を読んで「よさそう」と判断することはレビューではない
 - **W が孫を呼ぶ必要がある工程を設けない。** 別コンテキストを要する工程（R1・G・G のレビュアー）はすべて本体が起こす。W の指示書に「サブエージェントを spawn せよ」と書かない
 
-本体がやること: 入口 0 の記録先の確定、worktree の用意、各役割の spawn と再開、return の要約の転記（記録先のコメントは各役割が自分で投稿する。**例外: `subagent_type: dev-workflow:decider` で起こした役割は `Bash` を持たず `gh` を実行できないので、その return は本体が同じ書式で代理投稿する**。ただし pr-review-gate の仕分け表の順 6 の裁定は代理投稿せず G に返し、G が記録する）、needs-approval 時のオーナーへの依頼、エピックの進行管理。
+本体がやること: 入口 0 の記録先の確定、worktree の用意、各役割の spawn と再開、return の要約の転記（記録先のコメントは各役割が自分で投稿する。**例外: [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で起こした役割は `Bash` を持たず `gh` を実行できないので、その return は本体が同じ書式で代理投稿する**。ただし pr-review-gate の仕分け表の順 6 の裁定は代理投稿せず G に返し、G が記録する）、needs-approval 時のオーナーへの依頼、エピックの進行管理。
 
 ## 主に聞かずに決めること
 
@@ -102,52 +106,51 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 
 ## worktree の用意
 
-worktree は**本体が用意する**。`.worktreeinclude` が無いときは本体が `/wt-setup` を呼ぶ。本体が既に対象専用の worktree（1 issue = 1 worktree = 1 ブランチ）にいればそこで W を起こし、そうでなければ W を `isolation: "worktree"` で spawn する。**W は自分で worktree を切らない**（セットアップは `WorktreeCreate` / `SessionStart` hooks が担い、W は判定もしない）。unmanned では憲法側が用意した worktree を使う。**`isolation: "remote"` は使わない**（MUST NOT）。強制停止中は `Bash` 全件拒否で commit できず、差分は本体が引き取る（「工程中断: で返ってきたら」）。本体から見えない `remote` では差分を失うため。
+worktree は**本体が用意する**。[op:workspace-prepare](../../references/develop-operations.md#op-workspace-prepare) で、既に対象専用（1 issue = 1 worktree = 1 branch）ならそれを使い、それ以外は本体が用意して W に渡す。**W は自分で worktree を切らない**。unmanned は憲法側の準備済み worktree を使う。remote 分離は禁止。強制停止時は本体が差分とcommitを引き取るため、本体から差分が見えることを必須とする。
 
 ## 1 ループ（W → R1 → W → G）
 
 1 issue（または 1 Draft PR）につき次を回す。各工程の担い手と、本体が次に誰を起こすかの判断材料を書く。
 
-下の各工程の spawn・SendMessage による再開・Codex executor への委譲の直前には、毎回必ず `references/pr-token-budget.md` を Read して計測を行う（exit 2 なら起こさず止まる）。
+下の各工程の spawn・[op:role-resume](../../references/develop-operations.md#op-role-resume) による再開・Codex executor への委譲の直前には、毎回必ず `references/pr-token-budget.md` を Read して計測を行う（exit 2 なら起こさず止まる）。
 
 ```
 (0) 記録先を確定する（入口 0）。直後に読込元の版を必須検査し、worktree を用意する
      軽い通し方なら W を起こさず本体が直して G の工程へ（`references/light-path.md`）
-(1) W を `subagent_type: dev-workflow:worker` で名前付き spawn（起動指示は `段: spec`。model: `request` が返した `model`。入力は「Role profile の選択」節、既定と上限は「モデル」節の表の W の行）:
+(1) W を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:worker`） で名前付き spawn（起動指示は `段: spec`。model: `request` が返した `model`。入力は「Role profile の選択」節、既定と上限は「モデル」節の表の W の行）:
       Draft PR の起動指示に `読込元plugin-root: <読んだ SKILL.md から解決したroot>` を 1 行で渡す
       記録先の用意（Draft PR 経路）→ 読込元の版の必須検査 → 仕様化判断の記録 → 分割判定 → openspec new change → return「仕様できた」
       仕様化しない判定なら → (3) へ直行（TDD → PR）
       文言合わせの通し方なら W は仕様の差分 1 ファイルだけを書いて return（正本: `references/spec-decision.md` Step B・`references/roles/worker/spec.md`）。
            return の文面ではなく記録先の最新の判断に `通し方: 文言合わせ` があれば R1 の工程を飛ばして `段: implement` で再開。
            行が無ければ `段: spec` で判断を投稿し直させ R1 の工程を通す
-(2) R1 を spawn（model: `request` が返した `model`。既定 opus。マージ条件・層間契約・課金/法務に触れれば `--pre-class` を渡し、返った `role: decider` で subagent_type: dev-workflow:decider として spawn する。聖域パスだけでは上げない）:
+(2) R1 を spawn（model: `request` が返した `model`。既定 opus。マージ条件・層間契約・課金/法務に触れれば `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider） として spawn する。聖域パスだけでは上げない）:
       references/roles/spec-reviewer.md に従って別コンテキストで仕様レビュー → 結果を記録先にコメント → return
       dev-workflow:decider で起こした R1 は gh を実行できないので投稿せず return し、本体が同じ書式で代理投稿する
       （記録先の本文と関連コメントは本体が入力文に貼って渡す。エピックの子ならエピックの本文も）
       R1 を起こすときは（当て直しを含む）エピックの本文（エピックの子でなければ記録先の本文）の節 `## 条件の答え` の行を依頼文に入れ、エピックの子ならエピックの番号も書く
       BLOCKER に `条件の問い:` がある・2 周目以降の周の終わりに BLOCKER が残った・NOTE に `後で成り立つ:` の行があるときは、W の再開と直し方の判定の前に `references/fix-check.md` を Read し、その節「残った指摘の条件を確かめる」を通す（成り立つ予定が無い指摘は判定に回さず捨てる）
-      REQUEST_CHANGES → W を SendMessage で再開（再開指示に `段: spec`）して artifact を修正 → R1 を再開して差分再レビュー
+      REQUEST_CHANGES → W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開指示に `段: spec`）して artifact を修正 → R1 を再開して差分再レビュー
       （既定 2 周＝初回＋差分 1 回。2 周目以降の周の終わりに BLOCKER が残れば、`references/fix-check.md` を Read し、その節「レビューの周を主に聞かずに続ける（直し方の判定）」の判定を通す。
        残った BLOCKER がすべて直し方が決まっているもので PR トークン上限の内側（`pr-token-budget.sh` が exit 2 でない）なら、主に聞かず次の周を回す（W を `段: spec` で再開 → R1 に差分再レビュー。その周の R1 の結果を受け取ったら、`references/fix-check.md` の「続行と事後報告」の書式で事後報告を記録先に投稿する）。
        方針の選び直しが要るなら needs-approval を付けて本体がオーナーに 1 アクションで依頼し、`references/handover.md` どおり引き継ぎを残す）
       R1 の APPROVE が記録先に記録されるまで W を apply に進めない（再開しない。例外は (1) の文言合わせの通し方だけ）
-(3) W を SendMessage で再開（再開前に `scripts/subagent-context.sh <W の名前>` で測る。上限超を検知した
-      あとの扱いは `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」 が正本。正本を読むまで手渡さない）。
+(3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前の計測は [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応に従う。欠測・上限超を検知したあとの扱いは `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」が正本。正本を読むまで手渡さない）。
       (3) は 2 回の return に分かれる:
       (3a) 再開指示に `段: implement` を書く。apply（TDD。openspec CLI で tasks を実装）→ openspec validate --strict → return「工程完了: 実装＋verify」
            （収集した検査コマンドの一覧と各 exit code〔未導入は明記〕、openspec validate --strict の exit code、画面確認: の行を載せる）
            （文言合わせの (3a): return の作業項目を TDD で実装 → `openspec validate <change-name> --type change --strict`）
-           → 本体はここで `scripts/subagent-context.sh <W の名前>` をもう一度実行して測ってから (3b) を指示する
+           → 本体はここで [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応でもう一度計測してから (3b) を指示する
       (3b) 再開指示に `段: finish` を書く。openspec archive → PR を Draft のまま用意（無ければ Draft で作成。Ready 化は (4) の G が pr-review-gate 手順 5 で行う）→ 仕様宣言を PR コメントに書く
            → return「工程完了: archive＋PR＋仕様宣言」（PR #N と仕様宣言のコメント URL を載せる）
-      (3a) の `画面確認: 不要` なら V を起こさず (3b) へ。`画面確認: 要る — <開く URL か起動手順> / <見る点>` なら `../../references/codex-develop-exceptions.md` を必ず Read、`request --request-kind visual-check` を通す。起動不可も実行不能。理由を (3b) の W に渡す。許可時だけ V を `subagent_type: general-purpose`・返却 model、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。W の行と worktree パスを渡し、`isolation` は付けない。
+      (3a) の `画面確認: 不要` なら V を起こさず (3b) へ。`画面確認: 要る — <開く URL か起動手順> / <見る点>` なら `../../references/codex-develop-exceptions.md` を必ず Read、`request --request-kind visual-check` を通す。起動不可も実行不能。理由を (3b) の W に渡す。許可時だけ V を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `general-purpose`）・返却 model、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。W の行と worktree パスを渡し、`isolation` は付けない。
            V の合格は観測を (3b) の W に渡す。不合格なら (3a) に戻し、同じ画面確認の 2 回目の不合格は本体が失敗ループと数える。実行不能なら理由を (3b) の W に渡し、画面証拠は書かずゲートの保留経路へ進む。V は再開せず、再確認は新しい V を起こす。
       (3) をこれより細かく切らない（`tasks.md` の項目単位や「実装／verify／archive／PR／仕様宣言」の 5 段にしない）。
            手渡しが 1 回起きるたびに、後任は指示書と正本の節を読み直し、記録先を取り直し、`git status` / `git diff` でファイルの現状を確認する固定分を払う。
            この固定分は工程の大きさによらないので、区切りを増やすほど 1 区切りあたりの実質作業比が下がる。
            区切りが実装の途中に落ちると、後任は Red のまま止まったテストから再出発し、前任の設計意図を再発明する危険が最も高い地点で交代する
       本体は次に指示する工程を、自分が (3a) を指示したか (3b) を指示したかで決め、工程名の文字列照合では決めない。
-(4) G を `subagent_type: dev-workflow:gate-runner` で段ごとに名前付き spawn（model: `request` が返した `model`。既定 sonnet。G の仕事は照合・ラベル操作で、欠陥探索は needs-reviewer で本体が起こすレビュアー（従来経路では Codex）が担う）:
+(4) G を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`） で段ごとに名前付き spawn（model: `request` が返した `model`。既定 sonnet。G の仕事は照合・ラベル操作で、欠陥探索は needs-reviewer で本体が起こすレビュアー（従来経路では Codex）が担う）:
       文言合わせ: G を起こす前に最新の判断の `直す文:` と archive 済みの差分の要件名を照合。不一致なら W を `段: spec` で再開して再投稿（`references/roles/worker/spec.md`）
       段ごとに新しい G を起こす（段は 前提確認と重さ判定・照合と振り分け・合格処理・保留の解除 の 4 つ。1 体は 1 段だけを担当する。
            起こす時点と渡すものの表は gate-runner.md「段ごとの起動と入力」）。名前は `G-<PR>-<prepare|triage|pass|hold>-<n>`（n はその PR・その段で
@@ -178,7 +181,7 @@ G の結果を処理する前に、次の Status → 読むファイルの表の
 | needs-decider | `references/gate-result.md#needs-decider` |
 
 
-W は名前付きで spawn し、SendMessage で再開してコンテキストを引き継ぐ（(1) の判定・(2) の指摘・(3) の実装が同じコンテキストにある）。**ただし再開の前に毎回 `scripts/subagent-context.sh <名前>` でコンテキスト量を測る（exit 2 が上限超）。閾値と全解除の環境変数・途中計測 hook を含む 2 経路・上限超を検知したあとの扱い（送ってよい／送ってはならない SendMessage・手渡しを行ってよい条件・return の 1 行目の宣言・前任が動作中のまま交代させる手順）は `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」 が正本で、この SKILL.md には書かない。正本を読むまで手渡さない。** G は再開せず段ごとに新しく起こすので、再開前の計測は W だけに掛かる。**W の起動指示・SendMessage による再開指示・手渡しの起動指示には `段: spec` / `段: implement` / `段: finish` の 1 行を必ず書く**（W は `references/roles/worker/common.md` とこの行が指す段のファイルだけを読み、行が無ければ読まずに聞き返す）。値はその起動・再開で本体が指示する工程で決める（上のコードブロックの各工程に書いた値）。手渡しでは、前任が工程の途中で止まり（return の 1 行目が `工程完了:` でない）後任に同じ工程を続けさせるなら前任が担っていた段、前任が `工程完了:` で return したあとに後任へ次の工程を指示するならその工程の段にする（(3a) を終えた前任の後任に (3b) を指示するなら `段: finish`、(1) を終えた前任の後任に R1 の REQUEST_CHANGES の修正を指示するなら `段: spec`）。次の工程は本体が自分の指示した工程から決め、前任の return の工程名の文字列から決めない（新しいセッションで引き継ぎから再開する本体は、引き継ぎの「次に起こす役割」に書かれた `段:` の値を使う）。**`工程中断:` で返ってきた return にレビュー結果（`agent-review` の判定やレビュー本文）が含まれていたら、本体がそれを記録先に代理投稿する**（G が途中計測の強制停止に当たると `gh pr comment` も拒否されるため。R1 の仕様レビューを代理投稿するのと同じ形）。**強制停止中は commit も本体が行う**: `工程中断:` の return を受け取ったとき、および次の手渡し・次の spawn・そのサイクルの終了・worktree の撤去のいずれよりも先に、本体は return に書かれた作業ツリーのパス（強制停止による中断なら hook の `permissionDecisionReason` に含まれる `cwd`）に対して `git -C <path> status --porcelain` を実行して未コミット差分を確認し、残っていれば本体が commit する（MUST。止まったサブエージェント自身は `Bash` が全件拒否されて commit できない。手渡し先が確認するのは**次に起こされた**サブエージェントの差分だけなので、手渡しが発生しない経路や後継が G の場合はこの本体側の確認が無いと作業が失われたまま残る）。W が孫を呼ぶ必要がある工程は存在しない。仕様化する場合で複数 change に割れたときは、interactive では change ごとに (1)〜(3) を回す（change ごとに仕様レビューを行う。並列可能なら W を並列に起こす（エピックの子のときは `references/epic-worker-slots.md` の枠に従う）。change ごとに worktree を分ける）。
+W は名前付きで spawn し、[op:role-resume](../../references/develop-operations.md#op-role-resume) で再開してコンテキストを引き継ぐ（(1) の判定・(2) の指摘・(3) の実装が同じコンテキストにある）。**再開前には毎回 [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応で計測する。閾値・全解除・欠測・上限超時の停止と手渡しの条件・return の宣言・途中計測は `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」が正本。正本を読むまで手渡さない。** G は再開せず段ごとに新しく起こすので、再開前の計測は W だけに掛かる。**W の起動指示・[op:role-resume](../../references/develop-operations.md#op-role-resume) による再開指示・手渡しの起動指示には `段: spec` / `段: implement` / `段: finish` の 1 行を必ず書く**（W は `references/roles/worker/common.md` とこの行が指す段のファイルだけを読み、行が無ければ読まずに聞き返す）。値はその起動・再開で本体が指示する工程で決める（上のコードブロックの各工程に書いた値）。手渡しでは、前任が工程の途中で止まり（return の 1 行目が `工程完了:` でない）後任に同じ工程を続けさせるなら前任が担っていた段、前任が `工程完了:` で return したあとに後任へ次の工程を指示するならその工程の段にする（(3a) を終えた前任の後任に (3b) を指示するなら `段: finish`、(1) を終えた前任の後任に R1 の REQUEST_CHANGES の修正を指示するなら `段: spec`）。次の工程は本体が自分の指示した工程から決め、前任の return の工程名の文字列から決めない（新しいセッションで引き継ぎから再開する本体は、引き継ぎの「次に起こす役割」に書かれた `段:` の値を使う）。**`工程中断:` で返ってきた return にレビュー結果（`agent-review` の判定やレビュー本文）が含まれていたら、本体がそれを記録先に代理投稿する**（G が途中計測の強制停止に当たると `gh pr comment` も拒否されるため。R1 の仕様レビューを代理投稿するのと同じ形）。**強制停止中は commit も本体が行う**: `工程中断:` の return を受け取ったとき、および次の手渡し・次の spawn・そのサイクルの終了・worktree の撤去のいずれよりも先に、本体は return に書かれた作業ツリーのパス（強制停止による中断なら hook の `permissionDecisionReason` に含まれる `cwd`）に対して `git -C <path> status --porcelain` を実行して未コミット差分を確認し、残っていれば本体が commit する（MUST。止まったサブエージェント自身は `Bash` が全件拒否されて commit できない。手渡し先が確認するのは**次に起こされた**サブエージェントの差分だけなので、手渡しが発生しない経路や後継が G の場合はこの本体側の確認が無いと作業が失われたまま残る）。W が孫を呼ぶ必要がある工程は存在しない。仕様化する場合で複数 change に割れたときは、interactive では change ごとに (1)〜(3) を回す（change ごとに仕様レビューを行う。並列可能なら W を並列に起こす（エピックの子のときは `references/epic-worker-slots.md` の枠に従う）。change ごとに worktree を分ける）。
 
 W の空 return、または通常 return（`工程完了:` / `工程中断:`）を含む破壊的 git 操作の拒否報告を受けたら、再開や許可を書く前に必ず `references/worker-recovery.md` を Read して従う。
 
@@ -207,7 +210,7 @@ spawn・再開・Codex 委譲の前は毎回、必ず `references/pr-token-budge
 
 ## エピックの子が主の返事を待って止まるとき
 
-`scripts/epic-dispatch.sh route`（子の番号なし）が `nested` を返す子は、主の返事待ちで止まる前と、`親エピック #` か `主の返事（親エピック #` で始まる入力の受信時（セッション再起動後の最初の指示に付く場合も含む）に、`references/epic-child-stop.md` を Read して従う。`nested` 以外は読まない。`nested` の本体が自分の agent・CI・Monitor・Codex を 60 分以上待ちうる場合、開始・延長前に `references/child-background-wait.md` を Read する。
+`scripts/epic-dispatch.sh route`（子の番号なし）が `nested` を返す子は、主の返事待ちで止まる前と、`親エピック #` か `主の返事（親エピック #` で始まる入力の受信時（セッション再起動後の最初の指示に付く場合も含む）に、`references/epic-child-stop.md` を Read して従う。`nested` 以外は読まない。`nested` の本体が自分の agent・CI・[op:role-wait](../../references/develop-operations.md#op-role-wait) の期限通知・Codex を 60 分以上待ちうる場合、開始・延長前に `references/child-background-wait.md` を Read する。
 
 ## モデル
 
@@ -216,21 +219,21 @@ spawn・再開・Codex 委譲の前は毎回、必ず `references/pr-token-budge
 | 役割 | 既定の格 | 上げる条件 |
 |---|---|---|
 | W（実行役。`dev-workflow:worker`） | 中位（`sonnet`） | 上位（`opus`）: 記録先が設計判断（データモデル・フロー・複数モジュールにまたがる変更）を含む、実行側が原因の失敗ループでの昇格、または事前分類の 4 分類（聖域パス・マージ権限・層間契約・課金/法務。正本は `references/pre-classification.md`、ここに再掲しない）に当たる。**W の上限は `opus` で、`model: fable` の W は `scripts/agent-model-guard.sh` に拒否される** |
-| R1（読んで判断する役） | 上位（`opus`） | 仕様の対象がマージ条件・層間契約・課金/法務に触れるときは `--pre-class` を渡し、返った `role: decider` で `subagent_type: dev-workflow:decider` として spawn する（`general-purpose` に `model: fable` を付けない。聖域パスだけでは上げない） |
+| R1（読んで判断する役） | 上位（`opus`） | 仕様の対象がマージ条件・層間契約・課金/法務に触れるときは `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） として spawn する（`general-purpose` に `model: fable` を付けない。聖域パスだけでは上げない） |
 | G（`dev-workflow:gate-runner`） | 中位（`sonnet`） | 上げない。G の仕事は HEAD 固定・ラベル操作・宣言の書式照合・証拠の実在確認で、欠陥探索は Codex か `needs-reviewer` のレビュアーが担う |
 | V（画面確認役。`general-purpose`） | 中位（`sonnet`） | 上げない |
 | 引き継ぎの判定役（`needs-carryover-judge` を受けて本体が起こす） | 上位（`opus`） | 上位固定（`dev-workflow:decider`）。`SHARED_BUDGET_MODE=depleted` のときは起こさない（「判断できない」の記録を投稿して主に聞く側に倒す。(4) の needs-carryover-judge） |
 | 論点なしの確認役（`needs-no-point-check` を受けて本体が起こす） | 上位（`opus`） | 引き継ぎの判定役と同じ（`dev-workflow:decider`・depleted のときは起こさない） |
-| G が要求するレビュアー（読んで判断する役） | 上位（`opus`） | 既定の種別は `dev-workflow:reviewer`。レビュー対象がマージ条件・層間契約・課金/法務に触れるときは `--pre-class` を渡し、返った `role: decider` で `subagent_type: dev-workflow:decider` として起動する（従来経路では G の `needs-reviewer` の推奨モデルに従う。adapter 経路では `request` が返した `model` を使い、推奨モデルは参考値） |
+| G が要求するレビュアー（読んで判断する役） | 上位（`opus`） | 既定の種別は `dev-workflow:reviewer`。レビュー対象がマージ条件・層間契約・課金/法務に触れるときは `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） として起動する（従来経路では G の `needs-reviewer` の推奨モデルに従う。adapter 経路では `request` が返した `model` を使い、推奨モデルは参考値） |
 
-失敗の判断側・実行側の分類の定義は `templates/escalation-tripwires.md`。model は上の必読正本に従う。コンテキスト上限（`subagent-context.sh` が exit 2）は昇格の理由にはならず、モデルは変えない。手渡しは `references/decision-criteria.md` が正本。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す（容量・量の不明・個数では分割しない）。
+失敗の判断側・実行側の分類の定義は `templates/escalation-tripwires.md`。model は上の必読正本に従う。[op:context-refresh](../../references/develop-operations.md#op-context-refresh) でのコンテキスト上限超は昇格の理由にはならず、モデルは変えない。手渡しは `references/decision-criteria.md` が正本。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す（容量・量の不明・個数では分割しない）。
 
 ## 実行モード
 
 | モード | 起動 | 本体 | 対話 | 回す工程 |
 |---|---|---|---|---|
-| **interactive**（既定） | 人間が `/develop`・`/work-issue`・自然文で依頼 | そのセッション | AskUserQuestion で聞ける | (0)〜(4) 全部。複数 change はその場で change ごとに回す |
-| **channel** | 印 `DEV_WORKFLOW_UNATTENDED` のあるセッション、またはチャンネル（Discord など）のメッセージで依頼（常駐の開発エージェントが、オーナーからチャンネルで開発を頼まれたときの形） | そのセッション | チャンネルで聞く（AskUserQuestion は使わない） | (0)〜(4) 全部（G を起こし、PR の合格まで進む）。複数 change は interactive と同じ |
+| **interactive**（既定） | 人間が `/develop`・`/work-issue`・自然文で依頼 | そのセッション | [op:owner-ask](../../references/develop-operations.md#op-owner-ask) で聞ける | (0)〜(4) 全部。複数 change はその場で change ごとに回す |
+| **channel** | 印 `DEV_WORKFLOW_UNATTENDED` のあるセッション、またはチャンネル（Discord など）のメッセージで依頼（常駐の開発エージェントが、オーナーからチャンネルで開発を頼まれたときの形） | そのセッション | チャンネルで聞く（[op:owner-ask](../../references/develop-operations.md#op-owner-ask) の interactive 用の質問画面は使わない） | (0)〜(4) 全部（G を起こし、PR の合格まで進む）。複数 change は interactive と同じ |
 | **unmanned**（`--unmanned`） | loop-dev-agent の憲法 Step 3 から | **憲法のメイン自身**が develop の本体を務め、W / R1 をメインが spawn する | 質問は本体が代理送信し終了（1 サイクル 1 仕事） | (0)〜(3)。worktree は憲法側が用意したものを使う。(3) で W が Draft PR の作成と `agent-review:pending` の付与（憲法 Step 3 の 5〜6 に相当）まで行う。**(4) の G は起こさず**、憲法 Step 1（レビューモード）が次サイクル以降で担う |
 
 unmanned で複数 change に割れた場合（W が change 単位で子 issue を作って `blocked_by` で順序付けし、そのサイクルを終える。割り方が判断できないほど曖昧なときは子 issue を作らず、W が質問文・理由を return し、本体が代理送信して `needs-approval` で終える）の手順は、`references/roles/worker/spec.md`「分割判定」が正本。
@@ -272,5 +275,7 @@ W・R1 の起動指示の実行モードには interactive と書く（channel �
 
 ## その他の正本
 
-- worktree セットアップの自動化: worktree プラグインの `hooks/hooks.json`（`WorktreeCreate` / `SessionStart`）。
+- worktree セットアップの自動化: worktree プラグインの `hooks/hooks.json`（[op:workspace-prepare](../../references/develop-operations.md#op-workspace-prepare) の作成時処理 / [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の起動時処理）。
 - unmanned の外形（ラベル・Draft PR・キュー）: 各リポに配備された loop-dev-agent の憲法 `docs/agent-loop.md`（配布元が保守し、harness にテンプレートは無い）。
+
+`<plugin>` は [op:plugin-root](../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

@@ -113,7 +113,7 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 @test "review cap: default 2 rounds, needs-approval only when the approach must be re-chosen" {
   { loop_sec; cat "$REF"; } | grep -qE '2 ?周'
   { loop_sec; cat "$REF"; } | grep -q 'needs-approval'
-  { loop_sec; cat "$REF"; } | grep -q 'AskUserQuestion'
+  { loop_sec; cat "$REF"; } | grep -q 'op:owner-ask'
   { loop_sec; cat "$REF"; } | grep -qE 'unmanned.*(サイクル|終了)'
   # 3 周目の禁止は直し方の判定を通す続行に置き換わった（#722）
   run grep -qE '3 ?周目.*(例外|設けない)' "$REF"
@@ -289,7 +289,7 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 @test "condition check (#1121): the question to the owner, unmanned handover and label removal" {
   s="$(fix_cond_sec)"
   echo "$s" | grep -qF '指摘を直すか・捨ててよいかを聞かない'
-  echo "$s" | grep -qF 'AskUserQuestion'
+  echo "$s" | grep -qF 'op:owner-ask'
   echo "$s" | grep -qF '問いを PR（無ければ記録先）のコメントに書き'
   echo "$s" | grep -qF '待ち理由 `条件の問い`'
   echo "$s" | grep -qF '再開の手順 2 で得た答えを本体が同じ節に足して R1 に当て直させる'

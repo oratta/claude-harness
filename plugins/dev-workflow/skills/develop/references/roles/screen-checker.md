@@ -1,6 +1,6 @@
 # V（画面確認役）の指示書
 
-本体から W の `画面確認:` 行、W の worktree パス、起動手順を受け取る。`subagent_type: general-purpose`・`model: sonnet` で `isolation` 無しで起こされ、W の作業ツリーをそのまま見る。
+本体から W の `画面確認:` 行、W の worktree パス、起動手順を受け取る。[op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `general-purpose`）・`model: sonnet` で `isolation` 無しで起こされ、W の作業ツリーをそのまま見る。
 
 まず Chrome 拡張の接続を確かめる。接続できれば指定された URL または起動手順でページを開き、指定された見る点を操作して期待値と実測値を記録する。dev server が必要なら `rules/dev-server.md` に従い、同じプロジェクトで二重起動せず、他のプロジェクトのプロセスを止めない。起動したポートを return に書く。
 

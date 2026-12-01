@@ -185,7 +185,7 @@ gh api repos/$R/pulls/$N --jq .draft              # 実測確認（Draft）
 
 **合格後の CI の見張り**（上の実測確認が済んでから。手順 6 で合格しなかった PR には始めない）:
 
-- ゲートをメインセッションで回している場合: `plugins/dev-workflow/references/ci-watch.md` の手順で、`scripts/ci-watch.sh wait` を Bash ツールの `run_in_background` で起動して見張りを始める
+- ゲートをメインセッションで回している場合: `plugins/dev-workflow/references/ci-watch.md` の手順で、`scripts/ci-watch.sh wait` を Bash ツールの [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で起動して見張りを始める
 - ゲートをサブエージェント（develop の G など）が回している場合: 見張りを始めずに `passed` を return し、呼び出し側の本体に見張りを任せる（サブエージェントは背景タスクの完了で起こされない）
 
 待ち方・`--unrelated` の基準・一手ごとの動き・直し方は `references/ci-watch.md` が正本で、ここには再掲しない。直しで commit が積まれたら、`agent-review:passed` を外したまま見張りを続けて CI のやり直し・再度の直しを済ませ、`ready` になってから、この PR のゲートを手順 1 から取り直す。取り直したゲートに合格するまでマージ待ち・マージ依頼に進まない。
@@ -221,3 +221,5 @@ G は CI の見張りを始めずに `passed` を return する（背景タス�
 
 - 手順 4 で主に動作確認を依頼したとき、手順 5 の照合で主の許容待ちが残ったときは `stages/hold.md`（手順 6）へ進む。
 - 手順 5 で `agent-review:passed` を付けたら、ゲートは終わる（CI の見張りは手順 5 のとおり）。
+
+`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

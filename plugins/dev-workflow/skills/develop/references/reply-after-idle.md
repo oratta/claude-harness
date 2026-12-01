@@ -8,34 +8,22 @@
 
 ## 開始時の設定
 
-Claude の本体は、role 選択・工程・返事待ちより前に、現在の git worktree root を `<worktree>` として `python3 <plugin>/scripts/develop-idle-compaction.py --check <worktree>` を実行する（`<plugin>` はこの reference から `../../..` の絶対パス）。親・子・単発、interactive / unmanned を分けず、新セッションでの引き継ぎ・compact 後の再読でも同じ入口を使う。委譲された Codex worker は Claude の実設定を変更せず、本体が適用する。
+開始前・新セッションの引継ぎ・compact後の再読では、本体が [op:idle-config](../../../references/develop-operations.md#op-idle-config) を実行する。親・子・単発、interactive/unmannedで入口を分けず、本体と委譲役の設定対象を区別する。
 
-- exit 0: disk 上は false 済み。書き込まない
-- exit 2: `python3 <plugin>/scripts/develop-idle-compaction.py --apply <worktree>` で `.claude/settings.local.json` の最上位 `idleCompaction` だけを boolean false にする。無ければそのキーだけのファイルを作る。書く前に共有 `info/exclude` へ同ファイルの 1 行を足し（既にあれば足さない）、porcelain に出さない。書けなければ設定も書かず失敗
-- exit 1 または apply 失敗: 対象パスと原因を記録して開始を止める。壊れた JSON・重複キー・非 object・読めない設定・symlink を上書きせず、部品は symlink を追わない
+変更対象は作業ツリーの idleCompaction だけで、通常の自動compact・既存の子の起動設定・再読込は維持する。他キー・別ファイル・symlink先は承認範囲外。#1385のマージ時の主の許容を継続適用の承認とし、それ以前に実設定へ適用しない。R1の承認は代用しない。設定を戻す場合は主が差分を確認・承認し、対象キーだけを戻す。
 
-これは #1385 の PR に記す「develop 開始時、現在の worktree の `.claude/settings.local.json` の idleCompaction だけを false にする。他の設定値は保持し、ホーム・共有設定には書かない。共有 `info/exclude` へ同ファイルの 1 行だけ足す」という継続適用への、主のマージ承認（リスク宣言の許容）を一度の承認とする仕組み。承認後は新しい worktree でも操作の承認確認・追加質問はしない。他キー・別ファイル・symlink 先は範囲外（上記 exclude の 1 行は範囲内）で、従来の聖域承認を要する。R1 APPROVE やエージェントの投稿を主の承認に代えず、マージ承認前の実設定には apply しない。部品の検証は一時 git repo で行う。
+既にfalseなら書き込まない。設定の検査/適用が失敗したら対象と理由を記録して開始を止める。disk上の成功とlive反映を分け、起動引数・起動前の値・実効値の機械確認で判断する。機械確認でoffなら追加質問なしで進む。off/onとも不明なら「未確認」を開始コメントに一度記録し、止めずに進む（待機中のcompact一回は既存再読込で戻す）。onと判明したら同じworktreeの新セッションで再確認し、channel/unmannedで再起動できなければ開始を止める。on判明後の再起動でもoffを確認できなければ止める。起動後のdisk適用だけでlive offと報告しない。
 
-設定は同じ worktree の他セッションにも残り、終了時に自動復元しない。通常の自動 compact（会話が上限近くに達したとき）と既存の compact 後の手順書再読み込み hook は維持する。子の既存 `--settings '{"idleCompaction":false}'` も残す。戻すときは主が差分を確認・承認し、このキーだけ元の値に戻すか、元々無ければ削除する。設定ファイル全体を復元しない。
-
-disk 上の成功を live 反映済みとは扱わない。check / apply の後は次の機械確認で判断し、確認した根拠と限界を記録する。
-
-- 新規 worktree の子でも、現在のプロセスの起動引数を確認して `--settings '{"idleCompaction":false}'` が渡っており、矛盾する上書き指定が無ければ主に聞かず進む。local ファイルが無く check が exit 2 でも承認済み apply 後にこの経路を使う
-- 既存 local false（check exit 0）は書き込まない。起動前から false で、矛盾する起動引数が無いと機械確認できた新セッション、または実効値を機械確認して off だったセッションも主に聞かず進む。起動時の値が不明、起動後の apply だけ、または上書き指定と矛盾する場合は disk false だけで現在の実効 off を断定しない
-- 上の根拠が得られた場合は interactive / unmanned とも追加確認を求めない。主の `/config` 確認は初回の実機検証に限る
-- 機械確認で off を確かめられず、on の証拠も無いとき（起動時の値が不明、起動後の apply だけ）は、interactive / unmanned とも再起動を求めず、主にも聞かず、止まらずに進む。「未確認」と develop 開始コメントに記録する。起きうるのは待機中のコンパクト 1 回で、compact 後の手順書再読み込み hook で戻せる。apply 前の disk の値は on の証拠にしない。on 判明の記録があるセッションはこの扱いにせず、下の on 判明の規則に従う。compact 後の再読で既に同じ記録があれば書き足さない
-- on と判明した場合（矛盾する上書き指定は on 判明として扱う）は未反映として、状態と on 判明を issue に記録し、同じ worktree の新セッションで再起動して入口から機械確認する。interactive は主に新しいセッションでの再開を案内して終える。channel / unmanned は本体が新しいセッションを開けないので、記録して開始を止める。on 判明の記録がある再起動後のセッションでなお off を確認できなければ開始を止めて報告する
-
-機械確認した設定・起動引数を超えて「live で off」とは報告しない。マージ後の親・子・単発の初回の実機検証と 60 分観測は `changes/1385.md` のチェックリストに従う。
+設定・起動引数を超える反映の主張はしない。初回実機・60分観測はchanges/1385.mdを使う。
 
 ## アイドル時のコンパクトの扱い
 
 | セッション | 扱い | 付ける場所 |
 |---|---|---|
 | 子 | 切る | `epic-dispatch.sh launch` が子の起動コマンドの `<cmd>` と `--model` のあいだに `--settings '{"idleCompaction":false}'` を付ける（端末が無い子を起動し直す `reply` も同じ）。そのプロセスだけに効き、通常の自動コンパクト（会話が上限に近づいたときのもの）は止めない。Claude Code v2.1.290 以降が要る |
-| 親 | 切る | `SKILL.md` の共通入口で worktree の `.claude/settings.local.json` の idleCompaction を false にする。単発も同じ |
+| 親 | 切る | `SKILL.md` の共通入口で worktree の 作業ツリーの設定ファイル の idleCompaction を false にする。単発も同じ |
 
-どちらも `~/.claude/settings.json` には置かない。worktree の `.claude/settings.local.json` だけを使い、承認範囲・反映確認・戻し方は共通入口に従う。子の既存の起動オプションは補助として残す。この変更より前に起動された子は従来の設定でコンパクトされうる。
+どちらも ホームの共有設定 には置かない。worktree の 作業ツリーの設定ファイル だけを使い、承認範囲・反映確認・戻し方は共通入口に従う。子の既存の起動オプションは補助として残す。この変更より前に起動された子は従来の設定でコンパクトされうる。
 
 ## そのまま送るか、起動し直すか（子）
 
@@ -54,7 +42,7 @@ disk 上の成功を live 反映済みとは扱わない。check / apply の後�
 
 - **子の端末の有無**: 子のワークスペースに端末が残っているか（確かめるのは `scripts/epic-dispatch.sh reply` で、端末が無ければ起動し直して返事を付ける。#1034）
 - **会話量 N**: 同じトランスクリプトを `plugins/dev-workflow/scripts/subagent-context.sh --file <トランスクリプト>` で測った `context_tokens`。最後の有効な assistant usage の input・cache_creation・cache_read の合計で、出力や累計や compact 前の最大値ではない。末尾の API エラーや全部 0 の usage は飛ばす。exit 0 と 2 はどちらも計測成功として値を比較する
-- **最後のリクエストの時刻**: 子のワークツリーのセッションのトランスクリプト（`~/.claude/projects/` 配下の jsonl）の最後のリクエストの時刻
+- **最後のリクエストの時刻**: 子のワークツリーのセッションのトランスクリプト（[op:usage-record](../../../references/develop-operations.md#op-usage-record) の実測ログ 配下の jsonl）の最後のリクエストの時刻
 
 自動判定は `epic-dispatch.sh` が行う。会話量条件と時間条件は独立した OR で、`compact_boundary` は除外条件にしない。会話量を読めなくても時間条件が真なら、時刻を読めなくても会話量条件が真なら起動し直す。どちらも真と確認できなければそのまま送る。本体ログが無い・一意に決まらない・読めない場合も同じ（端末なしは既存の送信処理に従う）。
 

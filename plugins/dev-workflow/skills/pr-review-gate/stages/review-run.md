@@ -17,9 +17,9 @@
 | 順位 | 手段 | 使い方 | 使う条件 |
 |---|---|---|---|
 | **既定** | Codex CLI | `codex exec -c approval_policy=never -c model_reasoning_effort=medium -` 直叩き、または companion 経由（`/codex:adversarial-review --background --base origin/main` / `codex:codex-rescue` サブエージェント） | **full** と判定し、Codex がオンのとき（full ではまずここから試す。オフのときは表の下の「Codex がオフのとき」） |
-| フォールバック | Task サブエージェント | Agent ツール（`subagent_type: dev-workflow:reviewer`）に受け入れ条件＋diff 範囲＋`stages/reviewer-brief.md` のレビュアー向け指示ブロックを渡す。差分が 600 行を超えた一周目は `stages/prepare.md` 2-0 の区画ごとに起こす | ① **light** と判定したとき（最初からこれ）② full だが Codex CLI が使えないとき（実測したバイナリ無し・認証切れ・タイムアウト）③ full で Codex がオフのとき（設定） |
+| フォールバック | Task サブエージェント | [op:role-start](../../../references/develop-operations.md#op-role-start)（[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:reviewer`））に受け入れ条件＋diff 範囲＋`stages/reviewer-brief.md` のレビュアー向け指示ブロックを渡す。差分が 600 行を超えた一周目は `stages/prepare.md` 2-0 の区画ごとに起こす | ① **light** と判定したとき（最初からこれ）② full だが Codex CLI が使えないとき（実測したバイナリ無し・認証切れ・タイムアウト）③ full で Codex がオフのとき（設定） |
 
-**Codex がオフのとき**: full と判定したあと、Codex を試す前に最初の 1 手として `python3 <plugin>/scripts/usage_view.py --codex-enabled` を実行する（`on` か `off` を 1 行出し、常に exit 0。`accounts.json` の `codex.enabled` が `false` のときだけ `off`）。`off` なら、バイナリ探索（`command -v codex`）も Codex の呼び出しもしないで、Task サブエージェント（`subagent_type: dev-workflow:reviewer`）でレビューする。`on` なら表の既定どおり Codex から試す。出力が `on` でも `off` でもない（コマンドが失敗した）ときは `on` と同じに扱い、その出力を `実行コマンド` の証拠に書く。設定ファイルを自分で読まず、このコマンドの出力だけで分岐する。オフは利用者が明示した設定で、下の三条件の実測ではない（未試行の Codex を不可と推測することの禁止には当たらない）。変わるのはレビュー実行者だけで、light の判定・手順 3 のリスク宣言・手順 4 の動作確認・fail-closed の判定順序は変わらない。新 Codex モードと develop の adapter 経路には適用しない。
+**Codex がオフのとき**: full と判定したあと、Codex を試す前に最初の 1 手として `python3 <plugin>/scripts/usage_view.py --codex-enabled` を実行する（`on` か `off` を 1 行出し、常に exit 0。`accounts.json` の `codex.enabled` が `false` のときだけ `off`）。`off` なら、バイナリ探索（`command -v codex`）も Codex の呼び出しもしないで、Task サブエージェント（[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:reviewer`））でレビューする。`on` なら表の既定どおり Codex から試す。出力が `on` でも `off` でもない（コマンドが失敗した）ときは `on` と同じに扱い、その出力を `実行コマンド` の証拠に書く。設定ファイルを自分で読まず、このコマンドの出力だけで分岐する。オフは利用者が明示した設定で、下の三条件の実測ではない（未試行の Codex を不可と推測することの禁止には当たらない）。変わるのはレビュー実行者だけで、light の判定・手順 3 のリスク宣言・手順 4 の動作確認・fail-closed の判定順序は変わらない。新 Codex モードと develop の adapter 経路には適用しない。
 
 Codex CLI は区画に分けず差分全体を渡す。150,000 トークンの上限は Claude のサブエージェントの hook の上限で Codex には掛からず、三表が欠けた場合は G の機械照合が fail-closed で止める。
 
@@ -49,11 +49,11 @@ adapter の Codex PR レビューは exit 0 / completed / error_kind=null / revi
 実待ち時間: <タイムアウト時の実測値、完了未確認 | 未実行（adapter 経路） | 未実行（Codex オフ）>
 ```
 
-**Task サブエージェントのモデルは明示指定する（Agent ツールの `model` パラメータ）**:
+**Task サブエージェントのモデルは明示指定する（[op:role-start](../../../references/develop-operations.md#op-role-start)の `model` パラメータ）**:
 
 - **種別は `dev-workflow:reviewer`。** 読み取りと `Bash`（差分・`git grep`・テストの再実行）だけを持つレビュアー用の種別で、編集の道具を持たない（定義は `agents/reviewer.md`）。develop 以外から回すときも、この種別で起こす。
 - **既定は `opus`。** モデル未指定のサブエージェントは親セッションのモデルを継承するため、親が Fable のセッションではフォールバックのたびに Fable レビューが自動発火し、週次枠を無言で消費する（主が避けたいと明言している消費）。レビューの価値の中心は「実装者と別の目」であり、モデルの最高性能ではない。
-- **Fable に上げるときは `model` ではなく種別で上げる**: 次の両方を満たすときだけ `subagent_type: dev-workflow:decider` で spawn する（`general-purpose` に `model: fable` は付けない。`scripts/agent-model-guard.sh` が PreToolUse で拒否する）。①変更が壊れると影響の重い部分（マージ条件の判定・レート/使用量制御・エージェントの行動規約）に触れている ② active スロットの Fable 週次の実効値（`~/.claude/.usage-snapshot` の `fable_weekly_pct` をリセット時刻で読み替えた値。取得からの経過時間では捨てない）で、Fable 週次枠に余裕がある（`FABLE_BUDGET_MODE=exhausted` 相当なら種別はそのままに `model: opus` へ落とす）。判断根拠を PR コメントのレビュー実行者行に添える（例: `レビュー実行者: dev-workflow:decider（fable — マージ判定に接触・週次残 40%）`）。決める役は `Bash` を持たないので、レビュー結果の PR コメント投稿はゲートを回す側が代理で行う。
+- **Fable に上げるときは `model` ではなく種別で上げる**: 次の両方を満たすときだけ [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で spawn する（`general-purpose` に `model: fable` は付けない。`scripts/agent-model-guard.sh` が PreToolUse で拒否する）。①変更が壊れると影響の重い部分（マージ条件の判定・レート/使用量制御・エージェントの行動規約）に触れている ② active スロットの Fable 週次の実効値（`~/.claude/.usage-snapshot` の `fable_weekly_pct` をリセット時刻で読み替えた値。取得からの経過時間では捨てない）で、Fable 週次枠に余裕がある（`FABLE_BUDGET_MODE=exhausted` 相当なら種別はそのままに `model: opus` へ落とす）。判断根拠を PR コメントのレビュー実行者行に添える（例: `レビュー実行者: dev-workflow:decider（fable — マージ判定に接触・週次残 40%）`）。決める役は `Bash` を持たないので、レビュー結果の PR コメント投稿はゲートを回す側が代理で行う。
 
 **Codex の呼び出し規約**（2026-08-07 の調査で確定。守らないと「原因不明のタイムアウト」になる）:
 
@@ -93,11 +93,11 @@ companion 有無: <有 / 無>
 
 ### レビューの実行者（G は孫を持てない）
 
-G はサブエージェントなので Agent ツールを持たず、Task サブエージェントを自分では起こせない。`レビュー経路: 従来`、または新しい G の起動指示に行が無いとき、pr-review-gate 手順 2-1 の従来モードの優先順を次のように読み替える。新 Codex モードは App Server 固定で、以下の exec / Claude fallback は適用しない:
+G はサブエージェントなので [op:role-start](../../../references/develop-operations.md#op-role-start)を持たず、Task サブエージェントを自分では起こせない。`レビュー経路: 従来`、または新しい G の起動指示に行が無いとき、pr-review-gate 手順 2-1 の従来モードの優先順を次のように読み替える。新 Codex モードは App Server 固定で、以下の exec / Claude fallback は適用しない:
 
 | 判定 | 実行者 | G の動き |
 |---|---|---|
-| **full**（既定） | Codex CLI | G の **Bash から直接**呼ぶ。どちらか: (a) `codex exec -c approval_policy=never -c model_reasoning_effort=medium -` を `run_in_background` で起動する（レビュー指示は引数に埋めず、ファイルに保存して標準入力から渡す。書き方は下の正本）、(b) codex プラグインの `scripts/codex-companion.mjs`（`~/.claude/plugins/marketplaces/*/plugins/codex/scripts/codex-companion.mjs` を path-discovery で特定）に `task … --effort medium` を投げる。**どちらの経路も完了の確認は下の「Codex の起動と完了確認」**（起動しただけで出力ファイルを読んで済ませない）。slash command `/codex:adversarial-review` と `codex:codex-rescue` サブエージェントは **G からは使えない**（前者は本体専用の slash command、後者は Agent ツールを要する）。`--effort minimal` は 400 エラーになるので使わない |
+| **full**（既定） | Codex CLI | G の **Bash から直接**呼ぶ。どちらか: (a) `codex exec -c approval_policy=never -c model_reasoning_effort=medium -` を [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で起動する（レビュー指示は引数に埋めず、ファイルに保存して標準入力から渡す。書き方は下の正本）、(b) codex プラグインの `scripts/codex-companion.mjs`（`~/.claude/plugins/marketplaces/*/plugins/codex/scripts/codex-companion.mjs` を path-discovery で特定）に `task … --effort medium` を投げる。**どちらの経路も完了の確認は下の「Codex の起動と完了確認」**（起動しただけで出力ファイルを読んで済ませない）。slash command `/codex:adversarial-review` と `codex:codex-rescue` サブエージェントは **G からは使えない**（前者は本体専用の slash command、後者は [op:role-start](../../../references/develop-operations.md#op-role-start)を要する）。`--effort minimal` は 400 エラーになるので使わない |
 | **full** で Codex がオフ（手順 2-1 の「Codex がオフのとき」の判定が `off`。Codex を試す前に確かめる） | 本体が spawn するレビュアー | Codex を試さない（バイナリ探索もしない）。`needs-reviewer` を return し、根拠に `Codex オフ（設定）` と書く（書式は `stages/prepare-reviewer.md` の「G として動くとき（develop）」節。証拠欄は手順 2-1 の雛形のオフの値） |
 | **full** だが Codex が使えない（実測したバイナリ無し・認証切れ・タイムアウト＝下記の正本が定める総待ちの上限に達した） | 本体が spawn するレビュアー | `needs-reviewer` を return する（書式は `stages/prepare-reviewer.md` の「G として動くとき（develop）」節） |
 | **light** | 本体が spawn するレビュアー | `needs-reviewer` を return する（書式は `stages/prepare-reviewer.md` の「G として動くとき（develop）」節） |
@@ -110,7 +110,7 @@ Codex の出力全文を本体に流さない。`変更点の一覧`・`照合�
 
 ### Codex の起動と完了確認（待ちでターンを終えない）
 
-**完了通知を当てにしてターンを終えてはならない。** G は名前付きサブエージェントなので、自分が起動した背景タスクの完了では再起動されない。起動は `run_in_background` のままでよく、**完了の確認だけを同一ターン内の前景ポーリングで行う**。
+**完了通知を当てにしてターンを終えてはならない。** G は名前付きサブエージェントなので、自分が起動した背景タスクの完了では再起動されない。起動は [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 のままでよく、**完了の確認だけを同一ターン内の前景ポーリングで行う**。
 
 **待ち方の正本は `plugins/dev-workflow/references/subagent-waiting.md`。** 起動と完了確認の雛形（`codex exec` 直叩き経路・companion 経路）・待ち値・完了シグナルの作り方・総待ちの上限はすべてそこにあるので、**Codex を起動する前に開いて雛形どおりに実行する**。ここには再掲しない（同じ手順を 2 か所に置くと片方だけ古くなる。古いほうの手順に従うと、事実と違う判定でゲートを通すことになる）。
 
@@ -120,3 +120,5 @@ Codex の出力全文を本体に流さない。`変更点の一覧`・`照合�
 
 - レビュアーには `stages/reviewer-brief.md` のレビュアー向け指示ブロックを渡す。
 - レビュー結果を受け取ったら、指摘が残っていれば `stages/triage.md`、残っていなければ `declarations.md`（手順 3・3-b）へ進む。
+
+`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

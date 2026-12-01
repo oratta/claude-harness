@@ -180,7 +180,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '(3b) archive＋PR＋仕様宣言' <<<"$s"
   # 「(3) をこれより細かく切らない」の箇条は本体向けの理由なので develop の SKILL.md の (3) に移した（#556）
   if grep -qF 'これより細かく' <<<"$s"; then echo "common.md に (3) を細かく切らない箇条が残っている" >&2; return 1; fi
-  step3="$(awk '/^\(3\) W を SendMessage で再開/{f=1} f&&/^\(4\) /{exit} f' "${PLUGIN_DIR}/skills/develop/SKILL.md")"
+  step3="$(awk '/^\(3\) W を .*op:role-resume.*で再開/{f=1} f&&/^\(4\) /{exit} f' "${PLUGIN_DIR}/skills/develop/SKILL.md")"
   grep -qF 'これより細かく' <<<"$step3"
   grep -q '固定分' <<<"$step3"
   grep -qF 'Red のまま止まったテストから再出発' <<<"$step3"
@@ -262,7 +262,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   ! grep -qE '3 ?周目.*(例外|設けない)' "$REVIEWER" || return 1
   grep -qF '直し方の判定' "$REVIEWER"
   grep -q 'needs-approval' "$REVIEWER"
-  grep -q 'AskUserQuestion' "$REVIEWER"
+  grep -qF 'op:owner-ask' "$REVIEWER"
   grep -qE 'unmanned.*(サイクル|終了)' "$REVIEWER"
 }
 
@@ -425,13 +425,13 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF 'G 自身は選び直さない' "$real_gate"
   grep -F '| G（`dev-workflow:gate-runner`）' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '中位（`sonnet`）'
   grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '上位（`opus`）'
-  grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF 'subagent_type: dev-workflow:decider'
+  grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '担当種別 `dev-workflow:decider`'
   ! gate_scope | grep -q 'マージ条件・聖域・層間契約' || return 1
   ! gate_scope | grep -q '聖域・層間契約による' || return 1
   ! gate_scope | grep -qE '実装品質起因なら.*`model: fable`' || return 1
   # 旧ラダー（実行役を 1 段ずつ上げる）は残さず、決める役の種別で上げる
   ! gate_scope | grep -q '1 段上' || return 1
-  grep -F '| R1（' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF 'subagent_type: dev-workflow:decider'
+  grep -F '| R1（' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '担当種別 `dev-workflow:decider`'
   grep -qF '一方だけ' "${TRIAGE}"
   grep -qF '実行役を最上位の格に上げない' "${TRIAGE}"
   grep -qF '`general-purpose` に `model: fable` は付けない' "${PREPARE}"
@@ -547,8 +547,9 @@ $(cat "$rd")"
 }
 
 @test "SKILL.md forbids isolation: remote for W / G" {
-  grep -q 'isolation: "remote"' "${PLUGIN_DIR}/skills/develop/SKILL.md"
-  grep -qE '(remote.*使わない|remote.*起こしてはならない)' "${PLUGIN_DIR}/skills/develop/SKILL.md"
+  grep -qF 'op:workspace-prepare' "${PLUGIN_DIR}/skills/develop/SKILL.md"
+  grep -qF 'isolation: "remote" は禁止' "${PLUGIN_DIR}/references/develop-providers/claude.md"
+  grep -qF 'remote 分離は禁止' "${PLUGIN_DIR}/skills/develop/SKILL.md"
 }
 
 @test "gate-runner.md: commit is also main's job, not G's" {
@@ -953,7 +954,7 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
 }
 
 @test "gate-runner (#554): no adapter-route sticky rule remains in gate-runner.md, SKILL.md or codex-develop.md" {
-  cd_md="${PLUGIN_DIR}/references/codex-develop.md"
+  cd_md="${PLUGIN_DIR}/references/develop-providers/claude.md"
   sk="${PLUGIN_DIR}/skills/develop/SKILL.md"
   for f in "$GATE" "$sk" "$cd_md"; do
     if grep -qF 'adapter 経路を保持する' "$f"; then echo "sticky rule in $f"; return 1; fi
@@ -1033,17 +1034,18 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
 
 @test "role types and screen checker are wired through develop" {
   skill="${PLUGIN_DIR}/skills/develop/SKILL.md"
-  codex="${PLUGIN_DIR}/references/codex-develop.md"
+  codex="${PLUGIN_DIR}/references/develop-providers/claude.md"
   screen="${ROLES}/screen-checker.md"
   grep -E '^\| 作業者 ' "$skill" | grep -qF 'dev-workflow:worker'
   grep -E '^\| ゲート実行者 ' "$skill" | grep -qF 'dev-workflow:gate-runner'
   grep -E '^\| 画面確認' "$skill" | grep -qF '**V**'
-  section "$skill" '1 ループ' | grep -qF 'subagent_type: dev-workflow:worker'
-  section "$skill" '1 ループ' | grep -qF 'subagent_type: dev-workflow:gate-runner'
-  grep -m1 'subagent_type: dev-workflow:worker' "$W_COMMON"
-  grep -m1 'subagent_type: dev-workflow:gate-runner' "$GATE"
+  section "$skill" '1 ループ' | grep -qF '担当種別 `dev-workflow:worker`'
+  section "$skill" '1 ループ' | grep -qF '担当種別 `dev-workflow:gate-runner`'
+  grep -m1 '担当種別 `dev-workflow:worker`' "$W_COMMON"
+  grep -m1 '担当種別 `dev-workflow:gate-runner`' "$GATE"
   ! worker_all | grep -q 'W が `/wt-setup`' || return 1
-  section "$skill" 'worktree の用意' | grep -qF '/wt-setup'
+  section "$skill" 'worktree の用意' | grep -qF 'op:workspace-prepare'
+  grep -qF '/wt-setup' "${PLUGIN_DIR}/references/develop-providers/claude.md"
   grep -qF 'openspec new change' "$W_SPEC"
   grep -qF 'openspec validate' "$W_IMPL"
   grep -qF 'openspec archive' "$W_FINISH"
@@ -1072,24 +1074,24 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
 }
 
 @test "codex-develop: Claude W and G agent types follow the actual phases" {
-  codex="${PLUGIN_DIR}/references/codex-develop.md"
+  codex="${PLUGIN_DIR}/references/develop-providers/claude.md"
   grep -qF 'phase `spec`／`implement`／`finish` は `dev-workflow:worker`' "$codex"
   grep -qF 'phase `gate` は `dev-workflow:gate-runner`' "$codex"
 }
 
 @test "codex-develop: explore and summarize keep the general-purpose agent type" {
-  codex="${PLUGIN_DIR}/references/codex-develop.md"
+  codex="${PLUGIN_DIR}/references/develop-providers/claude.md"
   grep -qF '`explore`・`summarize` role は `general-purpose`' "$codex"
 }
 
 @test "reviewer spawn: every reviewer spawn instruction names dev-workflow:reviewer, not general-purpose (#650)" {
   review_run="${PLUGIN_DIR}/skills/pr-review-gate/stages/review-run.md"
   skill="${PLUGIN_DIR}/skills/develop/SKILL.md"
-  codex="${PLUGIN_DIR}/references/codex-develop.md"
+  codex="${PLUGIN_DIR}/references/develop-providers/claude.md"
   # prepare.md: needs-reviewer の段落と推奨モデルの行
   para="$(grep -F '本体はこれを読んでレビュアー' "$PREPARE")"
   [ -n "$para" ]
-  grep -qF 'subagent_type: dev-workflow:reviewer' <<<"$para"
+  grep -qF '担当種別 `dev-workflow:reviewer`' <<<"$para"
   if grep -qF 'subagent_type: general-purpose' <<<"$para"; then return 1; fi
   grep -qF '`general-purpose` に `model: fable` は付けない' <<<"$para"
   rec="$(grep -E '^- 推奨モデル:' "$PREPARE")"

@@ -55,4 +55,6 @@ issue で承認済み — issue #<N> の目的: 「<本文からの引用>」
 
 **合格したら主に 1 回だけ事後報告する。** issue で承認済みで合格したら、宣言コメントの URL と、引用した issue の文と、当たった分類を 1 回で主に伝える（主が一度も見ないまま通った変更に、後から気づけるようにするため）。ゲートをメインセッションで回しているならその場で伝え、develop の G なら passed の return の `issue で承認済み:` の行に書き、本体が主に伝える。主が後から許容しないと答えたら、手順6の表の「不許容」の行と同じ扱い（revert を含む代替案の検討）にする。
 
+`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。
+
 出口: 宣言のときは `declarations.md` の手順 3、確かめ直しのときは `stages/pass.md` の手順 5 へ戻る。

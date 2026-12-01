@@ -16,7 +16,7 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SKILL="${PLUGIN_DIR}/skills/develop/SKILL.md"
   HANDOVER="${PLUGIN_DIR}/skills/develop/references/handover.md"
-  COMMAND="${PLUGIN_DIR}/commands/develop.md"
+  COMMAND="${PLUGIN_DIR}/skills/develop/references/entry.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   gate_test_docs
 }
@@ -112,7 +112,7 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   printf '%s' "$s" | grep -qF 'develop 開始コメント'
   printf '%s' "$s" | grep -qF 'dispatch 記録'
   printf '%s' "$s" | grep -qF '最新の `PR トークン上限:`'
-  printf '%s' "$s" | grep -qF 'SendMessage しない'
+  printf '%s' "$s" | grep -qF '[op:role-resume](../../../references/develop-operations.md#op-role-resume) しない'
 }
 
 @test "resume: scope paragraph has the four elements" {
