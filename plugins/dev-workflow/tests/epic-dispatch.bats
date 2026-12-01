@@ -3667,7 +3667,8 @@ infer_ready() {
   printf '%s\n' "$r" | grep -qF 'epic-dispatch.sh route'
   printf '%s\n' "$r" | grep -qF 'launch'
   printf '%s\n' "$r" | grep -qF 'wait'
-  printf '%s\n' "$r" | grep -qF 'run_in_background'
+  printf '%s\n' "$r" | grep -qF 'op:role-wait'
+  grep -qF 'run_in_background' "$PLUGIN_DIR/references/develop-providers/claude.md"
 }
 
 @test "skill: epic run section's launch line documents --base and EPIC_DISPATCH_BASE" {
@@ -3861,7 +3862,8 @@ REFS
   grep -qF 'いつでも使える' "$refs/epic-subagent.md"
   grep -F 'kept' "$refs/epic-subagent.md" | grep -F '本体 worktree' | grep -qF '無い'
   grep -qF '別のリポジトリの子は W に渡さない' "$refs/epic-subagent.md"
-  grep -qF 'isolation: "worktree"' "$refs/epic-subagent.md"
+  grep -qF 'op:workspace-prepare' "$refs/epic-subagent.md"
+  grep -qF 'isolation: "worktree"' "$PLUGIN_DIR/references/develop-providers/claude.md"
   grep -F '**別セッション方式とサブエージェント方式に共通**' "$refs/epic.md"
   ! grep -qF '両経路に共通' "$refs/epic.md" || return 1
   grep -F 'follow-up の issue を作る前に読む' "$SKILL" | grep -qF '「別セッション方式とサブエージェント方式に共通」' || return 1
@@ -4460,7 +4462,8 @@ orca_cmd_scripts() {
   grep -E '^\| 子 \|' "$f" | grep -qF 'v2.1.290'
   run grep -E '^\| 子 \|.*CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
   run grep -F 'EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
-  grep -F 'settings.json' "$f" | grep -qF '置かない'
+  grep -F 'ホームの共有設定' "$f" | grep -qF '置かない'
+  grep -F 'idleCompaction' "$PLUGIN_DIR/references/develop-providers/claude.md" | grep -qF 'ホーム・共有設定には書かない'
 }
 
 @test "reply-after-idle: the child table relaunches at 60 minutes or more and the basis overturns #1039" {
