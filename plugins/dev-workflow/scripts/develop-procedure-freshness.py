@@ -20,8 +20,8 @@ def run(*args, **kwargs):
                           stderr=subprocess.PIPE, **kwargs).stdout
 
 
-def git(repo, *args):
-    return run('git', '-C', str(repo), *args)
+def git(repo, *args, **kwargs):
+    return run('git', '-C', str(repo), *args, **kwargs)
 
 
 def target(name):
@@ -74,34 +74,59 @@ def record_url(value):
     return urlunsplit((url.scheme, url.netloc, path, '', ''))
 
 
-def preview_tuple(args, loaded):
-    worktree = Path(args.preview_worktree).resolve()
+def preview_location(worktree):
     actual = Path(git(worktree, 'rev-parse', '--show-toplevel').decode().strip()).resolve()
     if actual != worktree:
         raise ValueError('元 worktree root を指定してください')
-    head = git(worktree, 'rev-parse', 'HEAD').decode().strip()
-    if loaded != fingerprint(worktree / PREFIX) or loaded != tree_fingerprint(worktree, head):
-        raise ValueError('3者の指紋不一致: 対象内容を先に commit してください')
     directory = Path(git(worktree, 'rev-parse', '--absolute-git-dir').decode().strip()).resolve()
     common = Path(git(worktree, 'rev-parse', '--git-common-dir').decode().strip())
     if directory == (worktree / common).resolve():
         raise ValueError('共有 git-common-dir には印を発行できません: linked worktree を指定してください')
-    return directory / MARK, dict(schema_version=1, loaded_plugin_root=str(args.loaded_plugin_root),
-                                 worktree_root=str(worktree), worktree_head=head,
-                                 procedure_fingerprint=loaded, record_url=args.record)
+    return directory / MARK
+
+
+def preview_identity(args, loaded, worktree):
+    head = git(worktree, 'rev-parse', 'HEAD').decode().strip()
+    if loaded != fingerprint(worktree / PREFIX) or loaded != tree_fingerprint(worktree, head):
+        raise ValueError('3者の指紋不一致: 対象内容を先に commit してください')
+    return dict(schema_version=1, loaded_plugin_root=str(args.loaded_plugin_root),
+                worktree_root=str(worktree), worktree_head=head,
+                procedure_fingerprint=loaded, record_url=args.record)
+
+
+def preview_tuple(args, loaded):
+    worktree = Path(args.preview_worktree).resolve()
+    return preview_location(worktree), preview_identity(args, loaded, worktree)
 
 
 def valid_preview(args, loaded):
     if not args.preview_worktree:
         return False
     try:
-        path, expected = preview_tuple(args, loaded)
+        worktree = Path(args.preview_worktree).resolve()
+        path = preview_location(worktree)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        if args.record is not None:
+            print(f'警告: マージ前の印を無視します: {exc}', file=sys.stderr)
+        return False
+    try:
         actual = json.loads(readable(path))
+        expected = preview_identity(args, loaded, worktree)
+        if args.record is None:
+            # Launch has no issue argument. Require the mark's record to be canonical.
+            record = actual.get('record_url') if isinstance(actual, dict) else None
+            if not isinstance(record, str):
+                raise ValueError('印の記録先が不正')
+            expected['record_url'] = record_url(record)
         if actual != expected or type(actual.get('schema_version')) is not int:
             raise ValueError('印の tuple 不一致')
         return True
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f'警告: マージ前の印を無視します: {exc}', file=sys.stderr)
+        if args.record is None:
+            if not isinstance(exc, FileNotFoundError):
+                print('警告: マージ前の印を無視します', file=sys.stderr)
+        else:
+            print(f'警告: マージ前の印を無視します: {exc}', file=sys.stderr)
         return False
 
 
@@ -126,28 +151,18 @@ def record_continue(args, reason, fetched=False):
     return 0
 
 
-def check(args, loaded):
-    # Validate an explicit preview even if main later proves identical/unavailable.
-    preview = valid_preview(args, loaded)
-    if not args.comparison_repo:
-        return record_continue(args, 'comparison-repo-unavailable')
+def fetch_main(repo, timeout=None):
+    git(repo, 'fetch', '--no-tags', 'origin',
+        '+refs/heads/main:refs/remotes/origin/main', timeout=timeout)
+    return git(repo, 'rev-parse', 'refs/remotes/origin/main').decode().strip()
+
+
+def compare(args, loaded, tip, is_preview):
     try:
-        git(args.comparison_repo, 'rev-parse', '--git-dir')
-    except (OSError, subprocess.CalledProcessError):
-        return record_continue(args, 'comparison-repo-unavailable')
-    try:
-        git(args.comparison_repo, 'fetch', '--no-tags', 'origin',
-            '+refs/heads/main:refs/remotes/origin/main')
-    except (OSError, subprocess.CalledProcessError):
-        return record_continue(args, 'origin-main-fetch-failed')
-    try:
-        tip = git(args.comparison_repo, 'rev-parse', 'refs/remotes/origin/main').decode().strip()
         if loaded == tree_fingerprint(args.comparison_repo, tip):
-            emit('same', procedure_fingerprint=loaded, main_tip=tip)
-            return 0
-        if preview:
-            emit('preview', procedure_fingerprint=loaded, main_tip=tip)
-            return 0
+            return 'same', dict(main_tip=tip)
+        if is_preview():
+            return 'preview', dict(main_tip=tip)
         history = git(args.comparison_repo, 'rev-list', '--first-parent', tip).decode().splitlines()
         # SKILL equality is necessary, but references must still match in full.
         # hash-object uses the comparison repository's object format without filters.
@@ -172,14 +187,34 @@ def check(args, loaded):
                 candidates.append(oid)
         for oid in candidates:
             if loaded == tree_fingerprint(args.comparison_repo, oid):
-                emit('old', procedure_fingerprint=loaded, main_tip=tip, matched_commit=oid)
-                return 1
+                return 'old', dict(main_tip=tip, matched_commit=oid)
         incomplete = git(args.comparison_repo, 'rev-parse', '--is-shallow-repository').strip() == b'true'
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f'履歴の照合不能: {exc}', file=sys.stderr)
+        if args.record is not None:
+            print(f'履歴の照合不能: {exc}', file=sys.stderr)
         incomplete = True
-    return record_continue(args, 'history-incomplete' if incomplete
-                           else 'fingerprint-not-in-main-history', fetched=True)
+    return 'continue', dict(reason='history-incomplete' if incomplete
+                            else 'fingerprint-not-in-main-history')
+
+
+def check(args, loaded):
+    # Validate an explicit preview even if main later proves identical/unavailable.
+    preview = valid_preview(args, loaded)
+    if not args.comparison_repo:
+        return record_continue(args, 'comparison-repo-unavailable')
+    try:
+        git(args.comparison_repo, 'rev-parse', '--git-dir')
+    except (OSError, subprocess.CalledProcessError):
+        return record_continue(args, 'comparison-repo-unavailable')
+    try:
+        tip = fetch_main(args.comparison_repo)
+    except (OSError, subprocess.CalledProcessError):
+        return record_continue(args, 'origin-main-fetch-failed')
+    status, fields = compare(args, loaded, tip, lambda: preview)
+    if status == 'continue':
+        return record_continue(args, fields['reason'], fetched=True)
+    emit(status, procedure_fingerprint=loaded, **fields)
+    return int(status == 'old')
 
 
 def main():
