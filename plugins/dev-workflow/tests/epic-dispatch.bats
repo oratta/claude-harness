@@ -11825,3 +11825,71 @@ orca_keepalive_bg() { EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT=1 orca_keepalive "
   bgw_sends 0; keepalive_note_is "skipped busy"
   unset EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT KEEPALIVE_BG_ALLOW
 }
+
+# 子 CLI の契約は dispatch と launcher の境界で検査する。端末側の入力確定は別の検査で扱う。
+capture_child_cli() {
+  local copy="$BATS_TEST_TMPDIR/dispatch-plugin"
+  mkdir -p "$copy/scripts"
+  cp "$SCRIPT" "$PLUGIN_DIR/scripts/epic-state.sh" "$copy/scripts/"
+  ln -s "$PLUGIN_DIR/bin" "$copy/bin"
+  export EPIC_TEST_LAUNCHER="$PLUGIN_DIR/scripts/epic-launch-orca.sh"
+  cat > "$copy/scripts/epic-launch-orca.sh" <<'SH'
+case "$1" in
+  start|deliver)
+    printf '%s\n' "${EPIC_DISPATCH_CHILD_CLI:-claude}" "$@" > "$STUB_CFG/child-cli-$1" ;;
+esac
+exec bash "$EPIC_TEST_LAUNCHER" "$@"
+SH
+  SCRIPT="$copy/scripts/epic-dispatch.sh"
+}
+
+@test "child CLI: launch defaults to Claude and records the selected CLI" {
+  make_stub orca
+  capture_child_cli
+  run dispatch launch 1122 11
+  [ "$status" -eq 0 ]
+  [ "$output" = 'launched 11' ]
+  jq -e '.child_cli == "claude" and .launcher == "orca"' "$(rec_of 1122 11)"
+  grep -q '^/develop #11 ' "$STUB_CFG/child-cli-start"
+}
+
+@test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
+  make_stub orca
+  capture_child_cli
+  EPIC_DISPATCH_MODEL='' EPIC_DISPATCH_CLAUDE_CMD='' CLD_DEFAULT_ARGS='--remote-control' \
+    CDX_DEFAULT_ARGS='--model test-model' run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  [ "$output" = 'launched 11' ]
+  jq -e '.child_cli == "codex" and .launcher == "orca"' "$(rec_of 1122 11)"
+  [ "$(head -1 "$STUB_CFG/child-cli-start")" = codex ]
+  grep -Fq "EPIC_DISPATCH_PARENT_EPIC=1122 CDX_DEFAULT_ARGS='--model test-model' '$BATS_TEST_TMPDIR/dispatch-plugin/bin/cdx'" "$STUB_CFG/child-cli-start"
+  grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-start"
+  ! grep -Eq -- 'CLD_DEFAULT_ARGS|--settings|--prompt-suggestions' "$STUB_CFG/child-cli-start"
+}
+
+@test "child CLI: invalid values are rejected before contacting the launcher" {
+  make_stub orca
+  run dispatch launch --cli other 1122 11
+  [ "$status" -eq 1 ]
+  grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  [ ! -s "$STUB_LOG" ]
+  [ ! -e "$(rec_of 1122 11)" ]
+}
+
+@test "child CLI: reply and relaunch use the saved Codex CLI" {
+  make_stub orca
+  capture_child_cli
+  set_current 1122
+  put_record 11 child_cli=codex stop=stopped
+  set_terms 11 term-a-11
+  EPIC_DISPATCH_CHILD_CLI=claude EPIC_DISPATCH_MODEL='' run dispatch reply --as owner 1122 11 回答
+  [ "$status" -eq 0 ]
+  [ "$output" = 'sent 11' ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
+  EPIC_DISPATCH_CHILD_CLI=claude run dispatch reply --relaunch --as parent 1122 11 再開
+  [ "$status" -eq 0 ]
+  [ "$output" = 'relaunched 11' ]
+  grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-deliver"
+  ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver"
+  jq -e '.child_cli == "codex" and .session == "term-11"' "$(rec_of 1122 11)"
+}

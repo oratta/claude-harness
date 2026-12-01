@@ -3,7 +3,7 @@
 # セッション）が skills/develop/references/epic-loop.md の手順どおりに呼ぶ。出力語の意味は --help が出す。
 #
 #   epic-dispatch.sh route <child>...
-#   epic-dispatch.sh launch [--note <text>] [--base <branch>] <epic> <child>...
+#   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
 #   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
 #   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
 #   epic-dispatch.sh wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
@@ -278,7 +278,7 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   epic-dispatch.sh route <child>...
-  epic-dispatch.sh launch [--note <text>] [--base <branch>] <epic> <child>...
+  epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
   epic-dispatch.sh wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
@@ -315,7 +315,8 @@ route <child>...
   subagent   どちらでもない（サブエージェント方式）。子が 0 件のときも subagent
   EPIC_DISPATCH_LAUNCHER=orca|tmux で部品を固定できる（使えなければ subagent）。
 
-launch [--note <text>] [--base <branch>] <epic> <child>...
+launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
+  --cli の既定は claude。codex は bin/cdx と CDX_DEFAULT_ARGS を使う。返事・再起動は記録の CLI に従う。
   子ごとに 1 行。exit 0、1 件でも failed なら 1。
   launched <N>         最初の指示を子の入力欄に送り、ターンの開始まで確かめた
   skipped <N>          既存 worktree があれば二重起動しない
@@ -474,6 +475,7 @@ launcher_run() {
   shift
   EPIC_DISPATCH_READY_TIMEOUT_MS="${ready-}" EPIC_DISPATCH_SUBMIT_WAIT="${submit-}" \
     EPIC_DISPATCH_REAP_CLOSE_RETRY_WAIT="$close_wait" \
+    EPIC_DISPATCH_CHILD_CLI="${child_cli:-claude}" \
     EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT="${KEEPALIVE_BG_ALLOW-}" bash "$LAUNCHER_DIR/epic-launch-$name.sh" "$@"
 }
 
@@ -621,17 +623,35 @@ shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # 子のセッションの起動コマンドと、起動完了待ち・送信の観測時間を環境変数から組み立てる（launch と reply が共用）。
 # 結果は ready / submit / agent_cmd に入れる。値が誤っていれば stderr に理由を出して 1 を返す（orca は呼ばない）
 ready=""; submit=""; agent_cmd=""; agent_rest=""; agent_notes=""
-agent_setup() {
+agent_timeouts() {
   ready="${EPIC_DISPATCH_READY_TIMEOUT_MS:-60000}" submit="${EPIC_DISPATCH_SUBMIT_WAIT:-30}"
   is_num "$ready" || { echo "EPIC_DISPATCH_READY_TIMEOUT_MS must be a non-negative integer: $ready" >&2; return 1; }
   is_num "$submit" || { echo "EPIC_DISPATCH_SUBMIT_WAIT must be a non-negative integer: $submit" >&2; return 1; }
+}
+
+agent_setup() {
+  agent_timeouts || return 1
+  local bin_dir
+  bin_dir="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/bin"
+  agent_notes=""
+  develop_cmd=/develop
+  if [ "$2" = codex ]; then
+    [ -x "$bin_dir/cdx" ] || { echo "bin/cdx is not executable at $bin_dir/cdx" >&2; return 1; }
+    local cdx_assign=""
+    if [ "${CDX_DEFAULT_ARGS+set}" = set ]; then
+      cdx_assign="CDX_DEFAULT_ARGS=$(shq "$CDX_DEFAULT_ARGS") "
+    fi
+    agent_rest="${cdx_assign}$(shq "$bin_dir/cdx")"
+    develop_cmd='$develop'
+    agent_cmd_for "$1"
+    return 0
+  fi
   local model="${EPIC_DISPATCH_MODEL-opus}"
   [ -n "$model" ] || { echo "EPIC_DISPATCH_MODEL must not be empty" >&2; return 1; }
   # 既定は bin/cld の絶対パス（ログイン zsh のシェル関数 cld に頼らない。非ログインのシェルでも解ける）。
   # 空白の有無によらず単一引用符で包む。実行ファイルが無い古い clone では従来の cld に戻す
   local default_cmd="cld" bin_cld
-  bin_cld="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/bin/cld"
-  agent_notes=""
+  bin_cld="$bin_dir/cld"
   if [ -x "$bin_cld" ]; then
     default_cmd="$(shq "$bin_cld")"
   elif [ -z "${EPIC_DISPATCH_CLAUDE_CMD+set}" ]; then
@@ -651,7 +671,7 @@ agent_setup() {
 }CLD_DEFAULT_ARGS is not set in this shell; the child starts without --dangerously-skip-permissions and will stop at the first permission prompt"
   fi
   agent_rest="${cld_assign}$claude_cmd --settings '{\"idleCompaction\":false}' --model $(shq "$model")"
-  agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 $agent_rest"
+  agent_cmd_for "$1"
 }
 
 # agent_setup が貯めた注意書きを stderr に出す。子を起動する launch だけが 1 回呼ぶ（reply・wait などでは出さない）
@@ -936,11 +956,12 @@ ${OV_DIFF[i]}")"
 }
 
 cmd_launch() {
-  local note="" base_opt="${EPIC_DISPATCH_BASE:-}" base
+  local note="" base_opt="${EPIC_DISPATCH_BASE:-}" base child_cli=claude
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --note) [ "$#" -ge 2 ] || usage; note="$2"; shift 2 ;;
       --base) [ -n "${2-}" ] || usage; base_opt="$2"; shift 2 ;;
+      --cli) [ "$#" -ge 2 ] || usage; child_cli="$2"; shift 2 ;;
       --*) usage ;;
       *) break ;;
     esac
@@ -950,7 +971,8 @@ cmd_launch() {
   local epic="$1"; shift
   is_num "$epic" || { echo "not an issue number: $epic" >&2; usage; }
   check_children "$@"
-  agent_setup "$epic" || usage
+  case "$child_cli" in claude|codex) ;; *) echo "--cli must be claude or codex" >&2; usage ;; esac
+  agent_setup "$epic" "$child_cli" || usage
   agent_warn
   max_parallel_setup || usage
   if [ -n "${EPIC_DISPATCH_PARENT_EPIC-}" ]; then
@@ -1094,12 +1116,12 @@ cmd_launch() {
       free=$(( free - 1 ))
     fi
     # 子のワークツリーを作る前に記録を書く（作成に失敗したら消す）
-    if ! es_write "$f" "$(es_new_record "$erepo" "$epic" "$crepo" "$num" "$lname" "$parent" "" "" "$cbase" running "")"; then
+    if ! es_write "$f" "$(es_new_record "$erepo" "$epic" "$crepo" "$num" "$lname" "$parent" "" "" "$cbase" running "" "$child_cli")"; then
       echo "could not write the state record: $f" >&2
       echo "failed $n"; failed=1; continue
     fi
     if [ "$xrepo" -eq 1 ]; then
-      prompt="/develop $crepo#$num （エピック #$epic の子。エピックのリポジトリ ${erepo}。親ワークツリー $parent から ${lname_label} で起動）"
+      prompt="$develop_cmd $crepo#$num （エピック #$epic の子。エピックのリポジトリ ${erepo}。親ワークツリー $parent から ${lname_label} で起動）"
       agent_cmd_for "$erepo#$epic"
       # 子の clone の origin から起点を取る（失敗したら記録を消して作らない）
       if ! git -C "$cclone" fetch origin "$cbase" >&2; then
@@ -1108,7 +1130,7 @@ cmd_launch() {
         echo "failed $n"; failed=1; continue
       fi
     else
-      prompt="/develop #$num （エピック #$epic の子。親ワークツリー $parent から ${lname_label} で起動）"
+      prompt="$develop_cmd #$num （エピック #$epic の子。親ワークツリー $parent から ${lname_label} で起動）"
       # 前の子が別のリポジトリの子でも、起動コマンドをエピックの番号だけに戻す
       agent_cmd_for "$epic"
       # 同じリポジトリの子は親と同じリポジトリに作る（部品に repo_id を渡さない）
@@ -1174,7 +1196,7 @@ cmd_launch() {
 }
 
 # 子の端末に、送り手を付けた返事を届ける（<relaunch 0|1> <parent|owner> <epic> <child> <text>）。
-# 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_setup を
+# 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_timeouts を
 # 済ませてから呼ぶ。stdout に `sent <child>` / `relaunched <child>` / `failed <child> <理由>` の
 # 1 行を出し、failed なら 1 を返す。orca 自身の出力は stderr。reply・notify-closed・wait --resolve が共用する。
 # 6 つ目は wait --resolve が渡す受領した組（stop_turn）。7 つ目の closed_notify が 1（notify-closed だけが渡す）のときは、
@@ -1193,6 +1215,8 @@ deliver_reply() {
     *) echo "failed $n no-worktree"; return 1 ;;
   esac
   rec="$ES_HIT"
+  local child_cli
+  child_cli="$(es_child_cli "$rec")" || { echo "failed $n state-unreadable"; return 1; }
   path="$(es_get "$rec" worktree)"
   [ -n "$path" ] || { echo "failed $n no-worktree"; return 1; }
   # 送る直前に、子がまだ止まっているかを確かめる（主が子のタブで答えて再開済みなら、重ねて送らない）。
@@ -1215,7 +1239,7 @@ deliver_reply() {
   # 記録がまだ stopped-seen でも、子が mark resumed を呼ばず会話ログだけで先へ進んでいる（止まりの発言より新しい発言か
   # 入力がある）ことがある。会話ログを読めたときだけ、その子も再開済みとして送らない（読めなければ今までどおり送る）。
   # 状態記録で有効な依存待ちの停止は、会話ログの進みで止めない（pending-owner と同じ）。
-  if [ -z "${6-}" ] && [ "$(es_get "$rec" stop)" = stopped-seen ] && [ -n "$(es_get "$rec" stop_uuid)" ] \
+  if [ "$child_cli" = claude ] && [ -z "${6-}" ] && [ "$(es_get "$rec" stop)" = stopped-seen ] && [ -n "$(es_get "$rec" stop_uuid)" ] \
     && ! received_dependency_stop "$rec"; then
     json="$(record_log_json "$rec")" || json=""
     if [ -n "$json" ] && log_moved "$json" "$(es_get "$rec" stop_uuid)"; then
@@ -1226,6 +1250,7 @@ deliver_reply() {
   LAUNCHER_NAME="$(es_get "$rec" launcher)"
   launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
   # 記録の repo がエピックのリポジトリと違う子は、返事の頭・起動コマンド・起動し直しの指示にエピックのリポジトリを足す
+  agent_setup "$epic" "$child_cli" || { echo "failed $n launch-config"; return 1; }
   xrepo_epic="$(es_get "$rec" epic)"
   if [ -n "$xrepo_epic" ] && [ "$(es_get "$rec" repo)" != "${xrepo_epic%%#*}" ]; then
     erefs="（${xrepo_epic%%#*}）"
@@ -1238,9 +1263,9 @@ deliver_reply() {
     *) msg="主の返事（親エピック #$epic${erefs}経由）: $text" ;;
   esac
   if [ -n "$xrepo_epic" ]; then
-    prompt="/develop $(es_get "$rec" repo)#$(es_get "$rec" number) （エピック #$epic の子。エピックのリポジトリ ${xrepo_epic%%#*}。返事を受けて起動し直し） $msg"
+    prompt="$develop_cmd $(es_get "$rec" repo)#$(es_get "$rec" number) （エピック #$epic の子。エピックのリポジトリ ${xrepo_epic%%#*}。返事を受けて起動し直し） $msg"
   else
-    prompt="/develop $(child_label "$n") （エピック #$epic の子。返事を受けて起動し直し） $msg"
+    prompt="$develop_cmd $(child_label "$n") （エピック #$epic の子。返事を受けて起動し直し） $msg"
   fi
   # 部品がセッションの一覧を 1 回だけ読み、子のセッションへ送るか、閉じて起動し直すかを決める
   # （出力は sent / relaunched <session> / failed <理由> の 1 行）
@@ -1274,14 +1299,14 @@ cmd_reply() {
   is_num "$1" || { echo "not an issue number: $1" >&2; usage; }
   check_children "$2"
   [ -n "$3" ] || { echo "the reply text must not be empty" >&2; usage; }
-  agent_setup "$1" || usage
+  agent_timeouts || usage
   need_parent
   if [ "$relaunch" -eq 0 ]; then
     is_num "${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" || { echo "EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS must be a non-negative integer" >&2; usage; }
     is_num "${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" || { echo "EPIC_DISPATCH_RELAUNCH_IDLE_SEC must be a non-negative integer" >&2; usage; }
     # 判定できない記録のエラーは deliver_reply が従来どおり返す。
     # notify-closed の手動分類には広げず、直接の返事だけ既存判定を使う。
-    if child_record "$PARENT_TOP" "$2"; then
+    if child_record "$PARENT_TOP" "$2" && [ "$(es_child_cli "$ES_HIT")" = claude ]; then
       local rec="$ES_HIT" path
       path="$(es_get "$rec" worktree)"
       [ -z "$path" ] || relaunch="$(decide_relaunch "$path" "$(es_get "$rec" stop_uuid)")"
@@ -1307,7 +1332,7 @@ cmd_notify_closed() {
   is_num "$1" || { echo "not an issue number: $1" >&2; usage; }
   check_children "$2"
   local epic="$1" n="$2"
-  agent_setup "$epic" || usage
+  agent_timeouts || usage
   need_parent
   local info state reason issue_url rec="" rrc api
   child_record "$PARENT_TOP" "$n"; rrc=$?
@@ -1605,7 +1630,7 @@ EOF_ST
 }
 
 # wait --resolve: 止まった子 1 件を判断のコマンドに渡し、結果どおりに送るか子 issue に残す
-# （<epic> <child>）。need_parent と agent_setup を済ませてから呼ぶ。
+# （<epic> <child>）。need_parent と agent_timeouts を済ませてから呼ぶ。
 # 戻り値 0 = 通して返事を送り、エピックに 1 行残した（出力から外す）/ 2 = 通して送ったが
 # エピックに残せなかった（unrecorded）/ 1 = 主に上げる・親が動く・判断できなかった（stopped に残す。親が動くは
 # 子 issue に `親の判断: 親の操作が要る` と送るはずだった返事を残し、子には送らない）。
@@ -2417,7 +2442,7 @@ cmd_wait() {
   # --resolve は --watch-stopped（子 1 件以上）のときだけ働く。返事の送り方の設定は待つ前に確かめる
   [ "$watchstop" -eq 1 ] || resolve=""
   if [ -n "$resolve" ]; then
-    agent_setup "$resolve" || usage
+    agent_timeouts || usage
     is_num "${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" || { echo "EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS must be a non-negative integer" >&2; usage; }
     is_num "${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" || { echo "EPIC_DISPATCH_RELAUNCH_IDLE_SEC must be a non-negative integer" >&2; usage; }
   fi

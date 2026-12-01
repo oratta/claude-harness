@@ -149,14 +149,14 @@ es_modify() {
 }
 
 # 新しい記録の JSON を組み立てる（<epic の repo> <epic 番号> <子の repo> <子の番号> <launcher> <親のパス>
-# <子のパス> <branch> <base> <status> <stop>）
+# <子のパス> <branch> <base> <status> <stop> [<child CLI>]）
 es_new_record() {
   local now; now="$(es_now)"
   jq -cn --arg er "$1" --arg e "$2" --arg cr "$3" --arg n "$4" --arg l "$5" --arg pw "$6" --arg w "$7" \
-    --arg b "$8" --arg base "$9" --arg st "${10}" --arg sp "${11}" --arg now "$now" \
+    --arg b "$8" --arg base "$9" --arg st "${10}" --arg sp "${11}" --arg cli "${12-}" --arg now "$now" \
     '{schema: 1, epic: "\($er)#\($e)", child: "\($cr)#\($n)", repo: $cr, number: ($n | tonumber), launcher: $l,
       parent_worktree: $pw, worktree: $w, branch: $b, base: $base, session: "", launch_failed: "",
-      status: $st, stop: $sp, created_at: $now, updated_at: $now}'
+      status: $st, stop: $sp, created_at: $now, updated_at: $now} | if $cli == "" then . else .child_cli = $cli end'
 }
 
 # 今のワークツリー（<パス>）を worktree に持つ読める記録のパスを、全エピックのディレクトリから 1 行ずつ出す。
@@ -229,3 +229,6 @@ es_pick() {
 
 # 記録の項目を 1 つ出す（<パス> <項目>）。読めなければ空
 es_get() { es_read "$1" 2>/dev/null | jq -r --arg k "$2" '.[$k] // empty | tostring' 2>/dev/null; }
+
+# CLI 欄の無い旧記録では従来の Claude を使う。
+es_child_cli() { es_read "$1" | jq -r '.child_cli // "claude"'; }
