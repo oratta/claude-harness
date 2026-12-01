@@ -19,8 +19,8 @@
 - [x] 5.2 `python3 -B plugins/dev-workflow/scripts/check-develop-operations.py`、`DEVELOP_ROLE=implement scripts/test.sh`（既存 bats 全体）、`python3 -B -m unittest discover -s plugins/dev-workflow/tests -p 'test_codex_develop.py'` を実行し、各 exit 0 を記録する。CLI/launcher/hooksを再利用する関連回帰も test runner に従って確認。候補commit後のHEADを固定し、実機後にコードが変われば関係する検証と版照合を取り直す。触る範囲: plugins/dev-workflow/changes/1856.md（新規、結果記録）
 
 ## 6. 実機の記録（本体が実行し、実装 W は起動しない）
-- [ ] 6.1 Claude 本体で、書換後の候補 plugin を使った1行追加を、候補HEAD起点の検証branchから `oratta/issue-1856` をbaseとする Draft PR 作成からゲート通過まで流す。依頼文で既定の `--base main` を上書きし、非既定base除外で自動マージを防ぐ。#1856 自体のゲートだけで代用せず、下の具体手順/証跡を満たす。触る範囲: plugins/dev-workflow/changes/1856.md（新規、証跡URL）
-- [ ] 6.2 Codex 本体の新規セッションで文字どおり `$develop` を実行し、同じ候補 skill の実読込と記録先照会・停止位置を同一セッションで記録する。入口の fixture 比較と実セッションの開始証拠を分ける。触る範囲: plugins/dev-workflow/changes/1856.md（新規、証跡URL）
+- [x] 6.1 Claude 本体で、書換後の候補 plugin を使った1行追加を、候補HEAD起点の検証branchから `oratta/issue-1856` をbaseとする Draft PR 作成からゲート通過まで流す。依頼文で既定の `--base main` を上書きし、非既定base除外で自動マージを防ぐ。#1856 自体のゲートだけで代用せず、下の具体手順/証跡を満たす。触る範囲: plugins/dev-workflow/changes/1856.md（新規、証跡URL）
+- [x] 6.2 Codex 本体の新規セッションで文字どおり `$develop` を実行し、同じ候補 skill の実読込と記録先照会・停止位置を同一セッションで記録する。入口の fixture 比較と実セッションの開始証拠を分ける。触る範囲: plugins/dev-workflow/changes/1856.md（新規、証跡URL）
 
 ### Claude の実機を実行する人・場所・コマンド
 担当は develop 本体。`candidate` は #1856 の実装/回帰済み commit を置いたこの worktree の絶対パス、`plugin="$candidate/plugins/dev-workflow"`。本体は別の検証用 worktree（同じ repo、検証専用 branch、候補 HEAD 起点）を用意し、他担当と同時に使わない。issue を増やさず、使い捨て Draft PR を記録先にする。候補の読込元は `$plugin`、PRの比較元は `oratta/issue-1856` と区別する。base branchを候補HEADに固定して検証中は進めず、検証branchには `docs/changes/1856-live-check.md` の1行追加だけをcommitする。
