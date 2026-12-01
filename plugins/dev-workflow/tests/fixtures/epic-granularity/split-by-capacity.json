@@ -1,0 +1,1136 @@
+{
+  "schema_version": 2,
+  "limits": {
+    "context_cap": 150000,
+    "context_cap_source": "anonymized source of context_cap",
+    "record_cap": 30000000,
+    "record_cap_source": "anonymized source of record_cap"
+  },
+  "context": {
+    "startup_tokens": 40000,
+    "startup_tokens_source": "anonymized source of startup_tokens",
+    "reserve_tokens": 10000,
+    "reserve_tokens_source": "anonymized source of reserve_tokens"
+  },
+  "worker_slots": {
+    "max_parallel": 2,
+    "occupied": 1,
+    "source": "anonymized source of worker_slots"
+  },
+  "items": [
+    {
+      "id": "i01",
+      "repo": "example/app",
+      "experience": "A",
+      "capabilities": [
+        "capability-01"
+      ],
+      "depends_on": [],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-01",
+          "access": "edit",
+          "read_id": "read-01",
+          "read_scope": "scope-01",
+          "tokens": 15169,
+          "source": "source-01"
+        },
+        {
+          "path": "src/file-02",
+          "access": "edit",
+          "read_id": "read-02",
+          "read_scope": "scope-02",
+          "tokens": 7249,
+          "source": "source-02"
+        },
+        {
+          "path": "src/file-03",
+          "access": "edit",
+          "read_id": "read-03",
+          "read_scope": "scope-03",
+          "tokens": 5985,
+          "source": "source-03"
+        },
+        {
+          "path": "src/file-04",
+          "access": "edit",
+          "read_id": "read-04",
+          "read_scope": "scope-04",
+          "tokens": 2993,
+          "source": "source-04"
+        },
+        {
+          "path": "src/file-05",
+          "access": "read",
+          "read_id": "read-05",
+          "read_scope": "scope-05",
+          "tokens": 4263,
+          "source": "source-05"
+        },
+        {
+          "path": "src/file-06",
+          "access": "edit",
+          "read_id": "read-06",
+          "read_scope": "scope-06",
+          "tokens": 3518,
+          "source": "source-06"
+        },
+        {
+          "path": "src/file-07",
+          "access": "edit",
+          "read_id": "read-07",
+          "read_scope": "scope-07",
+          "tokens": 4681,
+          "source": "source-07"
+        },
+        {
+          "path": "src/file-07",
+          "access": "edit",
+          "read_id": "read-08",
+          "read_scope": "scope-08",
+          "tokens": 8463,
+          "source": "source-08"
+        },
+        {
+          "path": "src/file-08",
+          "access": "edit",
+          "read_id": "read-09",
+          "read_scope": "scope-09",
+          "tokens": 4720,
+          "source": "source-09"
+        },
+        {
+          "path": "src/file-09",
+          "access": "edit",
+          "read_id": "read-10",
+          "read_scope": "scope-10",
+          "tokens": 1722,
+          "source": "source-10"
+        }
+      ],
+      "estimated_changed_lines": 230,
+      "context_extra_tokens": 5000,
+      "estimate_source": "estimate-01",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i02",
+      "repo": "example/app",
+      "experience": "B",
+      "capabilities": [
+        "capability-01"
+      ],
+      "depends_on": [],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-10",
+          "access": "edit",
+          "read_id": "read-11",
+          "read_scope": "scope-11",
+          "tokens": 6726,
+          "source": "source-11"
+        },
+        {
+          "path": "src/file-11",
+          "access": "edit",
+          "read_id": "read-12",
+          "read_scope": "scope-12",
+          "tokens": 3187,
+          "source": "source-12"
+        },
+        {
+          "path": "src/file-12",
+          "access": "edit",
+          "read_id": "read-13",
+          "read_scope": "scope-13",
+          "tokens": 3888,
+          "source": "source-13"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-14",
+          "read_scope": "scope-14",
+          "tokens": 3335,
+          "source": "source-14"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-15",
+          "read_scope": "scope-15",
+          "tokens": 13814,
+          "source": "source-15"
+        },
+        {
+          "path": "src/file-08",
+          "access": "edit",
+          "read_id": "read-09",
+          "read_scope": "scope-09",
+          "tokens": 4720,
+          "source": "source-09"
+        },
+        {
+          "path": "src/file-09",
+          "access": "edit",
+          "read_id": "read-16",
+          "read_scope": "scope-16",
+          "tokens": 10788,
+          "source": "source-16"
+        }
+      ],
+      "estimated_changed_lines": 130,
+      "context_extra_tokens": 5000,
+      "estimate_source": "estimate-02",
+      "source_issues": [
+        "https://github.com/example/app/issues/2"
+      ]
+    },
+    {
+      "id": "i03",
+      "repo": "example/app",
+      "experience": "B",
+      "capabilities": [
+        "capability-01"
+      ],
+      "depends_on": [
+        "i02"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-14",
+          "access": "read",
+          "read_id": "read-17",
+          "read_scope": "scope-17",
+          "tokens": 5152,
+          "source": "source-17"
+        },
+        {
+          "path": "src/file-15",
+          "access": "read",
+          "read_id": "read-18",
+          "read_scope": "scope-18",
+          "tokens": 4790,
+          "source": "source-18"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-14",
+          "read_scope": "scope-14",
+          "tokens": 3335,
+          "source": "source-14"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-15",
+          "read_scope": "scope-15",
+          "tokens": 13814,
+          "source": "source-15"
+        },
+        {
+          "path": "src/file-16",
+          "access": "edit",
+          "read_id": "read-19",
+          "read_scope": "scope-19",
+          "tokens": 1621,
+          "source": "source-19"
+        },
+        {
+          "path": "src/file-16",
+          "access": "edit",
+          "read_id": "read-20",
+          "read_scope": "scope-20",
+          "tokens": 10694,
+          "source": "source-20"
+        },
+        {
+          "path": "src/file-17",
+          "access": "edit",
+          "read_id": "read-21",
+          "read_scope": "scope-21",
+          "tokens": 5463,
+          "source": "source-21"
+        },
+        {
+          "path": "src/file-18",
+          "access": "read",
+          "read_id": "read-22",
+          "read_scope": "scope-22",
+          "tokens": 9750,
+          "source": "source-22"
+        }
+      ],
+      "estimated_changed_lines": 300,
+      "context_extra_tokens": 6000,
+      "estimate_source": "estimate-03",
+      "source_issues": [
+        "https://github.com/example/app/issues/2"
+      ]
+    },
+    {
+      "id": "i04",
+      "repo": "example/app",
+      "experience": "B",
+      "capabilities": [
+        "capability-01"
+      ],
+      "depends_on": [
+        "i03"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-14",
+          "access": "read",
+          "read_id": "read-17",
+          "read_scope": "scope-17",
+          "tokens": 5152,
+          "source": "source-17"
+        },
+        {
+          "path": "src/file-15",
+          "access": "read",
+          "read_id": "read-18",
+          "read_scope": "scope-18",
+          "tokens": 4790,
+          "source": "source-18"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-14",
+          "read_scope": "scope-14",
+          "tokens": 3335,
+          "source": "source-14"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-15",
+          "read_scope": "scope-15",
+          "tokens": 13814,
+          "source": "source-15"
+        },
+        {
+          "path": "src/file-16",
+          "access": "edit",
+          "read_id": "read-19",
+          "read_scope": "scope-19",
+          "tokens": 1621,
+          "source": "source-19"
+        },
+        {
+          "path": "src/file-16",
+          "access": "edit",
+          "read_id": "read-20",
+          "read_scope": "scope-20",
+          "tokens": 10694,
+          "source": "source-20"
+        },
+        {
+          "path": "src/file-17",
+          "access": "edit",
+          "read_id": "read-21",
+          "read_scope": "scope-21",
+          "tokens": 5463,
+          "source": "source-21"
+        },
+        {
+          "path": "src/file-18",
+          "access": "read",
+          "read_id": "read-22",
+          "read_scope": "scope-22",
+          "tokens": 9750,
+          "source": "source-22"
+        }
+      ],
+      "estimated_changed_lines": 100,
+      "context_extra_tokens": 5000,
+      "estimate_source": "estimate-04",
+      "source_issues": [
+        "https://github.com/example/app/issues/2"
+      ]
+    },
+    {
+      "id": "i05",
+      "repo": "example/app",
+      "experience": "C",
+      "capabilities": [
+        "capability-02"
+      ],
+      "depends_on": [
+        "i01"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-19",
+          "access": "edit",
+          "read_id": "read-23",
+          "read_scope": "scope-23",
+          "tokens": 18903,
+          "source": "source-23"
+        },
+        {
+          "path": "src/file-19",
+          "access": "read",
+          "read_id": "read-24",
+          "read_scope": "scope-24",
+          "tokens": 4620,
+          "source": "source-24"
+        },
+        {
+          "path": "src/file-20",
+          "access": "edit",
+          "read_id": "read-25",
+          "read_scope": "scope-25",
+          "tokens": 4843,
+          "source": "source-25"
+        },
+        {
+          "path": "src/file-20",
+          "access": "edit",
+          "read_id": "read-26",
+          "read_scope": "scope-26",
+          "tokens": 2697,
+          "source": "source-26"
+        },
+        {
+          "path": "src/file-21",
+          "access": "read",
+          "read_id": "read-27",
+          "read_scope": "scope-27",
+          "tokens": 9509,
+          "source": "source-27"
+        },
+        {
+          "path": "src/file-08",
+          "access": "edit",
+          "read_id": "read-28",
+          "read_scope": "scope-28",
+          "tokens": 1829,
+          "source": "source-28"
+        },
+        {
+          "path": "src/file-09",
+          "access": "edit",
+          "read_id": "read-29",
+          "read_scope": "scope-29",
+          "tokens": 1432,
+          "source": "source-29"
+        },
+        {
+          "path": "src/file-22",
+          "access": "edit",
+          "read_id": "read-30",
+          "read_scope": "scope-30",
+          "tokens": 7700,
+          "source": "source-30"
+        }
+      ],
+      "estimated_changed_lines": 190,
+      "context_extra_tokens": 6000,
+      "estimate_source": "estimate-05",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i06",
+      "repo": "example/app",
+      "experience": "C",
+      "capabilities": [
+        "capability-01"
+      ],
+      "depends_on": [
+        "i05"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-21",
+          "access": "edit",
+          "read_id": "read-27",
+          "read_scope": "scope-27",
+          "tokens": 9509,
+          "source": "source-27"
+        },
+        {
+          "path": "src/file-23",
+          "access": "edit",
+          "read_id": "read-31",
+          "read_scope": "scope-31",
+          "tokens": 5893,
+          "source": "source-31"
+        },
+        {
+          "path": "src/file-24",
+          "access": "edit",
+          "read_id": "read-32",
+          "read_scope": "scope-32",
+          "tokens": 6567,
+          "source": "source-32"
+        },
+        {
+          "path": "src/file-25",
+          "access": "read",
+          "read_id": "read-33",
+          "read_scope": "scope-33",
+          "tokens": 817,
+          "source": "source-33"
+        },
+        {
+          "path": "src/file-26",
+          "access": "read",
+          "read_id": "read-34",
+          "read_scope": "scope-34",
+          "tokens": 2523,
+          "source": "source-34"
+        },
+        {
+          "path": "src/file-27",
+          "access": "edit",
+          "read_id": "read-35",
+          "read_scope": "scope-35",
+          "tokens": 0,
+          "source": "source-35"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-14",
+          "read_scope": "scope-14",
+          "tokens": 3335,
+          "source": "source-14"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-36",
+          "read_scope": "scope-36",
+          "tokens": 8533,
+          "source": "source-36"
+        },
+        {
+          "path": "src/file-16",
+          "access": "edit",
+          "read_id": "read-19",
+          "read_scope": "scope-19",
+          "tokens": 1621,
+          "source": "source-19"
+        },
+        {
+          "path": "src/file-16",
+          "access": "edit",
+          "read_id": "read-37",
+          "read_scope": "scope-37",
+          "tokens": 4828,
+          "source": "source-37"
+        },
+        {
+          "path": "src/file-08",
+          "access": "edit",
+          "read_id": "read-28",
+          "read_scope": "scope-28",
+          "tokens": 1829,
+          "source": "source-28"
+        },
+        {
+          "path": "src/file-09",
+          "access": "edit",
+          "read_id": "read-38",
+          "read_scope": "scope-38",
+          "tokens": 1926,
+          "source": "source-38"
+        }
+      ],
+      "estimated_changed_lines": 220,
+      "context_extra_tokens": 6000,
+      "estimate_source": "estimate-06",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i07",
+      "repo": "example/app",
+      "experience": "C",
+      "capabilities": [
+        "capability-03"
+      ],
+      "depends_on": [
+        "i06"
+      ],
+      "sanctuary": true,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-28",
+          "access": "edit",
+          "read_id": "read-39",
+          "read_scope": "scope-39",
+          "tokens": 8263,
+          "source": "source-39"
+        },
+        {
+          "path": "src/file-29",
+          "access": "edit",
+          "read_id": "read-40",
+          "read_scope": "scope-40",
+          "tokens": 2228,
+          "source": "source-40"
+        },
+        {
+          "path": "src/file-29",
+          "access": "edit",
+          "read_id": "read-41",
+          "read_scope": "scope-41",
+          "tokens": 8822,
+          "source": "source-41"
+        },
+        {
+          "path": "src/file-30",
+          "access": "read",
+          "read_id": "read-42",
+          "read_scope": "scope-42",
+          "tokens": 6160,
+          "source": "source-42"
+        },
+        {
+          "path": "src/file-06",
+          "access": "read",
+          "read_id": "read-43",
+          "read_scope": "scope-43",
+          "tokens": 1952,
+          "source": "source-43"
+        },
+        {
+          "path": "src/file-31",
+          "access": "edit",
+          "read_id": "read-44",
+          "read_scope": "scope-44",
+          "tokens": 6160,
+          "source": "source-44"
+        }
+      ],
+      "estimated_changed_lines": 190,
+      "context_extra_tokens": 5000,
+      "estimate_source": "estimate-07",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i08",
+      "repo": "example/app",
+      "experience": "F",
+      "capabilities": [
+        "capability-03",
+        "capability-04"
+      ],
+      "depends_on": [],
+      "sanctuary": true,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-28",
+          "access": "edit",
+          "read_id": "read-39",
+          "read_scope": "scope-39",
+          "tokens": 8263,
+          "source": "source-39"
+        },
+        {
+          "path": "src/file-29",
+          "access": "edit",
+          "read_id": "read-40",
+          "read_scope": "scope-40",
+          "tokens": 2228,
+          "source": "source-40"
+        },
+        {
+          "path": "src/file-29",
+          "access": "edit",
+          "read_id": "read-45",
+          "read_scope": "scope-45",
+          "tokens": 8453,
+          "source": "source-45"
+        },
+        {
+          "path": "src/file-32",
+          "access": "edit",
+          "read_id": "read-46",
+          "read_scope": "scope-46",
+          "tokens": 6368,
+          "source": "source-46"
+        },
+        {
+          "path": "src/file-33",
+          "access": "edit",
+          "read_id": "read-47",
+          "read_scope": "scope-47",
+          "tokens": 3080,
+          "source": "source-47"
+        },
+        {
+          "path": "src/file-24",
+          "access": "edit",
+          "read_id": "read-48",
+          "read_scope": "scope-48",
+          "tokens": 2453,
+          "source": "source-48"
+        },
+        {
+          "path": "src/file-06",
+          "access": "read",
+          "read_id": "read-43",
+          "read_scope": "scope-43",
+          "tokens": 1952,
+          "source": "source-43"
+        }
+      ],
+      "estimated_changed_lines": 120,
+      "context_extra_tokens": 9000,
+      "estimate_source": "estimate-08",
+      "source_issues": [
+        "https://github.com/example/app/issues/3"
+      ]
+    },
+    {
+      "id": "i09",
+      "repo": "example/app",
+      "experience": "D",
+      "capabilities": [
+        "capability-01"
+      ],
+      "depends_on": [
+        "i05"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-21",
+          "access": "edit",
+          "read_id": "read-27",
+          "read_scope": "scope-27",
+          "tokens": 9509,
+          "source": "source-27"
+        },
+        {
+          "path": "src/file-23",
+          "access": "edit",
+          "read_id": "read-31",
+          "read_scope": "scope-31",
+          "tokens": 5893,
+          "source": "source-31"
+        },
+        {
+          "path": "src/file-24",
+          "access": "edit",
+          "read_id": "read-32",
+          "read_scope": "scope-32",
+          "tokens": 6567,
+          "source": "source-32"
+        },
+        {
+          "path": "src/file-34",
+          "access": "edit",
+          "read_id": "read-49",
+          "read_scope": "scope-49",
+          "tokens": 3688,
+          "source": "source-49"
+        },
+        {
+          "path": "src/file-06",
+          "access": "edit",
+          "read_id": "read-06",
+          "read_scope": "scope-06",
+          "tokens": 3518,
+          "source": "source-06"
+        },
+        {
+          "path": "src/file-06",
+          "access": "edit",
+          "read_id": "read-43",
+          "read_scope": "scope-43",
+          "tokens": 1952,
+          "source": "source-43"
+        },
+        {
+          "path": "src/file-35",
+          "access": "edit",
+          "read_id": "read-50",
+          "read_scope": "scope-35",
+          "tokens": 0,
+          "source": "source-35"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-14",
+          "read_scope": "scope-14",
+          "tokens": 3335,
+          "source": "source-14"
+        },
+        {
+          "path": "src/file-13",
+          "access": "edit",
+          "read_id": "read-36",
+          "read_scope": "scope-36",
+          "tokens": 8533,
+          "source": "source-36"
+        },
+        {
+          "path": "src/file-08",
+          "access": "edit",
+          "read_id": "read-28",
+          "read_scope": "scope-28",
+          "tokens": 1829,
+          "source": "source-28"
+        },
+        {
+          "path": "src/file-09",
+          "access": "edit",
+          "read_id": "read-51",
+          "read_scope": "scope-50",
+          "tokens": 2397,
+          "source": "source-50"
+        }
+      ],
+      "estimated_changed_lines": 200,
+      "context_extra_tokens": 5000,
+      "estimate_source": "estimate-09",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i10",
+      "repo": "example/app",
+      "experience": "D",
+      "capabilities": [
+        "capability-05"
+      ],
+      "depends_on": [
+        "i09"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-36",
+          "access": "read",
+          "read_id": "read-52",
+          "read_scope": "scope-51",
+          "tokens": 1295,
+          "source": "source-51"
+        },
+        {
+          "path": "src/file-36",
+          "access": "read",
+          "read_id": "read-53",
+          "read_scope": "scope-52",
+          "tokens": 3347,
+          "source": "source-52"
+        },
+        {
+          "path": "src/file-37",
+          "access": "read",
+          "read_id": "read-54",
+          "read_scope": "scope-53",
+          "tokens": 2498,
+          "source": "source-53"
+        },
+        {
+          "path": "src/file-38",
+          "access": "read",
+          "read_id": "read-55",
+          "read_scope": "scope-54",
+          "tokens": 7769,
+          "source": "source-54"
+        },
+        {
+          "path": "src/file-39",
+          "access": "edit",
+          "read_id": "read-56",
+          "read_scope": "scope-35",
+          "tokens": 0,
+          "source": "source-35"
+        },
+        {
+          "path": "src/file-40",
+          "access": "edit",
+          "read_id": "read-57",
+          "read_scope": "scope-35",
+          "tokens": 0,
+          "source": "source-35"
+        },
+        {
+          "path": "src/file-06",
+          "access": "read",
+          "read_id": "read-06",
+          "read_scope": "scope-06",
+          "tokens": 3518,
+          "source": "source-06"
+        },
+        {
+          "path": "src/file-41",
+          "access": "edit",
+          "read_id": "read-58",
+          "read_scope": "scope-55",
+          "tokens": 1629,
+          "source": "source-55"
+        },
+        {
+          "path": "src/file-42",
+          "access": "read",
+          "read_id": "read-59",
+          "read_scope": "scope-56",
+          "tokens": 5332,
+          "source": "source-56"
+        }
+      ],
+      "estimated_changed_lines": 210,
+      "context_extra_tokens": 5000,
+      "estimate_source": "estimate-10",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i11",
+      "repo": "example/app",
+      "experience": "E",
+      "capabilities": [
+        "capability-04"
+      ],
+      "depends_on": [
+        "i01",
+        "i07",
+        "i10"
+      ],
+      "sanctuary": true,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-43",
+          "access": "edit",
+          "read_id": "read-60",
+          "read_scope": "scope-57",
+          "tokens": 2686,
+          "source": "source-57"
+        },
+        {
+          "path": "src/file-44",
+          "access": "edit",
+          "read_id": "read-61",
+          "read_scope": "scope-58",
+          "tokens": 6536,
+          "source": "source-58"
+        },
+        {
+          "path": "src/file-08",
+          "access": "edit",
+          "read_id": "read-09",
+          "read_scope": "scope-09",
+          "tokens": 4720,
+          "source": "source-09"
+        },
+        {
+          "path": "src/file-45",
+          "access": "edit",
+          "read_id": "read-62",
+          "read_scope": "scope-59",
+          "tokens": 4620,
+          "source": "source-59"
+        }
+      ],
+      "estimated_changed_lines": 150,
+      "context_extra_tokens": 3000,
+      "estimate_source": "estimate-11",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i12",
+      "repo": "example/app",
+      "experience": "G",
+      "minor_of": "E",
+      "minor_reason": "20 行の文書直しで、単独で取り消す見込みが薄い",
+      "capabilities": [
+        "capability-06"
+      ],
+      "depends_on": [],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-46",
+          "access": "edit",
+          "read_id": "read-63",
+          "read_scope": "scope-60",
+          "tokens": 3204,
+          "source": "source-60"
+        },
+        {
+          "path": "src/file-47",
+          "access": "edit",
+          "read_id": "read-64",
+          "read_scope": "scope-61",
+          "tokens": 2002,
+          "source": "source-61"
+        },
+        {
+          "path": "src/file-47",
+          "access": "edit",
+          "read_id": "read-65",
+          "read_scope": "scope-62",
+          "tokens": 835,
+          "source": "source-62"
+        },
+        {
+          "path": "src/file-48",
+          "access": "edit",
+          "read_id": "read-66",
+          "read_scope": "scope-63",
+          "tokens": 1728,
+          "source": "source-63"
+        },
+        {
+          "path": "src/file-48",
+          "access": "edit",
+          "read_id": "read-67",
+          "read_scope": "scope-64",
+          "tokens": 811,
+          "source": "source-64"
+        },
+        {
+          "path": "src/file-49",
+          "access": "edit",
+          "read_id": "read-68",
+          "read_scope": "scope-65",
+          "tokens": 1378,
+          "source": "source-65"
+        }
+      ],
+      "estimated_changed_lines": 20,
+      "context_extra_tokens": 3000,
+      "estimate_source": "estimate-12",
+      "source_issues": [
+        "https://github.com/example/app/issues/4"
+      ]
+    },
+    {
+      "id": "i13",
+      "repo": "example/app",
+      "experience": "E",
+      "capabilities": [
+        "capability-05",
+        "capability-07"
+      ],
+      "depends_on": [
+        "i10",
+        "i11"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [
+        {
+          "path": "src/file-50",
+          "access": "edit",
+          "read_id": "read-69",
+          "read_scope": "scope-66",
+          "tokens": 11524,
+          "source": "source-66"
+        },
+        {
+          "path": "src/file-41",
+          "access": "edit",
+          "read_id": "read-58",
+          "read_scope": "scope-55",
+          "tokens": 1629,
+          "source": "source-55"
+        },
+        {
+          "path": "src/file-51",
+          "access": "edit",
+          "read_id": "read-70",
+          "read_scope": "scope-67",
+          "tokens": 3080,
+          "source": "source-67"
+        },
+        {
+          "path": "src/file-42",
+          "access": "read",
+          "read_id": "read-59",
+          "read_scope": "scope-56",
+          "tokens": 5332,
+          "source": "source-56"
+        },
+        {
+          "path": "src/file-52",
+          "access": "edit",
+          "read_id": "read-71",
+          "read_scope": "scope-68",
+          "tokens": 3850,
+          "source": "source-68"
+        },
+        {
+          "path": "src/file-53",
+          "access": "edit",
+          "read_id": "read-72",
+          "read_scope": "scope-69",
+          "tokens": 6160,
+          "source": "source-69"
+        }
+      ],
+      "estimated_changed_lines": 160,
+      "context_extra_tokens": 4000,
+      "estimate_source": "estimate-13",
+      "source_issues": [
+        "https://github.com/example/app/issues/1"
+      ]
+    },
+    {
+      "id": "i14",
+      "repo": "example/app",
+      "experience": "E",
+      "capabilities": [
+        "capability-05"
+      ],
+      "depends_on": [
+        "i13",
+        "i05",
+        "i07",
+        "i08",
+        "i04",
+        "i12"
+      ],
+      "sanctuary": false,
+      "approval_wait": false,
+      "files": [],
+      "estimated_changed_lines": 0,
+      "context_extra_tokens": 25000,
+      "estimate_source": "estimate-14",
+      "source_issues": [
+        "https://github.com/example/app/issues/1",
+        "https://github.com/example/app/issues/5"
+      ]
+    }
+  ]
+}

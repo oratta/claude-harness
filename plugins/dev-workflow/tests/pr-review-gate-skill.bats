@@ -822,11 +822,11 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
   c="$(parent_fetch)
 $(nonblocking_para '段 C（')"
   [ -n "$c" ] || { echo "no stage C paragraph"; return 1; }
-  has_all "$c" 'issues/<記録先 issue の番号>/parent' 'その子 issue の受け入れ条件に足す' 'その issue をエピックの子に足す' \
+  has_all "$c" 'issues/<記録先 issue の番号>/parent' 'その子 issue に受け入れ条件と触るファイルを足す' 'その issue をエピックの子に足す' \
     'この指摘だけの新しい子 issue を作る' '当たる issue が無い' '外の PR のマージ後に着手' \
     'author_association' '`OWNER`' '`MEMBER`' '`COLLABORATOR`' \
     "--jq '{number,repository_url}'" 'HTTP 404' '1 回だけやり直し' '`--epic` を付けず' '全候補を `other`' 'sub_issues' '段 D の参考コメントで済ませず'
-  [ "$(echo "$c" | grep -cE '^\| (同じエピックの子 issue|エピックの外の issue|当たる issue が無い)')" -eq 4 ]
+  [ "$(echo "$c" | grep -cE '^\| (同じエピックの未起動の子 issue|エピックの外の issue|当たる issue が無い)')" -eq 4 ]
 }
 
 @test "nonblocking triage (#1011): the parent fetch wording is the same in triage.md and the spec (404 only, one retry, other repository)" {
@@ -847,8 +847,9 @@ $(nonblocking_para '段 C（')"
 
 @test "nonblocking triage (#1519): the stage C parent fetch wording (2>&1, before stage B, retry output, sub_issues request, scope) is the same in triage.md, the spec, gate-runner.md and reviewer-brief.md" {
   # archive 前は change の delta spec、archive 後は main spec を読む
-  spec="${PLUGIN_ROOT}/openspec/changes/triage-parent-fetch-wording/specs/dev-workflow-pr-review-gate/spec.md"
-  [ -f "$spec" ] || spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
+  main_spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
+  spec="${PLUGIN_ROOT}/openspec/changes/unit-by-user-experience/specs/dev-workflow-pr-review-gate/spec.md"
+  [ -f "$spec" ] || spec="$main_spec"
   req="$(awk '/^### Requirement: エピックの完了条件に効く指摘は既存 issue との関係で分ける（段 C）/{f=1;next} /^### Requirement: /{f=0} f' "$spec")"
   [ -n "$req" ] || { echo "no stage C requirement"; return 1; }
   c="$(parent_fetch)
@@ -856,12 +857,13 @@ $(nonblocking_para '段 C（')"
   for body in "$req" "$c"; do
     has_all "$body" "--jq '{number,repository_url}' 2>&1" '段 B の前に済ませる' 'やり直しの出力も同じ判定にかける' \
       'このときの答えは記録先の本文に足す' '-X POST repos/<親のリポジトリ>/issues/<親の番号>/sub_issues -F sub_issue_id=<id>' \
-      '親が見えず 404 になる場合' 'すでに親の子である同じ場所の issue があっても新しい子 issue ができること' || return 1
+      '親が見えず 404 になる場合' '別リポジトリの親で、すでに親の子である issue を子に足そうとして拒否されること' \
+      '親の `sub_issues` の一覧が取れず、合流できる子があっても新しい子 issue ができること' || return 1
   done
   if printf '%s\n' "$c" | grep -qF '候補探しの前に済ませる'; then echo "stale: 候補探しの前"; return 1; fi
   # 条件の答えを読み書きする文の 1 句は、spec・gate-runner.md・reviewer-brief.md で同じ
   phrase='親が別リポジトリなら親のリポジトリの本文（`stages/triage-epic.md` の段 C の段落）'
-  has_all "$(awk '/^### Requirement: 条件を主に聞くときは条件だけを聞き/{f=1;next} /^### Requirement: /{f=0} f' "$spec")" "$phrase" || return 1
+  has_all "$(awk '/^### Requirement: 条件を主に聞くときは条件だけを聞き/{f=1;next} /^### Requirement: /{f=0} f' "$main_spec")" "$phrase" || return 1
   has_all "$(cat "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md")" "$phrase" || return 1
   has_all "$(cat "$REVIEWER_BRIEF")" "$phrase" || return 1
   grep -q '^\*\*段 C（' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md"
@@ -899,7 +901,7 @@ $(nonblocking_para '段 C（')"
 @test "epic follow-up (#1646): C ineffective, D no candidate, E worthwhile stays outside despite notes" {
   c="$(nonblocking_para '段 C（')"
   has_all "$c" 'エピックの本文の完了条件を根拠に決める' '効かない指摘は段 D へ進める' \
-    '効く指摘は、候補探しの結果で次の表のとおりに分ける'
+    '効く指摘は、上から順に次の表のとおりに分ける'
   has_all "$(nonblocking_para '段 E（')" '見合えばエピックの外の新しい issue を作り' '見合わなければ捨てて'
   # G の行き先を develop の共通規則と注意書きが上書きしない。
   epic="${PLUGIN_DIR}/skills/develop/references/epic.md"
@@ -913,7 +915,38 @@ $(nonblocking_para '段 C（')"
   has_all "$(nonblocking_para '段 D（')" '同じ場所を直す open の issue の候補があれば' \
     '参考。この issue の受け入れ条件には足さない' '最も近い 1 件' 'その issue をエピックの子にも配布の前提にも足さない'
   c="$(nonblocking_para '段 C（')"
-  has_all "$c" 'その子 issue の受け入れ条件に足す' 'その issue をエピックの子に足す' '当たる issue が無い | 新しい子 issue を作る'
+  has_all "$c" 'その子 issue に受け入れ条件と触るファイルを足す' 'その issue をエピックの子に足す' \
+    '当たる issue が無い（合流できる子も、当たる外の issue も無い） | 新しい子 issue を作る'
+}
+
+@test "merge (#1900): stage C tries every unstarted child by the criteria before outside issues, and leaves one reason line" {
+  c="$(cat "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md")"
+  has_all "$c" 'references/epic-granularity.md' '未起動の子（途中で足した子も含む）の全部' '同じユーザー体験の変更' \
+    '同じファイルを触ることは条件にしない' '合流できる子が無ければ' '外の issue は当てずに新しい子' \
+    '作業中の子には足さない' '基準の言葉で 1 行' \
+    '`合流: 子 #N に <要約> を足した — <基準の言葉での理由> <元の指摘の URL>`' '`合流: 新しい子 #N — <基準の言葉での理由>`' \
+    '作業中の子の番号を理由に書く' '`合流:` の行は書かない'
+  # 合流 → 外の issue → 新しい子 の順
+  first="$(grep -nF '| 同じエピックの未起動の子 issue' <<<"$c" | head -1 | cut -d: -f1)"
+  outside="$(grep -nF '| エピックの外の issue' <<<"$c" | head -1 | cut -d: -f1)"
+  none="$(grep -nF '| 当たる issue が無い' <<<"$c" | head -1 | cut -d: -f1)"
+  [ "$first" -lt "$outside" ] && [ "$outside" -lt "$none" ]
+}
+
+@test "merge (#1900): candidates come from the parent sub_issues, skip needs-approval, keep children waiting for a start answer" {
+  m="$(grep -F '**合流の候補**' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md")"
+  [ -n "$m" ] || { echo "no candidates paragraph"; return 1; }
+  has_all "$m" 'repos/<親のリポジトリ>/issues/<親の番号>/sub_issues' 'open' '`repository_url` が `$R`' '小文字にそろえて' \
+    '`author_association`' '`needs-approval`' '起動を主に聞いている子は残す' 'パス検索の結果に限らない' \
+    '基準に合った子だけ作業中かを確かめる' '例外より優先' '番号が小さい子' \
+    '1 回だけやり直し' '合流させず' 'PR コメント'
+}
+
+@test "merge (#1900): a failed candidate search does not stop the merge, and child bodies may be read for it" {
+  c="$(nonblocking_para '候補探し')"
+  has_all "$c" '合流の候補の子の本文は基準に照らすために読んでよい' '同じファイルを直す子の番号を書き漏らす' \
+    '外の issue への相乗り（段 C の外の issue の 2 行と段 D）をせず' '合流の行は候補探しの結果を使わないので、失敗しても当てる'
+  ! grep -qF '段 C の表の上 3 行' <<<"$c" || return 1
 }
 
 @test "nonblocking triage (#985): the reviewer block asks for a condition and the brief passes recorded answers" {

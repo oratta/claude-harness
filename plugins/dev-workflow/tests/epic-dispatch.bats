@@ -4330,6 +4330,31 @@ orca_cmd_scripts() {
   run grep -F '成り立つ側に倒す' "$f"; [ "$status" -eq 1 ]
 }
 
+# issue #1900: 容量を理由にした分割の求めには「分けずに続ける」と返す
+@test "criteria (#1900): a capacity split request gets the fixed reply before the nine conditions" {
+  f="$PLUGIN_DIR/skills/develop/references/parent-pass-criteria.md"
+  p="$(grep -F '**容量を理由にした分割の求め**' "$f")"
+  [ -n "$p" ] || { echo "no paragraph"; return 1; }
+  for w in '作業者の文脈' 'PR トークンの上限' 'ファイルや受け入れ条件の数' '聖域に触ること' '`判断: 通す`' \
+    '`分けずに続ける。容量は分ける理由にしない。別のユーザー体験・別リポジトリ・承認待ちのときだけ、その基準の言葉で止まり直す。この返事で聖域の変更・上限の引き上げ・マージを新たに許すことはない`' \
+    '表より先に当て' '「繰り返していない」を含む 9 条件を掛けない' '`PR トークン上限（` で始まる止まりには当てない' \
+    'ほかの件が混ざる' '`判断: 親が動く` は出さない'; do
+    printf '%s\n' "$p" | grep -qF "$w" || { echo "missing: $w"; return 1; }
+  done
+  # 通る例にあり、通らない例に無い。表の行は 9 つのまま
+  awk '/^通る例:/{p=1;next} /^通らない例:/{p=0} p' "$f" | grep -qF '容量を理由にした分割の求め'
+  ! awk '/^通らない例:/{p=1;next} /^主の側にしか答えが無いとして/{p=0} p' "$f" | grep -qF '分割の求め' || return 1
+  [ "$(grep -cE '^\| [^-|][^|]* \| .* \|$' "$f")" -eq 10 ]
+}
+
+@test "criteria (#1900): step 8 has the repeat exception right after the repeat rule, and children do not ask to split by capacity" {
+  d="$PLUGIN_DIR/skills/develop/references"
+  grep -qF '同じ件を既に一度通していれば覆さずに主に上げる。容量を理由にした分割の求めの部分だけは、一度通していても `reply --as parent` で同じ「分けずに続ける」の返事を送る（混ざるほかの件は今までどおり主に上げる）' "$d/epic-stop.md"
+  q="$(grep -F '**PR トークン上限の子**: 手順 8 で' "$d/epic-stop.md")"
+  printf '%s\n' "$q" | grep -F '子が分割を推奨していても' | grep -F '続けさせるなら返事に「分けずに続ける」を添える' | grep -qF '続けるか範囲外として閉じるかの 2 つだけ'
+  grep -F '分割を求めない' "$d/epic-child-stop.md" | grep -F '作業者の文脈' | grep -F 'PR トークンの上限' | grep -qF '聖域に触ること'
+}
+
 # spec: dev-workflow-develop（親が通してよい範囲の基準は、CI の見張りのやり直しの上限で止まった子の扱いを決める）
 
 @test "criteria: the CI watch rerun cap section decides pass or escalate to the owner" {
