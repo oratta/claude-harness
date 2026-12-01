@@ -1,16 +1,17 @@
 # Proposal
 ## Why
-#1856 の共有手順に本体固有の操作が散在し、Codex 本体では実行できない。主の返事に従い、12 本の既存分割案を採らず、規約の構造化を実測比較してから移行を設計する。
+共有 develop 手順に Claude 本体の具体的操作が散在し、Codex 本体では同じ手順を実行できない。操作の意味を台帳に集め、具体的方法を本体別に参照する設計 Y を採用する。
 ## What Changes
-- 操作台帳と Claude/Codex の対応 2 ファイルを設け、共有本文は操作名で参照する（案 Y）。工程順・独立レビュー・承認・消費上限を維持する。
-- 全対象の固定台帳、本文・実際の出力・操作集合の検査と負例検査を設ける。
-- `$develop` と `/develop` の共通入口を一つにし、Codex のエピック番号は #1855 導入まで理由付き停止とする。
-- Claude 本体の実機 1 件で Draft PR 作成とゲート通過を確認し、既存 bats/Python 回帰と変更記録を揃える。
+- 共有本文は操作名で参照し、Claude/Codex の対応 2 ファイルへ具体的方法を置く。工程順・独立レビュー・承認・消費上限は維持する。
+- 固定対象一覧、Claude 専用語の本文禁止、操作名の両対応一致を検査する。
+- `/develop` と `$develop` の共通入口を設け、既存の 5 分岐・PR 照会・alias を保つ。Codex のエピック実行は #1855 導入まで理由付き停止する。
+- main に入った起動 transport・例外/レビュー・版検査・共通ルール配布・hook を対応表から参照する。
+- Claude 本体で Draft PR 作成とゲート通過、Codex 本体で `$develop` の実読込・入口確認を記録し、既存回帰と変更記録を揃える。
 ## Capabilities
 ### New Capabilities
-- `develop-provider-operations`: 本体別操作の一元化、対象一覧と本文・生成出力のずれ防止、移行完了の証拠。
+- `develop-provider-operations`: 操作台帳、本体別対応、固定対象と本文/操作名のずれ検査。
 ### Modified Capabilities
-- `dev-workflow-issue-entry`: 共通入口の置き場と Codex の呼出し、既存 5 分岐・alias・issueify 解決を維持。
-- `manual-codex-develop`: adapter の参照先を本体別操作まで含め、host と role executor を区別する。
+- `dev-workflow-issue-entry`: 共通入口から既存の分岐と記録先を確定する。
+- `manual-codex-develop`: host と role executor を分け、対応表から既存 transport を使う。
 ## Impact
-対象は design.md の固定 HEAD の 87 パスと新設契約・入口・検査。聖域の変更は別 group にする。この工程の編集は本 change 内だけ。#1850 の Orca 検証、#1855 のエピック実行、#1857 の起動 transport は実装しない。子 issue は本体がレビュー後に判断し、この工程では作らない。
+対象は target-inventory.md の merge 後 96 パスと新設の台帳・両対応・共通入口・検査。実際の本文候補は 43 ファイル。聖域は同一覧に明記する。実装は PR 1 本、子 issue を作らない。14 group・担当別断片・hash 凍結・段階移行は不要なので削除する。この段は仕様のみ。#1850 の Orca 検証、#1855 のエピック実行、既存 transport の再実装、上限や係数の変更は含めない。
