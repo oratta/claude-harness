@@ -79,7 +79,7 @@ W が `段: spec` で読み、本体も読む。仕様化判断（Step B）と�
 
 ### 割り方が判断できないほど曖昧な場合
 
-- **interactive モード**: W は本体に return し、本体が AskUserQuestion で聞く（例: 「issue に書かれている内容は、A と B の2つの独立した変更に見えます。分けて進めてよいですか、それとも1つの change として扱いますか？」）。
+- **interactive モード**: W は本体に return し、本体が [op:owner-ask](../../../references/develop-operations.md#op-owner-ask) で聞く（例: 「issue に書かれている内容は、A と B の2つの独立した変更に見えます。分けて進めてよいですか、それとも1つの change として扱いますか？」）。
 - **unmanned モード**: W は子 issue を作らず、質問文・理由と `needs-approval` を return に含め、記録先に `needs-approval` を付けて経緯をコメントし、作業を止めて本体へ return する。W は Discord（MCP・CLI とも）へ直接送信しない。本体が代理送信してサイクルを終了する手順は SKILL.md「実行モード」を参照。
 
 ## 判定に使わない材料（注意）

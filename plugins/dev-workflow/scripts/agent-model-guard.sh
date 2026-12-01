@@ -105,9 +105,9 @@ if model and stype in TYPE_ROLES:
             cap = min(caps, key=tier_caps.TIERS.index)
             tier = tier_caps.model_tier(table["executors"]["claude"], model)
             if tier_caps.exceeds(tier, cap):
-                deny(tier_caps.refusal("/".join(roles), tier, cap, note=f"subagent_type: {stype}")
+                deny(tier_caps.refusal("/".join(roles), tier, cap, note=f"担当種別: {stype}")
                      + f"model: {model} は使えない。実行役は model: sonnet / opus を使い、"
-                     "決めさせたいなら subagent_type: dev-workflow:decider に替えて再実行。"
+                     "決めさせたいなら 担当種別: dev-workflow:decider に替えて再実行（op:role-start; references/develop-operations.md#op-role-start）。"
                      "規範: rules/subagent-model-selection.md")
 
 # Fable は決める役の種別でだけ spawn できる（実行役の上限は opus）。
@@ -118,7 +118,7 @@ if (m == "fable" or m.startswith("claude-fable")) and stype not in DECIDER_TYPES
     deny(f"model: {model} は決める役の種別（{'/'.join(sorted(DECIDER_TYPES))}）でだけ spawn できる。"
          "Fable が消費するのはターン数なので、実装・修正ループ（実行役）を Fable で回すと週次枠が溶ける。"
          "実行役は model: sonnet（通常実装）/ opus（設計・レビュー・聖域パス）を使い、"
-         "決めさせたいなら subagent_type: dev-workflow:decider に替えて再実行。"
+         "決めさせたいなら 担当種別: dev-workflow:decider に替えて再実行（op:role-start; references/develop-operations.md#op-role-start）。"
          "規範: rules/subagent-model-selection.md")
 
 if model:
@@ -127,9 +127,9 @@ if model:
 # 定義側に model を持つエージェント種別（plugin:agent 形式・casting 系）は省略が親継承にならない
 NEEDS_EXPLICIT = {"", "general-purpose", "Explore", "Plan", "claude", "claude-code-guide", "statusline-setup"}
 if stype in NEEDS_EXPLICIT:
-    deny("Agent の model が未指定。省略すると親セッションのモデル（多くは Fable）を継承して週次枠を無言で消費する。"
+    deny("役起動の model が未指定。省略すると親セッションのモデル（多くは Fable）を継承して週次枠を無言で消費する。"
          "model: haiku（機械的）/ sonnet（通常実装・調査）/ opus（設計・レビュー・聖域パス）を明示して再実行。"
-         "fable は決める役の種別（subagent_type: dev-workflow:decider）でだけ使える。"
+         "fable は決める役の種別（担当種別: dev-workflow:decider）でだけ使える。"
          "規範: rules/subagent-model-selection.md")
 sys.exit(0)
 PY

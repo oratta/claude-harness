@@ -23,7 +23,7 @@ setup() {
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   GATE="${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
   DEVELOP="${PLUGIN_DIR}/skills/develop/SKILL.md"
-  CODEX_DEVELOP="${PLUGIN_DIR}/references/codex-develop.md"
+  CODEX_DEVELOP="${PLUGIN_DIR}/references/develop-providers/claude.md"
   PRGATE="${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
   USER_DOC="${PLUGIN_DIR}/docs/codex-develop.md"
   ARCHIVE_TASKS="${PLUGIN_DIR}/../../openspec/changes/archive/2026-09-23-codex-model-family-resolution/tasks.md"

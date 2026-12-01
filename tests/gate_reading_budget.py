@@ -18,7 +18,8 @@ PLUGIN = Path('plugins/dev-workflow')
 GATE = 'skills/pr-review-gate/'
 EXTERNAL = ['skills/develop/references/epic-delegation.md']
 COMMON = ['skills/develop/references/roles/gate-runner.md',
-          'skills/develop/references/return-declaration.md']
+          'skills/develop/references/return-declaration.md',
+          'references/develop-operations.md']
 BASE = {
     'prepare': ['stages/prepare.md'],
     'review': ['stages/review-run.md', 'stages/reviewer-brief.md'],
@@ -241,6 +242,7 @@ def fixtures(root):
         fixture = Path(tmp)
         shutil.copytree(root / PLUGIN / 'skills', fixture / PLUGIN / 'skills')
         shutil.copytree(root / PLUGIN / 'agents', fixture / PLUGIN / 'agents')
+        shutil.copytree(root / PLUGIN / 'references', fixture / PLUGIN / 'references')
         # Reuse the real adapter code but read canonical sources in the fixture.
         adapter = load_adapter(root)
         adapter.ROOT = fixture / PLUGIN

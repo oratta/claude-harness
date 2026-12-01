@@ -177,7 +177,8 @@ refute() {
 # --- worktree ---
 
 @test "worktree: main prepares it (isolation worktree) and W never creates one" {
-  grep -qF 'isolation: "worktree"' "$SKILL"
+  grep -qF 'op:workspace-prepare' "$SKILL"
+  grep -qF 'isolation: "worktree"' "${PLUGIN_DIR}/references/develop-providers/claude.md"
   grep -qE 'W は.*worktree を(切らない|作らない)' "$SKILL"
 }
 
@@ -250,7 +251,7 @@ refute() {
 @test "loop: W is spawned by name, resumed via SendMessage, and never needs grandchildren" {
   loop="$(develop_procedures)"
   grep -q '名前付き' <<<"$loop"
-  grep -q 'SendMessage' <<<"$loop"
+  grep -qF 'op:role-resume' <<<"$loop"
   grep -q '孫' <<<"$loop"
 }
 
@@ -314,8 +315,8 @@ refute() {
   sega="$(echo "$s3" | substep 3a)"
   [ -n "$sega" ] || { echo "no (3a) substep in the (3) block"; return 1; }
   # (3a) の return を受けたあと (3b) を指示する前に、本体がもう一度測る
-  echo "$sega" | grep -F 'subagent-context.sh' | grep -q '測'
-  echo "$sega" | grep -F 'subagent-context.sh' | grep -q '指示'
+  echo "$sega" | grep -F 'op:context-refresh' | grep -q '測'
+  echo "$sega" | grep -F 'op:context-refresh' | grep -q '指示'
   # 閾値・環境変数名は再掲せず正本を指す（正本は decision-criteria.md「コンテキスト上限」）
   echo "$s3" | grep -F 'decision-criteria.md' | grep -q 'コンテキスト上限'
   echo "$s3" | grep -F 'decision-criteria.md' | grep -q '正本'
@@ -415,9 +416,9 @@ refute() {
   grep -qE 'マージ権限・層間契約・課金/法務' <<<"$m"
 }
 
-@test "loop: W is measured with subagent-context.sh before every SendMessage resume, and G is never resumed" {
+@test "loop: W is measured through op:context-refresh before every SendMessage resume, and G is never resumed" {
   loop="$(section '1 ループ（W → R1 → W → G）')"
-  grep -q 'subagent-context.sh' <<<"$loop"
+  grep -q 'op:context-refresh' <<<"$loop"
   grep -q '手渡し' <<<"$loop"
   # 閾値と環境変数名の正本は decision-criteria.md「コンテキスト上限」1 箇所（#261）。
   # ここでは再掲ではなく、その正本を指していることを固定する
@@ -475,11 +476,11 @@ refute() {
 
 @test "prerequisites: Agent / SendMessage / gh / opsx-or-openspec / Codex with their degraded paths" {
   p="$(develop_procedures)"
-  grep -q 'Agent' <<<"$p"
+  grep -qF 'op:role-start' <<<"$p"
   grep -q '`model`' <<<"$p"
   grep -q '名前付き' <<<"$p"
-  grep -qF 'isolation: "worktree"' <<<"$p"
-  grep -q 'SendMessage' <<<"$p"
+  grep -qF 'op:workspace-prepare' <<<"$p"
+  grep -qF 'op:role-resume' <<<"$p"
   grep -q '`gh`' <<<"$p"
   grep -q 'dependencies' <<<"$p"
   grep -q 'opsx' <<<"$p"
@@ -489,30 +490,32 @@ refute() {
 }
 
 @test "prerequisites: the Agent row points to the worktree section for isolation instead of restating it (#1239 C1)" {
-  row="$(section '前提' | grep -E '^\| \*\*Agent')"
+  row="$(section '前提' | grep -F '| **[op:role-start]')"
   grep -qF '「worktree の用意」' <<<"$row"
   generated="$(develop_procedures)"
-  grep -qF '`isolation: "remote"` は使わない' <<<"$generated"
+  grep -qF 'op:workspace-prepare' <<<"$generated"
+  grep -qF 'isolation: "remote" は禁止' "${PLUGIN_DIR}/references/develop-providers/claude.md"
   generated="$(section 'worktree の用意')"
-  grep -qF '`isolation: "remote"` は使わない' <<<"$generated"
+  grep -qF 'op:workspace-prepare' <<<"$generated"
+  grep -qF 'isolation: "remote" は禁止' "${PLUGIN_DIR}/references/develop-providers/claude.md"
 }
 
 @test "role profile: selection and operations point to codex-develop.md and keep only the record duties (#1239 C3 C4 C5)" {
   r="$(section 'Role profile の選択')"
   # C3: margin の式と構成の選び方は codex-develop.md「起動と role 解決」
   ! grep -qF 'margin = ' <<<"$r" || return 1
-  grep -qF '「起動と role 解決」' <<<"$r"
+  grep -qF 'op:role-start' <<<"$r"
   generated="$(codex_procedures)"
   grep -qF 'missing' <<<"$generated"
   generated="$(codex_procedures)"
   grep -qF 'fetched_at' <<<"$generated"
   generated="$(codex_procedures)"
   grep -qF 'codex-standard' <<<"$generated"
-  grep -qF 'margin' "${PLUGIN_DIR}/references/codex-develop.md"
+  grep -qF 'margin' "${PLUGIN_DIR}/references/develop-providers/claude.md"
   # C4: 本体が行う操作の正本は codex-develop.md「本体が行う操作」
   generated="$(codex_procedures)"
   grep -qF '本体が行う操作' <<<"$generated"
-  grep -qF '以下の spawn / SendMessage 表記にも適用' <<<"$r"
+  grep -qF 'op:role-resume' <<<"$r"
   # C5: レビュー経路の正本はこの節。(4) の起動指示は細目をこの節に任せる
   grep -qF 'request の instructions' <<<"$r"
   g="$(grep -A1 -F 'G の起動指示には常に `レビュー経路: adapter` の 1 行' "$SKILL")"
@@ -549,7 +552,7 @@ refute() {
 @test "epic: children run in parallel in isolated worktrees, follow-ups use stage C" {
   e="$(section 'エピックの扱い' "$EPIC")"
   grep -q '並列' <<<"$e"
-  grep -qF 'isolation: "worktree"' <<<"$e"
+  grep -qF 'op:workspace-prepare' <<<"$e"
   grep -q '段 C で完了条件に効くものだけ' <<<"$e"
   grep -qE 'スタック' <<<"$e"
 }
@@ -677,7 +680,7 @@ refute() {
   grep -qE '^5\. 【rate-limit 実エラー → reactive 降格】' "$TRIPWIRES"
   ! grep -qE '^6\. ' "$TRIPWIRES" || return 1
   w4="$(awk '/^4\. /{f=1} /^5\. /{f=0} f' "$TRIPWIRES")"
-  grep -q 'subagent-context.sh' <<<"$w4"
+  grep -q 'op:context-refresh' <<<"$w4"
   # 閾値の再掲ではなく正本を指す（#261）。あわせて途中計測 hook の経路に触れていること
   grep -q 'decision-criteria.md' <<<"$w4"
   grep -q 'context-tripwire.sh' <<<"$w4"
@@ -719,7 +722,7 @@ refute() {
   [ -n "$s" ] || { echo "no PR トークン上限 section"; return 1; }
   grep -qF 'scripts/pr-token-measure.sh' <<<"$s"
   grep -q 'spawn する直前' <<<"$s"
-  grep -q 'SendMessage で再開する直前' <<<"$s"
+  grep -q 'op:role-resume.*で再開する直前' <<<"$s"
   grep -q 'Codex executor へ委譲する直前' <<<"$s"
   grep -q '役割と executor を問わず毎回' <<<"$s"
   # 1 ループの工程から参照されている
@@ -729,7 +732,7 @@ refute() {
 @test "token budget: exit 2 stops before spawn / SendMessage / Codex and asks continue-or-close with materials" {
   s="$(develop_procedures)"
   grep -q 'exit 2' <<<"$s"
-  grep -q 'spawn / SendMessage / Codex への委譲をしない' <<<"$s"
+  grep -q 'spawn / .*op:role-resume.*/ Codex への委譲をしない' <<<"$s"
   grep -q 'needs-approval' <<<"$s"
   grep -qF '続けるか、範囲外として閉じるか' <<<"$s"
   grep -q '合計（Claude 分と Codex 分の内訳）・体数・上限・残工程' <<<"$s"
@@ -873,16 +876,16 @@ refute() {
   grep -qF '保留中の記録先を再開するとき' <<<"$s"
   grep -qF 'Read してから進める' <<<"$s"
   # 移した節の固有語句は移設先にあり、SKILL.md の本文には残っていない
-  for p in '**投稿の順序**' '**依頼の出し直し**' '**書式**' '| 待ち理由 |' '**前任 W の手渡し可否**' '**channel の主への案内**' '### 新しいセッションでの再開' 'SendMessage しない'; do
+  for p in '**投稿の順序**' '**依頼の出し直し**' '**書式**' '| 待ち理由 |' '**前任 W の手渡し可否**' '**channel の主への案内**' '### 新しいセッションでの再開' '[op:role-resume](../../../references/develop-operations.md#op-role-resume) しない'; do
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
   done
-  for p in '**投稿の順序**' '**依頼の出し直し**' '**書式**' '| 待ち理由 |' '**前任 W の手渡し可否**' '**channel の主への案内**' '### 新しいセッションでの再開' 'SendMessage しない'; do
+  for p in '**投稿の順序**' '**依頼の出し直し**' '**書式**' '| 待ち理由 |' '**前任 W の手渡し可否**' '**channel の主への案内**' '### 新しいセッションでの再開' '[op:role-resume](../../../references/develop-operations.md#op-role-resume) しない'; do
     grep -qF -- "$p" "$HANDOVER" || { echo "移設先に無い: $p" >&2; return 1; }
   done
 }
 
 @test "handover move (#1220): references to the moved section point at handover.md" {
-  grep -qF 'references/handover.md' "${PLUGIN_DIR}/commands/develop.md"
+  grep -qF 'references/handover.md' "${SKILL_DIR}/references/entry.md"
   grep -qF 'references/handover.md' "${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   if grep -qF '保留で止まるときの引き継ぎ' "${PLUGIN_DIR}/commands/develop.md" "${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md" "$EPIC_CHILD_STOP" "$EPIC"; then return 1; fi
 }
@@ -940,7 +943,7 @@ refute() {
 @test "fix-check (#722): the decider is asked with the verdict-and-reasons contract, not the 3 points" {
   s="$(section 'レビューの周を主に聞かずに続ける（直し方の判定）' "$FIX_CHECK")"
   [ -n "$s" ] || { echo "no fix-check section"; return 1; }
-  grep -qF 'subagent_type: dev-workflow:decider' <<<"$s"
+  grep -qF '担当種別 `dev-workflow:decider`' <<<"$s"
   grep -qF '可否と根拠' <<<"$s"
   grep -qF '3 点ではなく' <<<"$s"
   grep -qF 'agents/decider.md' <<<"$s"
@@ -1590,7 +1593,7 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
   p="$(develop_procedures | grep -F 'returned no output')"
   [ -n "$p" ]
   [ "$(printf '%s\n' "$p" | wc -l | tr -d ' ')" = 1 ]
-  printf '%s\n' "$p" | grep -qF 'SendMessage で 1 回だけ報告を求める'
+  printf '%s\n' "$p" | grep -qF '[op:role-resume](../../../references/develop-operations.md#op-role-resume) で 1 回だけ報告を求める'
   printf '%s\n' "$p" | grep -qF 'git -C <path> status --porcelain'
   printf '%s\n' "$p" | grep -qF '同じ指示で起こし直さない'
   printf '%s\n' "$p" | grep -qF '主に上げる'
@@ -1715,11 +1718,15 @@ xrepo_block() { cat "$SKILL_DIR/references/epic-multirepo.md" | awk '/^\*\*別�
   printf '%s\n' "$p" | grep -qF 'cwd'
   printf '%s\n' "$p" | grep -qF 'git -C'
   # 再開
-  printf '%s\n' "$p" | grep -qF '同じ W を SendMessage で再開'
+  printf '%s\n' "$p" | grep -qF '同じ W を [op:role-resume](../../../references/develop-operations.md#op-role-resume) で再開'
   printf '%s\n' "$p" | grep -qF '1 文字も変えず'
   printf '%s\n' "$p" | grep -qF '15 分'
   printf '%s\n' "$p" | grep -qF 'hook が決める'
-  printf '%s\n' "$p" | grep -qF 'コンテキスト上限（サブエージェントの手渡し）'
+  printf '%s\n' "$p" | grep -qF '[op:context-refresh](../../../references/develop-operations.md#op-context-refresh) の再開前チェックに従って'
+  for provider in claude codex; do
+    awk '/^## op:context-refresh$/{f=1; next} /^## /{f=0} f' \
+      "$PLUGIN_DIR/references/develop-providers/$provider.md" | grep -qF 'decision-criteria.md'
+  done
   printf '%s\n' "$p" | grep -qF '転用しない'
   # オーナーに上げる条件
   printf '%s\n' "$p" | grep -qF '0 以外で終わった'
@@ -1752,8 +1759,8 @@ retry_para() {
   r="$(retry_para)"
   [ -n "$r" ]
   [ "$(printf '%s\n' "$r" | wc -l | tr -d ' ')" = 1 ]
-  for t in '終了コード 3' '(1)・(3)・(4)' 'scratchpad の下の形' 'scripts/subagent-context.sh' \
-           '同じ W を SendMessage で再開' '別の Bash の呼び出しで先に' '実パス' '単独のコマンド' '1 回だけ打つ' \
+  for t in '終了コード 3' '(1)・(3)・(4)' 'scratchpad の下の形' 'op:context-refresh' \
+           '同じ W を [op:role-resume](../../../references/develop-operations.md#op-role-resume) で再開' '別の Bash の呼び出しで先に' '実パス' '単独のコマンド' '1 回だけ打つ' \
            '承認ではなく' '拒否される見込み' '打ち直さず' '新しい拒否の記録のパス' \
            '許可の手順を (1) の確かめからやり直す' '同じ W の同じ操作' '回数を戻さない' '別の操作は別に数える' \
            '2 回目の打ち直しを指示せず' 'オーナーに上げる'; do
@@ -1902,7 +1909,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -qF '他の通知や主の返事が無い' "$SKILL_DIR/references/reply-after-idle.md"
   printf '%s\n' "$p5" | grep -qF '子 issue もエピックも読まず'
   printf '%s\n' "$p5" | grep -qF '主に報告もせず'
-  printf '%s\n' "$p5" | grep -qF '直前と同じ引数の `wait` を `run_in_background: true` で再び 1 回起動してターンを終える'
+  printf '%s\n' "$p5" | grep -qF '直前と同じ引数の `wait` を [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で再び 1 回起動してターンを終える'
   printf '%s\n' "$p5" | grep -qF '`--timeout` は足さない'
   printf '%s\n' "$p5" | grep -qF '**待ちをやめてよい条件**'
   printf '%s\n' "$p5" | grep -qF '`主がすること: なし`'
@@ -2018,6 +2025,8 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
     fi
   done
   s="$(section '開始時の設定' "$SKILL_DIR/references/reply-after-idle.md")"
+  grep -qF 'op:idle-config' <<<"$s"
+  s="$(section 'op:idle-config' "${PLUGIN_DIR}/references/develop-providers/claude.md")"
   for word in '--check'  '--apply' '<worktree>' 'exit 0' 'exit 1' 'exit 2' '親・子・単発' 'interactive / unmanned' '新セッション' 'compact 後' '一度の承認' '承認確認・追加質問はしない' '他キー・別ファイル・symlink 先' '従来の聖域承認' '自動復元しない' '/config' '再起動' '開始を止め' '通常の自動 compact' 'Codex worker'; do
     printf '%s\n' "$s" | grep -qF -- "$word" || return 1
   done
@@ -2165,7 +2174,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 # spec: manual-codex-develop（失敗ループの昇格で profile と実装役の設定を差し替えない。#424）
 @test "codex-develop: the failure loop keeps the profile, the returned model and the effort (#424)" {
-  CODEX_DEV="${PLUGIN_DIR}/references/codex-develop.md"
+  CODEX_DEV="${PLUGIN_DIR}/references/develop-providers/claude.md"
   ops="$(cat "$CODEX_DEV")"
   p="$(printf '%s\n' "$ops" | grep '^失敗ループ')"
   [ -n "$p" ]
@@ -2180,7 +2189,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 # spec: manual-codex-develop（develop 開始時の profile の指定を工程の途中で変えない。#424）
 @test "codex-develop: the profile given at the start is kept until the end, with an owner-approved record to change it (#424)" {
-  CODEX_DEV="${PLUGIN_DIR}/references/codex-develop.md"
+  CODEX_DEV="${PLUGIN_DIR}/references/develop-providers/claude.md"
   r="$(section '起動と role 解決' "$CODEX_DEV")"
   printf '%s\n' "$r" | grep -qF 'develop 開始時の profile の指定'
   printf '%s\n' "$r" | grep -qF '工程の途中で変えない'
@@ -2190,7 +2199,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 # spec: manual-codex-develop（委譲は前景実行の 3 手順で行う: 再開の条件を 1 つにまとめる。#424）
 @test "resume: SendMessage only when the tier is not lower and the model is the same, in both documents (#424)" {
-  CODEX_DEV="${PLUGIN_DIR}/references/codex-develop.md"
+  CODEX_DEV="${PLUGIN_DIR}/references/develop-providers/claude.md"
   rule='返った `tier` が thread の格より低くなく、かつ返った `model` が thread の applied model と同じときだけ SendMessage'
   grep -qF "$rule" "$CODEX_DEV"
   rp="$(section 'Role profile の選択')"

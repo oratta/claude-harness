@@ -67,7 +67,7 @@ execution_modes() {
   section="$(sed -n '/^- \*\*仕様の発明\*\*/p' "$WORKER/common.md")"
   question_contract "$section"
   [[ "$section" == *'2 回'* && "$section" == *'埋めた決定を列挙'* ]] || return 1
-  [[ "$section" == *'interactive は本体が AskUserQuestion'* ]] || return 1
+  [[ "$section" == *'interactive は本体が [op:owner-ask]'* ]] || return 1
   [[ "$section" == *'W は Discord（MCP・CLI とも）へ直接送信しない'* ]] || return 1
 }
 

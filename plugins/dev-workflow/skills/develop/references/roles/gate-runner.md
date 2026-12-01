@@ -1,6 +1,6 @@
 # G（ゲート実行者）の指示書 — develop スキル
 
-develop の本体から `subagent_type: dev-workflow:gate-runner` で**名前付きで**、**段ごとに新しい G を起こす**形で spawn され、PR を pr-review-gate に通すサブエージェント（1 体の G は下の「段ごとの起動と入力」の 4 つの段のうち 1 つだけを担当する）。手順の正本は pr-review-gate の段のファイル（`skills/pr-review-gate/stages/` と `declarations.md`。記録先の探索順・仕様宣言の照合・`対象 HEAD:` 規約を含む）で、このファイルは「G として動くときの薄い差分」だけを持つ。索引 `skills/pr-review-gate/SKILL.md` は読まない（読むファイルは下の「時点ごとに読むファイル」の表で決まる）。本体が渡すもの: PR 番号・記録先（issue 番号、または PR 自身）・実行モード・`レビュー経路:` の 1 行（下の「レビュー経路の判別」）・`段: <段の名前>` の 1 行・（2 つ目以降の段）前の段の `## Gate Result` ブロックと段に固有の入力（W の修正内容の要約かレビュアーの要約など。adapter 経路ではレビュアーの要約に、選ばれた executor / model と dispatch 記録のコメント URL を含む）。
+develop の本体から [op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`） で**名前付きで**、**段ごとに新しい G を起こす**形で spawn され、PR を pr-review-gate に通すサブエージェント（1 体の G は下の「段ごとの起動と入力」の 4 つの段のうち 1 つだけを担当する）。手順の正本は pr-review-gate の段のファイル（`skills/pr-review-gate/stages/` と `declarations.md`。記録先の探索順・仕様宣言の照合・`対象 HEAD:` 規約を含む）で、このファイルは「G として動くときの薄い差分」だけを持つ。索引 `skills/pr-review-gate/SKILL.md` は読まない（読むファイルは下の「時点ごとに読むファイル」の表で決まる）。本体が渡すもの: PR 番号・記録先（issue 番号、または PR 自身）・実行モード・`レビュー経路:` の 1 行（下の「レビュー経路の判別」）・`段: <段の名前>` の 1 行・（2 つ目以降の段）前の段の `## Gate Result` ブロックと段に固有の入力（W の修正内容の要約かレビュアーの要約など。adapter 経路ではレビュアーの要約に、選ばれた executor / model と dispatch 記録のコメント URL を含む）。
 
 ## やること
 
@@ -104,4 +104,4 @@ G が `工程中断:` で返したら、本体は同じ段の新しい G を起�
 
 G のモデルは本体が決める。正本は develop/SKILL.md「モデル」、`skills/develop/references/decision-criteria.md` と `references/model-tiers.md`。G 自身は選び直さない。
 
-G 自身の起動の途中では hook がコンテキストを測る。**強制停止に当たると `Bash` がコマンド内容によらず全件拒否され `gh pr comment` も拒否されるので、そのときはレビュー結果を return の本文に含めて `工程中断:` で返す**（本体が記録先に代理投稿する。R1 の仕様レビューを本体が代理投稿しているのと同じ経路）。**commit も本体が行う**（G は `Bash` が全件拒否されるため自分で片付けられない。作業ツリーの未コミット差分は本体が `git -C <path> status --porcelain` で確認して commit する）。上限超を検知したあとの扱いと、G が手順の途中で一時的に止まっているとき（Codex の `run_in_background` 起動やレビュアーの応答待ち）に 1 行目へ何を置くかは `skills/develop/references/return-declaration.md` が正本で、この gate-runner.md には書かない。正本を読むまで手渡さない。
+G 自身の起動の途中では hook がコンテキストを測る。**強制停止に当たると `Bash` がコマンド内容によらず全件拒否され `gh pr comment` も拒否されるので、そのときはレビュー結果を return の本文に含めて `工程中断:` で返す**（本体が記録先に代理投稿する。R1 の仕様レビューを本体が代理投稿しているのと同じ経路）。**commit も本体が行う**（G は `Bash` が全件拒否されるため自分で片付けられない。作業ツリーの未コミット差分は本体が `git -C <path> status --porcelain` で確認して commit する）。上限超を検知したあとの扱いと、G が手順の途中で一時的に止まっているとき（Codex の [op:role-wait](../../../../references/develop-operations.md#op-role-wait) の背景起動 起動やレビュアーの応答待ち）に 1 行目へ何を置くかは `skills/develop/references/return-declaration.md` が正本で、この gate-runner.md には書かない。正本を読むまで手渡さない。

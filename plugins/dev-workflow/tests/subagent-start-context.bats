@@ -70,6 +70,7 @@ default_of() {
   [[ "$ctx" != *"decision-criteria.md"* ]] || return 1
   # 親向けの「再開前に測る」行は渡さない
   [[ "$ctx" != *"subagent-context.sh"* ]] || return 1
+  [[ "$ctx" != *"op:context-refresh"* ]] || return 1
 }
 
 @test "Explore: returns nothing" {
@@ -189,6 +190,7 @@ default_of() {
   [[ "$output" == "## Fable 残量モード"* ]] || return 1
   [[ "$output" == *"SHARED_BUDGET_MODE"* ]] || return 1
   [[ "$output" != *"subagent-context.sh"* ]] || return 1
+  [[ "$output" != *"op:context-refresh"* ]] || return 1
   [[ "$output" != *"昇格トリップワイヤー"* ]] || return 1
   # probe の実行痕が無い
   [ ! -e "$USAGE_PROBE_STATE" ]
@@ -223,7 +225,7 @@ assert h["hookEventName"] == "SessionStart", h.get("hookEventName")
 ctx = h["additionalContext"]
 assert "昇格トリップワイヤー" in ctx
 assert "## Fable 残量モード（自動導出）" in ctx
-assert "subagent-context.sh" in ctx
+assert "op:context-refresh" in ctx
 PY
 }
 

@@ -576,7 +576,7 @@ resume_section() {
   after="$(grep -n '最後の実測確認は次の' "$PASS_STAGE" | head -1 | cut -d: -f1)"
   before="$(grep -n '^## G として動くとき' "$PASS_STAGE" | head -1 | cut -d: -f1)"
   [ -n "$after" ] && [ -n "$before" ]
-  lines="$(grep -n 'run_in_background' "$PASS_STAGE" | cut -d: -f1)"
+  lines="$(grep -n 'op:role-wait.*背景起動' "$PASS_STAGE" | cut -d: -f1)"
   [ -n "$lines" ]
   for l in $lines; do
     [ "$l" -gt "$after" ] && [ "$l" -lt "$before" ] || { echo "line $l out of range ($after, $before)"; return 1; }

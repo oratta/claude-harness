@@ -133,7 +133,7 @@
     {
       "source": "skills/develop/references/roles/gate-runner.md",
       "line": 125,
-      "text": "G 自身の起動の途中では hook がコンテキストを測る。**強制停止に当たると `Bash` がコマンド内容によらず全件拒否され `gh pr comment` も拒否されるので、そのときはレビュー結果を return の本文に含めて `工程中断:` で返す**（本体が記録先に代理投稿する。R1 の仕様レビューを本体が代理投稿しているのと同じ経路）。**commit も本体が行う**（G は `Bash` が全件拒否されるため自分で片付けられない。作業ツリーの未コミット差分は本体が `git -C <path> status --porcelain` で確認して commit する）。上限超を検知したあとの扱いと、G が手順の途中で一時的に止まっているとき（Codex の `run_in_background` 起動やレビュアーの応答待ち）に 1 行目へ何を置くかは `skills/develop/references/return-declaration.md` が正本で、この gate-runner.md には書かない。正本を読むまで手渡さない。"
+      "text": "G 自身の起動の途中では hook がコンテキストを測る。**強制停止に当たると `Bash` がコマンド内容によらず全件拒否され `gh pr comment` も拒否されるので、そのときはレビュー結果を return の本文に含めて `工程中断:` で返す**（本体が記録先に代理投稿する。R1 の仕様レビューを本体が代理投稿しているのと同じ経路）。**commit も本体が行う**（G は `Bash` が全件拒否されるため自分で片付けられない。作業ツリーの未コミット差分は本体が `git -C <path> status --porcelain` で確認して commit する）。上限超を検知したあとの扱いと、G が手順の途中で一時的に止まっているとき（Codex の [op:role-wait](../../../../references/develop-operations.md#op-role-wait) の背景起動 起動やレビュアーの応答待ち）に 1 行目へ何を置くかは `skills/develop/references/return-declaration.md` が正本で、この gate-runner.md には書かない。正本を読むまで手渡さない。"
     },
     {
       "source": "skills/pr-review-gate/declarations.md",
@@ -623,7 +623,7 @@
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
       "line": 98,
-      "text": "| **full**（既定） | Codex CLI | G の **Bash から直接**呼ぶ。どちらか: (a) `codex exec -c approval_policy=never -c model_reasoning_effort=medium -` を `run_in_background` で起動する（レビュー指示は引数に埋めず、ファイルに保存して標準入力から渡す。書き方は下の正本）、(b) codex プラグインの `scripts/codex-companion.mjs`（`~/.claude/plugins/marketplaces/*/plugins/codex/scripts/codex-companion.mjs` を path-discovery で特定）に `task … --effort medium` を投げる。**どちらの経路も完了の確認は下の「Codex の起動と完了確認」**（起動しただけで出力ファイルを読んで済ませない）。slash command `/codex:adversarial-review` と `codex:codex-rescue` サブエージェントは **G からは使えない**（前者は本体専用の slash command、後者は Agent ツールを要する）。`--effort minimal` は 400 エラーになるので使わない |"
+      "text": "| **full**（既定） | Codex CLI | G の **Bash から直接**呼ぶ。どちらか: (a) `codex exec -c approval_policy=never -c model_reasoning_effort=medium -` を [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で起動する（レビュー指示は引数に埋めず、ファイルに保存して標準入力から渡す。書き方は下の正本）、(b) codex プラグインの `scripts/codex-companion.mjs`（`~/.claude/plugins/marketplaces/*/plugins/codex/scripts/codex-companion.mjs` を path-discovery で特定）に `task … --effort medium` を投げる。**どちらの経路も完了の確認は下の「Codex の起動と完了確認」**（起動しただけで出力ファイルを読んで済ませない）。slash command `/codex:adversarial-review` と `codex:codex-rescue` サブエージェントは **G からは使えない**（前者は本体専用の slash command、後者は [op:role-start](../../../references/develop-operations.md#op-role-start)を要する）。`--effort minimal` は 400 エラーになるので使わない |"
     },
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
@@ -923,7 +923,7 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 148,
-      "text": "| **実装品質起因**（テスト不足・エッジケース漏れ・既存コードとの不整合・安全機構の穴） | 失敗の原因が判断側（指示を解釈できなかった・指示自体が外れていた）か実行側（指示どおりやって結果が違う）かで、**決める役と実行役のどちらか一方だけ**を上げる（両方同時に上げない）。実行側なら `codex-develop.py request --phase implement --failure executor` を呼び、`request` が返した model で実行役を起こす。判断側なら `request --phase decider --failure first|judgment` を呼び、`request` が返した model で `subagent_type: dev-workflow:decider` を立てて修正方針を作らせ、実行役は据え置く。判断側の値は、そのゲートの 1 回目の failed なら `--failure first`（上位の格。Claude では `opus`）、そのゲートの 2 回目以降の failed（1 回目の原因が実行側だったときも含む）なら `--failure judgment`（最上位の格。Claude では `fable`）。残量モードと共有枠モードの上限は `request` の返り値に適用済み |"
+      "text": "| **実装品質起因**（テスト不足・エッジケース漏れ・既存コードとの不整合・安全機構の穴） | 失敗の原因が判断側（指示を解釈できなかった・指示自体が外れていた）か実行側（指示どおりやって結果が違う）かで、**決める役と実行役のどちらか一方だけ**を上げる（両方同時に上げない）。実行側なら `codex-develop.py request --phase implement --failure executor` を呼び、`request` が返した model で実行役を起こす。判断側なら `request --phase decider --failure first|judgment` を呼び、`request` が返した model で [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） を立てて修正方針を作らせ、実行役は据え置く。判断側の値は、そのゲートの 1 回目の failed なら `--failure first`（上位の格。Claude では `opus`）、そのゲートの 2 回目以降の failed（1 回目の原因が実行側だったときも含む）なら `--failure judgment`（最上位の格。Claude では `fable`）。残量モードと共有枠モードの上限は `request` の返り値に適用済み |"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
@@ -943,7 +943,7 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 158,
-      "text": "**実行役を最上位の格に上げない。** 実行役の格の上限は上位（Claude では `opus`）で、修正実装を `model: fable` で spawn しない（`scripts/agent-model-guard.sh` が PreToolUse で拒否する）。最上位の格が消費するのはターン数（会話履歴の cache 読込）で、修正ループは数十〜数百ターン回るため、実行役を最上位にすると週次枠が溶ける。最上位を使うのは決める役（`subagent_type: dev-workflow:decider`。`Bash` を持たないので、その return を PR に書くのは呼び出し側）だけで、決める役はどの段階でも種別を固定し、model は `--failure` の値を渡した `request` の返り値で切り替える。ラダーの正本は develop スキルの `templates/escalation-tripwires.md`。"
+      "text": "**実行役を最上位の格に上げない。** 実行役の格の上限は上位（Claude では `opus`）で、修正実装を `model: fable` で spawn しない（`scripts/agent-model-guard.sh` が PreToolUse で拒否する）。最上位の格が消費するのはターン数（会話履歴の cache 読込）で、修正ループは数十〜数百ターン回るため、実行役を最上位にすると週次枠が溶ける。最上位を使うのは決める役（[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`）。`Bash` を持たないので、その return を PR に書くのは呼び出し側）だけで、決める役はどの段階でも種別を固定し、model は `--failure` の値を渡した `request` の返り値で切り替える。ラダーの正本は develop スキルの `templates/escalation-tripwires.md`。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
@@ -1148,12 +1148,12 @@
     {
       "source": "skills/pr-review-gate/stages/hold.md",
       "line": 74,
-      "text": "- **判定役**: `subagent_type: dev-workflow:decider`・`model: opus` で起こす（残量モードで上げも下げもしない）"
+      "text": "- **判定役**: [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`）・`model: opus` で起こす（残量モードで上げも下げもしない）"
     },
     {
       "source": "skills/pr-review-gate/stages/hold.md",
       "line": 75,
-      "text": "- **起こすセッションの区別**: develop の外のメインセッションでは、ゲート自身が Agent ツールで判定役を起こし、判定の記録を PR に投稿して 3-c を続ける。develop の合格処理の G は判定役を起こせないので、回す条件を満たしたら宣言を投稿せず `needs-approval` も付けずに、Status `needs-carryover-judge`・`次の段: 合格処理` で返す（本体が判定役を起こして記録を投稿し、合格処理の G を新しく起こす。返す欄は `hold.md` の「G として動くとき（develop）」節）。従来経路の一括の G（`段: 一括（従来経路）`）は判定役を起こさず手順6で主に聞く（呼び出し元が Status を受けて決める役を起こす約束が無いため）。手順 6-0 の論点なしの確認の決める役も同じ区別で起こす（develop の G は `needs-no-point-check` で返す）"
+      "text": "- **起こすセッションの区別**: develop の外のメインセッションでは、ゲート自身が [op:role-start](../../../references/develop-operations.md#op-role-start)で判定役を起こし、判定の記録を PR に投稿して 3-c を続ける。develop の合格処理の G は判定役を起こせないので、回す条件を満たしたら宣言を投稿せず `needs-approval` も付けずに、Status `needs-carryover-judge`・`次の段: 合格処理` で返す（本体が判定役を起こして記録を投稿し、合格処理の G を新しく起こす。返す欄は `hold.md` の「G として動くとき（develop）」節）。従来経路の一括の G（`段: 一括（従来経路）`）は判定役を起こさず手順6で主に聞く（呼び出し元が Status を受けて決める役を起こす約束が無いため）。手順 6-0 の論点なしの確認の決める役も同じ区別で起こす（develop の G は `needs-no-point-check` で返す）"
     },
     {
       "source": "skills/pr-review-gate/stages/hold.md",
@@ -1173,12 +1173,12 @@
     {
       "source": "skills/pr-review-gate/stages/hold.md",
       "line": 101,
-      "text": "「主のリスク許容が必要」の宣言が `論点なし — ` の行を持つとき（3-c で引き継げず、issue で承認済みも当たらなかったとき）は、`stages/hold.md` の手順 6 の 1 に進む前にこの確認を回す。`論点あり — ` の行を持つ宣言はこの確認に回さない（`stages/hold.md` の手順 6 の 1 から主の許容を待つ）。確認者は決める役（`subagent_type: dev-workflow:decider`・`model: opus` を明示。残量モードで上げも下げもしない）だけで、エピックの子でも同じにする。親（エピック）は確かめない。"
+      "text": "「主のリスク許容が必要」の宣言が `論点なし — ` の行を持つとき（3-c で引き継げず、issue で承認済みも当たらなかったとき）は、`stages/hold.md` の手順 6 の 1 に進む前にこの確認を回す。`論点あり — ` の行を持つ宣言はこの確認に回さない（`stages/hold.md` の手順 6 の 1 から主の許容を待つ）。確認者は決める役（[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`）・`model: opus` を明示。残量モードで上げも下げもしない）だけで、エピックの子でも同じにする。親（エピック）は確かめない。"
     },
     {
       "source": "skills/pr-review-gate/stages/hold.md",
       "line": 103,
-      "text": "- **起こす役**: develop の G は決める役を起こせないので、宣言を投稿したら `needs-approval` を付けずに Status `needs-no-point-check`・`次の段: 合格処理` で返す（return の欄は `stages/hold.md` の「G として動くとき（develop）」節。本体が決める役を起こし、記録を投稿して合格処理の G を新しく起こす）。develop の外のゲートは自分で決める役を起こす（Agent ツール）。従来経路の一括の G（`段: 一括（従来経路）`）は確認に回さず、手順 6 で主に聞く（呼び出し元が Status を受けて決める役を起こす約束が無いため）"
+      "text": "- **起こす役**: develop の G は決める役を起こせないので、宣言を投稿したら `needs-approval` を付けずに Status `needs-no-point-check`・`次の段: 合格処理` で返す（return の欄は `stages/hold.md` の「G として動くとき（develop）」節。本体が決める役を起こし、記録を投稿して合格処理の G を新しく起こす）。develop の外のゲートは自分で決める役を起こす（[op:role-start](../../../references/develop-operations.md#op-role-start)）。従来経路の一括の G（`段: 一括（従来経路）`）は確認に回さず、手順 6 で主に聞く（呼び出し元が Status を受けて決める役を起こす約束が無いため）"
     },
     {
       "source": "skills/pr-review-gate/stages/hold.md",
@@ -1443,7 +1443,7 @@
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
       "line": 119,
-      "text": "`${CLAUDE_PLUGIN_ROOT}` が未設定のときは、この段のファイル（stages/prepare.md）の位置から `../../../scripts/review-partitions.sh` を絶対パスに解決して使う。入力は 2 段で作る（1 本のパイプにしない。パイプだと `gh api` が失敗しても空の入力が渡り、「合計 0 行」と区別できない）。"
+      "text": "`<plugin>` が未設定のときは、この段のファイル（stages/prepare.md）の位置から `../../../scripts/review-partitions.sh` を絶対パスに解決して使う。入力は 2 段で作る（1 本のパイプにしない。パイプだと `gh api` が失敗しても空の入力が渡り、「合計 0 行」と区別できない）。"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
@@ -1458,7 +1458,7 @@
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
       "line": 148,
-      "text": "G は手順 1（前提を揃える・HEAD SHA の固定）と手順 2-0（light / full の判定と `レビュー重量:` コメント）まで済ませてから、次の payload で本体に return する。本体はこれを読んでレビュアー（既定は `subagent_type: dev-workflow:reviewer` に `model: opus`。マージ条件・層間契約・課金/法務に触れれば `subagent_type: dev-workflow:decider` で spawn する。`general-purpose` に `model: fable` は付けない。聖域パスだけでは上げない）を spawn し、照合と振り分けの G を新しく起こしてその要約を渡す。adapter 経路（`レビュー経路: adapter`）では、本体が phase `review` で投げ先を選び直して dispatch 記録に残してからレビュアーを起動し（develop `SKILL.md` の (4)）、要約と選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。adapter 経路の payload では証拠欄 5 つ（選んだ経路・実行コマンド・終了コード・出力の要点・実待ち時間）をすべて `未実行（adapter 経路）` と書き、Codex の証拠を作らない。`推奨モデル` は参考値で、実際の投げ先は本体の選び直しが決める。Codex 不可・Codex オフ・light 判定・adapter 経路による通常の初回レビュー依頼は下の基本 payload を使う。一周目の三表照合で不足が出た補足要求の場合に限り、同じ payload に固定 HEAD・元の三表・残差・`補足済み回数: 0` を加え、同じレビューの不足した項目だけを補わせる（adapter 経路では補足要求も本体の選び直しを通る）。"
+      "text": "G は手順 1（前提を揃える・HEAD SHA の固定）と手順 2-0（light / full の判定と `レビュー重量:` コメント）まで済ませてから、次の payload で本体に return する。本体はこれを読んでレビュアー（既定は [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:reviewer`） に `model: opus`。マージ条件・層間契約・課金/法務に触れれば [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で spawn する。`general-purpose` に `model: fable` は付けない。聖域パスだけでは上げない）を spawn し、照合と振り分けの G を新しく起こしてその要約を渡す。adapter 経路（`レビュー経路: adapter`）では、本体が phase `review` で投げ先を選び直して dispatch 記録に残してからレビュアーを起動し（develop `SKILL.md` の (4)）、要約と選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。adapter 経路の payload では証拠欄 5 つ（選んだ経路・実行コマンド・終了コード・出力の要点・実待ち時間）をすべて `未実行（adapter 経路）` と書き、Codex の証拠を作らない。`推奨モデル` は参考値で、実際の投げ先は本体の選び直しが決める。Codex 不可・Codex オフ・light 判定・adapter 経路による通常の初回レビュー依頼は下の基本 payload を使う。一周目の三表照合で不足が出た補足要求の場合に限り、同じ payload に固定 HEAD・元の三表・残差・`補足済み回数: 0` を加え、同じレビューの不足した項目だけを補わせる（adapter 経路では補足要求も本体の選び直しを通る）。"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
@@ -1473,7 +1473,7 @@
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
       "line": 22,
-      "text": "**Codex がオフのとき**: full と判定したあと、Codex を試す前に最初の 1 手として `python3 <plugin>/scripts/usage_view.py --codex-enabled` を実行する（`on` か `off` を 1 行出し、常に exit 0。`accounts.json` の `codex.enabled` が `false` のときだけ `off`）。`off` なら、バイナリ探索（`command -v codex`）も Codex の呼び出しもしないで、Task サブエージェント（`subagent_type: dev-workflow:reviewer`）でレビューする。`on` なら表の既定どおり Codex から試す。出力が `on` でも `off` でもない（コマンドが失敗した）ときは `on` と同じに扱い、その出力を `実行コマンド` の証拠に書く。設定ファイルを自分で読まず、このコマンドの出力だけで分岐する。オフは利用者が明示した設定で、下の三条件の実測ではない（未試行の Codex を不可と推測することの禁止には当たらない）。変わるのはレビュー実行者だけで、light の判定・手順 3 のリスク宣言・手順 4 の動作確認・fail-closed の判定順序は変わらない。新 Codex モードと develop の adapter 経路には適用しない。"
+      "text": "**Codex がオフのとき**: full と判定したあと、Codex を試す前に最初の 1 手として `python3 <plugin>/scripts/usage_view.py --codex-enabled` を実行する（`on` か `off` を 1 行出し、常に exit 0。`accounts.json` の `codex.enabled` が `false` のときだけ `off`）。`off` なら、バイナリ探索（`command -v codex`）も Codex の呼び出しもしないで、Task サブエージェント（[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:reviewer`））でレビューする。`on` なら表の既定どおり Codex から試す。出力が `on` でも `off` でもない（コマンドが失敗した）ときは `on` と同じに扱い、その出力を `実行コマンド` の証拠に書く。設定ファイルを自分で読まず、このコマンドの出力だけで分岐する。オフは利用者が明示した設定で、下の三条件の実測ではない（未試行の Codex を不可と推測することの禁止には当たらない）。変わるのはレビュー実行者だけで、light の判定・手順 3 のリスク宣言・手順 4 の動作確認・fail-closed の判定順序は変わらない。新 Codex モードと develop の adapter 経路には適用しない。"
     },
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
@@ -1513,7 +1513,7 @@
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
       "line": 94,
-      "text": "G はサブエージェントなので Agent ツールを持たず、Task サブエージェントを自分では起こせない。`レビュー経路: 従来`、または新しい G の起動指示に行が無いとき、pr-review-gate 手順 2-1 の従来モードの優先順を次のように読み替える。新 Codex モードは App Server 固定で、以下の exec / Claude fallback は適用しない:"
+      "text": "G はサブエージェントなので [op:role-start](../../../references/develop-operations.md#op-role-start)を持たず、Task サブエージェントを自分では起こせない。`レビュー経路: 従来`、または新しい G の起動指示に行が無いとき、pr-review-gate 手順 2-1 の従来モードの優先順を次のように読み替える。新 Codex モードは App Server 固定で、以下の exec / Claude fallback は適用しない:"
     },
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
@@ -1648,12 +1648,12 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 144,
-      "text": "`agent-review:failed` に付け替えて修正サイクルへ戻すときは、**修正を書くサブエージェントのモデルを決めてから戻す**（Agent ツールの `model` パラメータ。PR を持っているセッション本体のモデルは変えない）。"
+      "text": "`agent-review:failed` に付け替えて修正サイクルへ戻すときは、**修正を書くサブエージェントのモデルを決めてから戻す**（[op:role-start](../../../references/develop-operations.md#op-role-start)の `model` パラメータ。PR を持っているセッション本体のモデルは変えない）。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 156,
-      "text": "**`request` が返した model を使い、model が変わるなら新しい thread に手渡す。** 使うモデルは `--failure` の値を渡した `request` の返り値で、ここに書いた値（括弧内は Claude での例）から計算し直さず、返った model と違う model を独自に指定しない。返った model が起こし済みの W の model と違うときは SendMessage で再開せず、新しい thread に手渡す（細目の正本は `plugins/dev-workflow/references/codex-develop.md`）。"
+      "text": "**`request` が返した model を使い、model が変わるなら新しい thread に手渡す。** 使うモデルは `--failure` の値を渡した `request` の返り値で、ここに書いた値（括弧内は Claude での例）から計算し直さず、返った model と違う model を独自に指定しない。返った model が起こし済みの W の model と違うときは [op:role-resume](../../../references/develop-operations.md#op-role-resume) で再開せず、新しい thread に手渡す（細目の正本は `plugins/dev-workflow/references/codex-develop.md`）。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
@@ -1668,7 +1668,7 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 171,
-      "text": "1周目からモデルを上げる「重要実装」の事前分類（聖域パス・マージ権限・層間契約・課金/法務。実行役はどの分類でも上位の格止まりで、読んで判断する役が分類に当たるときは `subagent_type: dev-workflow:decider`）は **develop スキルの references/pre-classification.md が正本** — このゲートでは再掲しない。"
+      "text": "1周目からモデルを上げる「重要実装」の事前分類（聖域パス・マージ権限・層間契約・課金/法務。実行役はどの分類でも上位の格止まりで、読んで判断する役が分類に当たるときは [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`））は **develop スキルの references/pre-classification.md が正本** — このゲートでは再掲しない。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
@@ -1975,12 +1975,12 @@
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
       "line": 119,
-      "text": "${CLAUDE_PLUGIN_ROOT}/scripts/review-partitions.sh"
+      "text": "<plugin>/scripts/review-partitions.sh"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
       "line": 119,
-      "text": "${CLAUDE_PLUGIN_ROOT}"
+      "text": "<plugin>"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
@@ -2179,5 +2179,9 @@
       "line": 184,
       "reason": "移動先への参照案内を付け替え。gate_contracts links / pr-review-gate-index / develop-roles の条件・出口検査で確認。"
     }
-  ]
+  ],
+  "operation_migration": {
+    "issue": 1856,
+    "reason": "Replace concrete tool/root wording with the approved operation references only; keep complete fences, predicates, declarations and returns. Concrete Claude values remain checked in the provider mapping."
+  }
 }

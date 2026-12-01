@@ -14,7 +14,7 @@
 
 記録先がまだ無い会話の依頼では、依頼から受け入れ条件を整理し、その条件で当てるかを決める。順序は **整理 → 判定 → Draft PR → 判断の記録**。当てないなら Draft PR を作らずに W を `段: spec` で起こし、W が従来どおり記録先を用意する。迷ったら当てず、主に聞かない。interactive・channel・unmanned で同じ条件を使い、unmanned でも本体が Draft PR の作成と `agent-review:pending` の付与を行う。
 
-本体は直す前に対象専用の worktree（1 issue = 1 worktree）に入る。無ければ `/wt-setup` で作り、元の checkout では編集しない。途中離脱・G の failed からの戻り経路の W も同じ worktree で起こす。
+本体は直す前に対象専用の worktree（1 issue = 1 worktree）に入る。無ければ [op:workspace-prepare](../../../references/develop-operations.md#op-workspace-prepare) で作り、元の checkout では編集しない。途中離脱・G の failed からの戻り経路の W も同じ worktree で起こす。
 
 **本体の手順**（記録の行の書式は `references/roles/spec-reviewer.md`「判断記録の契約」）:
 

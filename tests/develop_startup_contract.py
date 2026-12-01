@@ -44,7 +44,10 @@ def check(root, mode, budget=None):
             assert dest.is_file(), str(dest)
             assert f'## {row[2]}' in dest.read_text(), row[2]
         command = (root / 'commands/develop.md').read_text()
-        adapter = (root / 'references/codex-develop.md').read_text()
+        adapter_entry = (root / 'references/codex-develop.md').read_text()
+        assert 'develop-providers/claude.md' in adapter_entry
+        assert 'develop-providers/codex.md' in adapter_entry
+        adapter = (root / 'references/develop-providers/claude.md').read_text()
         for body in [skill, command]:
             assert 'references/codex-develop.md' in body
             assert 'Read' in body

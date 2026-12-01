@@ -11,7 +11,8 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SKILL="${PLUGIN_DIR}/skills/issueify/SKILL.md"
   MANIFEST="${PLUGIN_DIR}/.claude-plugin/plugin.json"
-  CMD="${PLUGIN_DIR}/commands/develop.md"
+  CMD="${PLUGIN_DIR}/skills/develop/references/entry.md"
+  PROVIDER="${PLUGIN_DIR}/references/develop-providers/claude.md"
 }
 
 frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$SKILL"; }
@@ -105,9 +106,10 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$SKILL";
 
 @test "develop.md resolves issueify inside dev-workflow and never via loops" {
   grep -q 'skills/issueify/SKILL.md' "$CMD"
-  grep -q 'CLAUDE_PLUGIN_ROOT' "$CMD"
-  ! grep -q 'plugins/loops' "$CMD" || return 1
-  ! grep -q 'loops-issueify' "$CMD" || return 1
+  grep -q 'op:plugin-root' "$CMD"
+  grep -q 'CLAUDE_PLUGIN_ROOT' "$PROVIDER"
+  ! grep -q 'plugins/loops' "$CMD" "$PROVIDER" || return 1
+  ! grep -q 'loops-issueify' "$CMD" "$PROVIDER" || return 1
 }
 
 @test "the touched-files section has a fixed heading and is mandatory for epic children (#1877)" {
