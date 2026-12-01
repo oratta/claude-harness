@@ -921,8 +921,8 @@ $(nonblocking_para '段 C（')"
 
 @test "merge (#1900): stage C tries every unstarted child by the criteria before outside issues, and leaves one reason line" {
   c="$(cat "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md")"
-  has_all "$c" 'references/epic-granularity.md' '未起動の子（途中で足した子も含む）の全部' '同じユーザー体験の変更' \
-    '同じファイルを触ることは条件にしない' '合流できる子が無ければ' '外の issue は当てずに新しい子' \
+  has_all "$c" 'references/epic-granularity.md' '未起動の子は途中で足した子も含む）の全部' '同じユーザー体験の変更' \
+    '同じファイルを触ることは条件にしない' '足せる先が無ければ' '外の issue は当てずに新しい子' \
     '作業中の子には足さない' '基準の言葉で 1 行' \
     '`合流: 子 #N に <要約> を足した — <基準の言葉での理由> <元の指摘の URL>`' '`合流: 新しい子 #N — <基準の言葉での理由>`' \
     '作業中の子の番号を理由に書く' '`合流:` の行は書かない'
@@ -938,8 +938,25 @@ $(nonblocking_para '段 C（')"
   [ -n "$m" ] || { echo "no candidates paragraph"; return 1; }
   has_all "$m" 'repos/<親のリポジトリ>/issues/<親の番号>/sub_issues' 'open' '`repository_url` が `$R`' '小文字にそろえて' \
     '`author_association`' '`needs-approval`' '起動を主に聞いている子は残す' 'パス検索の結果に限らない' \
-    '基準に合った子だけ作業中かを確かめる' '例外より優先' '番号が小さい子' \
+    '基準に合った子だけ作業中かを確かめ、' '例外より優先' '番号が小さい子' \
     '1 回だけやり直し' '合流させず' 'PR コメント'
+}
+
+@test "merge (#1912): the PR's own record issue and children that have sub-issues are not matched, in the stage file and the spec" {
+  spec="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-pr-review-gate/spec.md"
+  for f in "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md" "$spec"; do
+    has_all "$(cat "$f")" 'いまの PR の記録先 issue 自身でなく' '`sub_issues_summary.total` が 1 以上でない' '`null` や空は 0 とみなす'
+  done
+}
+
+@test "merge (#1912): an in-progress needs-approval child stays in the check, and a new child is made only when every match is in progress" {
+  spec="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-pr-review-gate/spec.md"
+  for f in "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md" "$spec"; do
+    c="$(cat "$f")"
+    has_all "$c" '`needs-approval` の付いた子を含む）' '作業中でなく `needs-approval` の付いていない子を足せる先とする' \
+      '作業中でない `needs-approval` の子は、以後、基準に合う子に数えない' '基準に合った子がすべて作業中なら' '足せる先が複数あれば、その中だけで'
+    ! grep -qF '`needs-approval`（承認待ち）の付いていない子の全部' <<<"$c" || return 1
+  done
 }
 
 @test "merge (#1900): a failed candidate search does not stop the merge, and child bodies may be read for it" {
