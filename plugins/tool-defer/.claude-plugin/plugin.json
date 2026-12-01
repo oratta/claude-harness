@@ -1,0 +1,7 @@
+{
+  "name": "tool-defer",
+  "description": "Artifact ツールの説明文を起動時に読み込まず、使うときだけ読み込む Claude Code の mod。",
+  "author": {
+    "name": "Oratta"
+  }
+}

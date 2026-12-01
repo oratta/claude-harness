@@ -104,6 +104,7 @@ export CLD_DEFAULT_ARGS="--dangerously-skip-permissions --remote-control"   # �
 | `infra` | Vercel + Supabase + GitHub Actions で local/staging/prod の環境を一括セットアップする（`/infra-setup`） |
 | `capability-registry` | 外部サービスを操作する前に CLI とトークンの在処を教える発見層。シークレットの値が画面に出る形の Bash と Read を止める `secret-guard` の hook も入る（無効化は環境変数 `CAPABILITY_REGISTRY_SECRET_GUARD=off`） |
 | `statusline` | 使用量ステータスライン。クォータ消化率と窓の日程消化率を1本のバーに重ね、`25%/29%` の形で「今のペースでリセットまで持つか」を示す（`/statusline:setup`） |
+| `tool-defer` | `Artifact` ツールの説明文（約 1.2 万トークン）を起動時に読み込まず、使うときだけ読み込む。Claude Code 専用。`dev-workflow` を更新しただけでは入らないので、別にインストールする |
 
 ---
 
