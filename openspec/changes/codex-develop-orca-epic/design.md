@@ -38,11 +38,24 @@
 
 Claude 側は現行の Monitor・背景実行・TaskStop とログを操作対応へ移す。Codex 側はホストが実際に返した背景実行 ID を保持し、同じ ID の出力を回収する。元 wait と自己通知タイマーの ID は区別する。45 分以内の自己通知、12 時間の総上限、純粋 timeout の掛け直し、主への未回答の問いを残す契約を維持する。ホストに背景復帰が無ければ同一ターンの継続待機で回収し、待っている間に終了して成功としない。復帰も継続待機も実行できないホストでは理由付き停止とし、未適用の hook を実行済みにしない。
 
-Codex 親のキャッシュ期限は Claude の ttl 判定から推測せず、Codex の実ログと取得済み計測を使う。文書上の保証 30 分を超える待ちに依存せず、既存の期限前の声かけ・wait の上限決定を Codex の観測に接続する。約 70 分強という手元計測を保証値にしない。声かけの予約文と返事は通常の入力・主の返事・承認として数えない。Monitor の有無を推測して手順書を複製する案は採らない。
+Codex 親のキャッシュ期限は Claude の ttl 判定から推測せず、Codex の実ログを使う。親 provider 未指定は Claude のままで、Claude の cache_ttl_of・5m=21600秒・1h/unknown=3000秒と明示 timeout の優先順位を変えない。明示 Codex の既定上限は最後の本体リクエストから25分までの残り秒（最大1500秒、0未満は0）とする。文書上の30分より5分前に本体へ戻す政策値で、約70分強の手元計測を保証にしない。account/cwd/thread と時刻を確認できない場合は0秒で既存 timeout に戻し、読取不能を記録して停止する（即時の掛け直しを繰り返さない）。Codex 対応に書くキャッシュ維持が必要な明示待機もこの残り秒以下にし、共通本文の Claude 用21600秒をそのまま Codex へ渡さない。声かけの予約文と返事は通常の入力・主の返事・承認・本体リクエストの新たな期限根拠として数えない。Monitor の有無を推測して手順書を複製する案は採らない。
+
+既存契約の改定は次の MODIFIED に限定し、要件全文と既存 Scenario を維持して Codex の適用範囲を足す。
+
+| capability / 要件 | Claude の既定契約 | 明示 Codex の適用 |
+|---|---|---|
+| dev-workflow-epic-state / 止まった子への声かけは本体の会話ログ 1 本で判定する | entrypoint=cli、非 sidechain、最新時刻の一意性と stop_uuid の検証 | 保存 account/cwd/thread/turn と停止イベント ID の一致する rollout 一本。後続の同じログを使う判定も provider の正規化した読取へ接続 |
+| dev-workflow-develop / child-log は最新の会話ログと子の発言を決まった規則で選ぶ | 既存の Claude ログ選択・固定文往復の除外 | 保存 thread 一本を同じ出力へ対応。主の入力の数え方と本人承認の照合を区別 |
+| dev-workflow-develop / 上限を明示しない wait は親の会話キャッシュの有効期限で上限を決める | cache_ttl_of と21600/3000秒 | 最後の本体リクエストから25分以内、最大1500秒、不明0秒 |
+| dev-workflow-owner-reply-check / owner-reply-check.sh は会話ログに主の発言が実在するかを終了コードで返す | 二引数・指定 Claude projects の JSONL のみ | provider/account/cwd/thread を明示し、同じ本人入力/locate/relayed と出力・終了コードへ対応。暗黙のログ探索なし |
+
+手順書の混入検査の契約は develop-provider-operations「対象一覧と禁止表現を検査する」へ集約する。追跡本文・固定一覧・既知出力 fixture を入力に、既知の禁止語、操作集合/anchor/リンク、対象の漏れを検査する。本体別対応の具体名と実装配線の語は通す。操作名が合っていても対応本文の意味が誤っている文書は通り得ることを fixture と段落で明示する。全同義語・未観測分岐・意味の全誤りを塞ぐことを完了条件にせず、実機とレビューを別に必要とする。manual-codex-develop はこの共通段落を参照し、別の混入検査を定義しない。
 
 ### 子の CLI と会話形式を状態の記録で固定する（#1854・#1855）
 
 launch に子 CLI の明示指定を追加する。未指定は従来の Claude、Codex は既存 bin/cdx と `$develop` を使い、CLD_DEFAULT_ARGS・Claude 専用 settings/model は渡さない。CDX_DEFAULT_ARGS と account home の既存契約を使う。CLI の指定は Orca/tmux という launcher の指定と別にし、状態に保存する任意欄を追加する。旧記録の欄なしは Claude。reply/relaunch/close/wait は保存した CLI を使い、途中の親の環境から選び直さない。モデルや compaction の設定は当該 CLI の既存引数・有効設定に従い、不明な Claude 設定を Codex に翻訳して渡さない。
+
+cdx は親の CODEX_HOME を継承するだけではなく、登録簿から選んだ home で上書きする。初回の選択結果の登録 account/home・実読込 plugin root/指紋と、起動後の cwd/thread を子の状態へ対応付ける。再起動は保存 home だけを候補にする外部の一時登録簿を既存 CLAUDE_ACCOUNTS_FILE で指定し、同じ cdx を使う。保存 home が不適格なら停止し、別アカウントを選び直さない。通常登録簿の書換えや独自の preview 配布/選択 override は追加しない。
 
 Codex の会話は記録した account home の sessions のうち cwd/thread が一致する一本を明示的に選び、thread/turn、時刻、ユーザー入力、assistant 最終発言、作業中と終了を既存 child-log 出力契約へ対応させる。Codex の rollout を Claude の私有 JSONL だとみなさない。親の主本人の返事照合も同じ provider の読取口を使い、引用・ツール出力・通知・親経由の文を本人の承認にしない。親経由の返事は現行の停止 URL・日時・権限の照合を通す。再開後の旧 thread/世代の状態で送り直さない。
 
@@ -64,7 +77,11 @@ thread/start の応答期限を通常の RPC 15 秒から分離し、20 秒の�
 
 ### 起動時の版検査と文書の根拠を接続する（#1851・#1881・#1894）
 
-cdx/sbscllm の候補は従来の明示登録・オン・更新成功を満たす home に限る。その home の実際の dev-workflow cache を CLI の導入情報から特定し、既存 develop-procedure-freshness の対象集合・指紋比較を再利用して取得した origin/main と照合する。古い版・未導入・由来不明・比較不能は当該候補を除外し、候補なしは既存 exit 1。開始時の検査を起動前の一度の検査で代替しない。共通の内容比較を再利用し、issue コメント投稿を必要とする check コマンドを候補ごとに無理に呼ぶ形や二つ目の鮮度基準を作らない。cld と develop の構成選択は維持する。
+cdx/sbscllm の候補は従来の明示登録・オン・更新成功を満たす home に限る。その home の実際の dev-workflow cache を CLI の導入情報から特定し、既存 develop-procedure-freshness の対象集合・指紋比較・preview_tuple/valid_preview を再利用する。取得した origin/main の tip を固定して、(1) main と同一内容なら適格、(2) 有効な既存 mark-preview 印なら適格、(3) main の第一親の過去履歴と同一なら古い版として除外、(4) 未発見・履歴不足・取得不能等の判定不能なら除外、の順とする。無効な印は警告して通常判定へ戻すので main と同一なら通る。開始時 check の判定不能時の続行は起動候補へ移植しない。未導入・由来不明も除外し、候補なしは既存 exit 1。cld と develop の構成選択は維持する。
+
+preview の印は既存の6フィールドのままとし、試験 home の実 cache を loaded-plugin-root、候補の linked worktree を preview-worktree、試験対象 issue を record として既存 mark-preview で発行する。印の置き場はその worktree 専用 git-dir の一ファイルだけ。起動選択では home の CLI 導入情報に明示された local marketplace の登録元 worktree に限ってこのファイルを読む（他 home/cache/git-dir を探索しない）。既存 valid_preview に実 cache root・その登録元 worktree・印に記録された正規化済み record_url を渡し、schema/パス/HEAD/三者の指紋を含む6フィールドの一致を再検証する。local 登録元でない・一意でない場合は preview 不適格。印の有無だけで通さず、候補選択用の新しい印・期限・署名・例外フラグは作らない。
+
+既存 check CLI は record/preview-worktree の明示を要し、判定不能でも続行するため、終了コードだけを起動適格性には使えない。最小の接続は既存比較・印検証を内部で共用することであり、公開 check/mark-preview の入力・保存形式・判定を変えない。起動口には試験 issue を指定する引数が無いので、印の record_url は意図した候補を読む宣言の出典として検証する。現在の作業 issue と同じかは launch 前の準備で照合し、各本体/子の開始時にも従来どおり実記録先を明示した check を行う。起動選択の合格で開始時検査や品質を代替しない。
 
 PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残し、重複実装しない。指揮役のモデル・推論の既定は実機一件の token/週次使用率/compact の結果から選び、README の CDX_DEFAULT_ARGS の推奨設定と選定根拠にする。実行ファイルに個人のフラグを固定しない。二アカウントの実認証・登録が必要な出力は主の操作として扱う。
 
@@ -86,7 +103,9 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 #1866 の read-only は「入口のみ」の確認用であり、そのままでは commit/PR/ゲートまで進めない。準備と内容照合の手順は共用し、完走試験には主が承認した一時 home の書込・network 権限と hook runtime の設定差分だけを別に用意する。通常 home の config や cache をコピー/変更しない。認証は既存の auth.json symlink 方式、除去変数は修正済みの TUI/exec 例に従い CODEX_ACCESS_TOKEN も外す。認証更新が必要なら停止して主へ返す。
 
-候補を commit 後、実読込 cache と元 worktree を同じ記録先の mark-preview/check に渡す。印だけで品質合格とはしない。実行中の本体と子が読む plugin root・CLI 版・ハッシュ・起動 account（秘密以外）を対応付ける。試験 repo の cwd に変えても plugin の実読込元は一時 home の候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。
+候補を commit 後、試験 process だけに CLAUDE_ACCOUNTS_FILE を設定し、repo 外の試験用登録簿へ既存の `accounts.sh codex add <id> --home <一時homeの絶対パス>` で登録する。登録するのは準備した一時 home だけで、通常 home は含めない。親に一時 CODEX_HOME を設定するだけで子への配布済みとしない。usage の試験用保存先も既存指定で外部へ向け、認証はこの home の既存 symlink から使い、通常登録簿をコピー・更新しない。Orca/tmux の実起動コマンドへこの登録簿指定を明示し、rc が解除しないことを確認する。
+
+各試行の直前に、実読込 cache と元 linked worktree を、その試行の記録先を明示した既存 mark-preview/check に渡す。印は一ファイルなので、別 home/cache/HEAD/記録先へ変わるたび再発行し、一つの印を複数 tuple に使い回さない。子の launch 前に印の記録先とその ready issue の一致を確認する。cdx の selected account/home と CLI plugin list の実 root/指紋を控え、子の保存 account/home、cwd/thread と対応させる。通常 home を選ばないことと候補版を読むことの両方を確認する。reply/relaunch も保存 home だけの登録簿指定で固定する。試験 repo の cwd に変えても実読込元はこの候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。印は品質合格の証明ではない。
 
 ### PATH と試験の順番
 

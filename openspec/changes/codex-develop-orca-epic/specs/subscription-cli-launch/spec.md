@@ -22,9 +22,9 @@ README は Codex の登録・一覧・オン/オフ、各 home の認証・dev-w
 ## ADDED Requirements
 
 ### Requirement: 起動候補の Codex home の手順書が main に追いついていることを確かめる
-cdx/sbscllm は登録済み Codex home の実際の読込版を既存の手順書の内容比較で origin/main と照合し、遅れ・未導入・比較不能の home を起動候補から除外しなければならない（MUST）。除外理由を秘密なしで示し、残る候補の選択と候補なしの既存契約、cld の動作を維持しなければならない（MUST）。
+cdx/sbscllm は明示登録 home の実読込版を既存比較で「取得 main と同一→適格、有効な既存 mark-preview 印→適格、main 第一親の過去履歴一致→除外、判定不能→除外」の順で判定しなければならない（MUST）。未導入・由来不明も除外し、理由を秘密なしで示す。無効印は警告して通常判定へ戻し、印の存在だけで通してはならない（MUST NOT）。既存の選択・候補なし・cld・開始時検査の契約を維持する（MUST）。
 
-守備範囲: 入力元は明示登録 home の CLI 導入情報、実 cache、取得した origin/main と既存指紋。古い/不明な home の選択を防ぐ。SHA が異なっても対象内容が同一の home は通す。起動後の更新競合や全ファイルの一致を保証せず、穴を塞ぎ切ることを完了条件にしない。
+守備範囲: 入力は登録 home の CLI 導入情報/local 登録元・実 cache・取得 main・既存指紋と6フィールドの印。古い/不明な home と無効印の採用を防ぐ。SHA が違う同一内容と有効印の候補版は通す。record の現在の作業との一致は準備と開始時に照合する。更新競合・対象外ファイル・品質を保証せず、全ての穴を塞ぐことを完了条件にしない。
 
 #### Scenario: 最大の余裕でも古い home は選ばない
 - **WHEN** Codex A の surplus が最大だが手順書は origin/main より遅れ、B は同じ内容で適格である
@@ -37,3 +37,13 @@ cdx/sbscllm は登録済み Codex home の実際の読込版を既存の手順�
 #### Scenario: 達成済みの起動条件を変えない
 - **WHEN** 版の照合を追加した起動口の既存 PR #1886 の条件を検査する
 - **THEN** リセット権なしの比較、更新失敗/オフの除外、引数/無人制限、account の設定、起動理由は従来どおりで、cld と develop の role 構成選択は変わらない
+
+#### Scenario: 有効な候補版を試験用登録簿から選ぶ
+- **WHEN** 一時 home の候補版が main と異なり、その cache/source/HEAD に対する既存 mark-preview の印が有効で、CLAUDE_ACCOUNTS_FILE はその home だけを登録している
+- **THEN** cdx/sbscllm の Codex 候補として適格になり、通常 home は暗黙に追加されない。選んだ account/home と実読込 root/指紋、起動後の子 thread が対応する
+- **THEN** 既存 CLAUDE_ACCOUNTS_FILE で一時 home だけの登録簿を指定し、親の CODEX_HOME だけで配布済みとしない。印は実 cache に対して既存 mark-preview が元 linked worktree 専用 git-dir に発行した一ファイルを使う。CLI の明示 local 登録元だけから読み、既存検証で schema/root/worktree/HEAD/三者指紋/正規化 record_url を再照合する。他 home/cache/git-dir の探索、新しい印の形式や適格性 override は作らない
+- **THEN** 起動口には現在の作業 issue を指定する入力が無いため record_url は印の出典として検証し、現在の記録先との一致は試験準備と各本体/子の開始時 check で独立して照合する。印を品質合格と扱わない
+
+#### Scenario: 古い版と無効な preview を除外する
+- **WHEN** 有効印の無い過去 main の版、または main と異なる候補版に root/HEAD/指紋/record の破損した印や別 cache の印がある
+- **THEN** 前者を古い版、後者を印無効の警告後の通常判定で除外する。全件不適格なら CLI を起動せず exit 1 となる。main と同一内容なら印無効でも最初の同一判定を優先する

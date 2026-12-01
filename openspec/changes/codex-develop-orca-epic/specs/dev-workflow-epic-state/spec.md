@@ -98,10 +98,32 @@
 - **WHEN** 子 CLI が Codex の記録を tmux で起動・返事・声かけ・終了する
 - **THEN** Codex の入力待ち/確認画面/会話到達で検証し、Claude のログや起動引数を使わず、started/sent/failed/skipped と終了処理は既存契約を維持する
 
+### Requirement: 止まった子への声かけは本体の会話ログ 1 本で判定する
+
+親の `wait` が止まった子（`stop` が `stopped-seen`）へ出すキャッシュの声かけの可否は、子の会話ログの置き場に複数の `.jsonl` があっても、本体の会話のログ 1 本だけで判定しなければならない（MUST）。次の Claude 形式による選択は、保存した子 CLI が Claude または欄の無い旧記録の場合の既定契約である。本体のログは次の順で 1 本に決める（MUST）。(1) 置き場の直下の `*.jsonl` のうち、`entrypoint` が `cli` ちょうどで `isSidechain` が true でない assistant の行を持つファイルを候補にする。(2) 候補のうち、全行の `timestamp` の最大値が最も新しい 1 本を選ぶ。最大値が最も新しいファイルが 2 本以上あるとき、または最大値を決められないときは決めない。(3) 記録の `stop_uuid` が空のときは決めない。空でないときは、選んだファイルがその uuid の行を持たなければ決めない。
+
+Codex 明示時は保存 account home/cwd/thread と現行 turn の対応を共用読取口で確認した rollout 一本を選び、停止発言の実イベント ID を stop_uuid との対応として検証しなければならない（MUST）。Claude の entrypoint/isSidechain が無いことでは除外せず、別 thread の新しいログで補完してはならない（MUST NOT）。本 capability の声かけと起動し直しに関する Claude 固有ログの選択・cache_creation 読取は Claude の場合に適用し、Codex の判定にはこの一本の正規化した入力・発言・終端・実時刻と Codex の期限根拠を使う。session は従来どおり端末ハンドルであり、Codex の thread ID と混同しない。対応不明・複数候補・停止 ID 不一致なら本体ログなしとし、既存の skipped no-transcript で送らない。
+
+守備範囲: 入力は保存した CLI/account/cwd/thread/turn/停止 ID とその provider の実ログ一本。別会話の停止・活動・キャッシュを混ぜる誤りを防ぐ。Claude の旧記録は従来の選択で通し、Codex に Claude の私有フィールドが無い入力も通す。ログ改変・送信直前の並行入力・将来の全形式を塞ぎ切ることを完了条件にしない。
+
+#### Scenario: 置き場に複数のログがあっても本体のログで送る
+- **WHEN** 子の会話ログの置き場に、`entrypoint` が `cli` の本体のログ、`entrypoint` が `sdk-py` の短いログ、古い `cli` の過去のセッションのログがあり、本体のログが最も新しく、ほかの送る条件を満たす
+- **THEN** 起動部品の `keepalive` が 1 回呼ばれ、記録の `keepalive` は `<時刻> sent` になる
+
+#### Scenario: 最終活動が同時刻の候補は決めない
+- **WHEN** 2 本の `cli` のログの `timestamp` の最大値が同じで、どちらも記録の `stop_uuid` を持つ
+- **THEN** 起動部品の `keepalive` は呼ばれず、`skipped no-transcript` になる
+
+#### Scenario: Codex の停止発言と現行会話を対応させる
+- **WHEN** 保存した Codex account/cwd/thread/turn に一致する rollout が一本あり、その停止発言 ID を照合でき、ほかの送る条件を満たす
+- **THEN** その一本だけで判定する。別 thread の新しい活動を期限根拠にせず、停止 ID 不一致や複数候補なら skipped no-transcript で送らない
+
 ## ADDED Requirements
 
 ### Requirement: 子の CLI を明示して同じ操作で扱う
 別セッション方式の子は Claude/Codex の CLI を明示でき、未指定と旧記録は Claude としなければならない（MUST）。CLI は launcher と独立して保存し、返事・再起動・終了・見張りで保存値を使わなければならない（MUST）。Codex は cdx と明示 $develop を使い、Claude 専用引数を渡してはならない（MUST NOT）。
+
+Codex は cdx の実選択 account/home・読込元/指紋・実 thread を子の記録へ対応付け、再開も保存 home に固定しなければならない（MUST）。
 
 守備範囲: 入力は launch の CLI 指定と現在の子の記録。CLI の混同と再開時の選び直しを防ぐ。欄の無い旧記録は通す。指定外の CLI は起動前に拒否する。起動 CLI の版の全差異を検出することを完了条件にしない。
 
@@ -112,6 +134,11 @@
 #### Scenario: 親と違う CLI の子を二つの端末で扱う
 - **WHEN** Claude または Codex の親が Codex 子を Orca/tmux で起動する
 - **THEN** cdx を使い Claude 専用の settings/model 引数を付けず、初回 $develop と reply が入力として確定した証拠を得てから成功を返す。親の CLI が違っても保存した子の CLI は変わらない
+
+#### Scenario: 一時登録簿から候補版の子を起こす
+- **WHEN** CLAUDE_ACCOUNTS_FILE が候補版だけを持つ試験用 home の登録簿を指し、親の通常 home も存在する
+- **THEN** cdx の実選択 account/home と候補版の読込元・指紋・子 thread が対応付く。通常 home を使わず、reply/relaunch の後も同じ account/home を保つ
+- **THEN** 親の CODEX_HOME を選択結果とみなさず、再開は保存 home だけの一時登録簿を既存指定で渡す。保存 home が不適格なら停止し、別 home へ選び直さない
 
 #### Scenario: 不明な指定を渡す
 - **WHEN** 子 CLI に対応していない値を渡す

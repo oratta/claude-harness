@@ -3,6 +3,8 @@
 ### Requirement: provider指定で品質ワークフローを分岐させない
 仕様要否・レビュー・検証・工程順序は既存 develop の正本に一元化しなければならない（MUST）。adapter は解決済み executor に応じた起動・停止・結果の受け取りだけを担当し、独自の仕様必須条件、品質 gate、永続 transport state を設けてはならない（MUST NOT）。phase は役割指示選択ラベルであり工程順序の強制ではない。単発とエピックの親子に同じ共通工程を適用し、子の起動・見張りと背景待ち・主の返事の照合・会話読取・声かけとキャッシュ維持は、同じ操作台帳と Claude/Codex の操作対応に置かなければならない（MUST）。Codex 本体だけを理由にエピック開始を停止してはならない（MUST NOT）。
 
+共通本文の混入検査は `develop-provider-operations` の要件「対象一覧と禁止表現を検査する」に集約し、同要件の守備範囲を適用する。ここに別の検査基準を置かない。
+
 #### Scenario: 仕様不要の通常判断
 - **WHEN** W が既存 develop に従い仕様化判断をしないと理由付きで返す
 - **THEN** 本体はその記録を使って既存 develop の実装工程へ進み、adapter は仕様 artifact や R1 承認を追加要求しない
@@ -18,10 +20,6 @@
 #### Scenario: Codex の親がエピックを開始する
 - **WHEN** Orca の Codex 本体が子を二本以上持つエピックを develop する
 - **THEN** Claude の親と同じ依存・停止・承認・ゲート・マージ待ちの条件を使い、子の CLI を明示して起動し、実際のホストの操作から結果を回収できる。Claude 固有ツールや hook が動いたとは推定しない
-
-#### Scenario: 共通のエピック本文に本体固有操作が混ざる
-- **WHEN** epic*.md を含む共通本文へ直接の Agent・Monitor・TaskStop または本体固有のログ読取操作を混入させる
-- **THEN** 既存のずれ検査が失敗し、対応する名前付き操作と両 provider の操作集合・anchor を揃えた本文は通る
 
 ### Requirement: worktree の版を Codex 本体で隔離検証する手順を持つ
 Codex 向け文書は、明示指定した worktree とログイン済み account home を使い、新しい一時 CODEX_HOME へ local marketplace と dev-workflow を導入する手順を提供しなければならない（MUST）。実ホームの設定・キャッシュを変えず、認証の中身を表示・複製・記録せず、インストール結果と読込元の一致を照合しなければならない（MUST）。端末固有の絶対パスを公開例に固定してはならない（MUST NOT）。共通の worktree 文書から案内し、既存の品質正本を参照する。
