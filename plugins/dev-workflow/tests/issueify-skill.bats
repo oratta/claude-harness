@@ -109,3 +109,7 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$SKILL";
   ! grep -q 'plugins/loops' "$CMD" || return 1
   ! grep -q 'loops-issueify' "$CMD" || return 1
 }
+
+@test "the touched-files section has a fixed heading and is mandatory for epic children (#1877)" {
+  grep -F '見出しは `## 触るファイル・関数`' "$SKILL" | grep -F 'エピックの子では' | grep -qF '省かない'
+}

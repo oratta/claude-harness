@@ -59,7 +59,8 @@
 #   根拠は skills/develop/references/reply-after-idle.md）。
 #   作れなければ、既存の端末が無いことの確認・作り直し・送信のコマンドを stderr に出す）→ `orca terminal wait --for tui-idle` →
 #   `orca terminal send --text <指示> --enter --wait-submit <秒>`。stdout は子ごとに `launched <N>`
-#   （send の stages に turn_started がある）/ `skipped <N>` / `failed <N>` / `deferred <N>`（上限で後回し）の 1 行。failed で
+#   （send の stages に turn_started がある）/ `skipped <N>` / `failed <N>` / `deferred <N>`（上限で後回し）/
+#   `deferred <N> overlap <相手>=<パス>,...` / `deferred <N> files-unreadable <相手>...` の 1 行。failed で
 #   ハンドルが取れていれば送り直しのコマンドを stderr に出す。orca 自身の出力は stderr。
 #   <base> の既定は main（EPIC_DISPATCH_BASE、--base が優先）。起動完了待ちの上限（ミリ秒）と
 #   送信の観測時間（秒）の既定は 60000 / 30（EPIC_DISPATCH_READY_TIMEOUT_MS / EPIC_DISPATCH_SUBMIT_WAIT）
@@ -73,6 +74,13 @@
 #   数えない）。stderr に `max parallel <上限> (<出どころ>); in use <数>: #<N>...`（並びは置き場のディレクトリの順）。
 #   空き枠 = max(0, 上限 − 使用中)。子ごとに skipped の判定のあと、空き枠が 0 なら create も注意書きも
 #   行わずに `deferred <N>`（exit code に影響しない）。create に進んだ子は結果によらず空き枠を 1 減らす。
+#   触るファイルの重なり: 空き枠の判定の前に、子 issue の本文（`gh api <issue> --jq .body`）の「触るファイル」「触る範囲」の
+#   欄のパスを、重なりの相手（全エピックを横断して parent_worktree が今のワークツリーで、done でなく、worktree が空でなく、
+#   issue が closed でない同じリポジトリの記録の子。止まった子を含む。この回にワークツリーまで作れた子も加える）の欄と
+#   `git -C <worktree> diff --name-only origin/<base>...HEAD` に突き合わせ、重なれば理由の付いた deferred にして枠も記録も
+#   使わない。欄の無い候補は files-unreadable、欄か差分を読めない相手は `<相手>=(unreadable)`。相手の open の
+#   dependencies/blocked_by に候補が直接あれば、その相手とは比べない。相手どうしの差分が他方の欄か差分と重なれば
+#   stderr に `overlap between running children: <相手> and <相手>: <パス>,...`（止めない）
 #   上限の値が誤っていれば引数の検査のあと orca も git も呼ばずに使い方を出して exit 1
 #   EPIC_DISPATCH_PARENT_EPIC が空でなければ、引数の検査のあと orca も git も呼ばずに
 #   stderr に理由を出して exit 1（子ワークツリーを作らない）。空でも、rev-parse の直後に route と
@@ -312,6 +320,9 @@ launch [--note <text>] [--base <branch>] <epic> <child>...
   skipped <N>          既存 worktree があれば二重起動しない
   failed <N> [<理由>]  起動できなかった（ワークツリーを作ったあとなら記録に段を残し、stderr に作り直しのコマンドが出る）
   deferred <N>         同時上限に達して起動しなかった後回しの子
+  deferred <N> overlap <相手>=<パス>,...  まだ閉じていない相手の子と触るファイルが重なる後回しの子（枠を使わない。
+                       相手の触るファイルを読めないときは <相手>=(unreadable)）
+  deferred <N> files-unreadable <相手>...  触るファイルの欄を読めず、ほかの子と同時に動かせない後回しの子
   同時上限: 環境変数 EPIC_DISPATCH_MAX_PARALLEL（1 以上の整数）。無ければ物理メモリの GiB を 4 で割って切り捨てた値
   （最小 1。メモリ量を読めなければ 2）。実際の値は max-parallel が出す。
 
@@ -803,6 +814,121 @@ EOF
   printf -v "$var" '%s|%s|%s|%s' "$XR_CODE" "$XR_CLONE" "$XR_ID" "$XR_BASE"
 }
 
+# --- launch: 触るファイルの重なり ---
+# spec: dev-workflow-develop「launch は触る予定のファイルが重なる子を後回しにする」とそこから指す要件
+
+# 子 issue の本文（標準入力）の「触るファイル」「触る範囲」の欄から、触る予定のパスを 1 行 1 件で出す
+ov_paths() {
+  jq -Rrs '
+    def section: gsub("\r"; "") | split("\n")
+      | reduce .[] as $l ({level: 0, out: []};
+          (($l | capture("^(?<h>#{1,6})[ \t]+(?<t>.*)$")) // null) as $h
+          | if $h != null then
+              (if .level > 0 and ($h.h | length) > .level then .
+               elif ($h.t | test("^触る(ファイル|範囲)")) then .level = ($h.h | length)
+               else .level = 0 end)
+            elif .level > 0 then .out += [$l] else . end)
+      | .out | join("\n");
+    def norm: sub("[:：#].*$"; "") | sub("^(\\./)+"; "") | sub("(^|/)[^/]*[*?{<].*$"; "") | sub("/+$"; "");
+    section | gsub("https?://[^\\s`)）]+"; " ")
+    | ([scan("`([^`\n]+)`")[0] | splits("[\\s　]+") | {w: ., dir: test("/")}]
+       + [gsub("`[^`\n]+`"; " ") | splits("[\\s　、・,。()（）「」『』【】\\[\\]]+") | {w: ., dir: false}])
+    | map(select((.w | test("^[/~]") or test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]")) | not)
+          | .w |= norm
+          | select(.w != "" and (.dir or (.w | test("\\.[A-Za-z0-9]{1,8}$")))) | .w)
+    | unique | .[]' 2>/dev/null
+}
+
+# <パスの列> のうち <相手のパスの列> と重なるもの（一方の成分の並びが他方の連続した並びに現れる）をコンマ区切りで出す
+ov_hits() {
+  [ -n "$1" ] && [ -n "$2" ] || return 0
+  printf '%s\n\n%s\n' "$1" "$2" | LC_ALL=C awk '
+    !second && $0 == "" { second = 1; next }
+    !second { p[++n] = $0; next }
+    $0 != "" { y = "/" $0 "/"; for (i = 1; i <= n; i++) if (!(i in hit)) { x = "/" p[i] "/"
+      if (index(y, x) || index(x, y)) hit[i] = 1 } }
+    END { for (i = 1; i <= n; i++) if (i in hit) { printf "%s%s", sep, p[i]; sep = "," } }'
+}
+
+# 重なりの相手（同じ添字の配列。OV_UNREAD は 1 なら触るファイルを読めない子）
+OV_COUNT=0; OV_REPO=(); OV_NUM=(); OV_API=(); OV_PLAN=(); OV_DIFF=(); OV_UNREAD=()
+ov_add() {
+  OV_REPO[OV_COUNT]="$1"; OV_NUM[OV_COUNT]="$2"; OV_API[OV_COUNT]="$3"
+  OV_PLAN[OV_COUNT]="$4"; OV_DIFF[OV_COUNT]="$5"; OV_UNREAD[OV_COUNT]="$6"
+  OV_COUNT=$(( OV_COUNT + 1 ))
+}
+
+# 子 issue（gh api のパス）の触る予定のパス。1 つも取れなければ 1
+ov_plan() {
+  local body plan
+  body="$(gh api "$1" --jq .body)" || return 1
+  plan="$(printf '%s' "$body" | ov_paths)"
+  [ -n "$plan" ] || return 1
+  printf '%s\n' "$plan"
+}
+
+# 状態の記録 <rec> の子（gh api のパスは <api>）を、予定と commit 済みの差分を読んで重なりの相手に加える
+ov_add_record() {
+  local rec="$1" api="$2" plan diff unread=0
+  plan="$(ov_plan "$api")" || unread=1
+  diff="$(git -C "$(es_get "$rec" worktree)" -c core.quotePath=false diff --name-only --no-renames \
+    "origin/$(es_get "$rec" base)...HEAD" 2>/dev/null)" || unread=1
+  ov_add "$(es_lower "$(es_get "$rec" repo)")" "$(es_get "$rec" number)" "$api" "$plan" "$diff" "$unread"
+}
+
+# 出力に書く子の名前。エピックと同じリポジトリの子は番号、別のリポジトリの子は <owner>/<repo>#<番号>
+ov_label() { if [ "$2" = "$1" ]; then printf '%s' "$3"; else printf '%s#%s' "$2" "$3"; fi; }
+
+# すでに並列の子どうしの重なり（一方の差分と他方の予定か差分）を stderr に出す。<エピックのリポジトリ>
+ov_warn_running() {
+  local i j hits back
+  for (( i = 0; i < OV_COUNT; i++ )); do
+    for (( j = i + 1; j < OV_COUNT; j++ )); do
+      [ "${OV_REPO[i]}" = "${OV_REPO[j]}" ] && [ "${OV_NUM[i]}" != "${OV_NUM[j]}" ] || continue
+      hits="$(ov_hits "${OV_DIFF[i]}" "${OV_PLAN[j]}
+${OV_DIFF[j]}")"
+      back="$(ov_hits "${OV_DIFF[j]}" "${OV_PLAN[i]}")"
+      hits="$hits${hits:+${back:+,}}$back"
+      [ -z "$hits" ] || echo "overlap between running children: $(ov_label "$1" "${OV_REPO[i]}" "${OV_NUM[i]}") and $(ov_label "$1" "${OV_REPO[j]}" "${OV_NUM[j]}"): $hits" >&2
+    done
+  done
+}
+
+# 相手（gh api のパス <api>）の open の blocked_by に <repo> の <num> が直接あるか。読めなければ 1
+ov_waits_for() {
+  local out
+  out="$(gh api "$1/dependencies/blocked_by" 2>/dev/null)" || return 1
+  printf '%s' "$out" | jq -e --arg r "/repos/$2" --argjson n "$3" 'any(.[]; .state == "open" and .number == $n
+    and ((.repository_url // "") | ascii_downcase | endswith($r)))' >/dev/null 2>&1
+}
+
+# 候補 <エピックのリポジトリ> <repo> <num> <api> を重なりの相手と突き合わせる。OV_REASON に後回しの理由
+# （無ければ空）、OV_CPLAN に候補の予定、OV_CUNREAD に候補が読めない子なら 1 を入れる
+OV_REASON=""; OV_CPLAN=""; OV_CUNREAD=0
+ov_judge() {
+  local i hits list=""
+  OV_REASON=""; OV_CUNREAD=0
+  OV_CPLAN="$(ov_plan "$4")" || OV_CUNREAD=1
+  for (( i = 0; i < OV_COUNT; i++ )); do
+    [ "${OV_REPO[i]}" = "$2" ] && [ "${OV_NUM[i]}" != "$3" ] || continue
+    if [ "$OV_CUNREAD" -eq 1 ]; then
+      hits=""
+    elif [ "${OV_UNREAD[i]}" -eq 1 ]; then
+      hits="=(unreadable)"
+    else
+      hits="$(ov_hits "$OV_CPLAN" "${OV_PLAN[i]}
+${OV_DIFF[i]}")"
+      [ -n "$hits" ] || continue
+      hits="=$hits"
+    fi
+    # 候補の完了を待っている相手を理由に後回しにすると、どちらも進まなくなる
+    ov_waits_for "${OV_API[i]}" "$2" "$3" && continue
+    list="$list $(ov_label "$1" "${OV_REPO[i]}" "${OV_NUM[i]}")$hits"
+  done
+  [ -n "$list" ] || return 0
+  if [ "$OV_CUNREAD" -eq 1 ]; then OV_REASON="files-unreadable$list"; else OV_REASON="overlap$list"; fi
+}
+
 cmd_launch() {
   local note="" base_opt="${EPIC_DISPATCH_BASE:-}" base
   while [ "$#" -gt 0 ]; do
@@ -866,23 +992,31 @@ cmd_launch() {
 
   # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
   # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
-  local rf rec cst clabel in_use=0 in_use_list="" in_use_files=" " free
+  local rf rec cst clabel capi cwt cstopped in_use=0 in_use_list="" in_use_files=" " free
   for rf in "$ES_ROOT"/*/*.json; do
     [ -f "$rf" ] || continue
     if ! rec="$(es_read "$rf")"; then
       echo "unreadable state record (counted as in use): $rf" >&2
       in_use=$(( in_use + 1 )); in_use_list="$in_use_list $rf"; in_use_files="$in_use_files$rf "; continue
     fi
-    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"
-      and .stop != "stopped" and .stop != "stopped-seen"' >/dev/null 2>&1 || continue
+    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 || continue
+    # 止まった子は枠を使わないが、差分がまだ起点に無いので重なりの相手にはする（worktree が空なら相手にもしない）
+    cstopped=0
+    case "$(printf '%s' "$rec" | jq -r '.stop')" in stopped|stopped-seen) cstopped=1 ;; esac
+    cwt="$(printf '%s' "$rec" | jq -r '.worktree')"
+    [ "$cstopped" -eq 0 ] || [ -n "$cwt" ] || continue
     clabel="$(printf '%s' "$rec" | jq -r 'if .repo == (.epic | split("#")[0]) then "#\(.number)" else .child end')"
-    cst="$(gh api "$(issue_api "${clabel#\#}" "$rf")" --jq .state)" || cst=""
+    capi="$(issue_api "${clabel#\#}" "$rf")"
+    cst="$(gh api "$capi" --jq .state)" || cst=""
     [ "$cst" = closed ] && continue
+    [ -z "$cwt" ] || ov_add_record "$rf" "$capi"
+    [ "$cstopped" -eq 0 ] || continue
     [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
     in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
   done
   echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list" >&2
   free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
+  ov_warn_running "$erepo"
 
   local n num f cur prompt body out rc child cbranch handle sent failed=0 seen=" " stage hit own
   local crepo xrepo cbase crid cclone
@@ -933,6 +1067,12 @@ cmd_launch() {
       fi
       echo "skipped $n"
       continue
+    fi
+    # 重なりの相手と触るファイルが重なるか、触るファイルを読めなければ、枠も記録も使わずに後回しにする
+    # （worktree が空の自分の記録は残す）
+    ov_judge "$erepo" "$crepo" "$num" "$(issue_api "$n")"
+    if [ -n "$OV_REASON" ]; then
+      echo "deferred $n $OV_REASON"; continue
     fi
     # 空き枠が無ければ作らず注意書きも投稿しない。create に進む子は結果によらず 1 枠を使う
     # （worktree が空の自分の記録が既に枠に入っているときは、その 1 枠を使う）
@@ -998,6 +1138,8 @@ cmd_launch() {
     cbranch="$(printf '%s' "$out" | jq -r '.branch // empty' 2>/dev/null)"
     es_modify "$f" '.worktree = $w | .branch = $b' --arg w "$child" --arg b "$cbranch" >/dev/null \
       || echo "could not write the worktree to the state record: $f" >&2
+    # ワークツリーまで作れた子は、この回の残りの子の重なりの相手にする（作りたてで差分は無いので予定だけ）
+    ov_add "$crepo" "$num" "$(issue_api "$n")" "$OV_CPLAN" "" "$OV_CUNREAD"
     # セッションを起動して最初の指示を送る（部品の出力は `started <session>` か `failed <段> [<session>]`）
     handle=""; stage=""
     sent="$(launcher start "$child" "$agent_cmd" "$prompt" "$num")"

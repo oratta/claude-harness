@@ -14,6 +14,7 @@ develop の SKILL.md から移した節。読むのは、`/develop <エピック
 
 - **エピック issue**: ユーザーストーリー・完了条件・代表子の一覧と依存順・元 issue 対応表を書く。**エピック自身にはコードを紐づけない**（PR の `Closes` は代表子だけ）
 - **子 issue**: 単体で実装可能な記述＋測定可能な受け入れ条件。依存は `gh api -X POST repos/<owner>/<repo>/issues/<後続>/dependencies/blocked_by -F issue_id=<前提の issue id>` で張る
+- 子 issue には `## 触るファイル` の欄が必須。変える予定のファイルを、ワイルドカードや広いディレクトリでなく repo 相対の実パスでバッククォートに入れて書く（`launch` がこの欄を読み、重なる子を同時に動かさない）
 - approval_wait=true の項目の子には、起票するとき（既存 issue を代表にするときは子に足すとき）に `needs-approval` を付け、親（本体）が、主の承認を受けたときに外す
 - 解決の入口は `/develop <エピック番号>`。起動直前の枠検査は既存のまま
 
