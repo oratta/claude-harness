@@ -23,4 +23,4 @@
 
 ## 3. 全体の確認
 
-- [ ] 3.1 `./scripts/test.sh` と `./scripts/lint.sh` が exit 0、`openspec validate defer-overlapping-children --type change --strict` が valid なのを確かめる。触る範囲: なし
+- [x] 3.1 `./scripts/test.sh` と `./scripts/lint.sh` が exit 0、`openspec validate defer-overlapping-children --type change --strict` が valid なのを確かめる。触る範囲: なし
