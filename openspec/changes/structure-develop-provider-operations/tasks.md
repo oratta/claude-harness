@@ -6,7 +6,7 @@
 - [ ] 1.2 固定一覧・本文禁止・操作名一致の検査と一つの bats suite を作る。gate の SKILL.md・declarations.md を共通本文・聖域として既存98パスに含める。正常0、Agent呼出し追加/片側操作削除/未知対象追加・削除/重複・未知ID/壊れた参照の負例非0を確認する。既知 hook 本文と全 PHASES の生成済み依頼も検査に渡し、取り込み元がすべて固定一覧にあることを照合する。触る範囲: plugins/dev-workflow/scripts/check-develop-operations.py（新規）、plugins/dev-workflow/references/develop-procedure-targets.json（新規）、plugins/dev-workflow/tests/develop-operations.bats（新規）
 
 ## 2. 共有本文の書換
-- [ ] 2.1 固定一覧の共通 Markdown の候補を操作参照へ移す。起動種別・質問ツール・待機・worktree・account/log/root/idle の具体方法を両対応へ集め、局所の条件/引数/停止理由・工程順・独立性・G各段fresh・品質判定を保持する。gate の聖域変更は本体が承認境界を扱ってから行う。触る範囲: 下の「共有本文の編集範囲」全行（commands と adapter は次項）、plugins/dev-workflow/references/codex-develop.md:1-77
+- [x] 2.1 固定一覧の共通 Markdown の候補を操作参照へ移す。起動種別・質問ツール・待機・worktree・account/log/root/idle の具体方法を両対応へ集め、局所の条件/引数/停止理由・工程順・独立性・G各段fresh・品質判定を保持する。gate の聖域変更は本体が承認境界を扱ってから行う。触る範囲: 下の「共有本文の編集範囲」全行（commands と adapter は次項）、plugins/dev-workflow/references/codex-develop.md:1-77
 
 ## 3. 共通入口
 - [ ] 3.1 entry.md を一つ作り、commands/develop と SKILL の明示起動をそこへ接続する。issue/PR番号・URL・不存在・自然文一致/不一致・引数なし・照会不能・既存引継ぎの fixture で Claude/Codex の記録先/問いを比較する。work-issue alias と同 plugin issueify の探索優先/fail-soft/承認を維持。エピックだけ #1855 導入まで理由付き停止。触る範囲: plugins/dev-workflow/skills/develop/references/entry.md（新規）、plugins/dev-workflow/commands/develop.md:1-74、plugins/dev-workflow/commands/work-issue.md:1-12、plugins/dev-workflow/skills/develop/SKILL.md:1-272、plugins/dev-workflow/tests/develop-command.bats:1-168（既存の入口assertion）、plugins/dev-workflow/tests/command-search-zsh.bats:1-196（既存の探索assertion）

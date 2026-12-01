@@ -126,7 +126,25 @@ CLAUDE_PLUGIN_ROOT があればその絶対パスを使う。なければ読ん�
 <a id="op-idle-config"></a>
 ## op:idle-config
 
-skills/develop/references/reply-after-idle.md の開始時設定を読む。autoCompact は .claude/settings.local.json の本体/子それぞれに適用し、起動前の設定と証拠を確認する。
+Claude の本体は、role 選択・工程・返事待ちより前に、現在の git worktree root を `<worktree>` として `python3 <plugin>/scripts/develop-idle-compaction.py --check <worktree>` を実行する（`<plugin>` はこの reference から `../../..` の絶対パス）。親・子・単発、interactive / unmanned を分けず、新セッションでの引き継ぎ・compact 後の再読でも同じ入口を使う。委譲された Codex worker は Claude の実設定を変更せず、本体が適用する。
+
+- exit 0: disk 上は false 済み。書き込まない
+- exit 2: `python3 <plugin>/scripts/develop-idle-compaction.py --apply <worktree>` で `.claude/settings.local.json` の最上位 `idleCompaction` だけを boolean false にする。無ければそのキーだけのファイルを作る。書く前に共有 `info/exclude` へ同ファイルの 1 行を足し（既にあれば足さない）、porcelain に出さない。書けなければ設定も書かず失敗
+- exit 1 または apply 失敗: 対象パスと原因を記録して開始を止める。壊れた JSON・重複キー・非 object・読めない設定・symlink を上書きせず、部品は symlink を追わない
+
+これは #1385 の PR に記す「develop 開始時、現在の worktree の `.claude/settings.local.json` の idleCompaction だけを false にする。他の設定値は保持し、ホーム・共有設定には書かない。共有 `info/exclude` へ同ファイルの 1 行だけ足す」という継続適用への、主のマージ承認（リスク宣言の許容）を一度の承認とする仕組み。承認後は新しい worktree でも操作の承認確認・追加質問はしない。他キー・別ファイル・symlink 先は範囲外（上記 exclude の 1 行は範囲内）で、従来の聖域承認を要する。R1 APPROVE やエージェントの投稿を主の承認に代えず、マージ承認前の実設定には apply しない。部品の検証は一時 git repo で行う。
+
+設定は同じ worktree の他セッションにも残り、終了時に自動復元しない。通常の自動 compact（会話が上限近くに達したとき）と既存の compact 後の手順書再読み込み hook は維持する。子の既存 `--settings '{"idleCompaction":false}'` も残す。戻すときは主が差分を確認・承認し、このキーだけ元の値に戻すか、元々無ければ削除する。設定ファイル全体を復元しない。
+
+disk 上の成功を live 反映済みとは扱わない。check / apply の後は次の機械確認で判断し、確認した根拠と限界を記録する。
+
+- 新規 worktree の子でも、現在のプロセスの起動引数を確認して `--settings '{"idleCompaction":false}'` が渡っており、矛盾する上書き指定が無ければ主に聞かず進む。local ファイルが無く check が exit 2 でも承認済み apply 後にこの経路を使う
+- 既存 local false（check exit 0）は書き込まない。起動前から false で、矛盾する起動引数が無いと機械確認できた新セッション、または実効値を機械確認して off だったセッションも主に聞かず進む。起動時の値が不明、起動後の apply だけ、または上書き指定と矛盾する場合は disk false だけで現在の実効 off を断定しない
+- 上の根拠が得られた場合は interactive / unmanned とも追加確認を求めない。主の `/config` 確認は初回の実機検証に限る
+- 機械確認で off を確かめられず、on の証拠も無いとき（起動時の値が不明、起動後の apply だけ）は、interactive / unmanned とも再起動を求めず、主にも聞かず、止まらずに進む。「未確認」と develop 開始コメントに記録する。起きうるのは待機中のコンパクト 1 回で、compact 後の手順書再読み込み hook で戻せる。apply 前の disk の値は on の証拠にしない。on 判明の記録があるセッションはこの扱いにせず、下の on 判明の規則に従う。compact 後の再読で既に同じ記録があれば書き足さない
+- on と判明した場合（矛盾する上書き指定は on 判明として扱う）は未反映として、状態と on 判明を issue に記録し、同じ worktree の新セッションで再起動して入口から機械確認する。interactive は主に新しいセッションでの再開を案内して終える。channel / unmanned は本体が新しいセッションを開けないので、記録して開始を止める。on 判明の記録がある再起動後のセッションでなお off を確認できなければ開始を止めて報告する
+
+機械確認した設定・起動引数を超えて「live で off」とは報告しない。マージ後の親・子・単発の初回の実機検証と 60 分観測は `changes/1385.md` のチェックリストに従う。
 
 <a id="op-launch-account"></a>
 ## op:launch-account

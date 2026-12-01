@@ -69,7 +69,7 @@ needs-fix-check → 2 周目以降の周の終わりに残った指摘の直し�
 ## needs-carryover-judge
 
 needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover-check.sh が終了コード 4 を返した（条件は `stages/carryover-judge.md` 3-c）。
-     本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind carryover-judge` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、`stages/carryover-judge.md` 手順 3-c の依頼の書き方で subagent_type: dev-workflow:decider・model: `opus`（request の返す値）の判定役を起こし
+     本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind carryover-judge` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、`stages/carryover-judge.md` 手順 3-c の依頼の書き方で [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider）・model: `opus`（request の返す値）の判定役を起こし
      判定の記録を PR に 3-c の書式で代理投稿し、
      合格処理の G を新しく起こす（判定と記録の URL を渡す）。SHARED_BUDGET_MODE=depleted なら起こさず、3-c の書式で
      `引き継ぎ判定: 判断できない` を投稿し、記録の URL を fresh G に渡す（G が手順 6 で主に聞く）。
@@ -79,13 +79,13 @@ needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover
 
 ## needs-no-point-check
 
-needs-no-point-check → 論点なしの宣言を決める役が確認する（`stages/no-point-check.md` 6-0 が正本）。本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind no-point-check` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、subagent_type: dev-workflow:decider・model: `opus`（request の返す値）の確認役に
+needs-no-point-check → 論点なしの宣言を決める役が確認する（`stages/no-point-check.md` 6-0 が正本）。本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind no-point-check` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider）・model: `opus`（request の返す値）の確認役に
      宣言の本文と PR の差分だけを渡し、確認の記録を PR に投稿する。SHARED_BUDGET_MODE=depleted なら起こさず `論点なしの確認: 判断できない` を投稿する。どちらも合格処理の G を新しく起こす（記録の URL を渡す）。
      ラベルを付けず、主に聞かない。同じ宣言・同じ HEAD で再び返ったら起こし直さず、記録の URL を添えて主に聞く
 
 ## needs-decider
 
-needs-decider → 仕分け表の順 6（同じ型の再発）。本体が subagent_type: dev-workflow:decider を `request --phase decider` が返した `model` で起こし、
+needs-decider → 仕分け表の順 6（同じ型の再発）。本体が [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider） を `request --phase decider` が返した `model` で起こし、
      入力に decider.md の入力契約どおり、記録先の本文・判断に必要な関連コメント（`仕様化判断:` の記録・G の仕分けの PR コメント・順 3 の一覧表の
      PR コメントがあればそれ）・同じ型の指摘と前の周の指摘の原文・対象ファイルのパス・G の仕分け欄・W の直近の return を貼って、「この PR の中で
      同じ型を全部列挙してから直すべきか（可）、切り出すべきか（否）」を問う（順 6 の依頼はマージ可否と同じ可否と根拠の形で問う。decider.md は変えない）。

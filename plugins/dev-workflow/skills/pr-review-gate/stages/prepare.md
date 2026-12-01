@@ -71,12 +71,12 @@ gh pr diff $N | grep -c '^[+-][^+-]'            # 変更行数（追加＋削除
 
 **light で変わるのはレビュー実行者だけで、免除される工程は無い** — 実装と別コンテキストであること・手順3のリスク宣言・手順4の動作確認証拠・手順5の HEAD SHA 照合と合格前の API 実測・収束ルール（stages/triage-convergence.md）はすべてそのまま適用する。
 
-**区画の判定（一周目のレビューだけ）**: light / full の行数判定とは別に、600 行以下でも次のコマンドを走らせる。`${CLAUDE_PLUGIN_ROOT}` が未設定のときは、この段のファイル（stages/prepare.md）の位置から `../../../scripts/review-partitions.sh` を絶対パスに解決して使う。入力は 2 段で作る（1 本のパイプにしない。パイプだと `gh api` が失敗しても空の入力が渡り、「合計 0 行」と区別できない）。
+**区画の判定（一周目のレビューだけ）**: light / full の行数判定とは別に、600 行以下でも次のコマンドを走らせる。`<plugin>` が未設定のときは、この段のファイル（stages/prepare.md）の位置から `../../../scripts/review-partitions.sh` を絶対パスに解決して使う。入力は 2 段で作る（1 本のパイプにしない。パイプだと `gh api` が失敗しても空の入力が渡り、「合計 0 行」と区別できない）。
 
 ```bash
 f="$(mktemp)"
 gh api repos/$R/pulls/$N/files --paginate --jq '.[] | "\(.additions + .deletions)\t\(.filename)"' > "$f" || { echo "gh api 失敗: 区画を推測せず止める"; exit 1; }
-${CLAUDE_PLUGIN_ROOT}/scripts/review-partitions.sh < "$f"
+<plugin>/scripts/review-partitions.sh < "$f"
 ```
 
 (a) `gh api` が失敗したら止め、区画を推測しない（取得失敗を「合計 0 行」として扱わない。exit 2 で止めるのと同じ扱い）。(b) `review-partitions.sh < "$f"` の `合計:` を `gh api repos/$R/pulls/$N --jq '.additions+.deletions'` と比べ、一致しなければ止める。exit 2 に限らず 0 以外ならすべて止め（exit 127 = スクリプトが見つからない場合を含む）、区画を推測しない。区画に分けるのは Claude のレビュアーだけで、Codex には差分全体を渡す。二周目以降の差分限定レビューと方式書き換え後の全体レビューには区画を使わない。従来経路で Task サブエージェントを起こす側も同じスクリプトを使う。
@@ -112,3 +112,5 @@ adapter 経路・Codex 不可・オフ・light の needs-reviewer の出口で�
 - 手順 1 で主の許容待ちが残っていて `needs-approval` を付けたままにしたら、`stages/hold.md`（手順 6）を続ける。
 - 2-0 まで済んだらレビューを起こす。レビューを起動する側（develop 以外の本体、従来経路の G）は `stages/review-run.md` を読む。レビュアーに渡す指示は `stages/reviewer-brief.md` にある。develop の G（adapter 経路）は`stages/prepare-reviewer.md` の「G として動くとき（develop）」節の needs-reviewer を return する。
 - レビュー結果を受け取ったら、指摘が残っていれば `stages/triage.md`、残っていなければ `declarations.md`（手順 3・3-b）へ進む。
+
+`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

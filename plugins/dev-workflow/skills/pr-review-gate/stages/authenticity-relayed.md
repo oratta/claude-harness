@@ -28,3 +28,5 @@
 守備範囲: 親の会話ログの改変・追記と、親のターミナルに決まった頭を付けずに打ち込まれた文（`origin.kind` が human で残る）は、この確認でも主の発言と区別できない。目的は従来の経路より弱くしないことで、偽造の経路を塞ぎ切ることではない。
 
 出口: `stages/authenticity.md` を呼んだ箇所へ戻る。合格しなければ本文どおり手順 6 へ進む。
+
+`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

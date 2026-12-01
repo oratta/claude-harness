@@ -2,16 +2,16 @@
 
 <!--
 導入手順:
-- interactive で使う場合: **手動導入は不要**。dev-workflow プラグインの SessionStart hook
+- interactive で使う場合: **手動導入は不要**。dev-workflow プラグインの [op:context-refresh](../references/develop-operations.md#op-context-refresh) の起動時処理 hook
   （hooks/hooks.json → scripts/session-tripwires.sh）が、セッション開始時に本ファイルの
   「## 昇格トリップワイヤー」節を自動で文脈に注入する。
   手動コピー（グローバルルール ~/.claude/rules/ またはプロジェクト CLAUDE.md への転記）は、
   プラグイン未導入の環境や閾値を独自に改変したい場合向けのオプション。hook 注入と併存しても
   同文が2回載るだけで無害。
   セッションを跨がずにプラグインを更新した場合（/plugin marketplace update <name>・/reload-plugins）は
-  SessionStart が再発火しないため、UserPromptSubmit hook（scripts/prompt-tripwires-refresh.sh）が
-  「プラグインが前回注入時から更新されたとき（CLAUDE_PLUGIN_ROOT が変わったとき）」だけ同じ本文を再注入する。
-  CLAUDE_PLUGIN_ROOT が同じ間は毎プロンプト無出力で、文脈を食わない。
+  [op:context-refresh](../references/develop-operations.md#op-context-refresh) の起動時処理 が再発火しないため、[op:context-refresh](../references/develop-operations.md#op-context-refresh) の入力時処理 hook（scripts/prompt-tripwires-refresh.sh）が
+  「プラグインが前回注入時から更新されたとき（実読込plugin-root が変わったとき）」だけ同じ本文を再注入する。
+  実読込plugin-root が同じ間は毎プロンプト無出力で、文脈を食わない。
 - unmanned（loop-dev-agent）で使う場合: 各リポに配備済みの憲法ファイル（docs/agent-loop.md。
   それを配るリポジトリが保守する正本で、harness 側にテンプレートや再生成手順は無い）が同じ条件を
   組み込んでいる。手動コピーは不要。
@@ -57,9 +57,9 @@
    | 1 回目の失敗 | `first` | 上位（Claude では `opus`）。失敗の出力を読んで直す箇所・方法・確認するテストを具体的な指示にする | 格を変えずに再試行 |
    | 2 回目の失敗・指示どおりやって結果が違う（実行側） | `executor` | 上位 | 上位（上限。Claude では `opus`） |
    | 2 回目の失敗・指示を解釈できなかった / 指示自体が外れていた（判断側） | `judgment` | 最上位（Claude では `fable`） | 格を変えない |
-   | 昇格のあとの失敗（どちらの経路でも） | — | 人間へ（interactive は AskUserQuestion、unmanned は `needs-approval`） | — |
+   | 昇格のあとの失敗（どちらの経路でも） | — | 人間へ（interactive は [op:owner-ask](../references/develop-operations.md#op-owner-ask)、unmanned は `needs-approval`） | — |
 
-   決める役は、`request` が返した投げ先が claude ならどの段階でも `subagent_type` を
+   決める役は、`request` が返した投げ先が claude ならどの段階でも 担当種別（[op:role-start](../references/develop-operations.md#op-role-start)） を
    `dev-workflow:decider` に固定し（`general-purpose` に読み替えない）、codex なら
    `references/codex-develop.md` の Codex role の手順で起こす。**実行役の格の上限は上位で、実行役を最上位で
    起こさない**（Claude の強制層は `plugins/dev-workflow/scripts/agent-model-guard.sh`。`model: fable` の
@@ -79,19 +79,19 @@
    2回に達した（「埋めた」= 例:「DB は SQLite でいいだろう」と自分で決めて書いた瞬間。
    その瞬間に1カウント）
    → 手を止める。埋めた決定を列挙し、
-      - 決定が2〜3個で局所的 → AskUserQuestion で確認する
+      - 決定が2〜3個で局所的 → [op:owner-ask](../references/develop-operations.md#op-owner-ask) で確認する
       - 決定が構造に及ぶ（データモデル・フロー・スコープ） → /opsx:explore で壁打ちに戻す
       - unmanned なら Discord でユーザーに質問し、issue に needs-approval を付けて
         経緯をコメントし、そのサイクルを終了する
 
 4. 【コンテキスト上限 → 手渡し】
-   名前付きサブエージェント（develop の W。G は再開せず段ごとに新しく起こす）を SendMessage で再開する前に
-   `${CLAUDE_PLUGIN_ROOT}/scripts/subagent-context.sh <名前>` で測り、
+   名前付きサブエージェント（develop の W。G は再開せず段ごとに新しく起こす）を [op:role-resume](../references/develop-operations.md#op-role-resume) で再開する前に
+   `<plugin>/scripts/subagent-context.sh <名前>` で測り、
    上限を超えていた（exit 2）。あわせて、サブエージェントの**起動の途中**でも hook
-   （`${CLAUDE_PLUGIN_ROOT}/scripts/context-tripwire.sh`）が本人を測り、上限超で締めを通知し、
+   （`<plugin>/scripts/context-tripwire.sh`）が本人を測り、上限超で締めを通知し、
    さらに越えると編集系ツールを拒否する（本人が途中で工程を締めて return する経路）
-   → **閾値・環境変数・2 経路・本体の手渡しの扱いは `${CLAUDE_PLUGIN_ROOT}/skills/develop/references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」、
-      通知や強制停止に当たったときの W と G の扱いと return の 1 行目の宣言は `${CLAUDE_PLUGIN_ROOT}/skills/develop/references/return-declaration.md` が正本。
+   → **閾値・環境変数・2 経路・本体の手渡しの扱いは `<plugin>/skills/develop/references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」、
+      通知や強制停止に当たったときの W と G の扱いと return の 1 行目の宣言は `<plugin>/skills/develop/references/return-declaration.md` が正本。
       条件・書式・手順はこのテンプレートには書かない。正本を読むまで手渡さない**
       （モデルは変えない。再開のたびに全履歴を読み直すため、畳まずに続けると 1 本で
       30 万トークン超のリクエストを毎ターン投げることになる。2026-09 監査の実測）
@@ -102,3 +102,5 @@
    実行役を Opus に降格して同じ作業を続行する（成果は引き継ぐ）。併せて usage-probe を
    再実行する（前回の試行から間隔内・429 の待ち中なら叩かないので、snapshot が更新されないこともある）。
    以降のセッションの残量モード導出は、セッション記録と snapshot の実効値で行われる
+
+`<plugin>` は [op:plugin-root](../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。
