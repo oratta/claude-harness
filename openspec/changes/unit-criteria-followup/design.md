@@ -23,6 +23,8 @@
 4. **常時注入の予算に入らない文言は直さない。** `escalation-tripwires.md` の「…で止めず同じ PR で続け（文脈が邪魔なら手渡し）」は、`tests/injection-budget.txt`（44032）を動かさずに入るときだけ入れ、入らなければ直さず PR 本文に書く。
 5. **`epic.md:9` は「単独で取り消せるユーザー体験の変更（例外を除く）」にする。** issue が指す「9 行目の括弧」は今の行に無い。元の指摘（P1-3）が SKILL.md の括弧を直す根拠として 9 行目を挙げたものなので、SKILL.md:229 と同じ語を足すだけにする。
 
+6. **昇格トリップワイヤーの Scenario の題名は spec を直接直す。** openspec の MODIFIED は既存の Scenario を落とせず、題名の変更が「Scenario が欠けた」と読まれて `validate --strict` が落ちる（archive も拒否する）。要件の文も Scenario の中身も変わらないので、delta を作らず `openspec/specs/dev-workflow-escalation-tripwires/spec.md` の題名 1 行を直す。
+
 ## Risks / Trade-offs
 
 - [手順書の規則なので親が読み落とすと起動する] → 起動の直前に読む段落と各手順の両方に書き、文書の検査で消えるのを防ぐ。起動しても子は `needs-approval` の待ちで見つかる

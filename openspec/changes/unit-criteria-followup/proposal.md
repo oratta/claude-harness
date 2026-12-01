@@ -24,9 +24,10 @@ PR #1911（#1900）で分割と合流の基準を「単独で取り消せるユ�
 - `dev-workflow-develop`: 注意書きの優先先の引用を今の段 C に合わせる。承認待ちの未起動の子を起動しない要件を足す
 - `dev-workflow-pr-review-gate`: 合流の候補・承認待ちの子の除き方・作業中の確認を直す
 - `epic-granularity`: exit 2 の禁止の範囲を「計画の結果として」に絞る
-- `dev-workflow-escalation-tripwires`: Scenario の題名を内容に合わせる
 - `dev-workflow-shared-references`: Workflow 実行の型の入口から、規模の大きさでは発火しないトリップワイヤー 1 を外す
 
 ## Impact
+
+`openspec/specs/dev-workflow-escalation-tripwires/spec.md` は Scenario の題名 1 行だけを直接直す（要件は変えない。理由は design の決定 6）。
 
 文書と文書の検査（bats・`tests/fixtures/gate-contracts/prose.json`・読込予算）だけで、スクリプトは変えない。`skills/pr-review-gate/`（マージ条件のパス）を含むので、PR は主がマージする。常時注入の予算 `tests/injection-budget.txt` は動かさない。
