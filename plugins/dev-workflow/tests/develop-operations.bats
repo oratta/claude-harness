@@ -87,6 +87,48 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "operations: registered references and documentation examples remain valid" {
+  run python3 -B - <<'PY'
+import importlib.util, os
+from pathlib import Path
+s = importlib.util.spec_from_file_location('check', Path(os.environ['PLUGIN_DIR'])/'scripts/check-develop-operations.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+text = '''[op:role-stop](ledger.md#op-role-stop)
+## op:role-stop
+<a id="op-role-stop"></a>
+例: `op:role-stop`、`op:<ID>`、`op:...`、anchor `op-x`。
+'''
+assert not m.check_operation_references('fixture', text)
+assert m.check_operation_references('fixture', 'op:role-stpo を実行する。')
+assert m.check_operation_references('fixture', '[op:role-stpo](ledger.md#op-role-stpo)')
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "operations: real CLI rejects unregistered bare references in body prompts and hook output" {
+  run python3 -B - <<'PY'
+import os, shutil, subprocess, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'; shutil.copytree(root, copy)
+    mutations = (
+        ('skills/develop/references/entry.md', None, '\nop:role-stpo を実行する。\n', 'skills/develop/references/entry.md'),
+        ('scripts/codex-develop.py', 'Codex delegated develop phase:', 'op:role-stpo Codex delegated develop phase:', 'prompt:'),
+        ('scripts/subagent-stop-guard.sh', 'op:role-stop（', 'op:role-stpo（', 'scripts/subagent-stop-guard.sh output'),
+    )
+    for name, before, after, source in mutations:
+        path = copy/name; original = path.read_text()
+        if before is not None:
+            assert before in original, name
+        path.write_text(original + after if before is None else original.replace(before, after, 1))
+        result = subprocess.run(['python3', '-B', str(root/'scripts/check-develop-operations.py'), '--root', str(copy)], capture_output=True, text=True)
+        assert result.returncode != 0, (name, result.stdout)
+        assert source in result.stderr and 'unknown operation reference role-stpo' in result.stderr, result.stderr
+        path.write_text(original)
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "operations: Claude mapping retains concrete tool settings and event contracts" {
   local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
   local token

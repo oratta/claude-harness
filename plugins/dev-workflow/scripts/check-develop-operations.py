@@ -47,6 +47,18 @@ def check_text(name, text):
             if (m := FORBIDDEN.search(line))]
 
 
+def check_operation_references(name, text):
+    """Check concrete IDs in links, headings, examples and bare emitted text.
+
+    Placeholder forms such as op:<ID> and anchors such as op-role-stop are
+    documentation syntax, not concrete operation references.
+    """
+    return [f'{name}:{i}: unknown operation reference {op}'
+            for i, line in enumerate(body(text).splitlines(), 1)
+            for op in re.findall(r'\bop:([a-zA-Z0-9_-]+)', line)
+            if op not in OPERATIONS]
+
+
 def check_inventory(expected, found):
     errors = []
     if len(expected) != len(set(expected)):
@@ -187,12 +199,14 @@ def check(root):
         elif kind == 'common':
             text = path.read_text()
             errors += check_text(item['path'], text)
+            errors += check_operation_references(item['path'], text)
             errors += check_links(path, text)
         elif kind not in ('provider', 'output', 'wiring'):
             errors.append(f'unknown target kind: {kind}')
     errors += check_operations([(root/p).read_text() for p in PROVIDERS])
     for name, text in generated_prompts(root):
         errors += check_text(name, text)
+        errors += check_operation_references(name, text)
         for source in re.findall(r'^CANONICAL SOURCE (\S+) sha256=', text, re.M):
             if source not in expected:
                 errors.append(f'{name}: unlisted prompt source {source}')
@@ -200,6 +214,7 @@ def check(root):
         if source not in expected:
             errors.append(f'unlisted hook source {source}')
         errors += check_text(source+' output', text)
+        errors += check_operation_references(source+' output', text)
     return errors
 
 
