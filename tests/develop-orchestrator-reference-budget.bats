@@ -13,6 +13,7 @@ fixture() {
   cp -R "$PLUGIN_DIR/skills/develop/." "$ROOT/skills/develop/"
   cp "$PLUGIN_DIR/commands/develop.md" "$ROOT/commands/"
   cp "$PLUGIN_DIR/references/codex-develop.md" "$ROOT/references/"
+  cp -R "$PLUGIN_DIR/references/develop-providers" "$ROOT/references/"
 }
 
 @test "real: orchestrator references have tight per-file budgets" {
