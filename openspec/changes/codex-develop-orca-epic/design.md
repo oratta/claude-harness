@@ -1,0 +1,134 @@
+# Design
+
+## Context
+
+動機と範囲は proposal.md。調査基準は dispatch HEAD `8d984b07de515d8b1a7d1b95177e6667099ee349`（2026-12-01）。仕様化判断は https://github.com/oratta/claude-harness/issues/1917#issuecomment-7309287047 。
+
+| 元 issue | 現在の証拠と残る範囲 |
+|---|---|
+| #1850 | `references/develop-operations.md` と二つの provider 対応は存在する。`scripts/check-develop-operations.py` と `tests/develop-operations.bats` が既存のずれ検査。`skills/develop/**/*.md` の探索と targets の登録に `epic*.md` は既に含まれる。実機で一件をゲートまで完了した証拠は今回取得する |
+| #1851 | https://github.com/oratta/claude-harness/pull/1886 はマージ済み。最大 surplus、リセット権なし、更新失敗・オフの除外、候補なし exit 1、既定引数、引数拒否、無人制限、起動理由は既存コードと証拠を照合する。`subscription-launch.py` には手順書の版検査がまだ無い。モデルの根拠と実アカウント二つの出力も残る |
+| #1854・#1855 | `agent_setup` は cld と Claude の settings/model、初回指示は `/develop`。tmux の入力待ち・到達確認と `child-log-read.py` は Claude のログ形式。entry.md と docs/codex-develop.md は Codex エピックを明示的に停止する |
+| #1871 | `epic-child-state.sh:13,175-179` は五接頭辞で同じセッションの直前の sender を引き継ぐ。`bats --filter 'notification input:' plugins/dev-workflow/tests/epic-child-state.bats` は 4/4・exit 0。parent/startup の通知後の `stopped`、owner の通知後の owner-away、本文途中・command-name を確認済み。既存仕様は origin.kind を読まないと明記している。単に起票時の説明に合わせて origin.kind の新分類を足さない。実機で接頭辞では拾えない実入力を得た場合だけ、不足を記録して既存の送り手の意味を保つ修正を行う |
+| #1868 | Rpc.timeout は 15 秒、thread/start も同じ期限。題名の並行実行原因はコメントで撤回されており未確定。今回の spec worker はモデル起動禁止のため実測しない。実装時の最初の調査で thread/start の応答を計測し、遅延許容と有限上限を決める |
+| #1880 | 今回の起動失敗が代表 issue に記録済み。さらに一時領域に `cache/dev-workflow/test-sha` と `cache/capability-registry/test-sha` を作り、現行 prepare を実行すると `hook_runtime_dependency_missing` を再現した（検査 exit 0＝期待した失敗を観測、runtime 書込なし、モデル・server・認証は未使用）。兄弟を `plugin.parent/capability-registry/scripts` と仮定する両入口が原因 |
+| #1881 | docs/codex-develop.md、archived codex-hook-runtime design、CODEX-WORKER.md に古い未取得の説明がある。照合元は https://github.com/oratta/claude-harness/issues/1863#issuecomment-7236818972 。コメントの個人パスの指摘は親の「条件の答え」に従って修正する。任意の共通指示説明の増補はしない |
+| #1894 | 起動例の env 除去に CODEX_ACCESS_TOKEN が無い。worker の DROPPED_ENV・共有認証定義との関係を先に確認し、TUI/exec 両例とダミーテストを揃える。認証優先順位を実課金で確認済みとはしない |
+
+## Goals / Non-Goals
+
+**Goals:** 既存の承認・状態・レビュー契約を使い、Codex 本体・子・親を Orca/tmux から動かす。未確認の動作と実機成功を区別する。
+
+**Non-Goals:** 本体別の工程コピー、別の承認台帳、永続 worker transport、flatmate の変更、追加の guard 検出、住人の Bot トークン移動、無人制限の独断解除。旧通知処理を作り直すことも目的にしない。
+
+## Decisions
+
+### 共通工程を変えず本体別の操作を足す（#1850・#1855）
+
+既存台帳に、子の起動と操作、見張りと背景待ち、主の返事の照合、子の会話読取、声かけとキャッシュ維持の名前付き操作を追加し、両 provider に同じ操作集合・anchor を持たせる。共通 epic*.md は条件と順番、各操作を呼ぶ箇所だけを持つ。CLAUDE の Monitor/TaskStop/ログパスや Codex の terminal ID を共有本文に直書きしない。既存 check-develop-operations の OPERATIONS・targets と変異テストを同時更新し、epic-loop、epic-stop、epic-keepalive、epic-child-stop、epic-merge-wait 等も走査・誤操作語混入検査に含める。
+
+| 追加する操作名 | 共通の入力と結果 | Claude 対応 | Codex 対応 |
+|---|---|---|---|
+| `op:child-session` | 親子/launcher/CLI/固定 plugin と起動・返事・終了の指定。既存 dispatch の行出力を返す | 既存 epic-dispatch と launcher の実操作 | 同じ部品に CLI を指定し、保存した CLI と実入力確定を使用 |
+| `op:epic-watch` | wait の元引数、元作業 ID と必要な自己通知 ID。結果の全行と生存/停止を回収 | 既存背景実行/Monitor/TaskStop | ホストの実行 handle で回収。通知復帰が無ければ継続待機し、どちらも不能なら停止 |
+| `op:owner-reply-check` | 停止 URL/対象発言 ID/時刻/本人または親経由の経路。既存照合の成否 | 現行 owner-reply-check の Claude ログ検査 | Codex 読取口で実入力を対応付け、同じ真正性条件で照合 |
+| `op:child-log-read` | 保存した子 CLI/account/thread と読取目的。既存 child-log の出力 | 現行の本体一本の選択と私有形式読取 | cwd/thread/turn を照合した rollout 一本を同じ出力へ正規化 |
+| `op:cache-keepalive` | 対象の現行状態/実活動/期限/予約文。送信または skipped/failed と観測証拠 | 既存 TTL と画面・空欄・到達検査 | Codex の期限根拠と画面・空欄・到達検査。予約文を承認にしない |
+| `op:child-state-sync` | 対象子と現在の入力/終端の観測。現世代の状態または非対象 | 現行入力/Stop hook の結果を確認 | 同じ状態更新口を明示実行し、rollout の現イベントを重複なく反映 |
+
+Claude 側は現行の Monitor・背景実行・TaskStop とログを操作対応へ移す。Codex 側はホストが実際に返した背景実行 ID を保持し、同じ ID の出力を回収する。元 wait と自己通知タイマーの ID は区別する。45 分以内の自己通知、12 時間の総上限、純粋 timeout の掛け直し、主への未回答の問いを残す契約を維持する。ホストに背景復帰が無ければ同一ターンの継続待機で回収し、待っている間に終了して成功としない。復帰も継続待機も実行できないホストでは理由付き停止とし、未適用の hook を実行済みにしない。
+
+Codex 親のキャッシュ期限は Claude の ttl 判定から推測せず、Codex の実ログと取得済み計測を使う。文書上の保証 30 分を超える待ちに依存せず、既存の期限前の声かけ・wait の上限決定を Codex の観測に接続する。約 70 分強という手元計測を保証値にしない。声かけの予約文と返事は通常の入力・主の返事・承認として数えない。Monitor の有無を推測して手順書を複製する案は採らない。
+
+### 子の CLI と会話形式を状態の記録で固定する（#1854・#1855）
+
+launch に子 CLI の明示指定を追加する。未指定は従来の Claude、Codex は既存 bin/cdx と `$develop` を使い、CLD_DEFAULT_ARGS・Claude 専用 settings/model は渡さない。CDX_DEFAULT_ARGS と account home の既存契約を使う。CLI の指定は Orca/tmux という launcher の指定と別にし、状態に保存する任意欄を追加する。旧記録の欄なしは Claude。reply/relaunch/close/wait は保存した CLI を使い、途中の親の環境から選び直さない。モデルや compaction の設定は当該 CLI の既存引数・有効設定に従い、不明な Claude 設定を Codex に翻訳して渡さない。
+
+Codex の会話は記録した account home の sessions のうち cwd/thread が一致する一本を明示的に選び、thread/turn、時刻、ユーザー入力、assistant 最終発言、作業中と終了を既存 child-log 出力契約へ対応させる。Codex の rollout を Claude の私有 JSONL だとみなさない。親の主本人の返事照合も同じ provider の読取口を使い、引用・ツール出力・通知・親経由の文を本人の承認にしない。親経由の返事は現行の停止 URL・日時・権限の照合を通す。再開後の旧 thread/世代の状態で送り直さない。
+
+Codex の子の入力と終了は、rollout の読取結果を既存の状態更新口に正規化して保存する。現在の Codex hook 定義は PreToolUse だけなので、新しい Stop hook の存在には依存しない。共有の子の状態操作から明示的に更新口を呼び、実ログで現 thread/turn と終端を照合する。子のターン終了時に呼ぶほか、親が wait/reply/keepalive を判断する直前にも同じ口で入力と終端を同期し、主が直接入力した再開も拾う。複数回読んでも同じイベントを二つの世代として保存しない。Claude hook の自動適用や、子の最終発言だけで状態保存済みとする案は採らない。既存の排他・世代・sender・三つの終了状態・背景待ちの意味を保つ。Codex の読取は小さな共用 `codex-session-read.py` にまとめ、状態・child-log・owner-reply で重複実装しない。
+
+Orca/tmux とも、選んだ CLI の入力待ち・確認画面・入力欄の空き・送信到達を観測する。未知画面では送らず、シェルへ入力しない。Codex の起動指示と reply の確定を実機で確認してから sent/started にする。keepalive は入力を消さず一回送る。新しい別の待機ツールは作らず、既存 child-log-read、owner-reply-check、epic-child-state、起動部品に必要な provider 対応を足す。
+
+### 依存配置の解決口を一つにする（#1880）
+
+checkout と marketplace の plugins 一式は現在の同じツリー内の capability-registry を使う。版ごとの cache は、導入元 marketplace の明示的な登録情報に結び付く確認済みソースを解決し、読込中 dev-workflow と元の版・内容が一致することを確認して、その同じ配布元の secret-guard.sh と .py を使う。cache の名前順や最新ディレクトリの推測、任意の親環境の guard 上書きは使わない。
+
+この解決を小さな共有 helper に置き、runtime prepare と pretool adapter が同じ結果を使う。依存・由来が不明、版違い、複数候補なら server 起動前に既存の失敗形式で止める。checkout/marketplace/cache の対応方針と、未対応配置では確認済み plugins 一式から起動する手順を CODEX-WORKER.md に明記する。secret guard 自体や拒否対象は変更しない。cache の実機試験を迂回するために拒否機能を外す案は採らない。
+
+### thread/start の開始待ちだけを測って延ばす（#1868）
+
+実装前に、同じ実行 account/model/cwd の thread/start の送信から応答までを単調時刻で計測し、単独と同時 app-server のある時点のサンプル数・各所要時間・timeout を外部ログと issue に記録する。機微な RPC 本文は保存しない。turn/start を呼ばない調査を本体が許可された実行先で行い、停止・終了まで見届ける。並行数や fseventsd を原因と断定しない。
+
+thread/start の応答期限を通常の RPC 15 秒から分離し、20 秒の応答を通す有限の上限を実測後に決め、数値と根拠を changes/1917.md に残す。他の RPC と interrupt の残り時間の上限を伸ばさず、同じ要求の自動再送をしない（timeout でも thread が作成済みかもしれないため）。20 秒遅延の fake server の完走、無応答の期限停止、待機中の中断と子 process 回収をテストする。数値の選定は実測タスクの結果で埋める内部設定であり、新たな外部仕様や未確定の再送方針は残さない。
+
+### 起動時の版検査と文書の根拠を接続する（#1851・#1881・#1894）
+
+cdx/sbscllm の候補は従来の明示登録・オン・更新成功を満たす home に限る。その home の実際の dev-workflow cache を CLI の導入情報から特定し、既存 develop-procedure-freshness の対象集合・指紋比較を再利用して取得した origin/main と照合する。古い版・未導入・由来不明・比較不能は当該候補を除外し、候補なしは既存 exit 1。開始時の検査を起動前の一度の検査で代替しない。共通の内容比較を再利用し、issue コメント投稿を必要とする check コマンドを候補ごとに無理に呼ぶ形や二つ目の鮮度基準を作らない。cld と develop の構成選択は維持する。
+
+PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残し、重複実装しない。指揮役のモデル・推論の既定は実機一件の token/週次使用率/compact の結果から選び、README の CDX_DEFAULT_ARGS の推奨設定と選定根拠にする。実行ファイルに個人のフラグを固定しない。二アカウントの実認証・登録が必要な出力は主の操作として扱う。
+
+実機状態の三文書は worker の git 二種とダミー秘密表示だけを取得済みへ直し、残る種類・代表変形・native 対照は未取得のまま区別する。codex-hook-inventory の手順は HOME を変える前に `real_codex_home=${CODEX_HOME:-$HOME/.codex}` を捕捉して使う。Codex 本体の TUI/exec 例の CODEX_ACCESS_TOKEN 除去は worker/共有定義と比較して正確に説明し、ダミー環境でのみテストする。現時点の除去定義は codex-worker.py:44-48 の DROPPED_ENV で、CODEX_ACCESS_TOKEN は含まれず、別の共用定義も見つからない。起動例では「worker の除去一覧に加えてこの変数も除く」と説明し、worker 側の追加修正を #1894 の文書修正へ混ぜない。
+
+## 実機手順
+
+### 題材・承認・準備
+
+実行者は本体。実装 worker はこの節のセッションを勝手に起動しない。必要な題材は、主が管理し削除時期を決められる使い捨ての非公開 GitHub リポジトリ一つと、その Orca 登録 clone、tmux の専用セッション。既存の適切な試験 repo が無ければ、作成先・名前・非公開・用途を主に示して作成許可を得る。実 issue の代替として claude-harness の子 PR を試験でマージしない。
+
+試験 repo は最小の Python コードと unittest、develop の検証コマンドを持つ。題材は「入力一件の正規化」「表示文字列の扱い」等、受け入れ条件と失敗するテストを具体的に書ける小さな変更にする。単発二件、子の単独試験二件、エピック二本の子各二件（計八件の ready な作業 issue と親二件）を用意する。エピックの二つの子は別ファイルとテストを触り、依存なしで同時に動くようにする。親本文は両機能の利用者視点の完了条件を持ち、各子に repo 相対の「触る範囲」を書く。対象・条件の下書きは先に issue #1917 のコメントで提示する。
+
+実機前に主の承認・手が必要なのは、試験 repo の作成/Orca 登録、選んだ account home の認証（実機二アカウントは主が登録・ログイン）、本体の hook/信頼/権限差分の適用、試験 PR のリスク許容とマージ、最後の試験 repo の削除である。既存の承認の有効範囲は引き継ぎ、同じ承認を再要求しない。本 change の仕様承認だけでこれらを許可済みにはしない。進行が実機承認待ちになっても change/PR を分割しない。
+
+### 使うプラグインの版
+
+`plugins/dev-workflow/docs/codex-develop.md` の「Codex 本体で worktree の版を読む（マージ前）」すなわち #1866 の既存準備ブロックを使う。`harness_worktree` はこの change の実装 commit がある worktree の marketplace root、`codex_account_home` は明示された実行 account home。一時 CODEX_HOME は repo 外に作り、local marketplace add → dev-workflow plugin add → list の結果、元 HEAD/status、CLI 版、source/cache の SKILL ハッシュを控える。今回は変更する providers・epic 文書・実行 helper も元と cache のハッシュを照合する。書き換え後は新しい一時 home でやり直す。
+
+#1866 の read-only は「入口のみ」の確認用であり、そのままでは commit/PR/ゲートまで進めない。準備と内容照合の手順は共用し、完走試験には主が承認した一時 home の書込・network 権限と hook runtime の設定差分だけを別に用意する。通常 home の config や cache をコピー/変更しない。認証は既存の auth.json symlink 方式、除去変数は修正済みの TUI/exec 例に従い CODEX_ACCESS_TOKEN も外す。認証更新が必要なら停止して主へ返す。
+
+候補を commit 後、実読込 cache と元 worktree を同じ記録先の mark-preview/check に渡す。印だけで品質合格とはしない。実行中の本体と子が読む plugin root・CLI 版・ハッシュ・起動 account（秘密以外）を対応付ける。試験 repo の cwd に変えても plugin の実読込元は一時 home の候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。
+
+### PATH と試験の順番
+
+claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg と試験に必要な実行ファイルだけのリンクを作り、PATH をその bin と `/usr/bin:/bin` に限定する。元の PATH からディレクトリを丸ごと残さない。`/bin/zsh -f` など rc を読まない起動を使い、Orca の既存 shell の .zshrc が PATH を戻さないよう実際の起動コマンドへ明示する。Codex の tool shell と子の起動環境でも `command -v claude` が失敗し、codex/git/gh が解けることを控える。alias/関数で claude を復活させない。PATH の変更は試験 process だけに適用する。
+
+| 順 | 本体・子と題材 | 完了と観測 |
+|---|---|---|
+| 単発 Codex | Orca の Codex 本体、単発 issue 一件、明示 codex-standard、claude 無し PATH | `$develop` → 仕様化判断（必要なら R1）→実装/verify→Draft PR→独立 review→ゲート合格。マージは求めない。対象 worktree の Claude 会話 0 件を確認 |
+| 混在単発 | Orca の Codex 本体、別 issue、claude を利用できる環境、明示 claude-write-codex-review | 同じゲートまで進め、Claude の役の claude -p 起動・元作業 ID・最終結果の回収を結び付ける。試験対象の profile だけを変え、#1917 自身の実行先指定を変えない |
+| 子 tmux | 専用 tmux、Codex 子一件、ready issue | launch→初回入力→Draft PR→止まり→reply の確定→終了状態→close。生存・終了と状態 JSON を控える。reap は差分・push を確認し、破棄しない通常 remove のみ |
+| 子 Orca | Orca、Codex 子一件、別 ready issue | 同じ観測を Orca の実画面/CLI とログで取得する。状態を確認するだけで送信成功を推定しない |
+| Codex 親 | Orca の Codex 親、二子の専用 epic、一子 Claude・一子 Codex | 子の停止、主の子タブでの実入力、親の検知、送信、両子のゲート、主による子 PR マージ、親の完了条件確認まで進む |
+| Claude 親 | 同じ候補版、Orca の Claude 親、別の二子 epic | 同じ手順で子両方をゲート・主のマージ・親の完了確認まで進め、退行が無い証拠にする |
+
+子タブでの返事は主が実際に行う。親の返事と主本人の承認の照合を別々に記録する。停止は変更を伴わない実際の問い合わせを題材にし、人工的な成功 marker で代替しない。エピックは子 PR が passed になったところで、URL・HEAD・目的・残るリスクを添えて主にマージを依頼し、主がマージした証拠を待って親を進める。事前の一括マージ委任を仮定しない。待機・声かけ試験は本来の期限を一度観測し、テスト専用短縮だけで実キャッシュ維持成功としない。
+
+### 証拠と数え方
+
+開始前に UTC 開始時刻、worktree の realpath、CLI/モデル/推論、候補 HEAD、使用 account と各ログの置き場を控える。終了時刻を閉区間の終わりとする。`$HOME/.claude/projects` と登録済み Claude 設定ディレクトリの projects について事前/事後のファイル一覧を外部領域に取り、既存ファイルの追記も対象にする。パスのエンコード名だけでなく JSONL の cwd を realpath と照合し、試験 worktree を cwd にする本体・subagent のセッションを開始〜終了区間で重複なく数える。cwd の無い子ログは対応する本体セッションの関連で数える。読取不能・壊れたログ・所在不明は欠測であり 0 にしない。公開するのは対象範囲・走査数・一致セッション数・時刻・集計方法と外部証拠のハッシュで、会話そのものは貼らない。
+
+単発二件と Claude 親の該当子について、仕様化判断・R1 の有無と理由・実装/verify・archive/仕様宣言・独立レビュー・ゲート・リスク/動作確認のコメント URL と時刻を列にして、工程順とコメント種別を比較する。transport completed をゲート合格に置き換えない。
+
+指揮役と委譲 role の token は thread/session ごとに分ける。既存 pr-token-measure と session-records の契約を使い、Codex の累計 token は各 session の最大値、Claude は既存 usage 四項/request ID の重複排除で集計する。開始前/終了後の週次使用率と reset 時刻を控え、同じ週の差を percentage point で記録する。並行利用があれば指揮役だけの差とは呼ばず、その条件を書き、reset を跨げば別窓として扱う。欠測を 0 にしない。
+
+Codex の compact は rollout の実 compact event を数え、thread ID と時刻を残す。compact 後に同じ plugin の工程手順を読み直した操作と、次の実操作を対応させる。0 回なら 0 回とし「compact 後の再読確認済み」にはしない。再読受け入れ用に試験セッションで明示 compact を一回行える場合は実施し、自動 compact と分けて記録する。できなければ当該条件を未取得として残す。
+
+#1850「進め方の手順 2」の一覧は **#1917 の専用コメント**を正本にする。列は「止まった/異なった/歯止めが効かなかった実操作、期待、観測、修正 issue/PR URL または直さない理由、再試験証拠」。最初の実機前に作成し、各試行後に更新する。元 #1850 には代表コメントへの参照だけを残せるが、元 issue の受け入れ条件や状態を変更しない。
+
+### 片付け
+
+試験で起動した元作業 ID と子の生存を確認して終了し、close の結果を控える。未コミット差分は破棄せず、PR の push 済み差分・停止ログの控えを照合する。reap/remove は未マージ/dirty なら残し、破壊的 git は行わない。認証 symlink がリンクのままか確認してそのリンクだけを外す。試験 home/一時ログ/専用 PATH は保存期限を主と確認するまで保持し、通常 home や他セッションは触らない。Orca 登録・試験 repo・remote branch の削除は主の承認後に指定した方法で行う。
+
+## Risks / Trade-offs
+
+異なる CLI 画面を誤認すると入力や承認を誤送信し得る → 未知状態で送らず、入力欄・対話画面・実ログの対照を追加する。版の変更は実機証拠の取り直し対象とする。
+
+実機には資格情報と外部書込みが必要 → 一時 home、明示 account、必要な承認、外部の控えで範囲を限定する。モデルの指示遵守を技術的な投稿禁止とは扱わない。
+
+キャッシュ由来と account の版が比較できないと適格候補が減る → 明確な除外理由と既存の候補なし動作を使う。古い home を黙って復活させない。
+
+## Migration Plan
+
+実装タスクの各群で関連テストと文書を揃える。epic-dispatch の群を実機の直前の最後の実装群とし、その最初に `git fetch origin` と `git merge origin/main` を行う。先に https://github.com/oratta/claude-harness/pull/1918 の状態と差分を再確認する。調査時点では同 PR は未マージで、cmd_launch の枠計算/overlap 判定、epic-loop の手順、共通 tests を変更する。本変更の agent_setup・provider 保存/読取と分離して置き、ov_*・deferred・依存免除を保持する。未マージなら PR のブランチを取り込まず、競合予定を記録し、後で main に入った段階で再度 merge して関連テストを走らせる。rebase/force push はしない。
+
+本体が R1・実装・verify・archive・PR・ゲートを進める。導入は main マージ後の既存同期手順による。候補版の導入確認だけで通常 home への配布済みとはしない。戻す場合も差分を控え、主が承認した通常の後続修正/同期で戻し、設定ファイル全体の復元や破壊的 git は使わない。

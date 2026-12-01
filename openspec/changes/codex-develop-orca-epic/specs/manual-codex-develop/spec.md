@@ -1,0 +1,64 @@
+## MODIFIED Requirements
+
+### Requirement: provider指定で品質ワークフローを分岐させない
+仕様要否・レビュー・検証・工程順序は既存 develop の正本に一元化しなければならない（MUST）。adapter は解決済み executor に応じた起動・停止・結果の受け取りだけを担当し、独自の仕様必須条件、品質 gate、永続 transport state を設けてはならない（MUST NOT）。phase は役割指示選択ラベルであり工程順序の強制ではない。単発とエピックの親子に同じ共通工程を適用し、子の起動・見張りと背景待ち・主の返事の照合・会話読取・声かけとキャッシュ維持は、同じ操作台帳と Claude/Codex の操作対応に置かなければならない（MUST）。Codex 本体だけを理由にエピック開始を停止してはならない（MUST NOT）。
+
+#### Scenario: 仕様不要の通常判断
+- **WHEN** W が既存 develop に従い仕様化判断をしないと理由付きで返す
+- **THEN** 本体はその記録を使って既存 develop の実装工程へ進み、adapter は仕様 artifact や R1 承認を追加要求しない
+
+#### Scenario: 仕様が必要な通常判断
+- **WHEN** W が既存 develop に従い仕様化すると判断する
+- **THEN** 本体は正本の仕様作成・R1 レビュー・承認条件を適用し、adapter は指示された役割を解決済み executor へ委譲する
+
+#### Scenario: 既存の検証で失敗する
+- **WHEN** 正本が要求する検証で失敗する
+- **THEN** 本体と担当役割は既存 develop の差戻し規則に従い、adapter に別の検証手順や承認 store を作らない
+
+#### Scenario: Codex の親がエピックを開始する
+- **WHEN** Orca の Codex 本体が子を二本以上持つエピックを develop する
+- **THEN** Claude の親と同じ依存・停止・承認・ゲート・マージ待ちの条件を使い、子の CLI を明示して起動し、実際のホストの操作から結果を回収できる。Claude 固有ツールや hook が動いたとは推定しない
+
+#### Scenario: 共通のエピック本文に本体固有操作が混ざる
+- **WHEN** epic*.md を含む共通本文へ直接の Agent・Monitor・TaskStop または本体固有のログ読取操作を混入させる
+- **THEN** 既存のずれ検査が失敗し、対応する名前付き操作と両 provider の操作集合・anchor を揃えた本文は通る
+
+### Requirement: worktree の版を Codex 本体で隔離検証する手順を持つ
+Codex 向け文書は、明示指定した worktree とログイン済み account home を使い、新しい一時 CODEX_HOME へ local marketplace と dev-workflow を導入する手順を提供しなければならない（MUST）。実ホームの設定・キャッシュを変えず、認証の中身を表示・複製・記録せず、インストール結果と読込元の一致を照合しなければならない（MUST）。端末固有の絶対パスを公開例に固定してはならない（MUST NOT）。共通の worktree 文書から案内し、既存の品質正本を参照する。
+
+守備範囲: 入力は利用者の明示パスと一時 home の導入結果(JSON/exit)・登録元・installedPath・元/cache の SKILL 実体。導入失敗、登録元/home/cache の取り違えと古い SKILL を拾う。例えば、これらが一致し references は未照合の cache も開始確認へ進めてよい。プラグイン全体の同一性・hook 有効性・モデル動作は保証せず、照合外の穴をすべて塞ぐことを完了条件にしない。
+
+起動例は TUI/exec とも CODEX_ACCESS_TOKEN を除去し、個人の絶対パスを固定せず明示した account home を使用しなければならない（MUST）。入口確認用の読取権限と、承認を経た完走試験の書込権限を混同してはならない（MUST NOT）。
+
+#### Scenario: 別アカウントの利用者が試す
+- **WHEN** 利用者が自分の worktree root と account home を明示して文書に従う
+- **THEN** marketplace add と plugin add は専用の一時 CODEX_HOME を使い、通常の設定・キャッシュを更新せず、ハードコードされた個人パスや既定アカウントへの fallback を必要としない
+
+#### Scenario: 読み込む版を照合する
+- **WHEN** 一時 home への dev-workflow 導入が成功する
+- **THEN** local 登録元と installedPath を確認し、cache と元 worktree の develop SKILL のハッシュを照合する。不一致または導入失敗なら開始確認へ進まない
+
+#### Scenario: 認証を使うモデル実測を行う
+- **WHEN** 本体が指定 account の認証を一時 home から使う
+- **THEN** 既存 worker と同様のリンクを使い、内容をコピー/表示せず、更新が必要なら停止する。終了後は所有する実行の終了を確認してリンクを外す
+
+#### Scenario: 環境のトークンを持ち込まない
+- **WHEN** CODEX_ACCESS_TOKEN をダミー値として持つシェルから文書の TUI/exec の起動例を評価する
+- **THEN** 起動 CLI へこの変数を渡さず、worker の共有認証除去定義との一致または差を説明する。実ホームの設定・認証を変更、表示、複製せず、実課金アカウントの優先順位を確認済みとは扱わない
+
+## ADDED Requirements
+
+### Requirement: Codex 本体の単発とエピックの実機証拠を区別して残す
+Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex 子の起動・入力・状態・終了、Orca の Codex/Claude 親のエピックの結果で検証しなければならない（MUST）。工程・コメント種別、指揮役の token・週次使用率・compact と再読、未達を記録しなければならない（MUST）。
+
+#### Scenario: Claude を使わない単発をゲートまで通す
+- **WHEN** Orca で claude の無い PATH と明示 codex-standard を使い ready な一件を流す
+- **THEN** 対象 worktree の開始〜終了に該当する Claude 会話セッションが 0 件と集計でき、Draft PR・独立レビュー・ゲートの証拠がある。欠測は 0 と扱わない
+
+#### Scenario: 混在単発と親の退行を確認する
+- **WHEN** Claude の役を含む構成の単発と、Codex/Claude の親でそれぞれエピックを流す
+- **THEN** 単発の claude -p の起動/回収、両親での二本以上の子・停止・主の子タブの返事・主が許可した子のマージ・親の完了確認を記録し、同じ工程とコメント種別で比較できる
+
+#### Scenario: 観測した違いを追跡する
+- **WHEN** #1850 の進め方で停止・差異・歯止め不足を観測する
+- **THEN** 代表 #1917 の専用コメントの一覧に実操作と観測、修正 issue/PR URL または直さない理由、再試験証拠を残し、元 issue は閉じない
