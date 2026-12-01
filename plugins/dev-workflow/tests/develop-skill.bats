@@ -2201,3 +2201,43 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   refute "$l" -F 'W を `opus` で再開'
   refute "$l" -F 'Opus が決めて Opus が実行しても'
 }
+
+# spec: dev-workflow-develop（本体は着手前に読む量を 4 つの規則で絞る。#1902）
+@test "startup reads: the skeleton has the 4 read-limit rules and stays within 5000 bytes (#1902)" {
+  core="$(sed '/<!-- startup-core-end -->/,$d' "$SKILL")"
+  [ "$(printf '%s\n<!-- startup-core-end -->\n' "$core" | wc -c)" -le 5000 ]
+  printf '%s\n' "$core" | grep -qF '起動時に必ず読むのは'
+  printf '%s\n' "$core" | grep -qF '3 ファイルだけ'
+  printf '%s\n' "$core" | grep -qF '条件の成立前にまとめて'
+  printf '%s\n' "$core" | grep -qF '親エピックの本体にも'
+  printf '%s\n' "$core" | grep -qF '対象リポジトリのソース・テスト・差分の中身を読んで調べない'
+  printf '%s\n' "$core" | grep -qF '軽い通し方'
+  printf '%s\n' "$core" | grep -qF '作業ツリー・HEAD の状態の確認'
+  printf '%s\n' "$core" | grep -qF '`author_association` の一覧から選んで読む'
+  printf '%s\n' "$core" | grep -qF '保存ファイルに回った出力は'
+  printf '%s\n' "$core" | grep -qF '全部を読み直さない'
+}
+
+@test "startup reads: the 3 files named in SKILL.md match the startup budget file (#1902)" {
+  budget="${PLUGIN_DIR}/../../tests/develop-startup-budget.txt"
+  core="$(sed '/<!-- startup-core-end -->/,$d' "$SKILL")"
+  while read -r path _; do
+    printf '%s\n' "$core" | grep -qF "\`$path\`"
+  done < "$budget"
+  [ "$(wc -l < "$budget" | tr -d ' ')" -eq 3 ]
+  refute "$core" -F 'develop-startup-budget'
+}
+
+@test "startup reads: the rules do not excuse skipping the per-section Reads (#1902)" {
+  core="$(sed '/<!-- startup-core-end -->/,$d' "$SKILL")"
+  printf '%s\n' "$core" | grep -qF '各節が定める Read・確認'
+  printf '%s\n' "$core" | grep -qF '条件が成立した時点で従来どおり行い'
+  printf '%s\n' "$core" | grep -qF '省く理由にならない'
+}
+
+@test "startup reads: epic-loop applies the rules to the parent and exempts parent-merge-inputs.sh (#1902)" {
+  head="$(sed -n 1,6p "${SKILL_DIR}/references/epic-loop.md")"
+  printf '%s\n' "$head" | grep -qF '親エピックの本体にも'
+  printf '%s\n' "$head" | grep -qF '子の W かサブエージェント'
+  printf '%s\n' "$head" | grep -qF 'parent-merge-inputs.sh'
+}
