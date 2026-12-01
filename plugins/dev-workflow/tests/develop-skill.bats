@@ -2272,6 +2272,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   step1="$(grep '^1\. `scripts/epic-dispatch.sh launch' "$R/epic-loop.md")"
   printf '%s\n' "$step1" | grep -qF '欄を書き足してから `launch` に渡す'
   printf '%s\n' "$step1" | grep -qF '直接の依存を張ってから渡し直す'
+  printf '%s\n' "$step1" | grep -F 'could not diff the worktree of' | grep -qF '欄では解けないので、パスを添えて主に報告する'
   printf '%s\n' "$step1" | grep -F 'overlap between running children' | grep -qF '子を止めない'
   grep -qF '`未起動（#N と <ファイル> が重なる）`' "$R/epic-loop.md"
   grep -qF '主の返事待ちのときだけ括弧の中の末尾に `。#N は主の返事待ち`' "$R/epic-loop.md"
@@ -2283,6 +2284,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 @test "epic-worker-slots: parallel Ws get the same overlap check before they start (#1877)" {
   R="${SKILL_DIR}/references"
+  grep -qF '枠を使っている W（レビュー待ち・マージ待ちを含む）と主の返事待ちで保留中の W の予定と差分' "$R/epic-worker-slots.md"
   grep -F '保留中の W' "$R/epic-worker-slots.md" | grep -F '予定と差分' | grep -qF '読めないなら'
   grep -qF '粒度計算の group の `files`、無ければその change の tasks.md の `触る範囲`、どちらも無ければ子 issue の欄' "$R/epic-worker-slots.md"
   grep -qF '候補を直接待っている' "$R/epic-worker-slots.md"

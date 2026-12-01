@@ -76,9 +76,10 @@
 #   行わずに `deferred <N>`（exit code に影響しない）。create に進んだ子は結果によらず空き枠を 1 減らす。
 #   触るファイルの重なり: 空き枠の判定の前に、子 issue の本文（`gh api <issue> --jq .body`）の「触るファイル」「触る範囲」の
 #   欄のパスを、重なりの相手（全エピックを横断して parent_worktree が今のワークツリーで、done でなく、worktree が空でなく、
-#   issue が closed でない同じリポジトリの記録の子。止まった子を含む。この回にワークツリーまで作れた子も加える）の欄と
+#   issue が closed でない同じリポジトリの記録の子。止まった子を含む。この回にワークツリーを作れた子と、記録の worktree を埋めた子も加える）の欄と
 #   `git -C <worktree> diff --name-only origin/<base>...HEAD` に突き合わせ、重なれば理由の付いた deferred にして枠も記録も
-#   使わない。欄の無い候補は files-unreadable、欄か差分を読めない相手は `<相手>=(unreadable)`。相手の open の
+#   使わない。欄の無い候補は files-unreadable、欄か差分を読めない相手は `<相手>=(unreadable)`（どちらを
+#   読めないかは stderr の `could not read the touched files of <子>` / `could not diff the worktree of <子>: <worktree> (...)`）。相手の open の
 #   dependencies/blocked_by に候補が直接あれば、その相手とは比べない。相手どうしの差分が他方の欄か差分と重なれば
 #   stderr に `overlap between running children: <相手> and <相手>: <パス>,...`（止めない）
 #   上限の値が誤っていれば引数の検査のあと orca も git も呼ばずに使い方を出して exit 1
@@ -830,7 +831,7 @@ ov_paths() {
             elif .level > 0 then .out += [$l] else . end)
       | .out | join("\n");
     def norm: sub("[:：#].*$"; "") | sub("^(\\./)+"; "") | sub("(^|/)[^/]*[*?{<].*$"; "") | sub("/+$"; "");
-    section | gsub("https?://[^\\s`)）]+"; " ")
+    section | gsub("https?://[^\\s　`、・,。()（）「」『』【】\\[\\]]+"; " ")
     | ([scan("`([^`\n]+)`")[0] | splits("[\\s　]+") | {w: ., dir: test("/")}]
        + [gsub("`[^`\n]+`"; " ") | splits("[\\s　、・,。()（）「」『』【】\\[\\]]+") | {w: ., dir: false}])
     | map(select((.w | test("^[/~]") or test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]")) | not)
@@ -858,22 +859,27 @@ ov_add() {
   OV_COUNT=$(( OV_COUNT + 1 ))
 }
 
-# 子 issue（gh api のパス）の触る予定のパス。1 つも取れなければ 1
+# 子 issue（gh api のパス、stderr に書く名前）の触る予定のパス。1 つも取れなければ stderr に出して 1
 ov_plan() {
-  local body plan
-  body="$(gh api "$1" --jq .body)" || return 1
-  plan="$(printf '%s' "$body" | ov_paths)"
-  [ -n "$plan" ] || return 1
+  local body plan=""
+  body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths)"
+  [ -n "$plan" ] || { echo "could not read the touched files of $2" >&2; return 1; }
   printf '%s\n' "$plan"
 }
 
-# 状態の記録 <rec> の子（gh api のパスは <api>）を、予定と commit 済みの差分を読んで重なりの相手に加える
+# 状態の記録 <rec> の子（gh api のパスは <api>）を、予定と commit 済みの差分を読んで重なりの相手に加える。
+# 読めなければ、どちらを読めないかを stderr に出す（差分は欄の書き足しでは直らない）。<エピックのリポジトリ> <rec> <api>
 ov_add_record() {
-  local rec="$1" api="$2" plan diff unread=0
-  plan="$(ov_plan "$api")" || unread=1
-  diff="$(git -C "$(es_get "$rec" worktree)" -c core.quotePath=false diff --name-only --no-renames \
-    "origin/$(es_get "$rec" base)...HEAD" 2>/dev/null)" || unread=1
-  ov_add "$(es_lower "$(es_get "$rec" repo)")" "$(es_get "$rec" number)" "$api" "$plan" "$diff" "$unread"
+  local rec="$2" api="$3" repo num label wt range plan diff unread=0
+  repo="$(es_lower "$(es_get "$rec" repo)")"; num="$(es_get "$rec" number)"
+  label="$(ov_label "$1" "$repo" "$num")"
+  wt="$(es_get "$rec" worktree)"; range="origin/$(es_get "$rec" base)...HEAD"
+  plan="$(ov_plan "$api" "$label")" || unread=1
+  if ! diff="$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames "$range" 2>/dev/null)"; then
+    unread=1
+    echo "could not diff the worktree of $label: $wt ($range)" >&2
+  fi
+  ov_add "$repo" "$num" "$api" "$plan" "$diff" "$unread"
 }
 
 # 出力に書く子の名前。エピックと同じリポジトリの子は番号、別のリポジトリの子は <owner>/<repo>#<番号>
@@ -908,7 +914,7 @@ OV_REASON=""; OV_CPLAN=""; OV_CUNREAD=0
 ov_judge() {
   local i hits list=""
   OV_REASON=""; OV_CUNREAD=0
-  OV_CPLAN="$(ov_plan "$4")" || OV_CUNREAD=1
+  OV_CPLAN="$(ov_plan "$4" "$(ov_label "$1" "$2" "$3")")" || OV_CUNREAD=1
   for (( i = 0; i < OV_COUNT; i++ )); do
     [ "${OV_REPO[i]}" = "$2" ] && [ "${OV_NUM[i]}" != "$3" ] || continue
     if [ "$OV_CUNREAD" -eq 1 ]; then
@@ -1009,7 +1015,7 @@ cmd_launch() {
     capi="$(issue_api "${clabel#\#}" "$rf")"
     cst="$(gh api "$capi" --jq .state)" || cst=""
     [ "$cst" = closed ] && continue
-    [ -z "$cwt" ] || ov_add_record "$rf" "$capi"
+    [ -z "$cwt" ] || ov_add_record "$erepo" "$rf" "$capi"
     [ "$cstopped" -eq 0 ] || continue
     [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
     in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
@@ -1060,9 +1066,14 @@ cmd_launch() {
         hit="$(printf '%s' "$list" | jq -c -s --arg r "$crid" --arg n "$num" \
           '[.[] | select(.repo_id == $r and .issue == $n)] | if length == 1 then .[0] else empty end' 2>/dev/null)"
         if [ -n "$hit" ]; then
-          es_modify "$f" '.worktree = $w | .branch = $b' --arg w "$(printf '%s' "$hit" | jq -r '.path')" \
-            --arg b "$(printf '%s' "$hit" | jq -r '.branch')" >/dev/null \
-            || echo "could not write the worktree to the state record: $f" >&2
+          if ! es_modify "$f" '.worktree = $w | .branch = $b' --arg w "$(printf '%s' "$hit" | jq -r '.path')" \
+            --arg b "$(printf '%s' "$hit" | jq -r '.branch')" >/dev/null; then
+            echo "could not write the worktree to the state record: $f" >&2
+          # worktree を埋めた子は、この回の残りの子の重なりの相手にする（条件は上の枠の数えのループと同じ）
+          elif printf '%s' "$cur" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 \
+            && [ "$(gh api "$(issue_api "$n")" --jq .state)" != closed ]; then
+            ov_add_record "$erepo" "$f" "$(issue_api "$n")"
+          fi
         fi
       fi
       echo "skipped $n"
