@@ -26,7 +26,7 @@
 
 ## 4. 全体の検査
 
-- [ ] 4.1 次がすべて exit 0: `git diff --exit-code origin/main...HEAD -- plugins/dev-workflow`、`./scripts/test.sh tool-defer hooks-json-top-level-keys marketplace-sync public-private-split plugin-release-convention injection-budget hook-python-isolation lint-plugin-validate ci-bats-shards develop-channel-mode`、`sh scripts/test-auto-merge-workflow.sh`、`openspec validate defer-artifact-tool --type change --strict`、`claude plugin validate plugins/tool-defer`、`./scripts/lint.sh`、最後に `./scripts/test.sh`。`git status --short --ignored` に `tsconfig.json` と `.claude-plugin/types/` が無い。 触る範囲: なし
+- [x] 4.1 次がすべて exit 0: `git diff --exit-code origin/main...HEAD -- plugins/dev-workflow`、`./scripts/test.sh tool-defer hooks-json-top-level-keys marketplace-sync public-private-split plugin-release-convention injection-budget hook-python-isolation lint-plugin-validate ci-bats-shards develop-channel-mode`、`sh scripts/test-auto-merge-workflow.sh`、`openspec validate defer-artifact-tool --type change --strict`、`claude plugin validate plugins/tool-defer`、`./scripts/lint.sh`、最後に `./scripts/test.sh`。`git status --short --ignored` に `tsconfig.json` と `.claude-plugin/types/` が無い。 触る範囲: なし
 
 ## Workflow follow-up
 
