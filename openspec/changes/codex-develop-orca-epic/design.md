@@ -107,6 +107,8 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 各試行の直前に、実読込 cache と元 linked worktree を、その試行の記録先を明示した既存 mark-preview/check に渡す。印は一ファイルなので、別 home/cache/HEAD/記録先へ変わるたび再発行し、一つの印を複数 tuple に使い回さない。子の launch 前に印の記録先とその ready issue の一致を確認する。cdx の selected account/home と CLI plugin list の実 root/指紋を控え、子の保存 account/home、cwd/thread と対応させる。通常 home を選ばないことと候補版を読むことの両方を確認する。reply/relaunch も保存 home だけの登録簿指定で固定する。試験 repo の cwd に変えても実読込元はこの候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。印は品質合格の証明ではない。
 
+同じ候補 worktree でエピックの子 A・B を起動するときは、A の issue URL で印を発行して A を起動し、A 自身の開始時の `check` が A の issue URL で `status=preview`（main と同一なら `same`）を返したことを確認してから、B の issue URL で印を再発行して B を起動する。B 自身の開始時の `check` でも B の issue URL で同じ判定を確認する。実機記録に両方の issue URL と各子の判定を残す。`check` は `continue` でも exit 0 を返すため、成立条件は出力の `status` で確認する。順序を固定するのは開始時検査までで、子の実装は並行できる。
+
 ### PATH と試験の順番
 
 claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg と試験に必要な実行ファイルだけのリンクを作り、PATH をその bin と `/usr/bin:/bin` に限定する。元の PATH からディレクトリを丸ごと残さない。`/bin/zsh -f` など rc を読まない起動を使い、Orca の既存 shell の .zshrc が PATH を戻さないよう実際の起動コマンドへ明示する。Codex の tool shell と子の起動環境でも `command -v claude` が失敗し、codex/git/gh が解けることを控える。alias/関数で claude を復活させない。PATH の変更は試験 process だけに適用する。
@@ -148,6 +150,6 @@ Codex の compact は rollout の実 compact event を数え、thread ID と時�
 
 ## Migration Plan
 
-実装タスクの各群で関連テストと文書を揃える。epic-dispatch の群を実機の直前の最後の実装群とし、その最初に `git fetch origin` と `git merge origin/main` を行う。先に https://github.com/oratta/claude-harness/pull/1918 の状態と差分を再確認する。調査時点では同 PR は未マージで、cmd_launch の枠計算/overlap 判定、epic-loop の手順、共通 tests を変更する。本変更の agent_setup・provider 保存/読取と分離して置き、ov_*・deferred・依存免除を保持する。未マージなら PR のブランチを取り込まず、競合予定を記録し、後で main に入った段階で再度 merge して関連テストを走らせる。rebase/force push はしない。
+実装タスクの各群で関連テストと文書を揃える。epic-dispatch の群を実機の直前の最後の実装群とし、その最初に `git fetch origin` と `git merge origin/main` を行う。https://github.com/oratta/claude-harness/pull/1918 は main にマージ済み（`e938af2b`）。先に同 PR の差分を再確認する。同 PR は cmd_launch の枠計算/overlap 判定、epic-loop の手順、共通 tests を変更した。本変更の agent_setup・provider 保存/読取と分離して置き、ov_*・deferred・依存免除を保持する。rebase/force push はしない。
 
 本体が R1・実装・verify・archive・PR・ゲートを進める。導入は main マージ後の既存同期手順による。候補版の導入確認だけで通常 home への配布済みとはしない。戻す場合も差分を控え、主が承認した通常の後続修正/同期で戻し、設定ファイル全体の復元や破壊的 git は使わない。
