@@ -88,6 +88,14 @@ else:
 
 
 class WorktreeDocsTests(unittest.TestCase):
+    def test_pr_review_permission_and_integrity_guidance(self):
+        worker = (ROOT/'plugins/dev-workflow/scripts/CODEX-WORKER.md').read_text()
+        guide = (ROOT/GUIDE).read_text()
+        for text in (worker, guide):
+            for token in ('review / impl-review', 'danger-full-access', 'review_integrity',
+                          'status 不変', 'ignored', 'exit 2'):
+                self.assertIn(token, text)
+
     def test_required_guidance_and_negative_copies(self):
         texts = [(ROOT/p).read_text() for p in (GUIDE, UPDATE, RECOVERY, CHANGE)]
         self.assertEqual(validate_docs(*texts), [])

@@ -165,8 +165,31 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
     # The caller classifies temporary writes; the resolver never inspects test bodies.
-    EXCEPTIONS = {'temp-write-review': 'review', 'visual-check': 'implement',
+    EXCEPTIONS = {'visual-check': 'implement',
                   'carryover-judge': 'decider', 'no-point-check': 'decider'}
+
+    def test_temp_write_review_is_normal_review_even_without_claude(self):
+        for profile in ('codex-standard', 'codex-economy', 'custom', 'hybrid-standard'):
+            for extra in ((), ('--pre-class', 'contract')):
+                with self.subTest(profile=profile, extra=extra), patch('shutil.which', return_value=None):
+                    kwargs = dict(phase='review', profile_file=self.profile_file if profile == 'custom' else None)
+                    normal = self.call_profile(profile, '--coordinator', 'claude', *extra, **kwargs)
+                    self.out.unlink(missing_ok=True)
+                    compat = self.call_profile(profile, '--coordinator', 'claude', '--request-kind',
+                                               'temp-write-review', *extra, **kwargs)
+                    for key in ('status', 'role', 'executor', 'model', 'effort', 'account'):
+                        self.assertEqual(compat.get(key), normal.get(key), key)
+                    self.assertEqual(compat['status'], 'agent-required' if profile == 'hybrid-standard' else 'request-written')
+                    self.out.unlink(missing_ok=True)
+        for kind in ('normal', 'temp-write-review'):
+            args = [str(SCRIPT), 'request', '--phase', 'review', '--input', str(self.input),
+                    '--cwd', str(self.cwd), '--model', 'legacy-model', '--account', 'mapped',
+                    '--account-home', 'mapped='+str(self.home), '--request-kind', kind,
+                    '--out', str(self.out)]
+            with patch.object(sys, 'argv', args), patch('shutil.which', return_value=None):
+                result = m.main()
+            self.assertEqual(result['status'], 'request-written')
+            self.out.unlink()
 
     def test_all_codex_exceptions_block_without_a_request_or_launch(self):
         for profile in ('codex-standard', 'codex-economy', 'custom'):
@@ -204,8 +227,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
     def test_exception_roles_and_models_preserve_launch_contract(self):
         expected = {'visual-check': ('implement', '中位', 'sonnet'),
                     'carryover-judge': ('decider', '上位', 'opus'),
-                    'no-point-check': ('decider', '上位', 'opus'),
-                    'temp-write-review': ('impl-review', '上位', 'opus')}
+                    'no-point-check': ('decider', '上位', 'opus')}
         for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
             for kind, phase in self.EXCEPTIONS.items():
                 for classification in ((), ('--pre-class', 'sacred'),
@@ -217,16 +239,6 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                         self.assertEqual((result['role'], result['requested_tier'],
                                           result['executed_tier'], result['model']),
                                          (role, tier, tier, model))
-                        if kind == 'temp-write-review':
-                            # The reviewer agent has Bash; its model must pass the model guard.
-                            payload = {'tool_name': 'Agent', 'tool_input': {
-                                'subagent_type': 'dev-workflow:reviewer', 'model': result['model']}}
-                            guard = subprocess.run(['bash', str(SCRIPT.parent / 'agent-model-guard.sh')],
-                                                   input=json.dumps(payload), text=True,
-                                                   capture_output=True, timeout=20)
-                            self.assertEqual((guard.returncode, guard.stdout), (0, ''))
-                            agent = (SCRIPT.parent.parent / 'agents/reviewer.md').read_text()
-                            self.assertRegex(agent, r'tools:.*Bash')
                         self.assertFalse(self.out.exists())
 
     def test_normal_read_only_review_continues_on_codex(self):
@@ -1331,6 +1343,10 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 self.assertIn('never write to GitHub, push, or commit', text)
                 self.assertIn('the coordinator posts it on your behalf', text)
                 self.assertNotIn('commit yourself here', text)
+                if phase == 'review':
+                    self.assertIn('Never edit the target code, specs, or Git state', text)
+                    self.assertIn('Re-run related tests and lint yourself', text)
+                    self.assertIn('parent environment', text)
                 self.assertNotIn('no network access', text)
                 self.assertIn('needs-reviewer/needs-decider', text)
                 self.assertIn('Never merge or enable auto-merge', text)
@@ -2168,8 +2184,8 @@ class DocumentationContracts(unittest.TestCase):
         for value in ('起動不可も実行不能', '理由を (3b) の W に渡す', '画面証拠は書かず'):
             self.assertIn(value, visual)
         shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
-        for value in ('待ちの所有者は本体', 'G は役を起こさず', '引き継ぎ: 主の返事待ち',
-                      '`needs-approval` を付け', '`needs-approval` を外す',
+        for value in ('待ちの所有者は本体', 'G は役を起こさず',
+                      '`needs-approval` を外す',
                       '`needs-approval` を維持', '別の保留理由', '本体が以下を実行'):
             self.assertIn(value, shared)
         handover = (self.root / 'skills/develop/references/handover.md').read_text()
@@ -2188,18 +2204,13 @@ class DocumentationContracts(unittest.TestCase):
             self.assertIn(value, self.adapter)
 
     def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):
-        heading = '主の再実行証拠による復帰'
+        heading = '通常レビューへの復帰'
         shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
         contract = shared.split('## ' + heading, 1)[1]
-        for value in ('固定 HEAD', '正確なコマンド/範囲', '環境/一時領域', '期待結果',
-                      '実施日時', '出力', '終了コード', '回答の出典', 'セッション ID',
-                      '親経由', '証拠 URL', '必須記録が不足', '補足のみ',
-                      '失敗', '修正サイクル', '同じ HEAD・同じ範囲', '再依頼しない',
-                      'HEAD または対象範囲が変わったときだけ',
-                      'W と別 thread', '通常の read-only Codex reviewer',
-                      'コード/三表レビュー', '可能な再実行', '主の結果評価',
-                      '独立レビュー完了結果', 'fresh G', '手順 5 に直行しない',
-                      'CI/W の結果では代用しない', 'writableRoots', 'Claude を使える場合'):
+        for value in ('同じ固定 HEAD', '主の再実行は求めない', 'W と別 thread',
+                      'コード/三表レビュー', '自己再実行', '独立レビュー完了結果',
+                      'fresh G', '手順 5 に直行しない', 'CI/W の結果では代用しない',
+                      'review_integrity.valid=true', 'error_kind=null', 'exit 0', 'completed'):
             with self.subTest(value=value):
                 self.assertIn(value, contract)
         for path in ('skills/pr-review-gate/stages/reviewer-brief.md',
@@ -2209,9 +2220,8 @@ class DocumentationContracts(unittest.TestCase):
                 self.assertIn('references/codex-develop-exceptions.md', text)
                 self.assertIn('必ず適用', text)
                 self.assertIn(heading, text)
-        for value in ('一時書き込みレビュー待ち', '主の結果だけで合格にしない',
-                      '独立レビュー完了結果', '証拠 URL', 'fresh G',
-                      '--request-kind temp-write-review', 'Claude を使える場合',
+        for value in ('一時書き込みレビュー待ち', '独立レビュー完了結果', 'fresh G',
+                      '--request-kind temp-write-review',
                       '同じ固定 HEAD'):
             with self.subTest(value=value):
                 self.assertIn(value, shared)

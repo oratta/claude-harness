@@ -74,6 +74,8 @@ for line in sys.stdin:
  if method==config.get('deafen_after'):
   while True:time.sleep(60)
  if method=='turn/start':
+  if config.get('mutation'):
+   subprocess.run([sys.executable,'-c',config['mutation']],check=True)
   if not config.get('quiet'):print(json.dumps({'method':'item/started','params':{'threadId':'thread','turnId':'turn'}}),flush=True)
   if config.get('usage'):print(json.dumps({'method':'thread/tokenUsage/updated','params':{'threadId':'thread','turnId':'turn','tokenUsage':config['usage']}}),flush=True)
   if config.get('complete_on'):
@@ -356,7 +358,7 @@ class ForegroundTest(unittest.TestCase):
             calls = self.calls(job)
             thread = next(m['params'] for m in calls if m.get('method') == 'thread/start')
             turn = next(m['params'] for m in calls if m.get('method') == 'turn/start')
-            expected = 'danger-full-access' if role in ('implement', 'spec-write') else 'read-only'
+            expected = 'danger-full-access' if role in ('implement', 'spec-write', 'review', 'impl-review') else 'read-only'
             self.assertEqual(thread['sandbox'], expected)
             self.assertEqual(thread['approvalPolicy'], 'never')
             self.assertEqual(turn['approvalPolicy'], 'never')
@@ -370,6 +372,89 @@ class ForegroundTest(unittest.TestCase):
             self.assertEqual(info['path'], str(temporary))
             self.assertEqual(info['prefix'], str(temporary/'caller-zsh'))
             self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_review_integrity_foreground(self):
+        for role in ('review', 'impl-review'):
+            for mutation in ('none', 'head', 'tracked', 'add', 'delete', 'snapshot-fail'):
+                with self.subTest(role=role, mutation=mutation):
+                    # Each case starts dirty; identical dirty snapshots remain valid.
+                    untracked = self.cwd/'untracked file\nname'
+                    untracked.write_text('before')
+                    tracked = self.cwd/'tracked'
+                    tracked.write_text('before')
+                    self.git(self.cwd, 'add', 'tracked')
+                    actions = {
+                        'none': 'pass',
+                        'head': "subprocess.run(['git','-c','user.name=Fixture','-c','user.email=f@invalid','commit','--allow-empty','-qm','next'],check=True)",
+                        'tracked': "Path('tracked').write_text('changed')",
+                        'add': "Path('added').write_text('new')",
+                        'delete': "Path('untracked file\\nname').unlink()",
+                        'snapshot-fail': "Path('.git').rename('.git.saved')",
+                    }
+                    job = role+'-'+mutation
+                    self.config(job, mutation='from pathlib import Path; import subprocess; '+actions[mutation],
+                                usage={'inputTokens': 12})
+                    r = self.run_cli(job, role=role, code=0 if mutation == 'none' else 2)
+                    integrity = r['review_integrity']
+                    self.assertEqual(integrity['valid'], mutation == 'none')
+                    self.assertEqual(integrity['reason'], None if mutation == 'none' else
+                                     'snapshot_failed' if mutation == 'snapshot-fail' else 'target_changed')
+                    self.assertIn('untracked file\nname\x00', integrity['before']['status'])
+                    self.assertEqual(r['text'], 'DONE')
+                    self.assertEqual(r['status'], 'completed')
+                    self.assertEqual(r['usage'], {'inputTokens': 12})
+                    self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+                    self.assertEqual(r['error_kind'], None if mutation == 'none' else
+                                     'review_snapshot_failed' if mutation == 'snapshot-fail' else 'review_target_changed')
+                    if mutation == 'snapshot-fail':
+                        self.assertIsNone(integrity['after'])
+                        (self.cwd/'.git.saved').rename(self.cwd/'.git')
+                    if (self.cwd/'added').exists():
+                        (self.cwd/'added').unlink()
+
+    def test_review_snapshot_failure_prevents_thread(self):
+        with patch.object(worker_module, 'review_snapshot', side_effect=OSError), \
+                patch.object(worker_module, 'Rpc') as rpc, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as stopped:
+                worker_module.run(self.request(role='review'))
+        self.assertEqual(stopped.exception.code, 2)
+        rpc.assert_not_called()
+        r = json.loads(output.getvalue())
+        self.assertEqual(r['review_integrity'], {
+            'valid': False, 'reason': 'snapshot_failed', 'before': None, 'after': None})
+        self.assertEqual(r['error_kind'], 'review_snapshot_failed')
+
+    def test_non_review_integrity_is_null(self):
+        self.assertIsNone(self.run_cli()['review_integrity'])
+
+    def test_review_failure_keeps_error_and_compares_target(self):
+        for status in ('failed', 'interrupted'):
+            for changed in (False, True):
+                job = status+str(changed)
+                self.config(job, completed_turn={'status': status}, usage={'inputTokens': 9},
+                            mutation="from pathlib import Path; Path('"+job+"').touch()" if changed else 'pass')
+                r = self.run_cli(job, role='impl-review', code=2)
+                self.assertEqual(r['status'], status)
+                self.assertEqual(r['review_integrity']['valid'], not changed)
+                self.assertIsNotNone(r['review_integrity']['after'])
+                if status == 'failed':
+                    self.assertNotIn(r['error_kind'], ('review_target_changed', 'review_snapshot_failed'))
+                else:
+                    self.assertEqual(r['error_kind'], 'review_target_changed' if changed else None)
+                self.assertEqual(r['usage'], {'inputTokens': 9})
+                self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+
+    def test_review_snapshot_ignores_parent_git_redirection(self):
+        self.env.update(GIT_DIR=str(self.repo/'.git'), GIT_WORK_TREE=str(self.repo),
+                        GIT_INDEX_FILE=str(self.root/'wrong-index'), GIT_CONFIG_COUNT='1',
+                        GIT_CONFIG_KEY_0='status.showUntrackedFiles', GIT_CONFIG_VALUE_0='no')
+        (self.cwd/'only-here').touch()
+        r = self.run_cli(role='review')
+        self.assertTrue(r['review_integrity']['valid'])
+        self.assertEqual(r['review_integrity']['before']['head'],
+                         self.git(self.cwd, 'rev-parse', 'HEAD').stdout.decode().strip())
+        self.assertIn('only-here\x00', r['review_integrity']['before']['status'])
 
         self.config('quota', pct=100)
         quota = self.run_cli('quota', code=2)
@@ -940,7 +1025,7 @@ class ForegroundTest(unittest.TestCase):
             r = self.run_cli(job,code=2)
             self.assertEqual(r['error_kind'],kind,job)
             self.assertEqual(set(r),{'text','status','usage','execution','thread_id','turn_id','error_kind',
-                                     'started_at','ended_at'})
+                                     'started_at','ended_at','review_integrity'})
             for key in ('started_at','ended_at'):
                 self.assertRegex(r[key], self.TIMESTAMP, (job,key))
             self.assertLessEqual(r['started_at'], r['ended_at'], job)

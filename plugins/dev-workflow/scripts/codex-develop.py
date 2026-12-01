@@ -39,7 +39,7 @@ PHASES = {
 }
 # Exceptions retain the canonical phase/role settings, but need Claude's existing
 # verification route. Callers classify them before requesting a role.
-EXCEPTION_KINDS = ('temp-write-review', 'visual-check', 'carryover-judge', 'no-point-check')
+EXCEPTION_KINDS = ('visual-check', 'carryover-judge', 'no-point-check')
 # The writers run with no OS sandbox and inherit the parent environment, exactly like the
 # Claude subagent each one mirrors, so they finish their own GitHub work. Every other role
 # is readOnly and cannot write anywhere, so the coordinator posts its verdict for it.
@@ -48,6 +48,12 @@ WRITER_TRANSPORT = '''This worker has network access and the parent environment:
 comments, push, PR creation and commit yourself here, and do not return needs-coordinator for
 them. The coordinator performs only operations already recorded as ones it could not align.'''
 READER_TRANSPORT = '''This worker is read-only: never write to GitHub, push, or commit. Return the review verdict and
+its evidence; the coordinator posts it on your behalf, then starts a fresh phase with it.'''
+PR_REVIEW_TRANSPORT = '''This PR reviewer runs without an OS sandbox and inherits the parent environment,
+including TMPDIR/TMPPREFIX for temporary test writes. Never edit the target code, specs, or Git state;
+never write to GitHub, push, or commit. Re-run related tests and lint yourself against the fixed HEAD.
+Use temporary files outside the cwd under the parent's temporary directory or mktemp -d.
+If self-verification is unavailable, return incomplete with evidence. Return the review verdict and
 its evidence; the coordinator posts it on your behalf, then starts a fresh phase with it.'''
 # The tiers from lowest to highest. Tier names are the only thing that crosses from the rule to
 # the executors; model-tier-map.json alone turns a tier into a model name.
@@ -698,8 +704,7 @@ def prompt(phase, instructions, state, *, plugin_root=None):
     root_note = ''
     if phase in ('gate', 'review'):
         root_note = f'''Plugin root: {plugin_root or ROOT}
-Work and changes stay in the cwd above. Plugin root is read-only: it is only where the canonical
-sources and the check scripts they name are read. Read only the details an entry conditionally points to,
+Work and changes stay in the cwd above. Plugin root is read-only: read canonical sources and their check scripts there. Read only the details an entry conditionally points to,
 resolving them at that moment: `stages/foo.md` resolves to <Plugin root>/skills/pr-review-gate/stages/foo.md
 and `skills/...` resolves to <Plugin root>/skills/... . Do not read details ahead of their condition.
 '''
@@ -722,12 +727,12 @@ return needs-reviewer/needs-decider with the exact request; the coordinator disp
 Claude Agent/SendMessage/Skill/opsx operations in canonical references are provider-specific:
 use repository CLI equivalents for openspec only where available; do not pretend a Claude hook ran.
 If required verification/permissions/tools are unavailable return blocked with evidence.
-{WRITER_TRANSPORT if role in WRITER_ROLES else READER_TRANSPORT}
+{WRITER_TRANSPORT if role in WRITER_ROLES else PR_REVIEW_TRANSPORT if role in ('review', 'impl-review') else READER_TRANSPORT}
 Never merge or enable auto-merge. Do not claim quality success from transport completion.
 Fresh context: do not apply Claude transcript counters or assume usage=0 means empty context.
 References below retain quality criteria; Claude model names/escalation are not Codex model selection.
 Return a concise result with phase, artifacts, test commands and exit codes, review verdict where
-applicable, and blockers. Reviewer: read-only, review the coordinator's fixed HEAD/artifacts only.
+applicable, and blockers. Reviewer: review the coordinator's fixed HEAD/artifacts only; do not edit them.
 
 REQUEST:
 {instructions}
@@ -879,7 +884,7 @@ def main():
     request.add_argument('--cwd', required=True)
     request.add_argument('--account')
     request.add_argument('--model')
-    request.add_argument('--request-kind', choices=('normal',) + EXCEPTION_KINDS,
+    request.add_argument('--request-kind', choices=('normal', 'temp-write-review') + EXCEPTION_KINDS,
                          default='normal', help='caller classification of the requested check')
     request.add_argument('--coordinator', choices=('claude', 'cli'), default='claude',
                          help='Claude Agent coordinator (default), or a coordinator requiring CLI')

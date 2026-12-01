@@ -1,6 +1,6 @@
 # hold-resume — pr-review-gate
 
-入口: 復帰後は手順5の合格条件を再確認。一時書き込みレビュー待ちは本体へ返し、下表によらず `plugins/dev-workflow/references/codex-develop-exceptions.md`「主の再実行証拠による復帰」を必ず適用。
+入口: 復帰後は手順5の合格条件を再確認。旧一時書き込みレビュー待ちは本体へ返し、下表によらず `plugins/dev-workflow/references/codex-develop-exceptions.md`「通常レビューへの復帰」を必ず適用。
 
 | 保留の種類 | 主の回答 | 復帰手順 |
 |---|---|---|

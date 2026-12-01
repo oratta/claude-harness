@@ -1271,7 +1271,7 @@ W の (3a) の return（1 行目 `工程完了: 実装＋verify`）は、`画面
 - **THEN** return に `画面確認: 要る — ` で始まり、URL か起動手順と見る点を `/` で区切って書いた行がある
 
 ### Requirement: 画面確認役 V は (3a) と (3b) の間に本体が必要時だけ起こす
-本体は、V が必要なとき、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に画面確認の依頼を渡さなければならない（MUST）。Claude を使わない構成では V を起こさず、起動不可の理由を (3b) の W に渡し、画面証拠を作らず既存の動作確認の保留経路へ進まなければならない（MUST）。判定の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では例外 4 役を起動せず主への確認に回す」に従う。以下の V の起動・return の規則は、request が起動を許可した場合に適用する。
+本体は、V が必要なとき、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に画面確認の依頼を渡さなければならない（MUST）。Claude を使わない構成では V を起こさず、起動不可の理由を (3b) の W に渡し、画面証拠を作らず既存の動作確認の保留経路へ進まなければならない（MUST）。判定の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では残る例外 3 種を起動せず主への確認に回す」に従う。以下の V の起動・return の規則は、request が起動を許可した場合に適用する。
 
 本体は W の (3a) の return の `画面確認:` の行が `要る` のときだけ、(3b) を指示する前に画面確認役 V を spawn しなければならない（MUST）。`不要` のときは V を起こしてはならない（MUST NOT）。V は `subagent_type: general-purpose`・`model: sonnet` で起こし（SHALL。ブラウザの道具を持つ既存の種別を使い、新しい種別を作らない）、名前は `V-<記録先番号>-<n>`、description は `V: screen check for #N` とする（SHALL。先頭に役の略号を置く W / R1 / G の description の形に揃える。`scripts/subagent-context-audit.sh` の役割別集計は今は V を `unknown` に数え、V を集計の役に足すことはこの change の範囲外）。V の指示書は `skills/develop/references/roles/screen-checker.md` に置かなければならない（MUST）。
 
@@ -4037,7 +4037,7 @@ develop を呼んでいたと判定したとき、スクリプトは stdout に 
 
 ### Requirement: G の needs-carryover-judge を受けた本体の動き
 
-本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に引き継ぎ判定の依頼を渡さなければならない（MUST）。Claude を使わない構成で起動不可なら、判定役を起こさず、既存書式の `引き継ぎ判定: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では例外 4 役を起動せず主への確認に回す」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
+本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に引き継ぎ判定の依頼を渡さなければならない（MUST）。Claude を使わない構成で起動不可なら、判定役を起こさず、既存書式の `引き継ぎ判定: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では残る例外 3 種を起動せず主への確認に回す」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
 
 `skills/develop/references/gate-result.md` は、SKILL.md の (4) の Status 表から必読にされ、G の Status `needs-carryover-judge` を受けた本体の動きを書かなければならない（MUST）: 本体は PR トークン上限を測ってから、pr-review-gate の `stages/carryover-judge.md` 手順 3-c の依頼の書き方で `subagent_type: dev-workflow:decider`・`model: opus` の判定役を起こし、判定の記録を PR に代理投稿し、判定と記録の URL を渡して合格処理の G を新しく起こさなければならない（MUST）。`SHARED_BUDGET_MODE=depleted` のときは判定役を起こさず、3-c の書式の `引き継ぎ判定: 判断できない` の記録を投稿して同じく合格処理の G を起こす（MUST）。本体は判定を受けて自分で宣言を投稿したり、ラベルを付けたり、主に聞いたりしてはならない（MUST NOT。引き継ぐか主に聞くかは合格処理の G が決める）。ただし、判定を受けて起こした合格処理の G が同じ前 HEAD・新しい HEAD・根拠ファイルの組で再び `needs-carryover-judge` を返したときは、判定役を起こし直してはならず（MUST NOT）、投稿した記録の URL を添えて主に聞かなければならない（MUST）。
 
@@ -5770,7 +5770,7 @@ SKILL.md「モデル」節は、失敗ループで起動・再開を扱う前に
 
 ### Requirement: G の needs-no-point-check を受けた本体の動き
 
-本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に論点なし確認の依頼を渡さなければならない（MUST）。Claude を使わない構成で起動不可なら、判定役を起こさず、既存書式の `論点なしの確認: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では例外 4 役を起動せず主への確認に回す」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
+本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に論点なし確認の依頼を渡さなければならない（MUST）。Claude を使わない構成で起動不可なら、判定役を起こさず、既存書式の `論点なしの確認: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では残る例外 3 種を起動せず主への確認に回す」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
 
 `skills/develop/references/gate-result.md` は、SKILL.md の (4) の Status 表から必読にされ、G の Status `needs-no-point-check` を受けた本体の動きを書かなければならない（MUST）: 本体は PR トークン上限を測ってから、`subagent_type: dev-workflow:decider`・`model: opus` の決める役を起こし、宣言の本文と PR の差分だけを渡して論点なしかを判定させ、dev-workflow-pr-review-gate の要件「論点なしの確認の記録を PR に残す」の形の記録を PR に投稿し、記録の URL を渡して合格処理の G を新しく起こさなければならない（MUST）。`SHARED_BUDGET_MODE=depleted` のときは決める役を起こさず、`論点なしの確認: 判断できない` の記録を投稿して同じく合格処理の G を起こす（MUST）。
 

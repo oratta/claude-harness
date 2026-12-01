@@ -27,6 +27,8 @@ Codex を full の既定にする理由: **実装者と別モデル系列で読�
 
 **2-0 の事前判定と、この障害時フォールバックは役割が違う** — 前者はレビュー開始前に**変更内容**から重量を決める設計上の選択、後者は full と判定した後に **Codex の可用性**が理由で発生する迂回路。どちらの経路で Task サブエージェントになったかを PR コメントで書き分ける（`レビュー実行者: Task サブエージェント（light 判定のため）` / `レビュー実行者: Task サブエージェント（full・実測した Codex 不可: <条件>）` / `レビュー実行者: Task サブエージェント（full・Codex オフ）`）。develop の adapter 経路（G が `needs-reviewer` を返し、本体が phase `review` で投げ先を選び直した場合）では `レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` と書く（手順は develop の `references/roles/gate-runner.md`「レビュー経路の判別」）。executor が codex なら、worker 結果の `execution.model_resolution.requested` と `execution.model_resolution.resolved` を使って `<model>` を `<requested>→<resolved>` と書く。resolved が null なら未観測と明示し、要求値や dispatch 時の model で補完しない。executor が claude なら従来の model 値を使う。**どちらの経路でも手順3のリスク宣言・手順4の動作確認・fail-closed の判定順序は一切変わらない** — 変わるのはレビューを実行する主体だけで、免除される工程は無い。
 
+adapter の Codex PR レビューは exit 0 / completed / error_kind=null / review_integrity.valid=true を本体と G が確認する。欠落・無効な比較、実行失敗、自己再実行不能は合格にしない。比較は対象 HEAD / status の前後差だけを検出し、輸送成功は品質承認ではない。
+
 **従来モードの不可判定**: companion / slash command が無ければ、`command -v codex` 等でバイナリを確認し、あれば exec を試す。companion 導入は任意で、不在だけでは Codex 不可にしない。設定による Codex オフ（上の「Codex がオフのとき」）は三条件とは別で、ここでは扱わない。不可と判定できるのは次の実測だけ:
 
 - バイナリ無し: `command -v codex` 等の探索コマンドが不在を示した。
