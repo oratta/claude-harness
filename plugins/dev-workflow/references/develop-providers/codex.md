@@ -103,6 +103,8 @@ writer は親環境とnetworkで GitHub読み書き・commit/push・Draft PR作�
 <a id="op-epic-watch"></a>
 ## op:epic-watch
 
+Codex の親は、`epic-dispatch.sh wait --codex <account-home> <cwd> <thread>` に確認済みの実行値を渡す。後ろに見張り対象と待機オプションを続ける。明示した上限も、同じ rollout で確認した残り秒に収まるよう `wait` が調整する。
+
 親 CLI と account/cwd/thread を `wait` に渡す。ホストのシェル実行が継続を返したら、その実行 handle を保存し、同じ handle の出力回収で完了まで追う。例えば `exec_command` の session ID は `write_stdin` に渡す。ホストが両ストリームを混ぜて返す場合は起動時に一時領域の別ファイルに分ける。stdout 全行・stderr と終端の exit を回収する。完了通知で同じ手順に戻れるホストだけ、元作業 ID と自己通知 ID を保存してターンを終えてよい。通知復帰が無い場合は同じターンで待ち、どちらも不能なら未回収の ID と理由を記録して停止する。中止は元の実行 handle に対して行い、生存確認まで行う。親の待ち上限は [op:cache-keepalive](#op-cache-keepalive) を使う。
 
 <a id="op-owner-reply-check"></a>
@@ -124,5 +126,7 @@ Codex 子は保存 account/home・cwd・thread/turn に対応する一本の実�
 
 <a id="op-child-state-sync"></a>
 ## op:child-state-sync
+
+親は `epic-child-state.sh --sync-codex <記録>` と呼ぶ。更新のロック中に保存 thread の現行 turn を選ぶ。子が自身の終端を同期するときは現行 turn も渡す。
 
 `epic-child-state.sh --sync-codex <記録> <現行 turn>` を子の終了時と親の wait/reply/keepalive 判断直前に実行する。保存した CLI/account/home・cwd/thread と現行 turn に合う実入力・終端を同じ更新口に反映する。現世代の重複・旧世代・別実行の終端・通知を区別し、主が子へ直接入力した再開も照合する。Claude の Stop hook の実行は前提にしない。

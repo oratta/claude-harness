@@ -2563,6 +2563,42 @@ stderr_has() {
   stderr_has "wait limit 3000 (parent cache 1h)"
 }
 
+@test "wait limit: Codex parent uses only its rollout and caps explicit waits" {
+  local home="$BATS_TEST_TMPDIR/codex" thread=12345678-1234-1234-1234-123456789abc
+  mkdir -p "$home/sessions"
+  cat > "$home/sessions/rollout-test-$thread.jsonl" <<EOF
+{"type":"session_meta","timestamp":"2026-11-30T00:00:00Z","payload":{"id":"$thread","cwd":"/work/parent"}}
+{"type":"event_msg","timestamp":"2026-11-30T00:00:00Z","payload":{"type":"task_started","turn_id":"turn-1"}}
+{"type":"event_msg","timestamp":"2026-11-30T00:00:00Z","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":100}}}}
+EOF
+  put_parent_cache s1 3 800 0
+  cat > "$STUB_BIN/date" <<'SH'
+#!/bin/bash
+printf '%s\n' "$TEST_NOW"
+SH
+  chmod +x "$STUB_BIN/date"
+  export TEST_NOW=1795996800
+  gh_seq 11 closed
+  run dispatch wait --codex "$home" /work/parent "$thread" 11
+  [ "$status" -eq 0 ]
+  stderr_has 'wait limit 1500 (parent cache codex)'
+  export TEST_NOW=1795997400
+  gh_seq 11 open
+  run dispatch wait --codex "$home" /work/parent "$thread" --interval 901 --timeout 21600 11
+  [ "$status" -eq 2 ]
+  stderr_has 'wait limit 900 (parent cache codex)'
+  export TEST_NOW=1795998300
+  gh_seq 11 open
+  run dispatch wait --codex "$home" /work/parent "$thread" 11
+  [ "$status" -eq 2 ]
+  [ "$output" = 'timeout 11' ]
+  stderr_has 'wait limit 0 (parent cache codex)'
+  gh_seq 11 open
+  run dispatch wait --codex "$home" /work/other "$thread" 11
+  [ "$status" -eq 2 ]
+  stderr_has 'wait limit 0 (parent cache codex-unknown)'
+}
+
 @test "wait limit: a parent writing only the 5m cache waits 21600 seconds" {
   put_parent_cache s1 3 800 0
   gh_seq 11 closed

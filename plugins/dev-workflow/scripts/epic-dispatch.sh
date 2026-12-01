@@ -6,7 +6,7 @@
 #   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
 #   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
 #   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
-#   epic-dispatch.sh wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+#   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
 #   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
 #     （stopped / resumed は更新前の版の子のために受け続けるだけで、子の義務ではない）
 #   epic-dispatch.sh reap <child>...
@@ -281,7 +281,7 @@ usage:
   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
-  epic-dispatch.sh wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+  epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
   epic-dispatch.sh reap <child>...
   epic-dispatch.sh pending-owner <child>...
@@ -343,7 +343,8 @@ notify-closed [--relaunch] <epic> <child>
                       完了の印の無い子に送る（--relaunch は止まっている子にだけ効く）
   failed <N> <段>     送れなかった（stderr に送り直しか作り直しのコマンド）
 
-wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+  --codex は親の会話を明示する。確認したキャッシュの残り秒で明示上限も制限する。
   子の変化を待つ。起こす行は該当する語だけ（複数行ありうる）。子の番号が空白区切りで続く。
   closed <N>...      記録先の issue が閉じた。exit 0
   done <N>...        子が完了の印を付けた、または --watch-done の子の完了を推定した。exit 0
@@ -1247,6 +1248,12 @@ deliver_reply() {
       if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
+  if [ "$child_cli" = codex ]; then
+    json="$(record_log_json "$rec")" || { echo "failed $n state-unreadable"; return 1; }
+    if ! jq -e '.turn_ended' <<< "$json" >/dev/null; then
+      if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+    fi
+  fi
   # 返事は記録の launcher の部品で届ける。その部品が使えない子だけ launcher-unavailable
   LAUNCHER_NAME="$(es_get "$rec" launcher)"
   launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
@@ -1598,12 +1605,17 @@ PY
 # 戻り値 0 = 推定して書いた / 1 = 推定しない / 3 = 書けなかった（失敗したポーリングに数える）。
 # gh と es_modify の stderr は呼び出し側（cmd_wait）の $errf に足す
 infer_done() {
-  local n="$1" f="$2" w facts last ts st state reason age
+  local n="$1" f="$2" w facts last ts st state reason age log
   [ "$(es_get "$f" status)" = running ] || return 1
   [ "$(es_get "$f" stop)" = stopped ] && return 1
   w="$(es_get "$f" worktree)"
   [ -n "$w" ] || return 1
-  facts="$(last_activity "$(transcript_dir "$w")")" || return 1
+  if [ "$(es_child_cli "$f")" = codex ]; then
+    log="$(record_log_json "$f")" || return 1
+    facts="$(jq -er 'select(.turn_ended) | "\(.last_activity_epoch) \(.last_activity_at)"' <<< "$log")" || return 1
+  else
+    facts="$(last_activity "$(transcript_dir "$w")")" || return 1
+  fi
   last="${facts%% *}"; ts="${facts#* }"
   is_num "$last" || return 1
   [ $(( $(date +%s) - last )) -ge "${EPIC_DISPATCH_DONE_IDLE_SEC-1800}" ] || return 1
@@ -1887,6 +1899,8 @@ keepalive_child() {
   f="$ES_HIT"
   child_cli="$(es_child_cli "$f")" || return 0
   sync_child "$f" || { keepalive_note "$f" "skipped no-transcript"; return 0; }
+  # Codex eligibility needs the matching rollout's request clock and stop ID.
+  if [ "$child_cli" = codex ]; then keepalive_note "$f" "skipped no-transcript"; return 0; fi
   # 受領済みの返事待ちでなければ、作業待ちの別経路だけを見る（#1777。停止済み子の条件は流用しない）
   turn="$(wait_received "$f")" || { keepalive_background "$n" "$f"; return 0; }
   # 声かけは主の返事待ちだけ。依存待ちの停止には送らない。
@@ -2412,6 +2426,7 @@ cmd_wait() {
   # 上限は --timeout か空でない EPIC_DISPATCH_TIMEOUT があればその値。どちらも無ければ（timeout が空のまま）、
   # 待つ前に親の会話キャッシュの有効期限で決める（下の SECONDS=0 の前）
   local interval="${EPIC_DISPATCH_INTERVAL:-300}" timeout="${EPIC_DISPATCH_TIMEOUT:-}" autolimit=0
+  local parent_cli=claude parent_home parent_cwd parent_thread
   [ -n "$timeout" ] || autolimit=1
   # --watch-done の子（空白区切り。bash 3.2 の set -u で空の配列を展開できないので文字列で持つ）
   local watch="" watchstop=0 resolve=""
@@ -2419,6 +2434,9 @@ cmd_wait() {
     case "$1" in
       --interval) [ "$#" -ge 2 ] || usage; interval="$2"; shift 2 ;;
       --timeout) [ "$#" -ge 2 ] || usage; timeout="$2"; autolimit=0; shift 2 ;;
+      --codex)
+        [ "$#" -ge 4 ] && [ "$parent_cli" = claude ] || usage
+        parent_cli=codex; parent_home="$2"; parent_cwd="$3"; parent_thread="$4"; shift 4 ;;
       --watch-done)
         [ "$#" -ge 2 ] || usage
         es_valid_arg "$2" || { echo "--watch-done needs an issue number or <owner>/<repo>#<number>: $2" >&2; usage; }
@@ -2482,7 +2500,19 @@ cmd_wait() {
   # 上限の既定: 親の会話キャッシュが 5 分で書かれていれば 21600（起きるたびに書き直すので、起きる回数を減らす）、
   # 1 時間か判定できなければ 3000（キャッシュの 1 時間とアイドル時のコンパクトの約 54 分より前に起き、掛け直して延ばす）。
   # 起動の時点で 1 回だけ決める（待つ間は親がリクエストを出さないので変わらない）。references/reply-after-idle.md
-  if [ "$autolimit" -eq 1 ]; then
+  if [ "$parent_cli" = codex ]; then
+    local request now remaining=0 ttl=codex-unknown
+    if [ "$parent_cwd" = "$(toplevel)" ] &&
+      request="$(python3 "$LAUNCHER_DIR/codex-session-read.py" --last-request \
+        "$parent_home" "$parent_cwd" "$parent_thread" 2>/dev/null)" &&
+      now="$(date +%s)" && is_num "$request" && is_num "$now" && [ "$request" -le "$now" ]; then
+      ttl=codex
+      remaining=$((request + 1500 - now))
+      [ "$remaining" -ge 0 ] || remaining=0
+    fi
+    if [ "$autolimit" -eq 1 ] || [ "$timeout" -gt "$remaining" ]; then timeout="$remaining"; fi
+    echo "wait limit $timeout (parent cache $ttl)" >&2
+  elif [ "$autolimit" -eq 1 ]; then
     local ttl
     ttl="$(cache_ttl_of "$(toplevel)")" || ttl=""
     case "${ttl%% *}" in
@@ -2603,11 +2633,13 @@ cmd_wait() {
     # 長い待ち: 位置引数の子が全員主に伝え済みの止まりのあいだは、普通の上限で起こさず、入ってから
     # ownerwait 秒で expired を返す。入ったあとの失敗したポーリングでは入った時刻を保ち、どの判定もしない
     # （一時の失敗で普通の上限に戻って timeout で起こさないため。続く失敗は上の連続失敗の error で返る）
-    if [ -n "$lwstart" ] && [ "$pollfail" -eq 1 ]; then
+    if [ -n "$lwstart" ] && [ "$pollfail" -eq 1 ] &&
+      { [ "$parent_cli" = claude ] || [ $((SECONDS + interval)) -lt "$timeout" ]; }; then
       sleep "$interval"
       continue
     fi
     if [ "$watchstop" -eq 1 ] && [ "$interval" -gt 0 ] && [ "$timeout" -gt 0 ] && [ "$pollfail" -eq 0 ] \
+      && { [ "$parent_cli" = claude ] || [ $((SECONDS + interval)) -lt "$timeout" ]; } \
       && all_told "$@"; then
       if [ -z "$lwstart" ]; then
         lwstart="$SECONDS"

@@ -82,6 +82,7 @@ def read_session(home, cwd, thread, expected_turn=None):
     path = candidates[0]
     turns = []
     ids = set()
+    tokens = 0
     legacy_messages = False
     with path.open("rb") as handle:
         meta = json.loads(handle.readline())
@@ -118,6 +119,15 @@ def read_session(home, cwd, thread, expected_turn=None):
                     raise ValueError("invalid or repeated rollout turn")
                 ids.add(turn_id)
                 turns.append(dict(id=turn_id, status="running", events=[], at=at))
+            elif event == "token_count" and turns and turns[-1]["status"] == "running":
+                # A repeated cumulative count (for example a limits refresh) is
+                # not evidence of a new model request.
+                info = payload.get("info")
+                usage = info.get("total_token_usage") if isinstance(info, dict) else None
+                total = usage.get("total_tokens") if isinstance(usage, dict) else None
+                if type(total) is int and total > tokens:
+                    tokens = total
+                    turns[-1]["request_at"] = at
             elif event in ("item_completed", "task_complete", "turn_aborted"):
                 if payload.get("thread_id", thread) != thread or not turns or payload["turn_id"] != turns[-1]["id"]:
                     raise ValueError("event does not match the rollout thread/current turn")
@@ -138,6 +148,19 @@ def read_session(home, cwd, thread, expected_turn=None):
                 last_activity_at=last)
 
 
+def last_request_epoch(session):
+    requests = []
+    for turn in session["turns"]:
+        kinds = {input_kind(event["text"]) for event in turn["events"] if event["kind"] == "input"}
+        if "keepalive" in kinds and kinds <= {"keepalive", "notification"}:
+            continue
+        if turn.get("request_at"):
+            requests.append(int(timestamp(turn["request_at"]).timestamp()))
+    if not requests:
+        raise ValueError("model request time unavailable")
+    return max(requests)
+
+
 def owner_records(session):
     for turn in session["turns"]:
         for event in turn["events"]:
@@ -154,7 +177,10 @@ def owner_records(session):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(read_session(*sys.argv[1:])))
+        if sys.argv[1:2] == ["--last-request"]:
+            print(last_request_epoch(read_session(*sys.argv[2:])))
+        else:
+            print(json.dumps(read_session(*sys.argv[1:])))
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         print(f"codex-session-read: unreadable rollout ({type(error).__name__})", file=sys.stderr)
         sys.exit(2)

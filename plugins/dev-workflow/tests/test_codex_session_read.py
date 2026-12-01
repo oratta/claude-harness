@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -86,6 +87,22 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(self.child("1").returncode, 1)
         self.assertEqual(self.child(str(self.turn), ident).stdout.strip(), str(self.path.resolve()))
         self.assertEqual(self.child(str(self.turn), "msg_wrong").returncode, 1)
+
+    def test_last_request_excludes_reserved_turn_and_repeated_counts(self):
+        self.start("進めてください")
+        request_at = self.event("token_count", info={"total_token_usage": {"total_tokens": 100}})
+        self.event("token_count", info={"total_token_usage": {"total_tokens": 100}})
+        self.finish("作業中")
+        self.start("キャッシュ維持のための声かけです。")
+        self.event("token_count", info={"total_token_usage": {"total_tokens": 200}})
+        self.finish("待っています")
+        self.write()
+        run = subprocess.run(
+            [sys.executable, str(SCRIPTS / "codex-session-read.py"), "--last-request",
+             str(self.home), str(self.cwd), THREAD], text=True, capture_output=True
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), str(1795996800 + int(request_at[17:19])))
 
     def test_real_interrupt_breaks_keepalive_correspondence(self):
         self.start("作業して")
