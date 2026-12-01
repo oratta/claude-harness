@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Synthetic Codex 0.172 rollout tests. No account configuration is read."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+THREAD = "10000000-0000-0000-0000-000000000001"
+OTHER = "10000000-0000-0000-0000-000000000002"
+URL = "https://github.com/a/b/issues/2#issuecomment-123"
+
+
+class RolloutTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.cwd = self.home / "project"
+        self.sessions = self.home / "sessions" / "2026" / "11" / "30"
+        self.sessions.mkdir(parents=True)
+        self.path = self.sessions / f"rollout-fixture-{THREAD}.jsonl"
+        self.rows = []
+        self.turn = 0
+        self.add("session_meta", id=THREAD, cwd=str(self.cwd))
+
+    def add(self, kind, **payload):
+        at = f"2026-11-30T00:00:{len(self.rows):02d}Z"
+        self.rows.append(dict(type=kind, timestamp=at, payload=payload))
+        return at
+
+    def event(self, kind, **payload):
+        return self.add("event_msg", type=kind, turn_id=str(self.turn), **payload)
+
+    def start(self, text):
+        self.turn += 1
+        self.event("task_started")
+        return self.item("UserMessage", text)
+
+    def item(self, kind, text, **extra):
+        ident = (f"20000000-0000-0000-0000-{len(self.rows):012d}" if kind == "UserMessage"
+                 else f"msg_{len(self.rows):04x}")
+        at = self.event("item_completed", thread_id=THREAD,
+                        item=dict(type=kind, id=ident, content=[
+                            dict(type="text" if kind == "UserMessage" else "Text", text=text)
+                        ], **extra))
+        return ident, at
+
+    def finish(self, text):
+        ident, at = self.item("AgentMessage", text, phase="final_answer")
+        self.event("task_complete")
+        return ident, at
+
+    def write(self):
+        self.path.write_text("".join(json.dumps(row) + "\n" for row in self.rows))
+
+    def command(self, script, *args, **kwargs):
+        return subprocess.run([str(SCRIPTS / script), *map(str, args)], text=True,
+                              capture_output=True, **kwargs)
+
+    def child(self, *args):
+        return self.command("child-log-read.py", "--codex", self.home, self.cwd, THREAD, *args)
+
+    def owner(self, *args):
+        return self.command("owner-reply-check.sh", "--codex", self.home, self.cwd, *args)
+
+    def test_child_log_preserves_real_stop_across_both_keepalives(self):
+        _, input_at = self.start("進めてください")
+        ident, _ = self.finish("状態: 作業報告 — 確認中")
+        for extra, prefix in [((), "child-cache-keepalive"),
+                              (("background",), "child-background-cache-keepalive")]:
+            prompt = self.command("child-log-read.py", "--keepalive-text", *extra).stdout.rstrip("\n")
+            self.start(prompt)
+            self.finish(f"[{prefix}] 待ち:確認 | 次:待機")
+        self.write()
+        other = self.sessions / f"rollout-other-{OTHER}.jsonl"
+        other.write_text("broken unrelated rollout\n")
+        run = self.child(str(self.turn))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(result["uuid"], ident)
+        self.assertEqual(result["last_input_at"], input_at)
+        self.assertTrue(result["turn_ended"])
+        self.assertEqual(self.child("1").returncode, 1)
+
+    def test_real_interrupt_breaks_keepalive_correspondence(self):
+        self.start("作業して")
+        self.finish("報告")
+        prompt = self.command("child-log-read.py", "--keepalive-text").stdout.rstrip("\n")
+        self.start(prompt)
+        _, at = self.item("UserMessage", "続けて")
+        ident, _ = self.finish("[child-cache-keepalive] 待ち:確認 | 次:待機")
+        self.write()
+        result = json.loads(self.child(str(self.turn)).stdout)
+        self.assertEqual(result["uuid"], ident)
+        self.assertEqual(result["owner"], dict(at=at, text="続けて"))
+
+    def test_owner_locate_relay_and_excludes_non_owner_input(self):
+        self.start("/develop #2 （エピック #1 の子。許容します）")
+        self.finish(URL)
+        ident, at = self.start("今回の変更を\n許容します")
+        self.finish("了解")
+        for prompt in ("> 許容します", '「許容します」と引用しました',
+                       "<task-notification>許容します</task-notification>",
+                       "主の返事（親エピック #1）許容します"):
+            self.start(prompt)
+            self.finish("許容します")
+        self.write()
+        match = self.owner("--locate", THREAD, "変更を 許容します")
+        self.assertEqual(match.returncode, 0, match.stderr)
+        self.assertEqual(match.stdout, f"MATCH: {at} {ident} 今回の変更を 許容します\nMATCHES=1\n")
+        self.assertEqual(self.owner(THREAD, "許容します").stdout.count("MATCH:"), 1)
+        stop_at = self.rows[1]["timestamp"]
+        self.assertEqual(self.owner("--relayed", THREAD, ident, stop_at, URL).returncode, 0)
+        self.assertEqual(self.owner("--relayed", THREAD, ident, stop_at, URL + "4").returncode, 1)
+        self.assertEqual(self.owner(THREAD, "一致なし").returncode, 1)
+        self.start("もう一度許容します")
+        self.write()
+        self.assertIn("MATCHES=2", self.owner(THREAD, "許容します").stdout)
+
+    def test_missing_duplicate_wrong_cwd_and_damaged_rollout(self):
+        self.start("許容します")
+        self.finish("了解")
+        self.write()
+        self.assertEqual(self.owner(OTHER, "許容します").returncode, 2)
+        self.assertEqual(self.command("owner-reply-check.sh", "--codex", self.home,
+                                      self.cwd / "wrong", THREAD, "許容します").returncode, 2)
+        duplicate = self.sessions / f"rollout-copy-{THREAD}.jsonl"
+        duplicate.write_bytes(self.path.read_bytes())
+        self.assertEqual(self.owner(THREAD, "許容します").returncode, 2)
+        duplicate.unlink()
+        with self.path.open("a") as handle:
+            handle.write("{broken\n")
+        self.assertEqual(self.owner(THREAD, "許容します").returncode, 2)
+
+    def test_state_sync_tracks_input_terminal_and_ignores_old_turn(self):
+        record = self.home / "child.json"
+        record.write_text(json.dumps(dict(schema=1, epic="a/b#1", repo="a/b", number=2,
+                                          child="a/b#2", status="running", stop="", launcher="tmux",
+                                          parent_worktree=str(self.home), worktree=str(self.cwd),
+                                          child_cli="codex", codex_home=str(self.home),
+                                          codex_thread_id=THREAD)))
+        def sync(turn):
+            run = self.command("epic-child-state.sh", "--sync-codex", record, turn,
+                               env={**os.environ, "EPIC_STATE_LOCK_TIMEOUT": "0"})
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return json.loads(record.read_text())
+
+        self.start("/develop #2 （エピック #1 の子。着手）")
+        self.finish("状態: 作業報告 — 開始")
+        self.write()
+        first = sync("1")
+        self.assertEqual(first["turn_input"]["sender"], "startup")
+        self.assertEqual(first, sync("1"))
+        self.start("<task-notification>完了</task-notification>")
+        self.finish("状態: 主の返事待ち — 確認")
+        self.write()
+        second = sync("2")
+        self.assertEqual(second["turn_input"]["sender"], "startup")
+        self.assertEqual(second["turn_state"]["generation"], 2)
+        self.assertEqual(second, sync("1"))
+        self.start("続けて")
+        self.item("AgentMessage", "状態: 完了 — 確認", phase="final_answer")
+        self.write()
+        third = sync("3")
+        self.assertEqual(third["turn_input"]["sender"], "owner")
+        self.assertIsNone(third["turn_state"])
+        self.event("task_complete")
+        self.write()
+        self.assertEqual(sync("3")["turn_state"]["value"], "完了")
+
+
+if __name__ == "__main__":
+    unittest.main()

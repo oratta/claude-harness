@@ -88,6 +88,7 @@ ES_VALID='type == "object" and .schema == 1
   and ((.epic | type) == "string") and ((.child | type) == "string") and ((.repo | type) == "string")
   and ((.launcher | type) == "string") and (.launcher == "orca" or .launcher == "tmux")
   and ((.number | type) == "number") and ((.parent_worktree | type) == "string") and ((.worktree | type) == "string")
+  and ((has("child_cli") | not) or (.child_cli == "claude" or .child_cli == "codex"))
   and ((has("stop_uuid") | not) or (.stop_uuid | type) == "string")
   and ((has("stop_at") | not) or (.stop_at | type) == "string")
   and ((has("keepalive") | not) or (.keepalive | type) == "string")'

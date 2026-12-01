@@ -82,6 +82,13 @@
 set -euo pipefail
 
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+# Explicit Codex input uses the same matching rules on the selected rollout.
+codex_home=""; codex_cwd=""; provider="claude"
+if [ "${1:-}" = --codex ]; then
+  [ "$#" -ge 3 ] || exit 2
+  provider=codex; codex_home="$2"; codex_cwd="$3"
+  shift 3
+fi
 mode="default"
 case "${1:-}" in
   --locate) mode="locate"; shift ;;
@@ -161,6 +168,7 @@ fi
 projects_dir="${OWNER_REPLY_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"
 
 logs=()
+if [ "$provider" = claude ]; then
 for f in "$projects_dir"/*/"$session_id".jsonl; do
   [ -f "$f" ] && logs+=("$f")
 done
@@ -168,9 +176,11 @@ if [ "${#logs[@]}" -eq 0 ]; then
   echo "owner-reply-check: no conversation log for session $session_id under $projects_dir" >&2
   exit 2
 fi
+fi
 
-PYTHONDONTWRITEBYTECODE=1 python3 -I - "$mode" "$excerpt" "$target_uuid" "$stop_at" "$stop_url" "$deleg_at" "$deleg_url" "${logs[@]}" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 -I - "$provider" "$(dirname "$0")/codex-session-read.py" "$codex_home" "$codex_cwd" "$session_id" "$mode" "$excerpt" "$target_uuid" "$stop_at" "$stop_url" "$deleg_at" "$deleg_url" "${logs[@]}" <<'PY'
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -312,6 +322,9 @@ def parse_time(value):
 
 
 def read_records(paths):
+    if codex is not None:
+        yield from codex.owner_records(session)
+        return
     for path in paths:
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
@@ -449,8 +462,20 @@ def delegated_trigger(target_uuid, deleg_at_text, raw_trigger, paths):
     passed(target, text)
 
 
-mode, raw_excerpt, target_uuid, stop_at_text, stop_url, deleg_at_text, deleg_url = sys.argv[1:8]
-paths = sys.argv[8:]
+provider, source, home, cwd, thread = sys.argv[1:6]
+mode, raw_excerpt, target_uuid, stop_at_text, stop_url, deleg_at_text, deleg_url = sys.argv[6:13]
+paths = sys.argv[13:]
+codex = None
+if provider == "codex":
+    spec = importlib.util.spec_from_file_location("codex_session_read", source)
+    codex = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(codex)
+        session = codex.read_session(home, cwd, thread)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        sys.stderr.write("owner-reply-check: unreadable Codex rollout\n")
+        sys.exit(2)
 if mode == "relayed":
     relayed(target_uuid, stop_at_text, stop_url, paths)
 if mode == "delegated":
@@ -469,7 +494,7 @@ for rec in read_records(paths):
     if text is None:
         continue
     body = norm(text)
-    if excerpt not in body:
+    if excerpt not in (norm(codex.unquoted(text)) if codex is not None else body):
         continue
     if mode == "locate":
         uuid = rec.get("uuid")
