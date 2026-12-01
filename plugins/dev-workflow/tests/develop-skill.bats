@@ -577,6 +577,42 @@ refute() {
   grep -qF '`未起動（<理由>）`' "${SKILL_DIR}/references/epic-loop.md" || return 1
 }
 
+@test "epic (#1912): an unstarted child with needs-approval is not launched on any path until the owner approves" {
+  grep -F 'approval_wait=true の項目の子には' "${SKILL_DIR}/references/epic.md" |
+    grep -qF '外すまで、未起動のその子を `launch` に渡さず、サブエージェント方式でも起こさない（状態表は `未起動（主の判断待ち）`）' || return 1
+  loop="${SKILL_DIR}/references/epic-loop.md"
+  para="$(grep '^\*\*承認待ちの子を外す\*\*: ' "$loop")"
+  for token in '`needs-approval` ラベルの付いた未起動の子' '依存が解けていても `launch` に渡さず、サブエージェント方式でも起こさない' \
+               '`launch` の記録が無いか記録の `worktree` が空で' '`develop 開始` か `実行モード:` の行があるコメントも無い' \
+               '再開では `adopt` のあとに見る' '起動済みの子には当てない' 'ラベルを外し、依存が解けていれば `launch` に渡す'; do
+    grep -qF "$token" <<<"$para" || { echo "missing: $token"; return 1; }
+  done
+  for head in '1. `scripts/epic-dispatch.sh launch' '3. `done <N>...` で起こされたら' '4. `closed <N>...` で起こされたら' \
+              '7. `回し方: Orca`' '手順 4 の closed 後と手順 7 の復元時に'; do
+    line="$(awk -v h="$head" 'index($0, h) == 1' "$loop")"
+    grep -qF '（承認待ちの子は除く）' <<<"$line" || { echo "not excluded in: $head"; return 1; }
+  done
+  # 手順 4 は completed と見送りの 2 か所で渡す
+  [ "$(awk 'index($0, "4. `closed <N>...` で起こされたら") == 1' "$loop" | grep -oF '（承認待ちの子は除く）' | wc -l)" -eq 2 ] || return 1
+  grep -F '止まった子は枠を使わなくなるので' "${SKILL_DIR}/references/epic-stop.md" |
+    grep -qF '依存の解けた開いた子（承認待ちの子は除く。`references/epic-loop.md` の **承認待ちの子を外す**）を `launch` に渡し直す' || return 1
+  grep -F 'まだ起動していない子（後回し' "$loop" | grep -qF '主に聞いている子と承認待ちの子は `未起動（主の判断待ち）`' || return 1
+}
+
+@test "epic (#1912): the parent may stop waiting when only unstarted approval-waiting children remain, and still checks started ones" {
+  loop="${SKILL_DIR}/references/epic-loop.md"
+  step2="$(awk 'index($0, "2. `launched` と `skipped` の子を") == 1' "$loop")"
+  for token in '承認待ちの子とそれを前提にする子だけが残るとき' '承認待ちの子の番号を主に報告して止まる' '`deferred` の出力は求めない'; do
+    grep -qF "$token" <<<"$step2" || { echo "missing: $token"; return 1; }
+  done
+  stop="$(grep '^\*\*待ちをやめてよい条件\*\*: ' "$loop")"
+  for token in '後回しの子、承認待ちの子、それらを前提にする子だけが残るとき' '承認待ちの子の番号も添えて' \
+               '（閉じた子と承認待ちの子は除く。起動済みで主の返事を待つ子は除かない。以下、開いた子）'; do
+    grep -qF "$token" <<<"$stop" || { echo "missing: $token"; return 1; }
+  done
+  [ "$(grep -cF '後回しの子か承認待ちの子だけなら 2 の報告' "$loop")" -eq 3 ] || return 1
+}
+
 @test "epic (#1646): restarted children retain trusted notes but stage C overrides their placement" {
   note="$(grep '^子のセッションの本体' "${SKILL_DIR}/references/epic.md")"
   for token in '起動し直したセッションを含む' 'author_association' 'OWNER' 'MEMBER' 'COLLABORATOR' \
@@ -1839,7 +1875,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   c="$(stop_cond)"
   # やめてよい場合: 完了（clear まで）・後回しだけ残る報告・error/failed の報告・片付け待ちだけの timeout・主の指示
   printf '%s\n' "$c" | grep -qF '`clear`'
-  printf '%s\n' "$c" | grep -qF '後回しの子だけが残る'
+  printf '%s\n' "$c" | grep -qF '後回しの子、承認待ちの子、それらを前提にする子だけが残る'
   printf '%s\n' "$c" | grep -qF '`error`'
   printf '%s\n' "$c" | grep -qF '(d) 手順 2・4 の、片付け待ちの子だけを待つ'
   printf '%s\n' "$c" | grep -qF '主がやめるよう言った'
