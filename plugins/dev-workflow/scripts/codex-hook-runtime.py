@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import shutil
 import tempfile
@@ -16,10 +17,14 @@ THREAD_CONFIG = {'bypass_hook_trust': True}
 
 def guard_environment():
     plugin = Path(__file__).resolve().parents[1]
+    helper = plugin/'scripts/codex-guard-source.py'
+    if not helper.is_file() or not os.access(helper, os.R_OK):
+        raise ValueError('hook_runtime_dependency_missing')
+    resolve = runpy.run_path(str(helper))['secret_guard']
     return {
         'DEV_WORKFLOW_CODEX_GUARD_DIR': str(plugin/'hooks/codex'),
         'DEV_WORKFLOW_CODEX_GIT_GUARD': str(plugin/'scripts/git-destructive-guard.sh'),
-        'DEV_WORKFLOW_CODEX_SECRET_GUARD': str(plugin.parent/'capability-registry/scripts/secret-guard.sh'),
+        'DEV_WORKFLOW_CODEX_SECRET_GUARD': str(resolve(plugin)),
         'DEV_WORKFLOW_CODEX_ASK_GUARD': str(plugin/'scripts/unattended-ask-guard.sh'),
     }
 
