@@ -16,16 +16,16 @@
 
 ## 3. 旧い文言
 
-- [ ] 3.1 README の括弧を、単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで分かれる依頼に直す。検証: `grep -c '独立してマージできる PR' README.md` が 0。触る範囲: README.md:69-69
-- [ ] 3.2 issueify から容量を理由にした分割案を外し、`epic-granularity.md`「分割と合流の基準」を指す（`size:large` ラベルは残す）。検証: `分割案も添える` が無い検査。触る範囲: plugins/dev-workflow/skills/issueify/SKILL.md:36-37
-- [ ] 3.3 develop/SKILL.md の注意書きの引用を「未起動の子への合流」に、229 行目に「（例外を除く）」、264 行目の括弧を「単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで複数に分かれる依頼を、子 issue に分けて回すもの」に直し、引用を見ている既存の検査も直す。SKILL.md の予算 56577 バイト以内。検証: develop-skill.bats と tests/develop-startup-budget.bats。触る範囲: plugins/dev-workflow/skills/develop/SKILL.md:85-85、:229-229、:264-264、plugins/dev-workflow/tests/develop-skill.bats:1155-1175
-- [ ] 3.4 `epic.md` 9 行目に「（例外を除く）」、`epic-granularity.md` の題名に途中の合流でも読むこと、76 行目を「CLI は編集競合を判定しない。起動時の重なりは `launch` が子 issue の「触るファイル」で見る」に直す（`exit 2` の文字列は書かない）。検証: epic-granularity-workflow.bats。触る範囲: plugins/dev-workflow/skills/develop/references/epic.md:9-9、plugins/dev-workflow/skills/develop/references/epic-granularity.md:1-1、:76-76
-- [ ] 3.5 `workflow-execution.md` の入口からトリップワイヤー 1 の発火を外す。検証: `トリップワイヤー 1 が発火` が無いことを `shared-references.bats` に足して通す。触る範囲: plugins/dev-workflow/references/workflow-execution.md:3-3、:33-33、plugins/dev-workflow/tests/shared-references.bats:135-170
-- [ ] 3.6 `escalation-tripwires.md` の容量の行に「同じ PR で続け（文脈が邪魔なら手渡し）」を足す。常時注入の予算に入らなければ戻し、PR 本文に書く。検証: `bats tests/injection-budget.bats`（予算ファイルは変えない）。触る範囲: plugins/dev-workflow/templates/escalation-tripwires.md:34-39
-- [ ] 3.7 `changes/1900.md` の 7 行目（上限の問いは「続けるか、範囲外として閉じるか」の 2 つ）と 9 行目（容量で 11 group に割られ、今の基準では 6 group の実例）を直す。検証: 目視。触る範囲: plugins/dev-workflow/changes/1900.md:7-9
-- [ ] 3.8 `changes/1912.md` を書く。検証: 変更の記録の検査が通る。触る範囲: plugins/dev-workflow/changes/1912.md（新規）
+- [x] 3.1 README の括弧を、単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで分かれる依頼に直す。検証: `grep -c '独立してマージできる PR' README.md` が 0。触る範囲: README.md:69-69
+- [x] 3.2 issueify から容量を理由にした分割案を外し、`epic-granularity.md`「分割と合流の基準」を指す（`size:large` ラベルは残す）。検証: `分割案も添える` が無い検査。触る範囲: plugins/dev-workflow/skills/issueify/SKILL.md:36-37
+- [x] 3.3 develop/SKILL.md の注意書きの引用を「未起動の子への合流」に、229 行目に「（例外を除く）」、264 行目の括弧を「単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで複数に分かれる依頼を、子 issue に分けて回すもの」に直し、引用を見ている既存の検査も直す。SKILL.md の予算 56577 バイト以内。検証: develop-skill.bats と tests/develop-startup-budget.bats。触る範囲: plugins/dev-workflow/skills/develop/SKILL.md:85-85、:229-229、:264-264、plugins/dev-workflow/tests/develop-skill.bats:1155-1175
+- [x] 3.4 `epic.md` 9 行目に「（例外を除く）」、`epic-granularity.md` の題名に途中の合流でも読むこと、76 行目を「CLI は編集競合を判定しない。起動時の重なりは `launch` が子 issue の「触るファイル」で見る」に直す（`exit 2` の文字列は書かない）。検証: epic-granularity-workflow.bats。触る範囲: plugins/dev-workflow/skills/develop/references/epic.md:9-9、plugins/dev-workflow/skills/develop/references/epic-granularity.md:1-1、:76-76
+- [x] 3.5 `workflow-execution.md` の入口からトリップワイヤー 1 の発火を外す。検証: `トリップワイヤー 1 が発火` が無いことを `shared-references.bats` に足して通す。触る範囲: plugins/dev-workflow/references/workflow-execution.md:3-3、:33-33、plugins/dev-workflow/tests/shared-references.bats:135-170
+- [x] 3.6 `escalation-tripwires.md` の容量の行に「同じ PR で続け（文脈が邪魔なら手渡し）」を足す。常時注入の予算に入らなければ戻し、PR 本文に書く。検証: `bats tests/injection-budget.bats`（予算ファイルは変えない）。触る範囲: plugins/dev-workflow/templates/escalation-tripwires.md:34-39
+- [x] 3.7 `changes/1900.md` の 7 行目（上限の問いは「続けるか、範囲外として閉じるか」の 2 つ）と 9 行目（容量で 11 group に割られ、今の基準では 6 group の実例）を直す。検証: 目視。触る範囲: plugins/dev-workflow/changes/1900.md:7-9
+- [x] 3.8 `changes/1912.md` を書く。検証: 変更の記録の検査が通る。触る範囲: plugins/dev-workflow/changes/1912.md（新規）
 
-- [ ] 3.9 `openspec/specs/dev-workflow-escalation-tripwires/spec.md` の「#### Scenario: 再計算の量が不足している」を「#### Scenario: 量が不明でも止めない」に直接直す（中身は変えない。delta を作れない理由は design の決定 6）。検証: 旧い題名が無く、`openspec validate --specs` の結果が変更前と変わらない。触る範囲: openspec/specs/dev-workflow-escalation-tripwires/spec.md:44-44（Scenario の題名の行）
+- [x] 3.9 `openspec/specs/dev-workflow-escalation-tripwires/spec.md` の「#### Scenario: 再計算の量が不足している」を「#### Scenario: 量が不明でも止めない」に直接直す（中身は変えない。delta を作れない理由は design の決定 6）。検証: 旧い題名が無く、`openspec validate --specs` の結果が変更前と変わらない。触る範囲: openspec/specs/dev-workflow-escalation-tripwires/spec.md:44-44（Scenario の題名の行）
 
 ## 4. 全体の確認
 

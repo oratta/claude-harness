@@ -6,7 +6,7 @@ develop の SKILL.md から移した節。読むのは、`/develop <エピック
 
 ### 条件
 
-`references/epic-granularity.md` の粒度計算が複数 group を返すときにエピックにする。分けるのは単独で取り消せるユーザー体験の変更と、別リポジトリ・承認待ちの境界。capability 数・順序依存・消費容量・空き W 枠だけでは分けない。
+`references/epic-granularity.md` の粒度計算が複数 group を返すときにエピックにする。分けるのは単独で取り消せるユーザー体験の変更（例外を除く）と、別リポジトリ・承認待ちの境界。capability 数・順序依存・消費容量・空き W 枠だけでは分けない。
 
 ### 作り方
 

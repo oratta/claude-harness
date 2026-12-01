@@ -599,6 +599,24 @@ refute() {
   grep -F 'まだ起動していない子（後回し' "$loop" | grep -qF '主に聞いている子と承認待ちの子は `未起動（主の判断待ち）`' || return 1
 }
 
+@test "epic (#1912): entry documents use the revert-unit criteria, not the old PR-count or capacity ones" {
+  root="${SKILL_DIR}/../../../.."
+  ! grep -qF '独立してマージできる PR' "$root/README.md" || return 1
+  ! grep -qF '独立してマージできる PR' "${SKILL_DIR}/SKILL.md" || return 1
+  grep -qF '単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで' "$root/README.md" || return 1
+  grep -qF 'エピック（単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで複数に分かれる依頼を、子 issue に分けて回すもの）' "${SKILL_DIR}/SKILL.md" || return 1
+  grep -qF '増えた作業が別のユーザー体験（例外を除く）・別リポジトリ・承認待ち' "${SKILL_DIR}/SKILL.md" || return 1
+  grep -qF '単独で取り消せるユーザー体験の変更（例外を除く）と' "${SKILL_DIR}/references/epic.md" || return 1
+  g="${SKILL_DIR}/references/epic-granularity.md"
+  head -1 "$g" | grep -qF '途中の合流' || return 1
+  ! grep -qF '編集競合は引き続きファイル単位' "$g" || return 1
+  grep -qF 'CLI は編集競合を判定しない' "$g" || return 1
+  i="${SKILL_DIR}/../issueify/SKILL.md"
+  ! grep -qF '分割案も添える' "$i" || return 1
+  grep -qF '`skills/develop/references/epic-granularity.md`「分割と合流の基準」' "$i" || return 1
+  grep -qF '`size:large`' "$i" || return 1
+}
+
 @test "epic (#1912): the parent may stop waiting when only unstarted approval-waiting children remain, and still checks started ones" {
   loop="${SKILL_DIR}/references/epic-loop.md"
   step2="$(awk 'index($0, "2. `launched` と `skipped` の子を") == 1' "$loop")"
@@ -1203,7 +1221,7 @@ refute() {
 @test "ask-owner (#1646): placement notes cannot turn stage E outside issues into epic children" {
   s="$(section '主に聞かずに決めること')"
   note="$(grep 'エピックの注意書き:' <<<"$s")"
-  for token in '段 C で完了条件に効くとした問題だけ' '既存の子 issue の受け入れ条件に足す' \
+  for token in '段 C で完了条件に効くとした問題だけ' '「未起動の子への合流」より優先' \
                '効かない問題は段 D・段 E' '注意書きを理由に子にしない'; do
     grep -qF "$token" <<<"$note" || { echo "missing: $token"; return 1; }
   done
