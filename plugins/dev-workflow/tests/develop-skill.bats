@@ -1149,6 +1149,18 @@ refute() {
   echo "$s" | grep -F '候補探し:' | grep -qF '再試行後の終了コードは記録先の `範囲外の問題の振り分け` コメントに書き、既存 issue への相乗りをせずに段 E へ進む'
 }
 
+@test "ask-owner (#1900): filing merges into an unstarted child first, even when the candidate search fails" {
+  s="$(section '主に聞かずに決めること')"
+  m="$(grep -F -- '- 合流:' <<<"$s")"
+  [ -n "$m" ] || { echo "no merge bullet"; return 1; }
+  for token in '未起動の子の全部' '合流できる子が無ければ' '作業中の子には足さず' '理由を 1 行' \
+               'skills/pr-review-gate/stages/triage-epic.md' 'references/epic-granularity.md' \
+               '`範囲外の問題の振り分け` コメントにも書く'; do
+    grep -qF "$token" <<<"$m" || { echo "missing: $token"; return 1; }
+  done
+  grep -F '候補探し:' <<<"$s" | grep -qF '失敗しても合流は当て'
+}
+
 @test "ask-owner (#1646): placement notes cannot turn stage E outside issues into epic children" {
   s="$(section '主に聞かずに決めること')"
   note="$(grep 'エピックの注意書き:' <<<"$s")"

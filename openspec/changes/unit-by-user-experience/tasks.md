@@ -24,10 +24,10 @@
 
 ## 4. 合流と上限の文書
 
-- [ ] 4.1 段 C の検査を更新し、合流の 4 手順・候補の取り方（needs-approval を除く・起動を聞いている子は残す・親のリポジトリから取る）・理由の 1 行、候補探しの失敗でも合流を当てること、候補の本文を読む例外の検査を足す。SKILL.md「範囲外の問題の起票」に合流の 4 手順・参照 2 つ・候補探しの失敗の 1 文があることの検査を develop-skill.bats に足す。触る範囲: plugins/dev-workflow/tests/develop-skill.bats:1136-1162、plugins/dev-workflow/tests/pr-review-gate-skill.bats:823-915、plugins/dev-workflow/tests/pr-review-gate-skill.bats:2310-2320
-- [ ] 4.2 triage-epic.md の表・合流の 4 手順・作業中の確かめを直す。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/triage-epic.md:5-18
-- [ ] 4.3 triage-nonblocking.md の候補探しの段落を直す（42 行目: 合流の候補の子の本文を読む例外。43 行目: 打ち切りの再実行の理由。45 行目: 失敗しても合流は当て、止めるのは段 C の外の issue の 2 行と段 D）。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/triage-nonblocking.md:38-45
-- [ ] 4.4 SKILL.md「範囲外の問題の起票」に短い 4 手順と参照、候補探しが失敗しても合流は当てる 1 文を足す（`候補探し:` の既存の文は残す。1145 行目の検査が固定している）。触る範囲: plugins/dev-workflow/skills/develop/SKILL.md:76-86
+- [x] 4.1 段 C の検査を更新し、合流の 4 手順・候補の取り方（needs-approval を除く・起動を聞いている子は残す・親のリポジトリから取る）・理由の 1 行、候補探しの失敗でも合流を当てること、候補の本文を読む例外の検査を足す。SKILL.md「範囲外の問題の起票」に合流の 4 手順・参照 2 つ・候補探しの失敗の 1 文があることの検査を develop-skill.bats に足す。触る範囲: plugins/dev-workflow/tests/develop-skill.bats:1136-1162、plugins/dev-workflow/tests/pr-review-gate-skill.bats:823-915、plugins/dev-workflow/tests/pr-review-gate-skill.bats:2310-2320
+- [x] 4.2 triage-epic.md の表・合流の 4 手順・作業中の確かめを直す。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/triage-epic.md:5-18
+- [x] 4.3 triage-nonblocking.md の候補探しの段落を直す（42 行目: 合流の候補の子の本文を読む例外。43 行目: 打ち切りの再実行の理由。45 行目: 失敗しても合流は当て、止めるのは段 C の外の issue の 2 行と段 D）。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/triage-nonblocking.md:38-45
+- [x] 4.4 SKILL.md「範囲外の問題の起票」に短い 4 手順と参照、候補探しが失敗しても合流は当てる 1 文を足す（`候補探し:` の既存の文は残す。1145 行目の検査が固定している）。触る範囲: plugins/dev-workflow/skills/develop/SKILL.md:76-86
 - [ ] 4.5 検査を先に書き（parent-pass-criteria.md は、決まった文の返事・9 条件より先・PR トークン上限の止まりを除く・親が動くを出さない・通る例にあり通らない例に無い。epic-stop.md の手順 8 は、「同じ件を既に一度通していれば」の文を残した直後に、容量の分割の求めの部分だけの例外がある）、epic-stop.md・epic-child-stop.md・pr-token-budget.md・parent-pass-criteria.md に容量の分割の求めの規則を足す。表の行は 9 つのまま。触る範囲: plugins/dev-workflow/tests/epic-dispatch.bats:4125-4140、plugins/dev-workflow/tests/epic-dispatch.bats:4255-4447、plugins/dev-workflow/skills/develop/references/epic-stop.md:7（手順 8）、plugins/dev-workflow/skills/develop/references/parent-pass-criteria.md:37-43、plugins/dev-workflow/skills/develop/references/parent-pass-criteria.md:67-76、plugins/dev-workflow/skills/develop/references/epic-stop.md:9-22、plugins/dev-workflow/skills/develop/references/epic-child-stop.md:45-55、plugins/dev-workflow/skills/develop/references/pr-token-budget.md:29-40
 
 ## 5. 仕上げ
