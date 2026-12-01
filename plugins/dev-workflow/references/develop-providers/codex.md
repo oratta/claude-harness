@@ -103,7 +103,7 @@ writer は親環境とnetworkで GitHub読み書き・commit/push・Draft PR作�
 <a id="op-epic-watch"></a>
 ## op:epic-watch
 
-親 CLI と account/cwd/thread を `wait` に渡す。ホストのシェル実行が継続を返したら、その実行 handle を保存し、同じ handle の出力回収で完了まで追う。例えば `exec_command` の session ID は `write_stdin` に渡す。分割して届く stdout/stderr を全て保存し、終端の exit を回収する。完了通知で同じ手順に戻れるホストだけ、元作業 ID と自己通知 ID を保存してターンを終えてよい。通知復帰が無い場合は同じターンで待ち、どちらも不能なら未回収の ID と理由を記録して停止する。中止は元の実行 handle に対して行い、生存確認まで行う。親の待ち上限は [op:cache-keepalive](#op-cache-keepalive) を使う。
+親 CLI と account/cwd/thread を `wait` に渡す。ホストのシェル実行が継続を返したら、その実行 handle を保存し、同じ handle の出力回収で完了まで追う。例えば `exec_command` の session ID は `write_stdin` に渡す。ホストが両ストリームを混ぜて返す場合は起動時に一時領域の別ファイルに分ける。stdout 全行・stderr と終端の exit を回収する。完了通知で同じ手順に戻れるホストだけ、元作業 ID と自己通知 ID を保存してターンを終えてよい。通知復帰が無い場合は同じターンで待ち、どちらも不能なら未回収の ID と理由を記録して停止する。中止は元の実行 handle に対して行い、生存確認まで行う。親の待ち上限は [op:cache-keepalive](#op-cache-keepalive) を使う。
 
 <a id="op-owner-reply-check"></a>
 ## op:owner-reply-check

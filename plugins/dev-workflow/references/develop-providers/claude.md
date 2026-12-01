@@ -198,4 +198,4 @@ writer は gh/commit/push を自分で実行する。read-only と reviewer の�
 <a id="op-child-state-sync"></a>
 ## op:child-state-sync
 
-Claude 子では入力 hook と Stop hook が `epic-child-state.sh` に保存した現入力と終端を確認する。hook が保存した証拠が無ければ、状態更新済みとは扱わない。Codex 子は [Codex 子の対応](codex.md#op-child-state-sync) で明示同期する。
+Claude 子では入力 hook と Stop hook が `epic-child-state.sh` に保存した現入力と終端を確認する。欠落・不正な状態行は再停止でも Stop が差し戻す。既存 Stop の拒否は維持し、処理失敗時に `stop_hook_active: true` なら診断を残す。依存待ちは Stop が `dependency_wait: true` を保存する。hook が保存した証拠が無ければ、状態更新済みとは扱わない。Codex 子は [Codex 子の対応](codex.md#op-child-state-sync) で明示同期する。
