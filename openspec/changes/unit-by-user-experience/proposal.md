@@ -25,12 +25,12 @@
 
 - `epic-granularity`: 分割の単位を容量からユーザー体験の変更に変え、容量は見込みとして出す。基準を 1 か所に置く
 - `dev-workflow-develop`: エピックの条件、Step C、途中で足された子と承認の範囲を新しい単位に揃え、起票での合流と容量の分割の求めへの返事を足す
-- `dev-workflow-pr-review-gate`: 段 C の子の行を、同じ場所でなく基準に照らした合流に変える
+- `dev-workflow-pr-review-gate`: 段 C の子の行を、同じ場所でなく基準に照らした合流に変え、候補探しが失敗しても合流を当てる
 - `dev-workflow-escalation-tripwires`: 規模超過の停止条件から容量超過と量の不明を外す
 - `dev-workflow-pr-token-budget`: 上限で止まったときの選択肢に分割を置かない
 
 ## Impact
 
 - コード: `plugins/dev-workflow/scripts/epic-granularity.py` とそのテスト・固定データ（入力形式が変わるので、旧形式の入力は exit 1 になる）
-- 文書: develop の参照文書、W の指示書、`templates/escalation-tripwires.md`、`skills/pr-review-gate/stages/triage-epic.md`（マージ条件のパスなので、この PR は主がマージする）
+- 文書: develop の参照文書、W の指示書、`templates/escalation-tripwires.md`、`skills/pr-review-gate/stages/triage-epic.md`・`triage-nonblocking.md`（マージ条件のパスなので、この PR は主がマージする）
 - 変えないもの: 既存の上限の値と解決方法、PR トークン上限で止まる仕組み、段 C（完了条件に効くものだけを子にする）、外の issue を子に取り込む規則、作業中の判定（`in-progress-issue-scope`）、W の枠と並列の扱い（後続の #1877）

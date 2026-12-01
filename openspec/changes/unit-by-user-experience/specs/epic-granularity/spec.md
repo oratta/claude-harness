@@ -7,7 +7,7 @@
 
 ### Requirement: 計算スクリプトは作業項目と実効上限を JSON で受け取る
 
-計算スクリプトは schema_version=2 の入力として、各項目の id、repo、experience（項目が属するユーザー体験の変更の名前。空でない文字列）、capabilities、depends_on、sanctuary、approval_wait、読む／直すファイルの予定読取出力量と出典、変更行数、追加保持 tokens・出典を受け取らなければならない（MUST）。files[] の各要素は path、access（read/edit）、read_id、read_scope、tokens、source を必須とする（SHALL）。起動 tokens、文脈の余裕、実効文脈／累計上限と出典、W 上限と使用枠数も必須とし、既存 issue URL は任意とする（SHALL）。例外の申告は、合流先の experience を書く minor_of（任意）と、その理由を書く minor_reason（minor_of を付けたら必須の空でない文字列。minor_of が無いときは付けてはならない）で受け取る（SHALL）。小ささを測る閾値を計算器に置いてはならない（MUST NOT）。上限の既定値を計算器に内蔵してはならない（MUST NOT）。path・access を維持し、編集競合はファイル単位で判定する（SHALL）。
+計算スクリプトは schema_version=2 の入力として、各項目の id、repo、experience（項目が属するユーザー体験の変更の名前。空でない文字列）、capabilities、depends_on、sanctuary、approval_wait、読む／直すファイルの予定読取出力量と出典、変更行数、追加保持 tokens・出典を受け取らなければならない（MUST）。files[] の各要素は path、access（read/edit）、read_id、read_scope、tokens、source を必須とする（SHALL）。起動 tokens、文脈の余裕、実効文脈／累計上限と出典、W 上限と使用枠数も必須とし、既存 issue URL は任意とする（SHALL）。例外の申告は、合流先の experience を書く minor_of（任意）と、その理由を書く minor_reason（minor_of を付けたら必須の空でない文字列。minor_of が無いときは付けてはならない）で受け取る（SHALL）。小ささを測る閾値を計算器に置いてはならない（MUST NOT）。上限の既定値を計算器に内蔵してはならない（MUST NOT）。path・access は入力に保持し、計算器は編集競合を判定しない（SHALL）。
 
 #### Scenario: 読む予定の出力を特定して申告する
 - **WHEN** files[] の一つの読取出力を入力する
@@ -45,7 +45,7 @@
 
 #### Scenario: 入力順を変える
 - **WHEN** 同じ項目、files、依存配列の順番だけを変えて実行する
-- **THEN** group id、所属、依存、数値、選択理由を含む JSON 出力が同一になる
+- **THEN** group id、所属、依存、数値を含む JSON 出力が同一になる
 
 #### Scenario: 例外の申告が不正である
 - **WHEN** minor_of が、未知の experience・自分の experience・合流先が承認待ちの項目だけの experience・別の repo にしか無い experience である入力、承認待ちの項目に付いた入力、minor_reason の無い入力、minor_reason だけの入力をそれぞれ渡す
@@ -190,7 +190,7 @@
 
 ### Requirement: 容量で割られた実際の計画を固定データで再計算できる
 
-容量を理由に 11 group に割られた実際の入力（flatmate#2361 の 14 項目）に、体験の単位を書き足した固定データと期待する出力を置き、オフラインで再計算できなければならない（MUST）。元の入力は非公開リポジトリのものなので、固定データは id・repo・パス・read_id・範囲・出典・issue URL・capability の名前を総称に置き換え、原文を含めてはならない（MUST NOT）。項目の並び順、tokens、変更行数、依存、sanctuary、approval_wait、同じ値どうしの異同は保存する（MUST）。
+容量を理由に 11 group に割られた実際の入力（flatmate#2361 の 14 項目）に、体験の単位を書き足した固定データと期待する出力を置き、オフラインで再計算できなければならない（MUST）。元の入力は非公開リポジトリのものなので、固定データは id・repo・パス・read_id・範囲・出典・issue URL・capability の名前を総称に置き換え、原文を含めてはならない（MUST NOT）。項目の並び順、tokens、変更行数、依存、sanctuary、approval_wait、同じ値どうしの異同は保存する（MUST）。機械で検査するのは 2 語（`genetta`・`flatmate`）と元の issue の URL が無いことだけで、ほかの原文が残っていないことは固定データを作るときに人（作業者）が元の入力と見比べて確かめる。
 
 #### Scenario: 体験の単位どおりの group になる
 - **WHEN** 固定データ（i01〜i14。体験は i01=A、i02〜i04=B、i05〜i07=C、i08=F、i09・i10=D、i11・i13・i14=E、i12 は別の体験で minor_of=E）を計算する
