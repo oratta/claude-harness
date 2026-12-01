@@ -15,6 +15,10 @@ version: 2.1.0
 | ゲート実行者 | **G**（`dev-workflow:gate-runner`） | `references/roles/gate-runner.md` | pr-review-gate の手順 1〜5 |
 | 画面確認役 | **V**（`general-purpose`） | `references/roles/screen-checker.md` | 必要な場合だけ画面観測を返す |
 
+## 明示起動の入口
+
+Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](references/entry.md) にそのまま渡し、記録先・問い・引継ぎを確定してから入口0へ進む。[op:plugin-root](../../references/develop-operations.md#op-plugin-root) で同じpluginの本文を読む。PRの既存記録先を新規作成で置き換えない。Codexのエピックは共通入口の #1855 による理由付き停止に従う。
+
 ## 本体の骨格（詳細は操作前に読み直す）
 
 - **本体は Edit でコードを書かない。** テスト・実装・仕様は W が編集する。例外は軽い通し方だけ（`references/light-path.md`）。
