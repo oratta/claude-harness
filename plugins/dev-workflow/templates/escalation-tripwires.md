@@ -86,7 +86,7 @@
 
 4. 【コンテキスト上限 → 手渡し】
    名前付きサブエージェント（develop の W。G は再開せず段ごとに新しく起こす）を [op:role-resume](../references/develop-operations.md#op-role-resume) で再開する前に
-   `<plugin>/scripts/subagent-context.sh <名前>` で測り、
+   [op:context-refresh](../references/develop-operations.md#op-context-refresh) の本体別対応で計測し、
    上限を超えていた（exit 2）。あわせて、サブエージェントの**起動の途中**でも hook
    （`<plugin>/scripts/context-tripwire.sh`）が本人を測り、上限超で締めを通知し、
    さらに越えると編集系ツールを拒否する（本人が途中で工程を締めて return する経路）

@@ -155,7 +155,7 @@ if SCOPE == "subagent-budget":
                                                  "additionalContext": body}}, ensure_ascii=False))
     raise SystemExit(0)
 lines.append("- サブエージェントのコンテキスト上限: W を op:role-resume で再開する前に "
-             "`<plugin>/scripts/subagent-context.sh <name>` で測る"
+             "op:context-refresh の本体別対応で測る（欠測時は再開しない）"
              f"（上限 {os.environ.get('DEV_WORKFLOW_CONTEXT_CAP', '150000')} tokens。exit 2 が上限超）。"
              "上限超のあとの扱い（送ってよい／送ってはならない op:role-resume・手渡しを行ってよい条件・"
              "return の 1 行目の宣言・前任が動作中のまま交代させる手順）の正本は "

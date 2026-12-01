@@ -255,7 +255,7 @@ JSON
       USAGE_PROBE_RESPONSE_FILE="${work}/nonexistent.json" USAGE_PROBE_NOW="$now" "$SCRIPT"
   echo "$output" | grep -q "depleted（明示 env）"
   # コンテキスト上限の案内が載る
-  echo "$out" | grep -q "subagent-context.sh"
+  echo "$out" | grep -q "op:context-refresh"
   rm -rf "$work"
 }
 
@@ -387,7 +387,7 @@ obj=json.loads(sys.argv[1])
 assert list(obj)==["hookSpecificOutput"]
 h=obj["hookSpecificOutput"]
 assert h=={"hookEventName":"SessionStart", "additionalContext":sys.argv[2]}, h
-for bad in ("昇格トリップワイヤー", "subagent-context.sh", "メモリ索引"):
+for bad in ("昇格トリップワイヤー", "subagent-context.sh", "op:context-refresh", "メモリ索引"):
     assert bad not in h["additionalContext"]
 CHECK
       done

@@ -43,7 +43,7 @@ executor/account/effort/head/selection、requested_model/model/tier_reason、req
 <a id="op-role-resume"></a>
 ## op:role-resume
 
-同じ phase・今回の格入力（失敗の段の --failure を含む）・同じ実行先指定で request を再実行する。結果の tier/model だけを既存 thread の起動記録と比較し、executor/account/構成を選び直さない。tier 低下なし・同一modelの Claude W だけ、上の launcher 引数に `--resume <同じsession_id> --transcript <同じtranscript_path>` を付け再開する。launcher の context 検査と終了理由を照合する。tier低下・model相違・担当境界・独立レビュー・G・Codex委譲は fresh。工程完了/停止確認後に前任returnと成果物を渡す。Gは各段fresh。verification/計測失敗を上限解除で回避しない。
+同じ phase・今回の格入力（失敗の段の --failure を含む）・同じ実行先指定で request を再実行する。結果の tier/model だけを既存 thread の起動記録と比較し、executor/account/構成を選び直さない。tier 低下なし・同一modelの Claude W だけ、上の launcher 引数に `--resume <同じsession_id> --transcript <同じtranscript_path>` を付け再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従い、launcher の context 検査と終了理由を照合する。tier低下・model相違・担当境界・独立レビュー・G・Codex委譲は fresh。工程完了/停止確認後に前任returnと成果物を渡す。Gは各段fresh。verification/計測失敗を上限解除で回避しない。
 
 <a id="op-owner-ask"></a>
 ## op:owner-ask
@@ -78,7 +78,7 @@ interactive はこのセッションの質問手段を使って実際の返事�
 <a id="op-context-refresh"></a>
 ## op:context-refresh
 
-起動前/再開前に usage-record と launcher の計測を行う。Codex runtime は [hook inventory](../../docs/codex-hook-inventory.md) と CODEX-WORKER の導入・観測証拠を確認する。compact後は共有本文の該当節と正本を読み直す。欠測や上限超は decision-criteria.md と return-declaration.md の停止/交代契約に従う。Claude transcript カウンタをCodexへ適用せず、usage=0を空contextと推定しない。
+起動前・再開前の累計量は [op:usage-record](#op-usage-record) に従う。同じ Claude W の再開では、[op:role-resume](#op-role-resume) の同じ session_id / transcript_path を launcher に渡す。launcher が内部で `<plugin>/scripts/subagent-context.sh --file <同じ transcript_path>` を実行するため、役名指定の計測を重ねない。context.exit_code が 0 のときだけ再開する。2 は launcher の exit 2 / termination_reason=context_cap、欠測等のその他の非0は exit 2 / termination_reason=context_unavailable となり、継続再開しない。停止確認待ちの終端判定には、同じ transcript_path への `--file` 計測に `--stop-since <停止を指示した epoch 秒>` を加える（exit 3）。これは停止確認の代わりにはならない。Codex executor の W は毎回 fresh thread であり、この Claude transcript による再開前計測の対象外とする。累計量の計測は省略せず、Codex の usage=0 を空のコンテキストとも計測成功とも扱わない。Codex runtime は [hook inventory](../../docs/codex-hook-inventory.md) と CODEX-WORKER の導入・観測証拠を確認する。compact後は共有本文の該当節と正本を読み直す。欠測や上限超は decision-criteria.md と return-declaration.md の停止/交代契約に従う。Claude transcript カウンタをCodexへ適用せず、usage=0を空contextと推定しない。
 
 <a id="op-idle-config"></a>
 ## op:idle-config
@@ -88,7 +88,7 @@ interactive はこのセッションの質問手段を使って実際の返事�
 <a id="op-launch-account"></a>
 ## op:launch-account
 
-Codex 本体は現在の起動 account/home と役の executor/account を区別し、role-start の登録境界を使う。Claude役は現在の CLAUDE_CONFIG_DIR とログインをlauncherへ継承し、別accountへ切り替えない。subscription launcher/wrapperの認証経路は既存CLIを使い、再実装しない。
+Codex 本体は現在の起動 account/home と役の executor/account を区別し、[op:role-start](#op-role-start) の登録境界を使う。Claude役は現在の CLAUDE_CONFIG_DIR とログインをlauncherへ継承し、別accountへ切り替えない。subscription launcher/wrapperの認証経路は既存CLIを使い、再実装しない。
 
 <a id="op-record-result"></a>
 ## op:record-result

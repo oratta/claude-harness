@@ -315,8 +315,8 @@ refute() {
   sega="$(echo "$s3" | substep 3a)"
   [ -n "$sega" ] || { echo "no (3a) substep in the (3) block"; return 1; }
   # (3a) の return を受けたあと (3b) を指示する前に、本体がもう一度測る
-  echo "$sega" | grep -F 'subagent-context.sh' | grep -q '測'
-  echo "$sega" | grep -F 'subagent-context.sh' | grep -q '指示'
+  echo "$sega" | grep -F 'op:context-refresh' | grep -q '測'
+  echo "$sega" | grep -F 'op:context-refresh' | grep -q '指示'
   # 閾値・環境変数名は再掲せず正本を指す（正本は decision-criteria.md「コンテキスト上限」）
   echo "$s3" | grep -F 'decision-criteria.md' | grep -q 'コンテキスト上限'
   echo "$s3" | grep -F 'decision-criteria.md' | grep -q '正本'
@@ -416,9 +416,9 @@ refute() {
   grep -qE 'マージ権限・層間契約・課金/法務' <<<"$m"
 }
 
-@test "loop: W is measured with subagent-context.sh before every SendMessage resume, and G is never resumed" {
+@test "loop: W is measured through op:context-refresh before every SendMessage resume, and G is never resumed" {
   loop="$(section '1 ループ（W → R1 → W → G）')"
-  grep -q 'subagent-context.sh' <<<"$loop"
+  grep -q 'op:context-refresh' <<<"$loop"
   grep -q '手渡し' <<<"$loop"
   # 閾値と環境変数名の正本は decision-criteria.md「コンテキスト上限」1 箇所（#261）。
   # ここでは再掲ではなく、その正本を指していることを固定する
@@ -678,7 +678,7 @@ refute() {
   grep -qE '^5\. 【rate-limit 実エラー → reactive 降格】' "$TRIPWIRES"
   ! grep -qE '^6\. ' "$TRIPWIRES" || return 1
   w4="$(awk '/^4\. /{f=1} /^5\. /{f=0} f' "$TRIPWIRES")"
-  grep -q 'subagent-context.sh' <<<"$w4"
+  grep -q 'op:context-refresh' <<<"$w4"
   # 閾値の再掲ではなく正本を指す（#261）。あわせて途中計測 hook の経路に触れていること
   grep -q 'decision-criteria.md' <<<"$w4"
   grep -q 'context-tripwire.sh' <<<"$w4"
@@ -1706,7 +1706,11 @@ xrepo_block() { cat "$SKILL_DIR/references/epic-multirepo.md" | awk '/^\*\*別�
   printf '%s\n' "$p" | grep -qF '1 文字も変えず'
   printf '%s\n' "$p" | grep -qF '15 分'
   printf '%s\n' "$p" | grep -qF 'hook が決める'
-  printf '%s\n' "$p" | grep -qF 'コンテキスト上限（サブエージェントの手渡し）'
+  printf '%s\n' "$p" | grep -qF '[op:context-refresh](../../../references/develop-operations.md#op-context-refresh) の再開前チェックに従って'
+  for provider in claude codex; do
+    awk '/^## op:context-refresh$/{f=1; next} /^## /{f=0} f' \
+      "$PLUGIN_DIR/references/develop-providers/$provider.md" | grep -qF 'decision-criteria.md'
+  done
   printf '%s\n' "$p" | grep -qF '転用しない'
   # オーナーに上げる条件
   printf '%s\n' "$p" | grep -qF '0 以外で終わった'
@@ -1739,7 +1743,7 @@ retry_para() {
   r="$(retry_para)"
   [ -n "$r" ]
   [ "$(printf '%s\n' "$r" | wc -l | tr -d ' ')" = 1 ]
-  for t in '終了コード 3' '(1)・(3)・(4)' 'scratchpad の下の形' 'scripts/subagent-context.sh' \
+  for t in '終了コード 3' '(1)・(3)・(4)' 'scratchpad の下の形' 'op:context-refresh' \
            '同じ W を [op:role-resume](../../../references/develop-operations.md#op-role-resume) で再開' '別の Bash の呼び出しで先に' '実パス' '単独のコマンド' '1 回だけ打つ' \
            '承認ではなく' '拒否される見込み' '打ち直さず' '新しい拒否の記録のパス' \
            '許可の手順を (1) の確かめからやり直す' '同じ W の同じ操作' '回数を戻さない' '別の操作は別に数える' \

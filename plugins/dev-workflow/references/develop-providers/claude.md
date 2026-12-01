@@ -86,7 +86,7 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 <a id="op-role-resume"></a>
 ## op:role-resume
 
-同じ phase/格入力/実行先で request を再実行する。tier/model だけを比較し、同一 model かつ tier 低下なしの W は名前付き SendMessage で再開する。model 相違・tier 低下・役境界・独立レビュー・G は前任完了/停止確認後、返った model で fresh Agent を起こす。
+同じ phase/格入力/実行先で request を再実行する。tier/model だけを比較し、同一 model かつ tier 低下なしの W は名前付き SendMessage で再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従う。model 相違・tier 低下・役境界・独立レビュー・G は前任完了/停止確認後、返った model で fresh Agent を起こす。
 
 <a id="op-owner-ask"></a>
 ## op:owner-ask
@@ -123,7 +123,7 @@ issueify も、ここで解決した同じ plugin root の `skills/issueify/SKIL
 <a id="op-context-refresh"></a>
 ## op:context-refresh
 
-再開前に scripts/subagent-context.sh <名前> を実行する（exit 2 は上限超）。SessionStart の初回注入、UserPromptSubmit の plugin root 変更時の再注入、SubagentStart の注入と context-tripwire.sh の本人計測を使う。compact 後は develop の該当節と正本を Read し直す。閾値・停止/手渡し条件は decision-criteria.md を読む。
+Claude W を SendMessage で再開する前に毎回 `<plugin>/scripts/subagent-context.sh <名前>` を実行する。対象トランスクリプトの最後の有効な assistant usage の input + cache_creation + cache_read を測る。exit 0 は上限内、exit 1 は欠測で再開せず、exit 2 は上限超で継続再開しない。停止確認待ちの終端判定には、同じ名前に `--stop-since <停止を指示した epoch 秒>` を加える（exit 3）。SessionStart の初回注入、UserPromptSubmit の plugin root 変更時の再注入、SubagentStart の注入と context-tripwire.sh の本人計測を使う。compact 後は develop の該当節と正本を Read し直す。閾値・停止/手渡し条件は decision-criteria.md を読む。
 
 <a id="op-idle-config"></a>
 ## op:idle-config

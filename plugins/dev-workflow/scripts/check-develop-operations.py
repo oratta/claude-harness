@@ -20,6 +20,7 @@ OPERATIONS = ('role-start', 'role-resume', 'owner-ask', 'workspace-prepare',
 FORBIDDEN = re.compile(r'\bAgent\b|subagent_type|SendMessage|AskUserQuestion|isolation\s*:|'
                        r'TaskStop|run_in_background|~/\.claude/projects|/wt-setup|'
                        r'CLAUDE_PLUGIN_ROOT|\bMonitor\b|WorktreeCreate|SessionStart|'
+                       r'subagent-context\.sh[ \t]+<[^>\n]+>|'
                        r'UserPromptSubmit|\.claude/settings\.local\.json|The Claude coordinator')
 EXPLICIT = (
     'agents/decider.md', 'commands/develop.md', 'references/codex-develop.md',

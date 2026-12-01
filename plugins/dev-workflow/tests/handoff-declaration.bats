@@ -154,10 +154,14 @@ role_sec() { section "$SKILL" '本体の役割'; }
 }
 
 # ⑤停止確認が返らないときの終端（#266）。帰結は「手渡さず止めて人間に報告」で、第 3 の経路を作らない
-@test "criteria(5): terminal needs both elapsed-since-stop and transcript-idle, measured by subagent-context.sh" {
+@test "criteria(5): terminal needs both elapsed-since-stop and transcript-idle, measured through op:context-refresh" {
   cap_sec | grep -qF '停止確認が返らないときの終端'
   cap_sec | grep -qF '停止指示からの経過時間が `DEV_WORKFLOW_STOP_CONFIRM_TIMEOUT` 以上、かつ前任のトランスクリプトの無更新時間が `DEV_WORKFLOW_STOP_CONFIRM_STALL` 以上'
-  cap_sec | grep -qF 'subagent-context.sh <agent-name> --stop-since'
+  cap_sec | grep -qF 'op:context-refresh'
+  grep -qF 'subagent-context.sh <名前>' "$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -qF '同じ名前に `--stop-since <停止を指示した epoch 秒>`' "$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -qF 'subagent-context.sh --file <同じ transcript_path>' "$PLUGIN_DIR/references/develop-providers/codex.md"
+  grep -qF '同じ transcript_path への `--file` 計測に `--stop-since <停止を指示した epoch 秒>`' "$PLUGIN_DIR/references/develop-providers/codex.md"
 }
 
 @test "criteria(5): reaching the terminal stops work and reports to the human, never spawns the successor" {

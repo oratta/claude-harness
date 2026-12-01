@@ -35,6 +35,22 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "operations: shared text rejects direct named context measurement" {
+  run python3 -B - <<'PY'
+import importlib.util, os
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+s = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+for name in ('名前', 'W の名前', 'agent-name', 'name'):
+    assert m.check_text('fixture', f'再開前に `scripts/subagent-context.sh <{name}>` で測る。'), name
+assert not m.check_text('fixture', '容量取得には subagent-context.sh を使う。')
+# Provider mappings remain exempt from the shared-body vocabulary restriction.
+for name in m.PROVIDERS[1:]:
+    assert name in m.EXCEPTIONS
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "operations: Read entry receives caller arguments without substitution placeholders" {
   run python3 -B - <<'PY'
 import os
@@ -111,6 +127,14 @@ with tempfile.TemporaryDirectory() as tmp:
     body.write_text(original + '\nAgent(subagent_type: dev-workflow:worker)\n')
     result = check(); assert result.returncode != 0 and 'forbidden Agent' in result.stderr, result.stderr
     body.write_text(original)
+    body.write_text(original + '\n再開前に scripts/subagent-context.sh <W の名前> で測る。\n')
+    result = check(); assert result.returncode != 0 and 'forbidden subagent-context.sh' in result.stderr, result.stderr
+    body.write_text(original)
+    hook = copy/'scripts/session-tripwires.sh'; hook_original = hook.read_text()
+    assert 'op:context-refresh' in hook_original
+    hook.write_text(hook_original.replace('op:context-refresh', 'scripts/subagent-context.sh <名前>'))
+    result = check(); assert result.returncode != 0 and 'scripts/session-tripwires.sh output' in result.stderr and 'forbidden subagent-context.sh' in result.stderr, result.stderr
+    hook.write_text(hook_original)
     provider = copy/'references/develop-providers/codex.md'
     provider.write_text(provider.read_text().replace('## op:role-start', '## removed').replace('<a id="op-role-start"></a>', ''))
     result = check(); assert result.returncode != 0 and 'operation set differs' in result.stderr and 'operation anchors differ' in result.stderr, result.stderr
