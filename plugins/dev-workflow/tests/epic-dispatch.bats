@@ -3667,7 +3667,7 @@ infer_ready() {
   printf '%s\n' "$r" | grep -qF 'epic-dispatch.sh route'
   printf '%s\n' "$r" | grep -qF 'launch'
   printf '%s\n' "$r" | grep -qF 'wait'
-  printf '%s\n' "$r" | grep -qF 'op:role-wait'
+  printf '%s\n' "$r" | grep -qF 'op:epic-watch'
   grep -qF 'run_in_background' "$PLUGIN_DIR/references/develop-providers/claude.md"
 }
 
@@ -3712,11 +3712,12 @@ infer_ready() {
 
 @test "skill: child sessions skip permissions and the parent never merges" {
   r="$(run_section)"
-  printf '%s\n' "$r" | grep -F -- '--dangerously-skip-permissions' | grep -qF 'cld'
-  printf '%s\n' "$r" | grep -F 'EPIC_DISPATCH_CLAUDE_CMD' | grep -qF 'cld'
-  printf '%s\n' "$r" | grep -F 'EPIC_DISPATCH_CLAUDE_CMD' | grep -qF '合わせて変える'
+  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -F -- '--dangerously-skip-permissions' "$provider" | grep -qF 'cld'
+  grep -F 'EPIC_DISPATCH_CLAUDE_CMD' "$provider" | grep -qF 'cld'
+  grep -F 'EPIC_DISPATCH_CLAUDE_CMD' "$provider" | grep -qF '合わせて変える'
   # 起動コマンドの組み立て（モデルの既定など）は手順書でなく --help が持つ
-  printf '%s\n' "$r" | grep -qF 'scripts/epic-dispatch.sh --help'
+  grep -qF 'scripts/epic-dispatch.sh --help' "$provider"
   "$SCRIPT" --help | grep -F 'EPIC_DISPATCH_MODEL' | grep -qF 'opus'
   printf '%s\n' "$r" | grep -qF 'pr-review-gate'
   printf '%s\n' "$r" | grep -F '直接マージしない' | grep -qF 'gh pr merge'
@@ -4481,10 +4482,11 @@ orca_cmd_scripts() {
 @test "reply-after-idle: the child turns off idle compaction with --settings, not in settings.json" {
   f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
   [ -f "$f" ]
-  grep -E '^\| 子 \|' "$f" | grep -F -- "--settings '{\"idleCompaction\":false}'" | grep -qF 'launch'
-  grep -E '^\| 子 \|' "$f" | grep -qF 'そのプロセスだけ'
-  grep -E '^\| 子 \|' "$f" | grep -F '通常の自動コンパクト' | grep -qF '止めない'
-  grep -E '^\| 子 \|' "$f" | grep -qF 'v2.1.290'
+  grep -E '^\| 子 \|' "$f" | grep -F 'op:child-session' | grep -qF 'launch'
+  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -F -- "--settings '{\"idleCompaction\":false}'" "$provider" | grep -qF 'そのプロセスだけ'
+  grep -F '通常の自動コンパクト' "$provider" | grep -qF '止めない'
+  grep -qF 'v2.1.290' "$provider"
   run grep -E '^\| 子 \|.*CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
   run grep -F 'EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
   grep -F 'ホームの共有設定' "$f" | grep -qF '置かない'
@@ -4554,8 +4556,8 @@ orca_cmd_scripts() {
 
 @test "skill: the Orca route turns off idle compaction on child sessions and points to reply-after-idle.md" {
   r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF -- "--settings '{\"idleCompaction\":false}'"
-  printf '%s\n' "$r" | grep -F '足すのは' | grep -F -- '--settings' | grep -qF -- '--model'
+  printf '%s\n' "$r" | grep -qF 'op:child-session'
+  grep -F -- "--settings '{\"idleCompaction\":false}'" "$PLUGIN_DIR/references/develop-providers/claude.md" | grep -qF -- '--model'
   printf '%s\n' "$r" | grep -F 'references/reply-after-idle.md' | grep -qF '起動し直す'
   run grep -F -e 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' -e 'EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS' "$EPIC"; [ "$status" -eq 1 ]
 }

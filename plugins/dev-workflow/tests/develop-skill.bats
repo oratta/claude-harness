@@ -639,7 +639,7 @@ refute() {
     grep -qF -- "$p" "$EPIC" || { echo "移設先に無い: $p" >&2; return 1; }
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
   done
-  for p in '子の停止: 主の返事待ち' '**記録の形**' '**親から届いた返事**' 'owner-reply-check.sh --relayed'; do
+  for p in '子の停止: 主の返事待ち' '**記録の形**' '**親から届いた返事**' '--relayed'; do
     grep -qF -- "$p" "$EPIC_CHILD_STOP" || { echo "移設先に無い: $p" >&2; return 1; }
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
   done
@@ -1198,7 +1198,7 @@ refute() {
 @test "relayed reply (#1059): Orca step 8 reports in the body, locates the uuid, and appends the location" {
   line="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
   grep -qF '本文で報告する（質問ツールで聞かない）' <<<"$line"
-  grep -qF 'owner-reply-check.sh --locate "$CLAUDE_CODE_SESSION_ID" <主の答え>' <<<"$line"
+  grep -qF -- '--locate <現セッション ID> <主の答え>' <<<"$line"
   grep -qF ' [主の発言: セッション <親のセッション ID> / uuid <uuid>]' <<<"$line"
   grep -qF '書き換えず' <<<"$line"
   grep -qF '子のタブ' <<<"$line"
@@ -1207,7 +1207,7 @@ refute() {
 @test "relayed reply (#1059): the child's 'reply from the parent' item checks with --relayed before handing to G" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
   grep -qF '[主の発言: セッション <ID> / uuid <uuid>]' <<<"$item"
-  grep -qF 'owner-reply-check.sh --relayed <ID> <uuid> <作成日時> <URL>' <<<"$item"
+  grep -qF -- '--relayed <ID> <uuid> <作成日時> <URL>' <<<"$item"
   grep -qF '子のタブ' <<<"$item"
   grep -qF 'REASON=' <<<"$item"
   grep -qF '「親経由で受領」' <<<"$item"
@@ -1216,7 +1216,7 @@ refute() {
 @test "relayed reply (#1059): a relayed reply on a relaunch is handled before resume step 2 without the own session ID" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
   grep -qF '手順 2 より先に当て' <<<"$item"
-  grep -qF '自分のセッション ID で `owner-reply-check.sh` に掛けない' <<<"$item"
+  grep -qF '照合には親のセッション ID を使う' <<<"$item"
 }
 
 @test "relayed reply (#1059): the hold line refers to 'reply from the parent' for a child that got the acceptance via the parent" {
@@ -1283,7 +1283,7 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
 
 @test "delegated reply (#1293): the confirmation location line is posted and read back after a restart" {
   p="$(deleg_para | grep -F -- '- **委任の確認の場所**')"
-  grep -qF 'owner-reply-check.sh --locate "$CLAUDE_CODE_SESSION_ID" <確認の全文>' <<<"$p"
+  grep -qF -- '--locate <現セッション ID> <確認の全文>' <<<"$p"
   grep -qF '`委任の確認の場所: セッション <親のセッション ID> / uuid <uuid> / 記録 <委任の記録の URL>`' <<<"$p"
   grep -qF '`主の委任:` で始めない' <<<"$p"
   grep -qF '起動し直したあとは' <<<"$p"
@@ -1336,7 +1336,7 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
   grep -qF '末尾が `[主の委任: セッション <ID> / uuid <uuid> / 記録 <URL>]` の返事' <<<"$item"
   grep -qF '上の `--relayed` に掛けず' <<<"$item"
   grep -qF '添え書きの無い返事としても扱わず' <<<"$item"
-  grep -qF 'owner-reply-check.sh --delegated <ID> <uuid> <委任の記録の作成日時> <URL> <停止の記録の引数>' <<<"$item"
+  grep -qF -- '--delegated <ID> <uuid> <委任の記録の作成日時> <URL> <停止の記録の引数>' <<<"$item"
   grep -qF '「親経由で受領（委任）」が正本' <<<"$item"
   grep -qF '添え書き（`[主の発言: …]` も `[主の委任: …]` も）が無い' <<<"$item"
 }
@@ -1351,7 +1351,7 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
   grep -qF '確かめられなかった理由（`REASON=` の値か満たさなかった条件）' <<<"$item"
   grep -qF '③親と子が同じ PC で動き、委任の確認のあとに親が起動し直したもの、主が会話で任せる旨を述べたきっかけの発言そのものを確認にしたリスク許容の委任、委任の確認より前に止まったリスク許容の止まりは通してよい' <<<"$item"
   # [主の発言: …] の経路の文は変えない
-  grep -qF 'owner-reply-check.sh --relayed <ID> <uuid> <作成日時> <URL>' <<<"$item"
+  grep -qF -- '--relayed <ID> <uuid> <作成日時> <URL>' <<<"$item"
 }
 
 # --- Requirement: 親は主の委任を…受ける（きっかけの形）／委任の確認の場所／委任が効く止まり③／確認の直後に送る／子の照合の選び方（#1609） ---
@@ -1401,7 +1401,7 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
 
 @test "delegation trigger (#1609): the parent runs --delegated-trigger with the trigger value read back from the posted record before leaving the location line" {
   p="$(deleg_para | grep -F -- '- **委任の確認の場所**')"
-  grep -qF 'owner-reply-check.sh --delegated-trigger "$CLAUDE_CODE_SESSION_ID" <uuid> <委任の記録の作成日時> <きっかけ: の値>' <<<"$p"
+  grep -qF -- '--delegated-trigger <現セッション ID> <uuid> <委任の記録の作成日時> <きっかけ: の値>' <<<"$p"
   grep -qF '4 番目の引数は、投稿した記録を `gh api repos/{owner}/{repo}/issues/comments/<comment_id> --jq .body` で読み直した `きっかけ:` の値' <<<"$p"
   grep -qF '会話の発言から写し直さない' <<<"$p"
   grep -qF 'exit 0 でなければその記録を使わず、次の行を残さず、問いの形で受け直す' <<<"$p"
@@ -1449,7 +1449,7 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
   grep -qF '委任の記録の 4 行目の `期間:` の文で形を見分けて照合を選ぶ' <<<"$item"
   grep -qF '停止の記録の引数はリスク許容の止まりでは `-`' <<<"$item"
   grep -qF '聖域の変更・破壊的な git 操作の止まりでは `<最新の停止の記録の作成日時>`' <<<"$item"
-  grep -qF 'きっかけの形の記録は、リスク許容の止まりのときだけ `bash <plugin>/scripts/owner-reply-check.sh --delegated-trigger <ID> <uuid> <委任の記録の作成日時> <記録の きっかけ: の値>` を回す' <<<"$item"
+  grep -qF 'きっかけの形の記録は、リスク許容の止まりのときだけ `--delegated-trigger <ID> <uuid> <委任の記録の作成日時> <記録の きっかけ: の値>` を回す' <<<"$item"
   grep -qF '`REASON=not-after`・`REASON=not-same` などで 1、または 2' <<<"$item"
 }
 
@@ -1909,7 +1909,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -qF '他の通知や主の返事が無い' "$SKILL_DIR/references/reply-after-idle.md"
   printf '%s\n' "$p5" | grep -qF '子 issue もエピックも読まず'
   printf '%s\n' "$p5" | grep -qF '主に報告もせず'
-  printf '%s\n' "$p5" | grep -qF '直前と同じ引数の `wait` を [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で再び 1 回起動してターンを終える'
+  printf '%s\n' "$p5" | grep -qF '直前と同じ引数の `wait` を [op:epic-watch](../../../references/develop-operations.md#op-epic-watch) で再び 1 回起動して待つ'
   printf '%s\n' "$p5" | grep -qF '`--timeout` は足さない'
   printf '%s\n' "$p5" | grep -qF '**待ちをやめてよい条件**'
   printf '%s\n' "$p5" | grep -qF '`主がすること: なし`'
@@ -1946,9 +1946,9 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 @test "short rewait (#1324): the wait for children left to clean up only gives the long limit" {
   p4="$(grep -E '^4\. `closed <N>...`' "$EPIC")"
-  printf '%s\n' "$p4" | grep -F '`kept <N> not-done` の子だけを `--watch-done` に渡して' | grep -qF -- '`--timeout 21600`'
+  printf '%s\n' "$p4" | grep -F '`kept <N> not-done` の子だけを `--watch-done` に渡して' | grep -qF '片付け待ち用上限'
   p2="$(grep -E '^2\. `launched` と `skipped`' "$EPIC")"
-  printf '%s\n' "$p2" | grep -F '動いている子が 0 件で片付け待ちの子だけを渡すとき' | grep -qF -- '`--timeout 21600`'
+  printf '%s\n' "$p2" | grep -F '動いている子が 0 件で片付け待ちの子だけを渡すとき' | grep -qF '片付け待ち用上限'
   r="$(grep -F '片付け待ちの子だけを待つ' "$SKILL_DIR/references/reply-after-idle.md")"
   printf '%s\n' "$r" | grep -qF '（手順 2・4。'
 }
@@ -1964,15 +1964,18 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
   sec="$(awk '/^## 親の待ちの費用（#1324）/{f=1; print; next} /^## /{f=0} f' "$f")"
   [ -n "$sec" ]
-  printf '%s\n' "$sec" | grep -qF '3000'
-  printf '%s\n' "$sec" | grep -qF '21600'
-  printf '%s\n' "$sec" | grep -qF '5 分に縮む'
-  printf '%s\n' "$sec" | grep -qF 'https://code.claude.com/docs/en/prompt-caching'
-  printf '%s\n' "$sec" | grep -qF 'CLAUDE_CODE_PROMPT_CACHE_TTL'
-  printf '%s\n' "$sec" | grep -qF 'PC が寝ている'
+  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
+  local cache="$(section 'op:cache-keepalive' "$provider")"
+  printf '%s\n' "$sec" | grep -qF 'op:cache-keepalive'
+  printf '%s\n' "$cache" | grep -qF '3000'
+  printf '%s\n' "$cache" | grep -qF '21600'
+  printf '%s\n' "$cache" | grep -qF '5 分に縮む'
+  printf '%s\n' "$cache" | grep -qF 'https://code.claude.com/docs/en/prompt-caching'
+  printf '%s\n' "$cache" | grep -qF 'CLAUDE_CODE_PROMPT_CACHE_TTL'
+  printf '%s\n' "$cache" | grep -qF 'PC が寝ている'
   printf '%s\n' "$sec" | grep -qF '掛け直す'
-  printf '%s\n' "$sec" | grep -qF '60 分以上'
-  printf '%s\n' "$sec" | grep -qF 'キャッシュを読み出しで延ばす'
+  printf '%s\n' "$cache" | grep -qF '60 分以上'
+  printf '%s\n' "$cache" | grep -qF 'キャッシュを読み出しで延ばす'
   refute "$sec" -F '約 54 分'
   # 節は「親への適用」と「根拠と、この数字の限り」の間に置く
   awk '/^## /{print}' "$f" | grep -A1 -F '## 親への適用' | grep -qF '## 親の待ちの費用（#1324）'
@@ -2038,7 +2041,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 @test "parent resume (#1385): time classification precedes events and preserves all pending input" {
   p="$(cat "$SKILL_DIR/references/reply-after-idle.md")"
   [ -n "$p" ]
-  for word in '手順 3〜8' '主の返事' '起床の API リクエストを除いた待機前' 'キャッシュを書いた行の時刻' '60 分以上' 'closed / done / stopped / unrecorded' '5m の 21600 秒' 'スリープ' '子を調べ直さず' 'wait を掛け直さず' 'worktree' 'stderr / exit code' '元セッション ID / 発言 uuid / 時刻' '/develop <エピック番号>' '記録に失敗' '未保存内容'; do
+  for word in '手順 3〜8' '主の返事' '起床の API リクエストを除いた待機前' 'キャッシュを書いた行の時刻' '60 分以上' 'closed / done / stopped / unrecorded' '長い timeout' 'スリープ' '子を調べ直さず' 'wait を掛け直さず' 'worktree' 'stderr / exit code' '元セッション ID / 発言 uuid / 時刻' '/develop <エピック番号>' '記録に失敗' '未保存内容'; do
     printf '%s\n' "$p" | grep -qF "$word" || return 1
   done
   p7="$(grep '^7\. ' "$EPIC")"
@@ -2062,9 +2065,10 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   run grep -F '24 時間' "$epic"; [ "$status" -eq 1 ]
   grep -qF 'keepalive' "$epic"
   local idle="$PLUGIN_DIR/skills/develop/references/epic-keepalive-watch.md"
-  grep -qF '3000 秒以上 3600 秒未満' "$idle"
+  grep -qF 'op:cache-keepalive' "$idle"
+  grep -qF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR/references/develop-providers/claude.md"
   grep -qF '既定 43200 秒' "$idle"
-  grep -qF '切替を観測するまで' "$idle"
+  grep -qF '切替を観測するまで' "$PLUGIN_DIR/references/develop-providers/claude.md"
 
 }
 

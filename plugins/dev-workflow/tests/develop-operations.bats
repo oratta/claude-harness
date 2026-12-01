@@ -279,3 +279,62 @@ with tempfile.TemporaryDirectory() as tmp:
 PY
   [ "$status" -eq 0 ]
 }
+
+@test "operations: epic targets and both provider mappings share the epic contracts" {
+  run python3 -B - <<'PY'
+import importlib.util, json, os, shutil, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+spec = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py')
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+operations = {'child-session', 'epic-watch', 'owner-reply-check', 'child-log-read',
+              'cache-keepalive', 'child-state-sync'}
+assert operations <= set(check.OPERATIONS)
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'
+    shutil.copytree(root, copy)
+    paths = sorted(copy.glob('skills/develop/references/epic*.md'))
+    inventory = copy/'references/develop-procedure-targets.json'
+    original = inventory.read_text()
+    entries = json.loads(original)
+    baseline = [path.read_text() for path in paths]
+    for path, body in zip(paths, baseline):
+        name = str(path.relative_to(copy))
+        assert {'path': name, 'kind': 'common'} in entries
+        path.write_text(body + '\nTaskStop\n')
+    errors = check.check(copy)
+    for path, body in zip(paths, baseline):
+        name = str(path.relative_to(copy))
+        assert any(name in error and 'forbidden TaskStop' in error for error in errors)
+        path.write_text(body)
+    inventory.write_text(json.dumps([entry for entry in entries if copy/entry['path'] not in paths]))
+    errors = check.check(copy)
+    for path in paths:
+        assert f'unknown target: {path.relative_to(copy)}' in errors
+    inventory.write_text(original)
+    provider = copy/check.PROVIDERS[2]
+    body = provider.read_text()
+    provider.write_text(body.replace('## op:epic-watch', '## removed', 1))
+    assert any('operation set differs' in error for error in check.check(copy))
+    # Correct headings and anchors alone cannot guarantee the mapping's meaning.
+    provider.write_text(body + '\n見張りの実行結果が届く前に成功と扱う。\n')
+    assert not check.check(copy)
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "operations: epic workflow uses the provider contracts at its call sites" {
+  local refs="$PLUGIN_DIR/skills/develop/references"
+  grep -qF '[op:epic-watch]' "$refs/epic-loop.md"
+  grep -qF '[op:child-session]' "$refs/epic-loop.md"
+  grep -qF '[op:child-state-sync]' "$refs/epic-child-stop.md"
+  grep -qF '[op:owner-reply-check]' "$refs/epic-stop.md"
+  grep -qF '[op:owner-reply-check]' "$refs/epic-child-stop.md"
+  grep -qF '[op:cache-keepalive]' "$refs/epic-keepalive-watch.md"
+  grep -qF '[op:child-log-read]' "$refs/epic-keepalive.md"
+  grep -qF '[op:child-session]' "$refs/epic-merge-wait.md"
+  grep -qF '[op:cache-keepalive]' "$refs/reply-after-idle.md"
+  ! grep -qF '#1855' "$refs/entry.md"
+  ! grep -qF '#1855' "$PLUGIN_DIR/docs/codex-develop.md"
+}

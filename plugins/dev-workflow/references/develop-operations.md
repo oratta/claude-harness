@@ -86,3 +86,45 @@ writer は GitHub 操作・commit/push を自分で行う。読取専用役/revi
 
 既存正本: [../skills/develop/references/roles/worker/common.md](../skills/develop/references/roles/worker/common.md)。方法: [Claude](develop-providers/claude.md#op-record-result) / [Codex](develop-providers/codex.md#op-record-result)。
 
+
+<a id="op-child-session"></a>
+## op:child-session
+
+親子の記録先、起動部品、子 CLI と実読込 plugin を固定し、子の起動・返事・再起動・完了通知・終了を行う。保存値を引き継ぎ、既存 dispatch の stdout/stderr/exit を返す。送信の到達や終了が確認できなければ成功にしない。
+
+方法は [Claude](develop-providers/claude.md#op-child-session) と [Codex](develop-providers/codex.md#op-child-session)。
+
+<a id="op-epic-watch"></a>
+## op:epic-watch
+
+元の wait 引数、元作業 ID、使う場合は自己通知 ID を保持する。元の実行から stdout 全行・stderr・exit と生存/停止を回収する。親が待機中にターンを終えるには、結果で復帰できることが必要。復帰できなければ同じターンで待ち、両方できなければ理由を記録して停止する。
+
+方法は [Claude](develop-providers/claude.md#op-epic-watch) と [Codex](develop-providers/codex.md#op-epic-watch)。
+
+<a id="op-owner-reply-check"></a>
+## op:owner-reply-check
+
+停止または委任の URL、時刻、発言 ID、本人または親経由の経路を照合する。既存の照合モードと MATCH/MATCHES、exit 0/1/2 を維持する。実入力と対象の対応を確かめられなければ承認にしない。
+
+方法は [Claude](develop-providers/claude.md#op-owner-reply-check) と [Codex](develop-providers/codex.md#op-owner-reply-check)。
+
+<a id="op-child-log-read"></a>
+## op:child-log-read
+
+保存した子 CLI/account/thread と読取目的から本体の会話一本を選び、既存 child-log の出力へ揃える。対応不明は unreadable。予約文と規定の返事は子の通常発言と本人入力から除外する。
+
+方法は [Claude](develop-providers/claude.md#op-child-log-read) と [Codex](develop-providers/codex.md#op-child-log-read)。
+
+<a id="op-cache-keepalive"></a>
+## op:cache-keepalive
+
+親の待機上限と子への声かけを、各対象の実活動・状態・期限から判定する。予約文の送信または skipped/failed と観測証拠を返す。送信には一意の既存端末、前景の入力待ち、空欄、確認画面なし、到達の観測が要る。
+
+方法は [Claude](develop-providers/claude.md#op-cache-keepalive) と [Codex](develop-providers/codex.md#op-cache-keepalive)。
+
+<a id="op-child-state-sync"></a>
+## op:child-state-sync
+
+対象の現行入力と終端を照合し、子のターン終了時と親が wait/reply/keepalive を判断する直前に現世代の状態を確認する。重複イベントを新世代にせず、別の実行や通知を主の入力・子の終了にしない。
+
+方法は [Claude](develop-providers/claude.md#op-child-state-sync) と [Codex](develop-providers/codex.md#op-child-state-sync)。

@@ -161,3 +161,41 @@ writer は gh/commit/push を自分で実行する。read-only と reviewer の�
 ### slash command の探索
 
 未解決時の探索ループは `commands/develop.md` にだけ置く。対応ファイルを読むための root が無い場合も、コマンド本文から探索を始める。
+
+<a id="op-child-session"></a>
+## op:child-session
+
+同じ plugin の `scripts/epic-dispatch.sh` と Orca/tmux 部品を使う。子 CLI 未指定・保存欄の無い既存子は Claude。明示 Codex 子の起動・返事には [Codex 子の対応](codex.md#op-child-session) を使う。Claude 子の launch/relaunch は `--model` と `--settings '{"idleCompaction":false}'` を渡し、親の `CLD_DEFAULT_ARGS` を引き継ぐ（`bin/cld` がこの値を起動引数の先頭に置くため、`--dangerously-skip-permissions` は親が指定したときに限って届く）。権限省略フラグは dispatch が追加する設定ではない。既定の起動コマンドは `bin/cld`。Orca 側で変更した場合は `EPIC_DISPATCH_CLAUDE_CMD` も合わせて変える。起動コマンドの組み立ては `scripts/epic-dispatch.sh --help` を参照する。アイドル時の設定は v2.1.290 以降でそのプロセスだけに効き、通常の自動コンパクトは止めない。Orca/tmux の実画面で入力可能と到達を確かめ、保存 launcher で reply、notify-closed、reap を行う。
+
+<a id="op-epic-watch"></a>
+## op:epic-watch
+
+`epic-dispatch.sh wait` は Bash の `run_in_background: true` で起動し、元タスク ID を控える。完了通知で復帰し、元タスクの最終 stdout 全行・stderr・exit を回収する。Monitor を自己通知に使う場合はその ID も別に控え、通知自体を元結果にしない。待ちを中止するときは TaskStop で元タスクと残っている自己通知を止め、生存を確認する。背景実行・復帰が使えない場合は前景で待ち、前景でも回収できなければ停止する。親の待ちの上限は [op:cache-keepalive](#op-cache-keepalive) のとおり。
+
+<a id="op-owner-reply-check"></a>
+## op:owner-reply-check
+
+現セッションは `CLAUDE_CODE_SESSION_ID`、引継ぎや親経由では保存した元セッション ID を使う。 `bash <plugin>/scripts/owner-reply-check.sh` に既存の二引数または `--locate`・`--relayed`・`--delegated`・`--delegated-trigger` と対応する引数を渡し、MATCH/MATCHES、REASON、exit を読む。本人経路と許可済みチャンネル経路の照合はスクリプトの既存規則に従う。
+
+<a id="op-child-log-read"></a>
+## op:child-log-read
+
+`epic-dispatch.sh child-log [--last] <子>...` で読む。Claude 子は従来の projects ログから本体一本を選ぶ。停止済み子の声かけに使うログは CLI 本体の assistant 行を持つ最新版一意の一本で、停止 uuid の一致を要する。保存 CLI が Codex の場合は [Codex 子の対応](codex.md#op-child-log-read) で読む。
+
+<a id="op-cache-keepalive"></a>
+## op:cache-keepalive
+
+親 CLI が Claude または未指定の wait は、明示 timeout と環境の指定を優先し、指定が無ければ `cache_ttl_of` を一度読み、5m なら21600秒、1h/unknown なら3000秒。最初に stderr へ `wait limit <秒> (parent cache <5m|1h|unknown>)` を出す。純粋な timeout の掛け直しではキャッシュを読み出しで延ばす。超過利用や `CLAUDE_CODE_PROMPT_CACHE_TTL`、`promptCacheTtl` の設定による差は実際の書き込みで判断する。
+
+- **使用量の超過中**: 使用量の上限を超えて追加の使用量で払っている間は、会話のキャッシュの有効期限が Claude Code によって 5 分に縮む（https://code.claude.com/docs/en/prompt-caching ）。トランスクリプトの書き込みが 5 分だけになるので、`wait` は 21600 秒に戻す。超過が明けると次のリクエストから 1 時間で書かれ、次の掛け直しから 3000 秒に戻る
+- **有効期限を固定した人**: `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` か設定 `promptCacheTtl` で 1 時間に固定していれば、超過中でも 1 時間で書かれるので 3000 秒で起きて延ばす。5 分に固定した人と、API キーの利用で 5 分になる人は常に 21600 秒になる
+- **PC が寝ている間は効かない**: `wait` の経過時間（bash の `SECONDS`）は寝ていた時間も数えるので、起きた直後に `timeout` で親が起き、そのときキャッシュは切れている。60 分以上なら短い wait を掛け直すより先に記録から新セッションで再開する。5m の 21600 秒の長い timeout も時間分類を優先する
+- **片付け待ちの子だけを待つ `wait`**（手順 2・4。位置引数の子なし）は `--timeout 21600` を付けて今までどおり最長 6 時間待つ。この待ちは `timeout` で終わったら待ちをやめるので、45 分でやめさせないため
+- 戻すときは、親の環境で `EPIC_DISPATCH_TIMEOUT=21600` を付ければ上限は今までどおりになる
+
+停止済みの Claude 子は最後のキャッシュ書き込みが TTL 1h で、最後の成功 CLI リクエストから3000 秒以上 3600 秒未満だけ送る。5m/unknown は送らない。超過利用などによる 5m への切替を観測するまでは検知できず、直後の書き直しを防げない場合がある。五分ごとには送らない。作業待ちの子は `turn_input.transcript_path` の一本と同じ送信窓を使い、Orca の補助判定にこの呼び出しだけ `EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT=1` を渡す。背景待機行と入力欄の間に空行と recap だけがある場合の例外で、前景・空欄・確認画面・到達は検査する。Codex 子の期限とログは [Codex 子の対応](codex.md#op-cache-keepalive) に従う。
+
+<a id="op-child-state-sync"></a>
+## op:child-state-sync
+
+Claude 子では入力 hook と Stop hook が `epic-child-state.sh` に保存した現入力と終端を確認する。hook が保存した証拠が無ければ、状態更新済みとは扱わない。Codex 子は [Codex 子の対応](codex.md#op-child-state-sync) で明示同期する。

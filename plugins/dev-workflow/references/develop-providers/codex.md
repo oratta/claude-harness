@@ -94,3 +94,35 @@ Codex 本体は現在の起動 account/home と役の executor/account を区別
 ## op:record-result
 
 writer は親環境とnetworkで GitHub読み書き・commit/push・Draft PR作成を完了する。read-onlyとreviewerの結果は本体が同じ書式で代理投稿してから進む。merge/auto-mergeは行わない。transport結果・最終verdict・canonical return宣言を別に確認し、失敗/未観測を合格扱いしない。
+
+<a id="op-child-session"></a>
+## op:child-session
+
+同じ plugin の `epic-dispatch.sh launch` の子 CLI 指定で選ぶ。未指定は Claude。Codex 子は `cdx` で適格な home を選んで `$develop` を入力し、実読込 plugin と選択した account/home、thread、launcher を保存する。reply/relaunch は保存値を使い、home が不適格なら理由を返す。Claude の起動設定は付けない。Orca/tmux の入力確定と到達を観測し、未知画面・シェル・未到達では sent/started としない。端末のセッション ID と Codex thread ID を区別する。保存 CLI が Claude の子には [Claude 子の対応](claude.md#op-child-session) を使う。
+
+<a id="op-epic-watch"></a>
+## op:epic-watch
+
+親 CLI と account/cwd/thread を `wait` に渡す。ホストのシェル実行が継続を返したら、その実行 handle を保存し、同じ handle の出力回収で完了まで追う。例えば `exec_command` の session ID は `write_stdin` に渡す。分割して届く stdout/stderr を全て保存し、終端の exit を回収する。完了通知で同じ手順に戻れるホストだけ、元作業 ID と自己通知 ID を保存してターンを終えてよい。通知復帰が無い場合は同じターンで待ち、どちらも不能なら未回収の ID と理由を記録して停止する。中止は元の実行 handle に対して行い、生存確認まで行う。親の待ち上限は [op:cache-keepalive](#op-cache-keepalive) を使う。
+
+<a id="op-owner-reply-check"></a>
+## op:owner-reply-check
+
+`owner-reply-check.sh --codex <home> <cwd>` の後に既定照合または `--locate`・`--relayed`・`--delegated`・`--delegated-trigger` を置き、保存 thread をセッション ID の位置に渡して残りの引数を続ける。引継ぎや親経由では保存した元の account/home・cwd・thread と実入力イベント ID を使う。停止または委任の記録と時刻、前後関係と全文を既存契約で照合し、MATCH/MATCHES、REASON、exit を読む。引用、予約文、ツール出力、通知は本人の入力にしない。
+
+<a id="op-child-log-read"></a>
+## op:child-log-read
+
+`child-log-read.py --codex <home> <cwd> <thread> <current-turn> [stop-id]` で保存値に合う rollout 一本の実入力と通常発言を読む。停止にひも付ける場合は実イベント ID と終端を確かめる。別 thread を探索して補わず、一致しない場合は unreadable。保存 CLI が Claude または欄なしなら [Claude 子の対応](claude.md#op-child-log-read) を使う。
+
+<a id="op-cache-keepalive"></a>
+## op:cache-keepalive
+
+Codex 親は確認済みの account/cwd/thread の rollout にある最後の本体リクエストから25分の残り秒を使う（最大1500秒、経過済み・対応不明は0秒）。既定の wait は最初に stderr へ `wait limit <秒> (parent cache codex)`、対応不明なら `wait limit 0 (parent cache codex-unknown)` を出す。片付け待ちなど上限を明示する wait にも残り秒以下を渡す。対応不明で変化なしの timeout/exit 2 は読取不能の理由を記録して停止し、経過済みなら新しい本体リクエストを観測してから再開する。0秒の同じ待ちを即時に掛け直し続けない。25分は30分の期限に先立って戻る運用値。予約文の往復は期限の根拠に数えない。
+
+Codex 子は保存 account/home・cwd・thread/turn に対応する一本の実活動と Codex の期限根拠を使う。停止済みの子では実停止イベント ID の一致が必要。対応不明・複数候補・停止 ID 不一致は `skipped no-transcript`。送信直前に実状態と前景入力待ち・空欄・確認画面なしを再確認し、到達を確かめる。保存 CLI が Claude または欄なしなら [Claude 子の対応](claude.md#op-cache-keepalive) を使う。
+
+<a id="op-child-state-sync"></a>
+## op:child-state-sync
+
+`epic-child-state.sh --sync-codex <記録> <現行 turn>` を子の終了時と親の wait/reply/keepalive 判断直前に実行する。保存した CLI/account/home・cwd/thread と現行 turn に合う実入力・終端を同じ更新口に反映する。現世代の重複・旧世代・別実行の終端・通知を区別し、主が子へ直接入力した再開も照合する。Claude の Stop hook の実行は前提にしない。

@@ -1,6 +1,6 @@
 # 手動Codex開発を試す
 
-`/develop` と明示 `$develop` は [共通入口](../skills/develop/references/entry.md) で記録先を確定する。[操作台帳](../references/develop-operations.md) と、実際の本体に対応する [Claude の操作方法](../references/develop-providers/claude.md)／[Codex の操作方法](../references/develop-providers/codex.md) を同じ実読込 plugin から使う。工程順・停止条件・承認・品質判定は共通手順と役指示を維持する。Codex 本体のエピック開始は #1855 の実装まで理由付きで停止する。以下の一時 cache の準備確認は、実セッションでの `$develop` 読込・照会の証拠と分ける。
+`/develop` と明示 `$develop` は [共通入口](../skills/develop/references/entry.md) で記録先を確定する。[操作台帳](../references/develop-operations.md) と、実際の本体に対応する [Claude の操作方法](../references/develop-providers/claude.md)／[Codex の操作方法](../references/develop-providers/codex.md) を同じ実読込 plugin から使う。工程順・停止条件・承認・品質判定は共通手順と役指示を維持する。Codex 本体のエピックも共通手順で開始し、[子の操作](../references/develop-providers/codex.md#op-child-session) と [見張り](../references/develop-providers/codex.md#op-epic-watch) は本体に対応する手段で行う。以下の一時 cache の準備確認は、実セッションでの `$develop` 読込・照会の証拠と分ける。
 
 Codex 自身に適用される hook の方針・現状・未対応は [Codex 向け hook 一覧](codex-hook-inventory.md) を参照する。worker は確認した配布元から一時 runtime に hook を追加し、`thread/start.params.config` に `bypass_hook_trust: true` を渡す（app-server の起動フラグでは効かない）。元 profile の hooks/config/requirements は書き換えない。本体への導入は [主向けの設定差分・信頼・戻し方](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) をレビューしてから主が適用する。[修正後 worker の実機記録](https://github.com/oratta/claude-harness/issues/1863#issuecomment-7236818972) で `git reset --hard`、`git push origin main`、ダミー秘密表示の拒否と `git status --porcelain` の対照を確認した。worker の残りの操作・代表変形、native の他操作と無害な対照、印付き同期質問の実機結果は未取得。
 

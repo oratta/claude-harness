@@ -197,8 +197,9 @@ fixture_budget() {
   [ "$(grep -lF '型どおり' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
   grep -qF '型どおり' "$r/epic-keepalive.md"
   ! grep -qF 'request_template' "$r/epic-child-stop.md" || return 1
-  [ "$(grep -lF '3000 秒以上 3600 秒未満' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '3000 秒以上 3600 秒未満' "$r/epic-keepalive-watch.md"
+  [ "$(grep -lF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR"/references/develop-providers/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -qF 'op:cache-keepalive' "$r/epic-keepalive-watch.md"
   [ "$(grep -lF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
   grep -qF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r/epic-worker-slots.md"
   grep -qF '一回確認（`--interval 0 --timeout 0`）と片付け待ちだけの wait では送らない' "$r/epic-keepalive-watch.md"

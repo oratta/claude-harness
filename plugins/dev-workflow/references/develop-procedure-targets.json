@@ -48,6 +48,10 @@
     "kind": "output"
   },
   {
+    "path": "scripts/check-develop-operations.py",
+    "kind": "wiring"
+  },
+  {
     "path": "scripts/codex-develop.py",
     "kind": "output"
   },
