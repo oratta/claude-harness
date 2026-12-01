@@ -597,6 +597,12 @@ refute() {
   grep -F '止まった子は枠を使わなくなるので' "${SKILL_DIR}/references/epic-stop.md" |
     grep -qF '依存の解けた開いた子（承認待ちの子は除く。`references/epic-loop.md` の **承認待ちの子を外す**）を `launch` に渡し直す' || return 1
   grep -F 'まだ起動していない子（後回し' "$loop" | grep -qF '主に聞いている子と承認待ちの子は `未起動（主の判断待ち）`' || return 1
+  # サブエージェント方式は手順書が別なので、先に読む段落と、子を起こす 2 か所を別に確かめる
+  sub="${SKILL_DIR}/references/epic-subagent.md"
+  for token in '「エピックである子を外す」と「承認待ちの子を外す」と「主への報告」を読む' \
+               'blocked されていない子（承認待ちの子は除く）から' '依存が解けた子（承認待ちの子は除く）を次に起こす'; do
+    grep -qF "$token" "$sub" || { echo "missing in epic-subagent.md: $token"; return 1; }
+  done
 }
 
 @test "epic (#1912): entry documents use the revert-unit criteria, not the old PR-count or capacity ones" {

@@ -142,6 +142,7 @@ setup() {
 
 @test "workflow-execution does not use escalation tripwire 1 as its entry (#1912)" {
   ! grep -qE 'トリップワイヤー 1(（規模超過）)?が発火' "$WFEXEC" || return 1
+  ! grep -qF 'トリップワイヤーの発火' "$WFEXEC" || return 1
   grep -qF '本体がエピック化では足りないと判断した場合' "$WFEXEC"
 }
 

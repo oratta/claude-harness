@@ -2,7 +2,7 @@
 
 develop スキルの 1 ループ（W → R1 → W → G）で収まらない規模——1 つのユーザー体験の変更でも規模が大きく、エピック化（子 issue への分割）でも足りない探索的な実装——を、**ネイティブの Workflow ツール**で回すときの型。
 
-**スクリプトの書き方（API・`pipeline` / `parallel`・resume・品質パターン）の正本は `workflow-authoring` スキル**であり、このファイルはそれを繰り返さない。スクリプトを書く前に必ず `workflow-authoring` を読み込む。Workflow ツールの起動は、ユーザーの明示的な opt-in（「ワークフローで」「fan out で」等）か、このファイルを指すトリップワイヤーの発火を経ていること。
+**スクリプトの書き方（API・`pipeline` / `parallel`・resume・品質パターン）の正本は `workflow-authoring` スキル**であり、このファイルはそれを繰り返さない。スクリプトを書く前に必ず `workflow-authoring` を読み込む。Workflow ツールの起動は、ユーザーの明示的な opt-in（「ワークフローで」「fan out で」等）か、本体がエピック化では足りないと判断したこと（下の 4）を経ていること。
 
 ## 1. 3 フェーズ構成: Review → Build → Verify
 
