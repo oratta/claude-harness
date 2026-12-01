@@ -307,7 +307,10 @@ orca_codex_ready() {
 
 orca_codex_send() {
   local wt="$1" handle="$2" text="$3" pid since
+  [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || [ -z "${EPIC_CODEX_HANDLE:-}" ] || \
+    [ "$handle" = "$EPIC_CODEX_HANDLE" ] || return 1
   pid="$(codex_check foreground "$wt")" && since="$(codex_send_time)" || return 1
+  [ "$(orca_codex_reason "$handle")" = ready ] || return 1
   orca terminal send --terminal "$handle" --text "$text" --enter --wait-submit "$submit" --json >&2 || return 1
   codex_confirm "$wt" "$since" "$text" "$pid"
 }
@@ -580,6 +583,9 @@ cmd_deliver() {
     resend_hint "$handle" "$msg" "$(retry_id "$sent")"
     echo "failed send"; exit 1
   fi
+  if [ "$child_cli" = codex ] && [ -n "${EPIC_CODEX_THREAD:-}" ] && [ -z "${EPIC_CODEX_ATTEMPT:-}" ]; then
+    echo "failed no-terminal"; exit 1
+  fi
   # 端末が無いか relaunch 1: 古いセッションを残したまま二重に起動しないよう、先に全部閉じてから作る
   if [ "$tcount" -gt 0 ]; then
     orca terminal close --worktree "path:$path" --all --json >&2 || { echo "failed close"; exit 1; }
@@ -596,13 +602,13 @@ cmd_deliver() {
   if [ "$child_cli" = codex ]; then
     if ! orca_codex_ready "$handle"; then
       resend_hint "$handle" "$prompt"
-      echo "failed ready"; exit 1
+      echo "failed ready${EPIC_CODEX_ATTEMPT:+ $handle}"; exit 1
     fi
     if orca_codex_send "$path" "$handle" "$prompt"; then
       echo "relaunched $handle"; exit 0
     fi
     resend_hint "$handle" "$prompt"
-    echo "failed send"; exit 1
+    echo "failed send${EPIC_CODEX_ATTEMPT:+ $handle}"; exit 1
   fi
   if ! orca terminal wait --terminal "$handle" --for tui-idle --timeout-ms "$ready" --json >&2; then
     resend_hint "$handle" "$prompt"

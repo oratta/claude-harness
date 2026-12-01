@@ -243,6 +243,30 @@ else:
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.recorded('launch'), [])
 
+    def test_epic_relaunch_registry_pins_home_and_preserves_off(self):
+        saved = self.codex('saved', used=70)
+        better = self.codex('better', used=1)
+        restricted = self.root / 'registered-child.json'
+        for enabled in (True, False):
+            self.doc['codex']['enabled'] = enabled
+            self.registry.write_text(json.dumps(self.doc))
+            create = subprocess.run(
+                [sys.executable, '-B', str(SCRIPTS / 'subscription-launch.py'),
+                 'epic-registry', 'saved', str(saved), str(restricted)],
+                env=self.env, text=True, capture_output=True)
+            self.assertEqual(create.returncode, 0, create.stderr)
+            self.reset_calls()
+            env = dict(self.env, CLAUDE_ACCOUNTS_FILE=str(restricted), EPIC_CODEX_PREFLIGHT='1')
+            verify = subprocess.run([str(PLUGIN / 'bin/cdx')], env=env, capture_output=True)
+            self.assertEqual(verify.returncode, 0 if enabled else 1, verify.stderr)
+            self.assertEqual(self.recorded('launch'), [])
+            result = subprocess.run([str(PLUGIN / 'bin/cdx')], env=dict(env, EPIC_CODEX_PREFLIGHT=''),
+                                    capture_output=True)
+            self.assertEqual(result.returncode, 0 if enabled else 1, result.stderr)
+            self.assertEqual([entry['home'] for entry in self.recorded('launch')],
+                             [str(saved)] if enabled else [])
+            self.assertNotIn(str(better), [entry['home'] for entry in self.recorded('quota')])
+
     def test_old_or_unknown_maximum_is_excluded_for_both_modes(self):
         old = self.codex('old', used=1)
         unknown = self.codex('unknown', used=2)

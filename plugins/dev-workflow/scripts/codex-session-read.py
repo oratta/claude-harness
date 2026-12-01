@@ -128,6 +128,8 @@ def read_session(home, cwd, thread, expected_turn=None):
                 if type(total) is int and total > tokens:
                     tokens = total
                     turns[-1]["request_at"] = at
+                    latest = info.get("last_token_usage")
+                    turns[-1]["request_input_tokens"] = latest.get("input_tokens") if isinstance(latest, dict) else None
             elif event in ("item_completed", "task_complete", "turn_aborted"):
                 if payload.get("thread_id", thread) != thread or not turns or payload["turn_id"] != turns[-1]["id"]:
                     raise ValueError("event does not match the rollout thread/current turn")
@@ -175,10 +177,79 @@ def owner_records(session):
                        message=dict(content=text))
 
 
+def keepalive(record, mode, now, owner_wait, force, prompt):
+    background = mode == "background"
+    state = record["turn_state"]
+    if background:
+        wait = state["background_wait"]
+        try:
+            started = timestamp(wait["started_at"]).timestamp()
+        except (ValueError, TypeError, AttributeError):
+            return "expired"
+        if not 0 <= now - started < min(43200, owner_wait):
+            return "expired"
+    thread = record["codex_thread_id"]
+    inp = record["turn_input"]
+    if inp["session_id"] != thread:
+        return "no-transcript"
+    session = read_session(record["codex_home"], record["worktree"], thread)
+    turns = session["turns"]
+    index = next((i for i, turn in enumerate(turns) if turn["id"] == inp["codex_turn_id"]), None)
+    if index is None or turns[index]["status"] != "completed":
+        return "no-transcript"
+    anchor = turns[index]
+    sent = False
+    pending = False
+    for turn in turns[index + 1:]:
+        inputs = [event["text"] for event in turn["events"] if event["kind"] == "input"]
+        if any(input_kind(text) != "keepalive" for text in inputs):
+            return "answered"
+        if len(inputs) != 1:
+            return "no-transcript"
+        sent |= inputs[0] == prompt
+        pending |= (turn["status"] != "completed"
+                    or not any(event["kind"] == "final" for event in turn["events"]))
+    finals = [event for event in anchor["events"] if event["kind"] == "final"]
+    if background:
+        tail = [line for line in finals[-1]["text"].rstrip().splitlines() if line.strip()] if finals else []
+        if tail[-2:] != [f"作業待ち: {wait['id']} {wait['started_at']}",
+                         f"状態: {state['value']} — {state['summary']}"]:
+            return "no-transcript"
+    else:
+        uuid = record["stop_uuid"]
+        if not uuid or not finals or finals[-1]["id"] != uuid or sum(
+            event["id"] == uuid for turn in turns for event in turn["events"] if event["kind"] == "final"
+        ) != 1:
+            return "no-transcript"
+    if pending:
+        return "pending"
+    if sent:
+        return "out-of-window"
+    try:
+        age = now - last_request_epoch(session)
+    except ValueError:
+        return "out-of-window"
+    if not 1500 <= age < 1800:
+        return "out-of-window"
+    if not background:
+        size = next((turn["request_input_tokens"] for turn in reversed(turns[:index + 1])
+                     if "request_at" in turn), None)
+        if type(size) is not int or size <= 0:
+            return "no-transcript"
+        if size >= force:
+            return "too-large"
+    return "ok " + session["turn_id"]
+
+
 if __name__ == "__main__":
     try:
         if sys.argv[1:2] == ["--last-request"]:
             print(last_request_epoch(read_session(*sys.argv[2:])))
+        elif sys.argv[1:2] == ["--keepalive"]:
+            path, mode, now, limit, force, prompt = sys.argv[2:]
+            result = keepalive(json.loads(Path(path).read_text()), mode, int(now), int(limit), int(force), prompt)
+            print(result)
+            sys.exit(0 if result.startswith("ok ") else 1)
         else:
             print(json.dumps(read_session(*sys.argv[1:])))
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:

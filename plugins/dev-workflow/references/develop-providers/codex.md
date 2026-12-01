@@ -122,7 +122,7 @@ Codex の親は、`epic-dispatch.sh wait --codex <account-home> <cwd> <thread>` 
 
 Codex 親は確認済みの account/cwd/thread の rollout にある最後の本体リクエストから25分の残り秒を使う（最大1500秒、経過済み・対応不明は0秒）。既定の wait は最初に stderr へ `wait limit <秒> (parent cache codex)`、対応不明なら `wait limit 0 (parent cache codex-unknown)` を出す。片付け待ちなど上限を明示する wait にも残り秒以下を渡す。対応不明で変化なしの timeout/exit 2 は読取不能の理由を記録して停止し、経過済みなら新しい本体リクエストを観測してから再開する。0秒の同じ待ちを即時に掛け直し続けない。25分は30分の期限に先立って戻る運用値。予約文の往復は期限の根拠に数えない。
 
-Codex 子は保存 account/home・cwd・thread/turn に対応する一本の実活動と Codex の期限根拠を使う。停止済みの子では実停止イベント ID の一致が必要。対応不明・複数候補・停止 ID 不一致は `skipped no-transcript`。送信直前に実状態と前景入力待ち・空欄・確認画面なしを再確認し、到達を確かめる。保存 CLI が Claude または欄なしなら [Claude 子の対応](claude.md#op-cache-keepalive) を使う。
+Codex 子は保存 account/home・cwd・thread/turn に対応する一本の rollout を読む。停止済みと作業待ちのどちらも、最後の確認済み本体リクエストから1500秒以上1800秒未満のとき、同じ停止または作業待ちの同じリクエストにつき一度だけ送る。停止済みの子では実停止イベント ID の一致が必要。対応不明・複数候補・停止 ID 不一致は `skipped no-transcript`。送信直前に実状態と前景入力待ち・空欄・確認画面なしを再確認し、保存 thread への到達を確かめる。保存 CLI が Claude または欄なしなら [Claude 子の対応](claude.md#op-cache-keepalive) を使う。
 
 <a id="op-child-state-sync"></a>
 ## op:child-state-sync

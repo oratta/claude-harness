@@ -4,6 +4,7 @@
 import datetime
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -71,18 +72,29 @@ def foreground(wt):
     if len(candidates) != 1:
         raise ValueError("expected exactly one Codex process in the worktree")
     pid = candidates[0]
-    homes = {Path(line[1:]).parent for line in lsof("-p", pid, "-Fn")
+    homes = {Path(line[1:]).parent.resolve() for line in lsof("-p", pid, "-Fn")
              if re.fullmatch(r"n/.*?/state_\d+\.sqlite", line)}
     if len(homes) != 1:
         raise ValueError("expected exactly one Codex state directory")
     return pid, homes.pop(), cwd
 
 
-def delivered(wt, since, text, expected_pid):
+def input_delivered(session, starts, text):
+    return any(event["kind"] == "input" and reader.timestamp(event["at"]) > starts
+               and event["text"] == text for event in session["turns"][-1]["events"])
+
+
+def delivered(wt, since, text, expected_pid, expected_home="", thread=""):
     pid, home, cwd = foreground(wt)
-    if pid != expected_pid:
+    if pid != expected_pid or (expected_home and home.resolve() != Path(expected_home).resolve()):
         return False
     starts = reader.timestamp(since)
+    if thread:
+        try:
+            session = reader.read_session(str(home), cwd, thread)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return thread if input_delivered(session, starts, text) else False
     matches = []
     for path in (home / "sessions").rglob("rollout-*.jsonl"):
         if path.stat().st_mtime <= starts.timestamp():
@@ -95,9 +107,15 @@ def delivered(wt, since, text, expected_pid):
     if len(matches) != 1:
         return False
     session = reader.read_session(str(home), cwd, matches[0])
-    events = session["turns"][-1]["events"]
-    return any(event["kind"] == "input" and reader.timestamp(event["at"]) > starts
-               and event["text"] == text for event in events)
+    return matches[0] if input_delivered(session, starts, text) else False
+
+
+def expected_identity():
+    attempt = os.environ.get("EPIC_CODEX_ATTEMPT")
+    if attempt:
+        selection = json.loads((Path(attempt) / "selection.json").read_text())
+        return selection["home"], "", Path(attempt)
+    return os.environ.get("EPIC_CODEX_HOME", ""), os.environ.get("EPIC_CODEX_THREAD", ""), None
 
 
 def main(args):
@@ -106,9 +124,28 @@ def main(args):
         if mode in ("orca", "tmux"):
             print(screen_reason(mode, sys.stdin.read()))
         elif mode == "foreground":
-            print(foreground(*values)[0])
+            home, thread, _ = expected_identity()
+            pid, observed, cwd = foreground(*values)
+            if home and observed != Path(home).resolve():
+                return 1
+            if thread:
+                session = reader.read_session(home, cwd, thread)
+                active = {Path(line[1:]).resolve() for line in lsof("-p", pid, "-Fn")
+                          if line.startswith("n/") and line.endswith(".jsonl")}
+                if Path(session["path"]).resolve() not in active:
+                    return 1
+                expected_turn = os.environ.get("EPIC_CODEX_TURN")
+                if expected_turn and expected_turn != session["turn_id"]:
+                    return 1
+            print(pid)
         elif mode == "delivered":
-            return 0 if delivered(*values) else 1
+            home, thread, attempt = expected_identity()
+            matched = delivered(*values, home, thread)
+            if not matched:
+                return 1
+            if attempt:
+                (attempt / "delivery.json").write_text(json.dumps(
+                    dict(home=home, worktree=str(Path(values[0]).resolve()), thread=matched)))
         else:
             return 2
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):

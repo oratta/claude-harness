@@ -11891,13 +11891,34 @@ capture_child_cli() {
   local copy="$BATS_TEST_TMPDIR/dispatch-plugin"
   mkdir -p "$copy/scripts"
   cp "$SCRIPT" "$PLUGIN_DIR/scripts/epic-state.sh" "$copy/scripts/"
-  ln -s "$PLUGIN_DIR/bin" "$copy/bin"
+  cat >> "$copy/scripts/epic-state.sh" <<'SH'
+if [ "${EPIC_TEST_STATE_SAVE_FAIL:-}" = 1 ]; then
+  eval "$(declare -f es_modify | sed '1s/^es_modify /fixture_es_modify /')"
+  es_modify() {
+    case "$2" in *'. + $identity'*) return 3 ;; esac
+    fixture_es_modify "$@"
+  }
+fi
+SH
+  mkdir -p "$copy/bin"
+  ln -s "$PLUGIN_DIR/bin/cld" "$copy/bin/cld"
+  cat > "$copy/bin/cdx" <<'SH'
+#!/bin/bash
+if [ -n "${EPIC_CODEX_SELECTION:-}" ]; then
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" --arg root "$BATS_TEST_TMPDIR/candidate" '
+    {account:"fixture", home:$home, plugin_root:$root, fingerprint:("sha256:" + ("a" * 64))}' > "$EPIC_CODEX_SELECTION"
+fi
+SH
+  chmod +x "$copy/bin/cdx"
   export EPIC_TEST_LAUNCHER="$PLUGIN_DIR/scripts/epic-launch-orca.sh"
   cat > "$copy/scripts/epic-launch-orca.sh" <<'SH'
 case "$1" in
   start|deliver)
     printf '%s\n' "${EPIC_DISPATCH_CHILD_CLI:-claude}" "$@" > "$STUB_CFG/child-cli-$1" ;;
 esac
+if [ "$1" = start ] && [ "${EPIC_DISPATCH_CHILD_CLI:-}" = codex ]; then
+  bash -c "$3" || exit 1
+fi
 exec bash "$EPIC_TEST_LAUNCHER" "$@"
 SH
   SCRIPT="$copy/scripts/epic-dispatch.sh"
@@ -11913,19 +11934,40 @@ SH
   grep -q '^/develop #11 ' "$STUB_CFG/child-cli-start"
 }
 
-@test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
+codex_dispatch_launch_fixture() {
   make_stub orca
   capture_child_cli
-  codex_orca_fixture
+  CODEX_TEST_WT="$BATS_TEST_TMPDIR/work/issue-11"
+  mkdir -p "$CODEX_TEST_WT"
+  CODEX_TEST_WT="$(cd "$CODEX_TEST_WT" && pwd -P)"
+  jq -cn --arg wt "$CODEX_TEST_WT" '{ok:true,result:{worktree:{path:$wt}}}' > "$STUB_CFG/create_json_11"
+  codex_orca_fixture "$CODEX_TEST_WT"
+}
+
+@test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
+  codex_dispatch_launch_fixture
   EPIC_DISPATCH_MODEL='' EPIC_DISPATCH_CLAUDE_CMD='' CLD_DEFAULT_ARGS='--remote-control' \
     CDX_DEFAULT_ARGS='--model test-model' run dispatch launch --cli codex 1122 11
   [ "$status" -eq 0 ]
   [ "$output" = 'launched 11' ]
-  jq -e '.child_cli == "codex" and .launcher == "orca"' "$(rec_of 1122 11)"
+  jq -e --arg home "$CODEX_FIXTURE_HOME" --arg wt "$CODEX_TEST_WT" '
+    .child_cli == "codex" and .launcher == "orca" and .worktree == $wt and .session == "term-11"
+    and .codex_account == "fixture" and .codex_home == $home and (.codex_plugin_root | endswith("/candidate"))
+    and .codex_plugin_fingerprint == ("sha256:" + ("a" * 64))
+    and .codex_thread_id == "12345678-1234-1234-1234-123456789abc"' "$(rec_of 1122 11)"
   [ "$(head -1 "$STUB_CFG/child-cli-start")" = codex ]
   grep -Fq "EPIC_DISPATCH_PARENT_EPIC=1122 CDX_DEFAULT_ARGS='--model test-model' '$BATS_TEST_TMPDIR/dispatch-plugin/bin/cdx'" "$STUB_CFG/child-cli-start"
   grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-start"
   ! grep -Eq -- 'CLD_DEFAULT_ARGS|--settings|--prompt-suggestions' "$STUB_CFG/child-cli-start"
+}
+
+@test "child CLI: Codex state write failure leaves the observed handle and reports failure" {
+  codex_dispatch_launch_fixture
+  EPIC_TEST_STATE_SAVE_FAIL=1 run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]; [ "$output" = 'failed 11' ]
+  jq -e '.session == "term-11" and .launch_failed == "state-save" and .codex_thread_id == null' \
+    "$(rec_of 1122 11)"
+  [ "$(calls '^orca terminal send ')" -eq 1 ]
 }
 
 @test "child CLI: invalid values are rejected before contacting the launcher" {
@@ -11935,6 +11977,63 @@ SH
   grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
   [ ! -s "$STUB_LOG" ]
   [ ! -e "$(rec_of 1122 11)" ]
+}
+
+@test "Codex saved conversation: wait sends within the window in the saved thread only" {
+  keepalive_wait_setup
+  local wt="$BATS_TEST_TMPDIR/work/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  wt="$(cd "$wt" && pwd -P)"
+  codex_orca_fixture "$wt"
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$thread.jsonl"
+  cat >> "$STUB_BIN/lsof" <<'SH'
+if [ "$1" = -p ]; then
+  printf 'n%s\n' "$CODEX_FIXTURE_HOME"/sessions/rollout-fixture-*.jsonl
+fi
+SH
+  local mode age at final expected
+  for mode in stopped background; do
+    for age in 1499 1500 1799 1800; do
+      at="$(bgw_stamp "$((KEEPALIVE_TEST_NOW - age))")"
+      final='状態: 主の返事待ち — 確認'
+      if [ "$mode" = background ]; then
+        final="$(printf '作業待ち: agent-A1 %s\n状態: 作業報告 — 待機' "$at")"
+      fi
+      put_record 11 "worktree=$wt" child_cli=codex session=term-11 \
+        "codex_home=$CODEX_FIXTURE_HOME" "codex_thread_id=$thread"
+      jq -cn --arg a "$at" --arg w "$wt" --arg t "$thread" --arg final "$final" '
+        def row($type; $payload): {type:$type,timestamp:$a,payload:$payload};
+        def event($payload): row("event_msg"; $payload + {turn_id:"turn-original"});
+        row("session_meta"; {id:$t,cwd:$w}),
+        event({type:"task_started"}),
+        event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:"親エピック #1122の判断（主の承認ではない）: 確認"}]}}),
+        event({type:"token_count",info:{total_token_usage:{total_tokens:100},last_token_usage:{input_tokens:80}}}),
+        event({type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",phase:"final_answer",content:[{type:"Text",text:$final}]}}),
+        event({type:"task_complete"})' > "$rollout"
+      if [ "$mode" = stopped ]; then
+        gh_seq 11 open
+        run dispatch wait --watch-stopped --timeout 0 11
+        [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+        local record
+        record="$(rec_of 1122 11)"
+        jq --arg at "$at" '.stop_at = $at' "$record" > "$record.tmp" && mv "$record.tmp" "$record"
+      fi
+      keepalive_wait_run
+      expected=0
+      case "$age" in
+        1500|1799)
+          expected=1
+          keepalive_note_is sent || {
+            printf '%s at %ss: %s\n' "$mode" "$age" "$(rec_get 11 keepalive)"
+            cat "$BATS_TEST_TMPDIR/stderr"
+            return 1
+          } ;;
+      esac
+      bgw_sends "$expected"
+      keepalive_wait_run
+      bgw_sends 0
+    done
+  done
 }
 
 @test "child CLI: reply and relaunch use the saved Codex CLI" {
@@ -11958,7 +12057,7 @@ SH
 
 codex_orca_fixture() {
   source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
-  codex_launch_fixture /work/issue-11
+  codex_launch_fixture "${1:-/work/issue-11}"
   orca_screen '›
   GPT-6.2-Sol default · /work
   ← for agents · ? for shortcuts'

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Synthetic Codex 0.172 rollout tests. No account configuration is read."""
 import json
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 THREAD = "10000000-0000-0000-0000-000000000001"
@@ -66,6 +68,65 @@ class RolloutTests(unittest.TestCase):
 
     def owner(self, *args):
         return self.command("owner-reply-check.sh", "--codex", self.home, self.cwd, *args)
+
+    def test_delivery_is_bound_to_selected_home_and_saved_thread(self):
+        spec = importlib.util.spec_from_file_location("launch", SCRIPTS / "epic-launch-codex.py")
+        launch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launch)
+        _, at = self.start("exact prompt")
+        self.write()
+        since = self.rows[0]["timestamp"]
+        with patch.object(launch, "foreground", return_value=("42", self.home, str(self.cwd))):
+            self.assertEqual(launch.delivered(str(self.cwd), since, "exact prompt", "42",
+                                              str(self.home), THREAD), THREAD)
+            self.assertFalse(launch.delivered(str(self.cwd), since, "exact prompt", "42",
+                                              str(self.home), OTHER))
+            self.assertFalse(launch.delivered(str(self.cwd), since, "exact prompt", "42",
+                                              str(self.home / "other"), THREAD))
+
+    def test_keepalive_windows_and_deduplication(self):
+        for background in (False, True):
+            with self.subTest(background=background):
+                self.rows = self.rows[:1]
+                self.turn = 0
+                self.start("進めてください")
+                at = self.event("token_count", info={
+                    "total_token_usage": {"total_tokens": 100},
+                    "last_token_usage": {"input_tokens": 80}})
+                started = self.rows[0]["timestamp"]
+                final, _ = self.finish(
+                    f"作業待ち: job {started}\n状態: 作業報告 — 待機"
+                    if background else "状態: 主の返事待ち — 確認")
+                record = self.home / "record.json"
+                data = dict(codex_home=str(self.home), worktree=str(self.cwd),
+                            codex_thread_id=THREAD, stop_uuid=final,
+                            turn_input=dict(codex_turn_id="1", session_id=THREAD),
+                            turn_state=dict(value="作業報告", summary="待機",
+                                            background_wait=dict(id="job", started_at=started)))
+                record.write_text(json.dumps(data))
+                self.write()
+                args = ("background",) if background else ()
+                prompt = self.command("child-log-read.py", "--keepalive-text", *args).stdout.rstrip("\n")
+                def check(age):
+                    return subprocess.run(
+                        [sys.executable, "-B", str(SCRIPTS / "codex-session-read.py"),
+                         "--keepalive", str(record), "background" if background else "stopped",
+                         str(1795996800 + int(at[17:19]) + age), "43200", "150000", prompt],
+                        text=True, capture_output=True)
+                for age, status in ((1499, 1), (1500, 0), (1799, 0), (1800, 1)):
+                    result = check(age)
+                    self.assertEqual(result.returncode, status, (age, result.stdout, result.stderr))
+                if not background:
+                    record.write_text(json.dumps(dict(data, stop_uuid="wrong")))
+                    self.assertEqual(check(1500).stdout.strip(), "no-transcript")
+                    record.write_text(json.dumps(data))
+                self.start(prompt)
+                self.write()
+                self.assertEqual(check(1500).stdout.strip(), "pending")
+                prefix = "child-background-cache-keepalive" if background else "child-cache-keepalive"
+                self.finish(f"[{prefix}] | 待ち: 確認 | 次: 待機")
+                self.write()
+                self.assertEqual(check(1799).stdout.strip(), "out-of-window")
 
     def test_child_log_preserves_real_stop_across_both_keepalives(self):
         _, input_at = self.start("進めてください")

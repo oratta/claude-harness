@@ -177,6 +177,18 @@ def diagnostic(row):
 
 
 def main(argv):
+    if len(argv) == 4 and argv[0] == 'epic-registry':
+        _, sid, home, output = argv
+        try:
+            rows = usage_view.read_codex_accounts(usage_view.default_paths()['accounts_file'])
+            account, = [row for row in rows if row['id'] == sid
+                        and str(Path(row['home']).resolve()) == home]
+            write_selection(output, {'codex': {'accounts': [
+                {key: account[key] for key in ('id', 'home', 'enabled')}]}})
+        except (OSError, ValueError):
+            sys.stderr.write('cdx: saved account missing, changed, or not writable\n')
+            return 1
+        return 0
     if not argv or argv[0] not in ('cdx', 'sbscllm'):
         sys.stderr.write('usage: subscription-launch.py cdx [args...] | sbscllm\n')
         return 2

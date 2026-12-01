@@ -166,7 +166,9 @@ send_and_confirm() {
   pane_ready "$pane" || return 1
   if [ "$child_cli" = codex ]; then
     local pid
-    pid="$(codex_check foreground "$wt")" && since="$(codex_send_time)" || return 1
+    [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || [ -z "${EPIC_CODEX_HANDLE:-}" ] || \
+      [ "$pane" = "$EPIC_CODEX_HANDLE" ] || return 1
+    pid="$(codex_check foreground "$wt")" && pane_ready "$pane" && since="$(codex_send_time)" || return 1
     type_line "$pane" "$text" && codex_confirm "$wt" "$since" "$text" "$pid"
     return
   fi
@@ -311,7 +313,8 @@ EOF_PANES
   esac
   if [ "$child_cli" = codex ]; then
     local pid
-    if pid="$(codex_check foreground "$1")" && since="$(codex_send_time)" \
+    if { [ -z "${EPIC_CODEX_HANDLE:-}" ] || [ "$pane" = "$EPIC_CODEX_HANDLE" ]; } \
+      && pid="$(codex_check foreground "$1")" && pane_ready "$pane" && since="$(codex_send_time)" \
       && type_line "$pane" "$2" && codex_confirm "$1" "$since" "$2" "$pid"; then
       echo sent; return 0
     fi
@@ -464,14 +467,18 @@ EOF
       resend_hint "$cand" "$wt" "$text" "$cmd" "$rprompt"
       echo "failed send"; exit 1
     fi
+    if [ "$child_cli" = codex ] && [ -n "${EPIC_CODEX_THREAD:-}" ] && [ -z "${EPIC_CODEX_ATTEMPT:-}" ]; then
+      echo "failed no-terminal"; exit 1
+    fi
     if [ -n "$panes" ]; then
       kill_panes "$wt" || { echo "failed close"; exit 1; }
     fi
     if start_session "$wt" "$cmd" "$rprompt"; then
       echo "relaunched ${START_RESULT#started }"; exit 0
     fi
-    stage="${START_RESULT#failed }"; stage="${stage%% *}"
-    [ "$stage" = terminal ] && stage=create
+    stage="${START_RESULT#failed }"
+    [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || stage="${stage%% *}"
+    [ "${stage%% *}" != terminal ] || stage="create${stage#terminal}"
     echo "failed $stage"; exit 1
     ;;
   keepalive) cmd_keepalive "$@"; exit $? ;;
