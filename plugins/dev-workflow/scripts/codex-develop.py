@@ -669,7 +669,7 @@ def write(path, value):
     tmp.replace(path)
 
 
-def prompt(phase, instructions, state, *, plugin_root=None):
+def prompt(phase, instructions, state, *, plugin_root=None, coordinator="claude"):
     # plugin_root is only the displayed root (the budget measurement passes a fixed value so the
     # prompt length does not depend on the install location). Sources are always read from ROOT.
     role, source = PHASES[phase]
@@ -701,9 +701,15 @@ def prompt(phase, instructions, state, *, plugin_root=None):
                 f'skills/pr-review-gate/stages/{s}.md' for s in ('prepare', 'review-run', 'reviewer-brief', 'triage', 'pass', 'hold')]
     elif phase == 'review':
         docs.append('skills/pr-review-gate/stages/reviewer-brief.md')
-    root_note = ''
+    docs.append('references/develop-operations.md')
+    provider = 'claude' if coordinator == 'claude' else 'codex'
+    root_note = f'''Loaded plugin root: {plugin_root or ROOT}
+Read references/develop-operations.md and references/develop-providers/{provider}.md at that same root.
+The coordinator host and role executor are separate. Use the named operation contracts;
+do not assume another host's tools or hooks ran.
+'''
     if phase in ('gate', 'review'):
-        root_note = f'''Plugin root: {plugin_root or ROOT}
+        root_note += f'''Plugin root: {plugin_root or ROOT}
 Work and changes stay in the cwd above. Plugin root is read-only: read canonical sources and their check scripts there. Read only the details an entry conditionally points to,
 resolving them at that moment: `stages/foo.md` resolves to <Plugin root>/skills/pr-review-gate/stages/foo.md
 and `skills/...` resolves to <Plugin root>/skills/... . Do not read details ahead of their condition.
@@ -716,16 +722,16 @@ a directory made with `mktemp -d`. Never create scratchpad/ or any other directo
 real work files stay in the cwd as usual.
 '''
     text = f'''Codex delegated develop phase: {phase}. Role: {role}.
-The Claude coordinator follows the canonical develop workflow; execute ONLY the requested assignment.
+The coordinator follows the canonical develop workflow; execute ONLY the requested assignment.
 Phase labels select role instructions, not an alternate workflow or mandatory sequence.
 The spec label includes the canonical decision whether specification is needed: it does not require
-creating a specification. Follow the same decision criteria and return contract as a Claude worker.
+creating a specification. Follow the same decision criteria and return contract as a canonical worker.
 The coordinator alone applies workflow prerequisites, reviews, checks and transitions.
 Account is fixed by the worker. Work only in {state['cwd']}.
 {root_note}{scratch_note}Do not spawn agents, invoke Claude, codex exec, or codex-companion. If an independent role is needed,
 return needs-reviewer/needs-decider with the exact request; the coordinator dispatches a fresh thread.
-Claude Agent/SendMessage/Skill/opsx operations in canonical references are provider-specific:
-use repository CLI equivalents for openspec only where available; do not pretend a Claude hook ran.
+Canonical operation names resolve through references/develop-operations.md and the host mapping.
+Use repository CLI equivalents for openspec only where available; do not pretend a hook ran.
 If required verification/permissions/tools are unavailable return blocked with evidence.
 {WRITER_TRANSPORT if role in WRITER_ROLES else PR_REVIEW_TRANSPORT if role in ('review', 'impl-review') else READER_TRANSPORT}
 Never merge or enable auto-merge. Do not claim quality success from transport completion.
@@ -856,7 +862,7 @@ def build_request(args):
     request = dict(request_id='develop-' + uuid.uuid4().hex, origin='manual',
                    account=execution['account'], model=tiers['model'], cwd=str(cwd), role=role,
                    codex_home=mapping[execution['account']],
-                   prompt=prompt(args.phase, 'Dispatch HEAD: ' + head + '\n' + Path(args.input).read_text(), state))
+                   prompt=prompt(args.phase, 'Dispatch HEAD: ' + head + '\n' + Path(args.input).read_text(), state, coordinator=args.coordinator))
     if 'effort' in execution:
         request['effort'] = execution['effort']
     if args.quota_margin_pct is not None:

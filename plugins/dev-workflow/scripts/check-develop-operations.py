@@ -110,7 +110,8 @@ def generated_prompts(root):
             inputs += [f'レビュー経路: adapter\n段: {stage}\n固定 HEAD と記録先に対する依頼。'
                        for stage in ('前提確認と重さ判定', '照合と振り分け', '合格処理', '保留の解除')]
         for i, instructions in enumerate(inputs):
-            yield f'prompt:{phase}:{i}', module.prompt(phase, instructions, {'cwd': '<worktree>'}, plugin_root='<plugin>')
+            for coordinator in ('claude', 'cli'):
+                yield f'prompt:{coordinator}:{phase}:{i}', module.prompt(phase, instructions, {'cwd': '<worktree>'}, plugin_root='<plugin>', coordinator=coordinator)
 
 
 def text_fields(value):
@@ -147,8 +148,8 @@ def hook_outputs(root):
             ('subagent-start-context.sh', {'agent_type':'dev-workflow:worker', 'agent_id':'fixture'}, {'CLAUDE_PLUGIN_ROOT':''}),
             ('team-mode-warning.sh', {}, {}),
             ('unattended-ask-guard.sh', {}, {}),
-            ('agent-model-guard.sh', {'tool_input':{'subagent_type':'general-purpose'}}, {}),
-            ('agent-model-guard.sh', {'tool_input':{'subagent_type':'dev-workflow:worker', 'model':'fable'}}, {}),
+            ('agent-model-guard.sh', {'tool_name':'Agent', 'tool_input':{'subagent_type':'general-purpose'}}, {}),
+            ('agent-model-guard.sh', {'tool_name':'Agent', 'tool_input':{'subagent_type':'dev-workflow:worker', 'model':'fable'}}, {}),
             ('subagent-stop-guard.sh', {'session_id':'fixture', 'agent_id':'fixture',
                 'agent_transcript_path':str(transcript), 'transcript_path':str(transcript), 'cwd':temp,
                 'background_tasks':[{'id':'fixture','type':'subagent','status':'running'},

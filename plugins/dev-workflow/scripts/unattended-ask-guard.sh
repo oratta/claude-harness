@@ -31,7 +31,7 @@ case "$mark" in
 esac
 
 # 理由文は固定。JSON の文字列に入れるので " と \ を含めない
-reason='[dev-workflow unattended-ask-guard] このセッションには無人の印 DEV_WORKFLOW_UNATTENDED がある（画面を見ている人がいない）ので、AskUserQuestion を拒否した。選択肢の画面は誰にも答えられず、セッションが止まる。AskUserQuestion は打ち直さず、質問はチャンネルに送ってターンを終える。依頼がチャンネルから届いたなら、その発言の開きタグの chat_id に、チャンネルの返信ツールで質問を送り、そのターンを終える。チャンネルから届いていなければ、そのセッションの運用（憲法・CLAUDE.md）が決める主への連絡先に送る。連絡先が分からなければ、記録先に質問をコメントして needs-approval を付けて止まる。選択肢は本文に番号付きで書き、文面は rules/communication-style.md の 3 番目の型（質問から書き、推奨まで出す）に従う。サブエージェントなら、質問を本体への return に書いて返る。'
+reason='[dev-workflow unattended-ask-guard] このセッションには無人の印 DEV_WORKFLOW_UNATTENDED がある（画面を見ている人がいない）ので、op:owner-ask を拒否した。選択肢の画面は誰にも答えられず、セッションが止まる。op:owner-ask は打ち直さず、質問はチャンネルに送ってターンを終える。依頼がチャンネルから届いたなら、その発言の開きタグの chat_id に、チャンネルの返信ツールで質問を送り、そのターンを終える。チャンネルから届いていなければ、そのセッションの運用（憲法・CLAUDE.md）が決める主への連絡先に送る。連絡先が分からなければ、記録先に質問をコメントして needs-approval を付けて止まる。選択肢は本文に番号付きで書き、文面は rules/communication-style.md の 3 番目の型（質問から書き、推奨まで出す）に従う。サブエージェントなら、質問を本体への return に書いて返る。'
 
 printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
 exit 0
