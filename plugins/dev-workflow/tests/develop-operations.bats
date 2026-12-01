@@ -6,6 +6,76 @@ setup() {
   export PLUGIN_DIR
 }
 
+@test "operations: decoded hook commands discover every registered target" {
+  run python3 -B - <<'PY'
+import importlib.util, json, os, shutil, subprocess, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+s = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+commands = [h['command'] for groups in json.loads((root/'hooks/hooks.json').read_text())['hooks'].values() for group in groups for h in group['hooks']]
+registered = {c.split('${CLAUDE_PLUGIN_ROOT}/')[1].split('"')[0] for c in commands}
+assert len(registered) == 15
+assert registered <= m.discover(root)
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'; shutil.copytree(root, copy)
+    # Indirect Codex registration must be discovered, not supplied by EXPLICIT.
+    m.EXPLICIT = tuple(p for p in m.EXPLICIT if p != 'hooks/codex/pretool-guard.py')
+    assert 'hooks/codex/pretool-guard.py' in m.discover(copy)
+    hooks = copy/'hooks/hooks.json'; data = json.loads(hooks.read_text())
+    data['hooks']['Stop'][0]['hooks'].append({'type':'command', 'command':'"${CLAUDE_PLUGIN_ROOT}/scripts/unlisted-fixture.sh"'})
+    hooks.write_text(json.dumps(data)); (copy/'scripts/unlisted-fixture.sh').write_text('exit 0\n')
+    result = subprocess.run(['python3', '-B', str(root/'scripts/check-develop-operations.py'), '--root', str(copy)], capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout
+    assert 'unknown target: scripts/unlisted-fixture.sh' in result.stderr, result.stderr
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "operations: eight hook fixtures extract nonempty text and reject missing text" {
+  run python3 -B - <<'PY'
+import importlib.util, os, shutil, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+s = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+outputs = list(m.hook_outputs(root))
+assert len(outputs) == 8
+assert all(text.strip() for _, text in outputs), outputs
+assert len([name for name, _ in outputs if name.endswith('agent-model-guard.sh')]) == 2
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'; shutil.copytree(root, copy)
+    for output in ('{}', ''):
+        (copy/'scripts/session-tripwires.sh').write_text("printf '%s' '" + output + "'\n")
+        try:
+            list(m.hook_outputs(copy))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('missing hook text accepted: ' + repr(output))
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "operations: real CLI accepts baseline and rejects separate file mutations" {
+  run python3 -B - <<'PY'
+import os, shutil, subprocess, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'; shutil.copytree(root, copy)
+    def check():
+        return subprocess.run(['python3', '-B', str(root/'scripts/check-develop-operations.py'), '--root', str(copy)], capture_output=True, text=True)
+    result = check(); assert result.returncode == 0, result.stderr
+    body = copy/'skills/develop/references/entry.md'; original = body.read_text()
+    body.write_text(original + '\nAgent(subagent_type: dev-workflow:worker)\n')
+    result = check(); assert result.returncode != 0 and 'forbidden Agent' in result.stderr, result.stderr
+    body.write_text(original)
+    provider = copy/'references/develop-providers/codex.md'
+    provider.write_text(provider.read_text().replace('## op:role-start', '## removed').replace('<a id="op-role-start"></a>', ''))
+    result = check(); assert result.returncode != 0 and 'operation set differs' in result.stderr and 'operation anchors differ' in result.stderr, result.stderr
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "operations: normal text accepts wiring only outside the body" {
   run python3 -B - <<'PY'
 import importlib.util, os

@@ -89,8 +89,15 @@ def discover(root):
                     'references/develop-providers/*.md'):
         found.update(str(p.relative_to(root)) for p in root.glob(pattern))
     # Both hook definitions are inputs, including the Codex adapter's indirect path.
-    hooks = (root / 'hooks/hooks.json').read_text()
-    found.update(re.findall(r'\$\{CLAUDE_PLUGIN_ROOT\}/([^"\s]+)', hooks))
+    for definition in ('hooks/hooks.json', 'hooks/codex/hooks.json'):
+        hooks = json.loads((root / definition).read_text())
+        for groups in hooks['hooks'].values():
+            for group in groups:
+                for hook in group['hooks']:
+                    command = hook.get('command', '')
+                    found.update(re.findall(r'\$\{CLAUDE_PLUGIN_ROOT\}/([^"\s]+)', command))
+                    if '${DEV_WORKFLOW_CODEX_GUARD_DIR}/pretool-guard.py' in command:
+                        found.add('hooks/codex/pretool-guard.py')
     return {p for p in found if (root / p).is_file()}
 
 
@@ -160,7 +167,10 @@ def hook_outputs(root):
                                     text=True, capture_output=True, cwd=temp, env=dict(env, **overrides), timeout=30)
             if result.returncode not in (0, 2) or not result.stdout.strip():
                 raise ValueError(f'hook fixture {name}:{i} failed to emit JSON: exit {result.returncode}: {result.stderr[:300]}')
-            yield 'scripts/'+name, '\n'.join(text_fields(json.loads(result.stdout)))
+            text = '\n'.join(text_fields(json.loads(result.stdout)))
+            if not text.strip():
+                raise ValueError(f'hook fixture {name}:{i} emitted no procedure text')
+            yield 'scripts/'+name, text
 
 
 def check(root):
