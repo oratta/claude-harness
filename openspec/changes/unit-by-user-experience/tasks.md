@@ -32,6 +32,6 @@
 
 ## 5. 仕上げ
 
-- [ ] 5.1 変更の記録を書く。触る範囲: plugins/dev-workflow/changes/1900.md（新規）
-- [ ] 5.2 読込量の予算を確かめ、超えたら文を削り、それでも超える分だけ値を動かす（理由を PR 本文用に return に書く）。触る範囲: tests/develop-orchestrator-reference-budget.txt:1-末尾、tests/develop-epic-scene-budget.txt:1-11、tests/develop-worker-stage-budget.txt:1-末尾、tests/gate-reading-budget.txt:1-末尾
+- [x] 5.1 変更の記録を書く。触る範囲: plugins/dev-workflow/changes/1900.md（新規）
+- [x] 5.2 読込量の予算を確かめ、超えたら文を削り、それでも超える分だけ値を動かす（理由を PR 本文用に return に書く）。触る範囲: tests/develop-orchestrator-reference-budget.txt:1-末尾、tests/develop-epic-scene-budget.txt:1-11、tests/develop-worker-stage-budget.txt:1-末尾、tests/gate-reading-budget.txt:1-末尾
 - [ ] 5.3 `./scripts/test.sh` と `./scripts/lint.sh` が exit 0。触る範囲: なし（実行だけ）
