@@ -2259,6 +2259,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   R="${SKILL_DIR}/references"
   make="$(awk '/^### 作り方/{f=1; next} /^### /{f=0} f' "$R/epic.md")"
   printf '%s\n' "$make" | grep -F '`## 触るファイル`' | grep -F '必須' | grep -qF 'repo 相対の実パス'
+  printf '%s\n' "$make" | grep -F '`## 触るファイル`' | grep -qF '`<番号>` のような置き換えの印を使わず番号を入れて'
   step1="$(grep '^1\. `scripts/epic-dispatch.sh launch' "$R/epic-loop.md")"
   printf '%s\n' "$step1" | grep -qF '欄を書き足してから `launch` に渡す'
   printf '%s\n' "$step1" | grep -qF '直接の依存を張ってから渡し直す'

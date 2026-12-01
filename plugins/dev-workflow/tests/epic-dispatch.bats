@@ -1186,7 +1186,9 @@ launch_ignores_idle_compact() {
   make_stub orca
   run dispatch launch 400 11 12
   [ "$status" -eq 0 ]
-  [ "$(calls '^gh ')" -eq 0 ]
+  # gh を呼ぶのは、触るファイルの欄を読む子 2 件の本文の取得だけ
+  [ "$(calls '^gh api repos/[^ ]*/issues/1[12] --jq \.body$')" -eq 2 ]
+  [ "$(calls '^gh ')" -eq 2 ]
 }
 
 @test "launch: skipped children and children whose worktree create failed get no comment" {
@@ -6596,7 +6598,9 @@ xnothing_made() {
   run dispatch launch 1122 genetta-inc/flatmate#1615
   [ "$status" -eq 0 ]
   [ "$output" = "skipped genetta-inc/flatmate#1615" ]
-  [ "$(calls '^git -C ')" -eq 0 ]
+  # git -C は、起動済みの子の触ったファイルを読む差分の 1 回だけ（clone 探しの remote get-url も fetch も無い）
+  [ "$(calls '^git -C [^ ]* -c core\.quotePath=false diff --name-only ')" -eq 1 ]
+  [ "$(calls '^git -C ')" -eq 1 ]
   [ "$(calls '^orca repo list')" -eq 0 ]
   [ "$(calls '^gh api repos/genetta-inc/flatmate$')" -eq 0 ]
 }
