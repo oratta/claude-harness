@@ -1,0 +1,410 @@
+[
+  {
+    "path": "agents/decider.md",
+    "kind": "common"
+  },
+  {
+    "path": "commands/develop.md",
+    "kind": "common"
+  },
+  {
+    "path": "docs/codex-develop.md",
+    "kind": "provider"
+  },
+  {
+    "path": "docs/codex-hook-inventory.md",
+    "kind": "provider"
+  },
+  {
+    "path": "hooks/codex/hooks.json",
+    "kind": "wiring"
+  },
+  {
+    "path": "hooks/codex/pretool-guard.py",
+    "kind": "output"
+  },
+  {
+    "path": "hooks/hooks.json",
+    "kind": "wiring"
+  },
+  {
+    "path": "references/claude-role-launch.md",
+    "kind": "provider"
+  },
+  {
+    "path": "references/codex-develop-exceptions.md",
+    "kind": "provider"
+  },
+  {
+    "path": "references/codex-develop-explicit.md",
+    "kind": "provider"
+  },
+  {
+    "path": "references/codex-develop.md",
+    "kind": "common"
+  },
+  {
+    "path": "scripts/agent-model-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/codex-develop.py",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/codex-hook-runtime.py",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/context-tripwire.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/develop-compact-reread.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/epic-child-state.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/git-destructive-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/git-guard-base-write-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/model-switch-recache-notice.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/prompt-tripwires-refresh.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/rm-permission-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/session-tripwires.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/subagent-start-context.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/subagent-stop-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/team-mode-warning.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/unattended-ask-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/unclear-reply-rephrase.sh",
+    "kind": "output"
+  },
+  {
+    "path": "skills/develop/SKILL.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/channel.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/child-background-wait.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/decision-criteria.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-child-stop.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-delegation.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-granularity.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-keepalive-watch.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-keepalive.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-loop.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-merge-wait.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-multirepo.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-stop.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-subagent.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic-worker-slots.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/epic.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/fix-check.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/gate-result.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/handover.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/idle-compaction-observation.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/light-path.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/parent-merge-criteria.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/parent-pass-criteria.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/pr-token-budget.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/pre-classification.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/procedure-freshness.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/reply-after-idle.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/return-declaration.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/gate-runner.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/screen-checker.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/spec-reviewer.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/worker.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/worker/common.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/worker/finish.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/worker/implement.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/roles/worker/spec.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/spec-decision.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/token-thresholds.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/worker-recovery.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/SKILL.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/declarations.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/authenticity-conversation.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/authenticity-delegated.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/authenticity-relayed.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/authenticity.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/carryover-judge.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/carryover.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/comment-parts.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/gate-triage-partitions.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/gate-triage.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/hold-categories.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/hold-resume.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/hold.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/issue-approved.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/no-point-check.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/pass-wording.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/pass.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/prepare-light.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/prepare-partitions.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/prepare-reviewer.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/prepare.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/review-run.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/reviewer-brief.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/triage-convergence.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/triage-epic.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/triage-escalation.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/triage-nonblocking.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/triage-row3.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/triage.md",
+    "kind": "common"
+  },
+  {
+    "path": "templates/escalation-tripwires.md",
+    "kind": "common"
+  },
+  {
+    "path": "references/develop-operations.md",
+    "kind": "common"
+  },
+  {
+    "path": "references/develop-providers/claude.md",
+    "kind": "provider"
+  },
+  {
+    "path": "references/develop-providers/codex.md",
+    "kind": "provider"
+  },
+  {
+    "path": "skills/develop/references/entry.md",
+    "kind": "common"
+  }
+]
