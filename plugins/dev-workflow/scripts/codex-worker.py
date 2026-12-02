@@ -2,7 +2,9 @@
 """Run one account-bound App Server turn in the foreground."""
 import argparse
 import base64
+import datetime
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -23,11 +25,11 @@ TERMINAL = {'completed', 'failed', 'interrupted'}
 AUTH_UNREADABLE_GRACE = 5.0
 # The writers run with no OS sandbox because the Claude subagent each one mirrors runs with
 # none either; a linked worktree's $GIT_DIR stays read-only under workspace-write, so commit
-# and branch creation cannot work there. The readers keep readOnly, which is the one limit
-# Claude also has (the decider holds Read/Grep/Glob and no shell).
+# and branch creation cannot work there. PR reviewers also need temporary writes for
+# tests; the other readers keep readOnly (the decider has no shell).
 ROLES = {'implement': 'danger-full-access', 'spec-write': 'danger-full-access',
-         'review': 'read-only', 'spec-review': 'read-only',
-         'impl-review': 'read-only', 'decider': 'read-only',
+         'review': 'danger-full-access', 'spec-review': 'read-only',
+         'impl-review': 'danger-full-access', 'decider': 'read-only',
          'explore': 'read-only', 'summarize': 'read-only'}
 # Reach matches the Claude subagent each role mirrors: the writers and the reviewers run
 # with a shell and gh, while the decider only has Read/Grep/Glob and fetches nothing. The
@@ -91,6 +93,14 @@ def child_env():
     # The child gets the parent's environment so the same role can finish the same work a
     # Claude subagent finishes; only DROPPED_ENV is withheld.
     return {k: v for k, v in os.environ.items() if k not in DROPPED_ENV}
+
+
+def review_snapshot(cwd):
+    def git(*args):
+        return subprocess.check_output(['git', '-C', cwd, *args], env=git_env(),
+                                       stderr=subprocess.DEVNULL).decode('utf-8', 'surrogateescape')
+    return {'head': git('rev-parse', 'HEAD').strip(),
+            'status': git('status', '--porcelain=v1', '--untracked-files=all', '-z')}
 
 
 def git_common_dir(cwd):
@@ -214,12 +224,52 @@ def reject_project_config(cwd, common):
     # The normal user config is intentionally replaced by runtime config, not a project layer.
     roots.discard(Path.home())
     require(not any((root/'.codex/config.toml').exists() for root in roots), 'unsupported_project_config')
+    require(not any((root/'.codex/hooks.json').exists() for root in roots), 'unsupported_project_hooks')
 
 
-def install_runtime(runtime, source):
+def hook_runtime_module():
+    spec = importlib.util.spec_from_file_location(
+        'codex_hook_runtime', Path(__file__).resolve().with_name('codex-hook-runtime.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def prepare_hooks(runtime):
+    try:
+        return hook_runtime_module().prepare(runtime)
+    except ValueError as error:
+        raise Rejected(str(error)) from None
+    except OSError:
+        raise Rejected('hook_runtime_source_unavailable') from None
+
+
+def shared_instructions(source):
+    # Trust the selected account's distributed generation, not its temporary outer text.
+    # Keep this parser self-contained: plugin cache installs do not include repo scripts/.
+    begin = b'<!-- BEGIN claude-harness shared instructions -->\n'
+    end = b'<!-- END claude-harness shared instructions -->\n'
+    try:
+        data = (Path(source)/'AGENTS.md').read_bytes()
+    except OSError:
+        raise Rejected('shared_instructions_sync_required') from None
+    require(data.count(begin.rstrip()) == 1 and data.count(end.rstrip()) == 1
+            and begin in data and end in data, 'shared_instructions_sync_required')
+    start, stop = data.index(begin), data.index(end)
+    require(start < stop, 'shared_instructions_sync_required')
+    return data[start:stop+len(end)]
+
+
+def install_runtime(runtime, source, instructions):
     (runtime/'auth.json').symlink_to(Path(source)/'auth.json')
-    (runtime/'config.toml').write_text('cli_auth_credentials_store = "file"\n[features]\napps = false\n')
-    os.chmod(runtime/'config.toml', 0o600)
+    config = runtime/'config.toml'
+    config.write_text('cli_auth_credentials_store = "file"\n[features]\napps = false\n')
+    os.chmod(config, 0o600)
+    # Hook preparation accepts only the minimal auth/config pair. Add the selected
+    # shared block and its capacity after validation, without relaxing that boundary.
+    prepare_hooks(runtime)
+    (runtime/'AGENTS.md').write_bytes(instructions)
+    config.write_text('project_doc_max_bytes = 131072\n'+config.read_text())
     return runtime
 
 
@@ -228,11 +278,17 @@ def foreground_runtime(job, source, cwd, common):
     # caller's temporary area (TMPDIR when set, the platform default otherwise). What the
     # App Server and its children receive as TMPDIR/TMPPREFIX is untouched.
     reject_project_config(cwd, common)
+    instructions = shared_instructions(source)
     base = Path(tempfile.mkdtemp(prefix='codex-run-'))
     os.chmod(base, 0o700)
     runtime = base/job
     runtime.mkdir(mode=0o700)
-    return install_runtime(runtime, source)
+    try:
+        return install_runtime(runtime, source, instructions)
+    except Exception:
+        # The caller cannot own cleanup until this function returns the runtime.
+        shutil.rmtree(base, ignore_errors=True)
+        raise
 
 
 def discard_runtime(runtime):
@@ -240,17 +296,28 @@ def discard_runtime(runtime):
     (runtime/'auth.json').unlink(missing_ok=True)
 
 
+# One lookup of the caller's chain may take this long in total, however many links it walks;
+# the watcher's 30-second budget below counts on it.
+LOOKUP_TIMEOUT = 2
+
+
 def ancestors(pid):
     # The direct parent is a shell wrapper whenever the caller starts this in the background,
     # so the whole chain identifies the caller: if any link disappears the rest is reparented
     # and the chain no longer matches. A recycled PID cannot fake the entire chain.
+    # A lookup that fails or runs out of time ends in -1.
     chain = []
+    deadline = time.monotonic()+LOOKUP_TIMEOUT
     while pid > 1 and len(chain) < 64:
         chain.append(pid)
         try:
+            left = deadline-time.monotonic()
+            if left <= 0:
+                raise subprocess.TimeoutExpired('ps', LOOKUP_TIMEOUT)
             pid = int(subprocess.check_output(['ps', '-o', 'ppid=', '-p', str(pid)],
-                                              text=True, stderr=subprocess.DEVNULL).strip())
-        except (subprocess.CalledProcessError, ValueError, OSError):
+                                              text=True, stderr=subprocess.DEVNULL,
+                                              timeout=left).strip())
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, OSError):
             chain.append(-1)
             break
     return chain
@@ -340,9 +407,15 @@ def quota_available(result, margin, inflight):
     require(found, 'quota_unknown')
 
 
+# Rpc.close waits up to three times this long: after closing stdin, after SIGTERM, after SIGKILL.
+CLOSE_WAIT = 3
+
+
 class Rpc:
     def __init__(self, home, cwd):
         env = child_env()
+        hooks = hook_runtime_module()
+        env.update(hooks.guard_environment())
         env['CODEX_HOME'] = home
         self.proc = subprocess.Popen(['codex', 'app-server', '-c', 'model_provider="openai"'], cwd=cwd, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -436,14 +509,14 @@ class Rpc:
         except BrokenPipeError:
             pass
         try:
-            self.proc.wait(timeout=3)
+            self.proc.wait(timeout=CLOSE_WAIT)
         except subprocess.TimeoutExpired:
             self.proc.terminate()
             try:
-                self.proc.wait(timeout=3)
+                self.proc.wait(timeout=CLOSE_WAIT)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-                self.proc.wait(timeout=3)
+                self.proc.wait(timeout=CLOSE_WAIT)
         self.proc.stdout.close()
 
 
@@ -487,7 +560,9 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
     inflight = recorder.inflight(account)
     quota_available(limits, account['quota_margin_pct'], inflight)
     thread_result = rpc.request('thread/start', {'cwd': cwd, 'model': model,
-        'sandbox': sandbox, 'approvalPolicy': 'never', 'modelProvider': 'openai'})['thread']
+        'sandbox': sandbox, 'approvalPolicy': 'never', 'modelProvider': 'openai',
+        # Only the prepared temporary runtime is used for this thread.
+        'config': dict(hook_runtime_module().THREAD_CONFIG)})['thread']
     thread = thread_result['id']
     state.thread_id = thread
     recorder.record_thread(thread)
@@ -633,18 +708,62 @@ class ForegroundRecorder:
         return self.deadline is None and self.stop.is_set()
 
 
-def watch_caller(stop, chain, interval=1):
+WATCH_INTERVAL = 1
+# Room for the main flow to see the stop flag (it polls every .25 seconds) and for the
+# process to exit after Rpc.close.
+STOP_SLACK = 1
+# The spec gives 30 seconds from the caller's loss to both processes being gone. After the
+# flag is raised the interrupt may wait out the grace period and Rpc.close may wait three
+# times; the watcher sees the flag's cause up to one interval and one lookup later than the
+# window it tolerates failed lookups for. Those add up to 6+1+2+1+10+9 = 29 seconds.
+LOOKUP_FAILURE_WINDOW = 6
+
+
+def settled_ancestors(pid, attempts=5):
+    # A lookup that failed ends in -1; it describes the lookup, not the caller. Retry so the
+    # baseline the watcher compares against is a complete chain.
+    chain = ancestors(pid)
+    while chain[-1:] == [-1] and attempts > 1:
+        attempts -= 1
+        time.sleep(.1)
+        chain = ancestors(pid)
+    return chain
+
+
+def watch_caller(stop, chain, since, interval=WATCH_INTERVAL):
+    # chain is a complete baseline; since is when the caller was last known to be there.
     while not stop.wait(interval):
-        if ancestors(os.getppid()) != chain:
+        begun = time.monotonic()
+        current = ancestors(os.getppid())
+        if current[-1:] != [-1]:
+            if current != chain:
+                stop.set()
+                return
+            since = begun
+            continue
+        # ps failed under load. The part that was read still has to agree with the baseline;
+        # only an unreadable remainder is skipped, and only within the window.
+        seen = current[:-1]
+        if seen != chain[:len(seen)] or time.monotonic()-since >= LOOKUP_FAILURE_WINDOW:
             stop.set()
             return
 
 
+def utc_timestamp():
+    # Wall clock in UTC to the second: the consumption comment copies it into 開始= / 終了=,
+    # which the reader compares with reset times. A monotonic clock is not a time of day.
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
 def run(request_path):
+    # Taken before the request is read, so every result, failed or not, carries it.
+    started_at = utc_timestamp()
     execution = None
     state = TurnState()
     status = text = error_kind = None
     rpc = runtime = None
+    review_integrity = None
+    review_cwd = None
     try:
         payload = json.loads(Path(request_path).read_text())
         require(isinstance(payload, dict), 'invalid_request')
@@ -661,6 +780,14 @@ def run(request_path):
         validate_request(payload)
         execution = execution_metadata(payload)
         execution['requested']['account'] = label or None
+        if payload['role'] in ('review', 'impl-review'):
+            review_integrity = {'valid': False, 'reason': 'snapshot_failed',
+                                'before': None, 'after': None}
+            try:
+                review_integrity['before'] = review_snapshot(payload['cwd'])
+            except Exception:
+                raise Rejected('review_snapshot_failed') from None
+            review_cwd = payload['cwd']
         home = Path(source).expanduser().resolve()
         require((home/'auth.json').is_file(), 'codex_home_not_found')
         # Identity comes from the CODEX_HOME the request named, so the match is self-contained:
@@ -671,8 +798,11 @@ def run(request_path):
         # main flow, which checks it at the entry.
         for number in (signal.SIGTERM, signal.SIGINT):
             signal.signal(number, lambda *_: stop.set())
-        threading.Thread(target=watch_caller, args=(stop, ancestors(os.getppid())),
-                         daemon=True).start()
+        since = time.monotonic()
+        caller = settled_ancestors(os.getppid())
+        # A baseline that could not be read in full cannot tell a lost caller from a slow ps.
+        require(caller[-1:] != [-1], 'caller_lookup_failed')
+        threading.Thread(target=watch_caller, args=(stop, caller, since), daemon=True).start()
         recorder = ForegroundRecorder(execution, stop)
         common = git_common_dir(payload['cwd'])
         runtime = foreground_runtime(payload['request_id'], str(home), payload['cwd'], common)
@@ -699,9 +829,24 @@ def run(request_path):
             if runtime:
                 discard_runtime(runtime)
                 shutil.rmtree(runtime.parent, ignore_errors=True)
+    if review_cwd is not None:
+        try:
+            review_integrity['after'] = review_snapshot(review_cwd)
+            valid = review_integrity['before'] == review_integrity['after']
+            review_integrity.update(valid=valid, reason=None if valid else 'target_changed')
+        except Exception:
+            review_integrity.update(valid=False, reason='snapshot_failed')
+    if review_integrity is not None and not review_integrity['valid']:
+        error_kind = error_kind or ('review_target_changed' if
+            review_integrity['reason'] == 'target_changed' else 'review_snapshot_failed')
+    # The wall clock can step back during the run; the fixed-width format orders as text,
+    # so holding the end at the start keeps started_at from coming after ended_at.
+    ended_at = max(started_at, utc_timestamp())
     print(json.dumps({'text': text or None, 'status': status, 'usage': state.usage,
                       'execution': execution, 'thread_id': state.thread_id,
-                      'turn_id': state.turn_id, 'error_kind': error_kind}))
+                      'turn_id': state.turn_id, 'error_kind': error_kind,
+                      'review_integrity': review_integrity,
+                      'started_at': started_at, 'ended_at': ended_at}))
     raise SystemExit(0 if status == 'completed' and error_kind is None else 2)
 
 

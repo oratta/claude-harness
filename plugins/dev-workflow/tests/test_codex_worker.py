@@ -1,5 +1,8 @@
 import base64
+import contextlib
+import datetime
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-worker.py'
 DEVELOP = SCRIPT.parent / 'codex-develop.py'
@@ -40,6 +44,11 @@ for line in sys.stdin:
  m=json.loads(line); method=m.get('method'); rid=m.get('id')
  m['fixtureTmp']=info
  m['runtimeConfig']=(runtime/'config.toml').read_text()
+ m['runtimeAgents']=(runtime/'AGENTS.md').read_text()
+ m['runtimeMode']=runtime.stat().st_mode & 0o777
+ m['runtimeHooks']=json.loads((runtime/'hooks.json').read_text()) if (runtime/'hooks.json').exists() else None
+ m['serverArgs']=sys.argv[1:]
+ m['guardEnv']={k:v for k,v in os.environ.items() if k.startswith(('DEV_WORKFLOW_', 'CAPABILITY_REGISTRY_'))}
  for name in ('calls.jsonl','calls-'+job+'.jsonl'):
   with (home/name).open('a') as f:f.write(json.dumps(m)+'\n')
  if rid is None:continue
@@ -65,6 +74,8 @@ for line in sys.stdin:
  if method==config.get('deafen_after'):
   while True:time.sleep(60)
  if method=='turn/start':
+  if config.get('mutation'):
+   subprocess.run([sys.executable,'-c',config['mutation']],check=True)
   if not config.get('quiet'):print(json.dumps({'method':'item/started','params':{'threadId':'thread','turnId':'turn'}}),flush=True)
   if config.get('usage'):print(json.dumps({'method':'thread/tokenUsage/updated','params':{'threadId':'thread','turnId':'turn','tokenUsage':config['usage']}}),flush=True)
   if config.get('complete_on'):
@@ -122,6 +133,11 @@ class ForegroundTest(unittest.TestCase):
         home = self.root/name;home.mkdir()
         (home/'auth.json').write_text(self.auth_text(email, 'fixture-'+name))
         (home/'fixture.json').write_text('{}')
+        (home/'AGENTS.md').write_text(
+            '<!-- BEGIN claude-harness shared instructions -->\n'
+            '共通の指示 '+name+'\n'
+            '<!-- END claude-harness shared instructions -->\n'
+            '区画外の一時指示\n')
         return home
 
     def auth_text(self, email, account_id, access='initial'):
@@ -211,6 +227,17 @@ class ForegroundTest(unittest.TestCase):
         out = subprocess.run(['pgrep','-P',str(pid)],text=True,capture_output=True)
         return [int(s) for s in out.stdout.split()]
 
+    def await_children(self, pid, what, deadline=30):
+        # A process table read right after an event can still miss a child that is being
+        # spawned, so wait until the count is the expected one instead of reading it once.
+        stop = time.monotonic()+deadline
+        found = self.children(pid)
+        while len(found) != 1 and time.monotonic() < stop:
+            time.sleep(.05)
+            found = self.children(pid)
+        self.assertEqual(len(found),1,'expected one '+what)
+        return found[0]
+
     def alive(self, pid):
         try:
             os.kill(pid, 0)
@@ -254,6 +281,72 @@ class ForegroundTest(unittest.TestCase):
         self.assertFalse(any(m.get('method') in ('thread/start','turn/start')
                              for m in self.calls('unsupported')))
 
+    def test_runtime_hooks_pin_paths_and_preserve_mode_for_every_role(self):
+        plugin = SCRIPT.resolve().parents[1]
+        expected = {
+            'DEV_WORKFLOW_CODEX_GUARD_DIR': str(plugin/'hooks/codex'),
+            'DEV_WORKFLOW_CODEX_GIT_GUARD': str(plugin/'scripts/git-destructive-guard.sh'),
+            'DEV_WORKFLOW_CODEX_SECRET_GUARD': str(plugin.parent/'capability-registry/scripts/secret-guard.sh'),
+            'DEV_WORKFLOW_CODEX_ASK_GUARD': str(plugin/'scripts/unattended-ask-guard.sh')}
+        for name in ('config.toml', 'hooks.json', 'requirements.toml'):
+            (self.home/name).write_text('original-'+name)
+        for inherited in (False, True):
+            for key in expected:
+                if inherited:
+                    self.env[key] = '/other/distribution'
+                else:
+                    self.env.pop(key, None)
+            self.env.update(DEV_WORKFLOW_UNATTENDED='1', DEV_WORKFLOW_GIT_GUARD='off',
+                            CAPABILITY_REGISTRY_SECRET_GUARD='off')
+            for role in worker_module.ROLES:
+                job = 'hooks-'+role+str(inherited)
+                with self.subTest(inherited=inherited, role=role):
+                    self.run_cli(job, role=role)
+                    call = self.calls(job)[0]
+                    self.assertNotIn('--dangerously-bypass-hook-trust', call['serverArgs'])
+                    self.assertNotIn('bypass_hook_trust=true', call['serverArgs'])
+                    thread = next(m['params'] for m in self.calls(job)
+                                  if m.get('method') == 'thread/start')
+                    self.assertEqual(thread['config'], {'bypass_hook_trust': True})
+                    self.assertIsNotNone(call['runtimeHooks'])
+                    self.assertEqual(call['runtimeAgents'],
+                                     (self.home/'AGENTS.md').read_text().split('区画外')[0])
+                    self.assertIn('project_doc_max_bytes = 131072', call['runtimeConfig'])
+                    for key, value in expected.items():
+                        self.assertEqual(call['guardEnv'][key], value)
+                    self.assertEqual(call['guardEnv']['DEV_WORKFLOW_UNATTENDED'], '1')
+                    self.assertEqual(call['guardEnv']['DEV_WORKFLOW_GIT_GUARD'], 'off')
+                    self.assertEqual(call['guardEnv']['CAPABILITY_REGISTRY_SECRET_GUARD'], 'off')
+                    self.assertFalse(Path(call['fixtureTmp']['env']['CODEX_HOME']).exists())
+        for name in ('config.toml', 'hooks.json', 'requirements.toml'):
+            self.assertEqual((self.home/name).read_text(), 'original-'+name)
+
+    def test_project_hook_source_is_refused_before_server_start(self):
+        directory = self.cwd/'.codex'; directory.mkdir()
+        (directory/'hooks.json').write_text('{}')
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'unsupported_project_hooks')
+        self.assertEqual(self.calls(), [])
+
+    def test_hook_preparation_failure_has_no_server_and_cleans_runtime(self):
+        parent = self.root/'temporary'; parent.mkdir()
+        request = self.request()
+        with patch.dict(os.environ, TMPDIR=str(parent)), \
+                patch.object(worker_module, 'prepare_hooks', side_effect=worker_module.Rejected('hook_runtime_dependency_missing')), \
+                patch.object(worker_module, 'Rpc') as server, \
+                patch.object(worker_module.threading, 'Thread'), \
+                patch.object(worker_module.signal, 'signal'), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            # tempfile caches its default, so explicitly choose the fixture's directory.
+            with patch.object(worker_module.tempfile, 'tempdir', str(parent)):
+                with self.assertRaises(SystemExit) as exit:
+                    worker_module.run(request)
+            self.assertEqual(exit.exception.code, 2)
+            server.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue())['error_kind'], 'hook_runtime_dependency_missing')
+            self.assertEqual(list(parent.iterdir()), [])
+        self.assertEqual(self.calls(), [])
+
     def test_all_role_policies_remain_restricted(self):
         temporary = self.root/'t';temporary.mkdir()
         self.env['TMPDIR'] = str(temporary)
@@ -265,7 +358,7 @@ class ForegroundTest(unittest.TestCase):
             calls = self.calls(job)
             thread = next(m['params'] for m in calls if m.get('method') == 'thread/start')
             turn = next(m['params'] for m in calls if m.get('method') == 'turn/start')
-            expected = 'danger-full-access' if role in ('implement', 'spec-write') else 'read-only'
+            expected = 'danger-full-access' if role in ('implement', 'spec-write', 'review', 'impl-review') else 'read-only'
             self.assertEqual(thread['sandbox'], expected)
             self.assertEqual(thread['approvalPolicy'], 'never')
             self.assertEqual(turn['approvalPolicy'], 'never')
@@ -279,6 +372,89 @@ class ForegroundTest(unittest.TestCase):
             self.assertEqual(info['path'], str(temporary))
             self.assertEqual(info['prefix'], str(temporary/'caller-zsh'))
             self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_review_integrity_foreground(self):
+        for role in ('review', 'impl-review'):
+            for mutation in ('none', 'head', 'tracked', 'add', 'delete', 'snapshot-fail'):
+                with self.subTest(role=role, mutation=mutation):
+                    # Each case starts dirty; identical dirty snapshots remain valid.
+                    untracked = self.cwd/'untracked file\nname'
+                    untracked.write_text('before')
+                    tracked = self.cwd/'tracked'
+                    tracked.write_text('before')
+                    self.git(self.cwd, 'add', 'tracked')
+                    actions = {
+                        'none': 'pass',
+                        'head': "subprocess.run(['git','-c','user.name=Fixture','-c','user.email=f@invalid','commit','--allow-empty','-qm','next'],check=True)",
+                        'tracked': "Path('tracked').write_text('changed')",
+                        'add': "Path('added').write_text('new')",
+                        'delete': "Path('untracked file\\nname').unlink()",
+                        'snapshot-fail': "Path('.git').rename('.git.saved')",
+                    }
+                    job = role+'-'+mutation
+                    self.config(job, mutation='from pathlib import Path; import subprocess; '+actions[mutation],
+                                usage={'inputTokens': 12})
+                    r = self.run_cli(job, role=role, code=0 if mutation == 'none' else 2)
+                    integrity = r['review_integrity']
+                    self.assertEqual(integrity['valid'], mutation == 'none')
+                    self.assertEqual(integrity['reason'], None if mutation == 'none' else
+                                     'snapshot_failed' if mutation == 'snapshot-fail' else 'target_changed')
+                    self.assertIn('untracked file\nname\x00', integrity['before']['status'])
+                    self.assertEqual(r['text'], 'DONE')
+                    self.assertEqual(r['status'], 'completed')
+                    self.assertEqual(r['usage'], {'inputTokens': 12})
+                    self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+                    self.assertEqual(r['error_kind'], None if mutation == 'none' else
+                                     'review_snapshot_failed' if mutation == 'snapshot-fail' else 'review_target_changed')
+                    if mutation == 'snapshot-fail':
+                        self.assertIsNone(integrity['after'])
+                        (self.cwd/'.git.saved').rename(self.cwd/'.git')
+                    if (self.cwd/'added').exists():
+                        (self.cwd/'added').unlink()
+
+    def test_review_snapshot_failure_prevents_thread(self):
+        with patch.object(worker_module, 'review_snapshot', side_effect=OSError), \
+                patch.object(worker_module, 'Rpc') as rpc, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as stopped:
+                worker_module.run(self.request(role='review'))
+        self.assertEqual(stopped.exception.code, 2)
+        rpc.assert_not_called()
+        r = json.loads(output.getvalue())
+        self.assertEqual(r['review_integrity'], {
+            'valid': False, 'reason': 'snapshot_failed', 'before': None, 'after': None})
+        self.assertEqual(r['error_kind'], 'review_snapshot_failed')
+
+    def test_non_review_integrity_is_null(self):
+        self.assertIsNone(self.run_cli()['review_integrity'])
+
+    def test_review_failure_keeps_error_and_compares_target(self):
+        for status in ('failed', 'interrupted'):
+            for changed in (False, True):
+                job = status+str(changed)
+                self.config(job, completed_turn={'status': status}, usage={'inputTokens': 9},
+                            mutation="from pathlib import Path; Path('"+job+"').touch()" if changed else 'pass')
+                r = self.run_cli(job, role='impl-review', code=2)
+                self.assertEqual(r['status'], status)
+                self.assertEqual(r['review_integrity']['valid'], not changed)
+                self.assertIsNotNone(r['review_integrity']['after'])
+                if status == 'failed':
+                    self.assertNotIn(r['error_kind'], ('review_target_changed', 'review_snapshot_failed'))
+                else:
+                    self.assertEqual(r['error_kind'], 'review_target_changed' if changed else None)
+                self.assertEqual(r['usage'], {'inputTokens': 9})
+                self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+
+    def test_review_snapshot_ignores_parent_git_redirection(self):
+        self.env.update(GIT_DIR=str(self.repo/'.git'), GIT_WORK_TREE=str(self.repo),
+                        GIT_INDEX_FILE=str(self.root/'wrong-index'), GIT_CONFIG_COUNT='1',
+                        GIT_CONFIG_KEY_0='status.showUntrackedFiles', GIT_CONFIG_VALUE_0='no')
+        (self.cwd/'only-here').touch()
+        r = self.run_cli(role='review')
+        self.assertTrue(r['review_integrity']['valid'])
+        self.assertEqual(r['review_integrity']['before']['head'],
+                         self.git(self.cwd, 'rev-parse', 'HEAD').stdout.decode().strip())
+        self.assertIn('only-here\x00', r['review_integrity']['before']['status'])
 
         self.config('quota', pct=100)
         quota = self.run_cli('quota', code=2)
@@ -424,6 +600,35 @@ class ForegroundTest(unittest.TestCase):
         (self.home/'config.toml').write_text('[mcp_servers.external]\ncommand="danger"\n')
         self.assertEqual(self.run_cli()['status'], 'completed')
         self.assertNotIn('external', self.calls()[0]['runtimeConfig'])
+
+    def test_runtime_copies_selected_shared_block_only(self):
+        (self.other/'config.toml').write_text('[mcp_servers.external]\ncommand="danger"\n')
+        self.config(home=self.other, email='other@example.invalid')
+        self.assertEqual(self.run_cli(codex_home=str(self.other))['status'], 'completed')
+        call = self.calls(home=self.other)[0]
+        self.assertEqual(call['runtimeAgents'],
+                         (self.other/'AGENTS.md').read_text().split('区画外')[0])
+        self.assertIn('project_doc_max_bytes = 131072', call['runtimeConfig'])
+        self.assertNotIn('external', call['runtimeConfig'])
+        self.assertEqual(call['runtimeMode'], 0o700)
+
+    def test_missing_or_broken_shared_instructions_stop_before_server(self):
+        begin = '<!-- BEGIN claude-harness shared instructions -->\n'
+        end = '<!-- END claude-harness shared instructions -->\n'
+        for i, text in enumerate((None, 'unmanaged', begin, end, end+begin,
+                                  begin+begin+end, begin+end+end,
+                                  begin+'rule\n'+begin+'body\n'+end,
+                                  begin+'rule\n'+end+'body\n'+end)):
+            with self.subTest(text=text):
+                agents = self.home/'AGENTS.md'
+                if text is None:
+                    agents.unlink(missing_ok=True)
+                else:
+                    agents.write_text(text)
+                job = 'missing'+str(i)
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['error_kind'], 'shared_instructions_sync_required')
+                self.assertEqual(self.calls(job), [])
 
     def test_changed_auth_never_starts_server(self):
         self.config(change_auth_at='account/read',
@@ -714,16 +919,57 @@ class ForegroundTest(unittest.TestCase):
         self.assertEqual(execution['evidence']['effort'],'turn/start:result.turn.effort')
         self.assertEqual(execution['evidence']['executor'],'transport:codex-app-server')
 
+    TIMESTAMP = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+
+    @staticmethod
+    def utc_now():
+        # Seconds precision, truncated, matching the worker's own format.
+        return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    def test_foreground_result_carries_the_start_and_end_of_the_run(self):
+        # #1321: the consumption comment copies these into 開始= / 終了=, so a completed run
+        # must carry both, in UTC, and within the time the caller spent waiting for it.
+        self.config(usage={'inputTokens':12,'outputTokens':3})
+        before = self.utc_now()
+        r = self.run_cli()
+        after = self.utc_now()
+        self.assertEqual(r['status'],'completed')
+        for key in ('started_at','ended_at'):
+            self.assertRegex(r[key], self.TIMESTAMP, key)
+        self.assertLessEqual(before, r['started_at'])
+        self.assertLessEqual(r['started_at'], r['ended_at'])
+        self.assertLessEqual(r['ended_at'], after)
+
+    def test_end_is_not_before_the_start_when_the_clock_steps_back(self):
+        # #1321 F1: the spec forbids started_at after ended_at. The wall clock can step back
+        # (NTP) between the two readings, so the end must be held at the start.
+        readings = iter(['2026-11-12T10:00:05Z', '2026-11-12T10:00:00Z'])
+        original = worker_module.utc_timestamp
+        worker_module.utc_timestamp = lambda: next(readings)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stopped:
+                worker_module.run(str(self.root/'missing-request.json'))
+        finally:
+            worker_module.utc_timestamp = original
+        self.assertEqual(stopped.exception.code, 2)
+        r = json.loads(out.getvalue().splitlines()[-1])
+        self.assertEqual(r['started_at'], '2026-11-12T10:00:05Z')
+        self.assertEqual(r['ended_at'], '2026-11-12T10:00:05Z')
+
     def develop(self, *args, code=0):
         p = subprocess.run([sys.executable,str(DEVELOP),*args],env=self.env,text=True,capture_output=True,timeout=60)
         self.assertEqual(p.returncode,code,p.stdout+p.stderr)
         return json.loads(p.stdout.splitlines()[-1])
 
     def test_request_built_by_the_adapter_runs_exactly_as_written(self):
-        roles = {role:{'executor':'codex','account':'personal','model':'fixture-model','effort':'low'}
+        # #614: a version 2 profile has no model, so the adapter takes it from the tier map
+        # (implement is 中位, which is sol on Codex) and the worker resolves that family.
+        (self.home/'fixture.json').write_text(json.dumps({'model_pages':[CURRENT_LIST]}))
+        roles = {role:{'executor':'codex','account':'personal','effort':'low'}
                  for role in worker_module.ROLES}
         profile = self.root/'profiles.json'
-        profile.write_text(json.dumps({'version':1,'profiles':{'custom':{'roles':roles}}}))
+        profile.write_text(json.dumps({'version':2,'profiles':{'custom':{'roles':roles}}}))
         instructions = self.root/'input.txt';instructions.write_text('Do only this phase.')
         out = self.root/'request.json'
         built = self.develop('request','--phase','implement','--input',str(instructions),
@@ -732,7 +978,7 @@ class ForegroundTest(unittest.TestCase):
         self.assertEqual(built['codex_home'],str(self.home.resolve()))
         request = json.loads(out.read_text())
         self.assertEqual([request['role'],request['model'],request['effort'],request['codex_home']],
-                         ['implement','fixture-model','low',str(self.home.resolve())])
+                         ['implement','sol','low',str(self.home.resolve())])
         p = subprocess.run([sys.executable,str(SCRIPT),'run','--request',str(out)],
                            env=self.env,text=True,capture_output=True,timeout=40)
         self.assertEqual(p.returncode,0,p.stdout+p.stderr)
@@ -742,7 +988,8 @@ class ForegroundTest(unittest.TestCase):
         self.assertEqual(result['text'],'DONE')
         self.assertEqual(result['execution']['role'],'implement')
         self.assertEqual(result['execution']['requested'],
-                         {'executor':'codex','account':'personal','model':'fixture-model','effort':'low'})
+                         {'executor':'codex','account':'personal','model':'sol','effort':'low'})
+        self.assertEqual(result['execution']['model_resolution']['resolved'],'gpt-6-sol')
         # The fixture advertises no thread/turn observation, so the effective side stays
         # unobserved instead of being filled in from the request.
         self.assertIsNone(result['execution']['effective']['model'])
@@ -777,7 +1024,11 @@ class ForegroundTest(unittest.TestCase):
             self.config(job,**config)
             r = self.run_cli(job,code=2)
             self.assertEqual(r['error_kind'],kind,job)
-            self.assertEqual(set(r),{'text','status','usage','execution','thread_id','turn_id','error_kind'})
+            self.assertEqual(set(r),{'text','status','usage','execution','thread_id','turn_id','error_kind',
+                                     'started_at','ended_at','review_integrity'})
+            for key in ('started_at','ended_at'):
+                self.assertRegex(r[key], self.TIMESTAMP, (job,key))
+            self.assertLessEqual(r['started_at'], r['ended_at'], job)
             self.assertIsNone(r['status'],job)
             self.assertIsNone(r['text'],job)
             self.assertIsNone(r['usage'],job)
@@ -799,17 +1050,16 @@ class ForegroundTest(unittest.TestCase):
                                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             self.await_turn()
-            shells = self.children(between.pid)
-            self.assertEqual(len(shells),1,'expected one shell wrapper')
-            runs = self.children(shells[0])
-            self.assertEqual(len(runs),1,'expected one foreground command')
-            run_pid = runs[0]
-            servers = self.children(run_pid)
-            self.assertEqual(len(servers),1,'expected one app-server child')
-            server_pid = servers[0]
+            shell_pid = self.await_children(between.pid,'shell wrapper')
+            run_pid = self.await_children(shell_pid,'foreground command')
+            server_pid = self.await_children(run_pid,'app-server child')
             between.kill();between.wait(timeout=10)
             start = time.monotonic()
-            while time.monotonic()-start < 30 and (self.alive(run_pid) or self.alive(server_pid)):
+            # The spec allows 30 seconds from the loss to both processes being gone (MUST), and
+            # the worker's own worst case (stop_budget) has to fit inside it.
+            self.assertLess(self.stop_budget(),30)
+            limit = 30
+            while time.monotonic()-start < limit and (self.alive(run_pid) or self.alive(server_pid)):
                 time.sleep(.1)
             self.assertFalse(self.alive(run_pid),'foreground command outlived its caller')
             self.assertFalse(self.alive(server_pid),'app-server outlived its caller')
@@ -817,14 +1067,132 @@ class ForegroundTest(unittest.TestCase):
             if between.poll() is None:
                 between.kill();between.wait(timeout=10)
 
+    def stop_budget(self):
+        # Everything that may pass between the caller's loss and both processes being gone:
+        # failed lookups are tolerated for the window, the lookup that crosses it comes up to
+        # one interval and one lookup timeout later, the main flow notices the flag, the
+        # interrupt waits out the grace period and Rpc.close waits three times.
+        w = worker_module
+        return (w.LOOKUP_FAILURE_WINDOW+w.WATCH_INTERVAL+w.LOOKUP_TIMEOUT+w.STOP_SLACK
+                +w.ForegroundRecorder.grace+3*w.CLOSE_WAIT)
+
+    def test_the_stop_after_a_lost_caller_fits_the_30_seconds_of_the_spec(self):
+        self.assertGreater(worker_module.LOOKUP_FAILURE_WINDOW,0)
+        self.assertLess(self.stop_budget(),30)
+
+    def watch(self, chain, answers, cost=0):
+        # Runs the watcher against scripted lookups on a fake clock: every tick advances it by
+        # one watch interval and every lookup by cost. Returns (stopped, ticks, clock).
+        import threading,types
+        stop = threading.Event()
+        queue = list(answers)
+        ticks = []
+        clock = [0.0]
+        def lookup(pid):
+            ticks.append(pid)
+            clock[0] += worker_module.WATCH_INTERVAL+cost
+            if not queue:
+                # The script ran out: end the watcher without counting it as a stop.
+                stop.set()
+                return chain
+            return queue.pop(0)
+        original,real_time = worker_module.ancestors,worker_module.time
+        worker_module.ancestors = lookup
+        worker_module.time = types.SimpleNamespace(monotonic=lambda: clock[0],sleep=lambda s: None)
+        try:
+            worker_module.watch_caller(stop,chain,0.0,interval=.001)
+        finally:
+            worker_module.ancestors,worker_module.time = original,real_time
+        return stop.is_set() and len(ticks) <= len(answers), len(ticks), clock[0]
+
+    def test_watch_caller_stops_when_the_chain_changes(self):
+        self.assertEqual(self.watch([10,20],[[]])[:2],(True,1))
+        self.assertEqual(self.watch([10,20],[[10,20],[11,20]])[:2],(True,2))
+
+    def test_watch_caller_ignores_a_failed_lookup_that_agrees_with_the_baseline(self):
+        stopped,ticks,_ = self.watch([10,20],[[10,-1],[10,-1],[10,20]])
+        self.assertFalse(stopped)
+        self.assertEqual(ticks,4)
+
+    def test_watch_caller_stops_on_a_failed_lookup_that_disagrees(self):
+        self.assertEqual(self.watch([10,20],[[10,-1],[11,-1]])[:2],(True,2))
+        # Reading past the end of the baseline means the chain is not the one recorded.
+        self.assertEqual(self.watch([10,20],[[10,20,30,-1]])[:2],(True,1))
+
+    def test_watch_caller_stops_within_the_window_when_lookups_keep_failing(self):
+        window = worker_module.LOOKUP_FAILURE_WINDOW
+        latest = window+worker_module.WATCH_INTERVAL+worker_module.LOOKUP_TIMEOUT
+        # Fast failures and failures that each use the whole lookup timeout both stop once
+        # the window since the last good lookup has passed, and no later than one more tick.
+        for cost in (0,worker_module.LOOKUP_TIMEOUT):
+            with self.subTest(cost=cost):
+                stopped,ticks,clock = self.watch([10,20],[[10,-1]]*100,cost=cost)
+                self.assertTrue(stopped)
+                self.assertGreaterEqual(clock,window)
+                self.assertLess(clock,latest)
+
+    def test_watch_caller_counts_the_window_from_the_last_good_lookup(self):
+        # Each tick takes one interval on the fake clock and the window restarts where the good
+        # lookup began, so n failures on either side stay inside it while 2n+1 ticks do not.
+        ticks_per_window = worker_module.LOOKUP_FAILURE_WINDOW/worker_module.WATCH_INTERVAL
+        n = int(ticks_per_window)-2
+        self.assertGreater(n,0)
+        self.assertGreater(2*n+1,ticks_per_window)
+        stopped,_,_ = self.watch([10,20],[[10,-1]]*n+[[10,20]]+[[10,-1]]*n)
+        self.assertFalse(stopped)
+
+    def fake_ps(self, body):
+        directory = self.root/'fake-ps';directory.mkdir(exist_ok=True)
+        (directory/'ps').write_text('#!/bin/sh\n'+body+'\n');(directory/'ps').chmod(0o700)
+        return str(directory)
+
+    def lookup_with(self, directory):
+        original = os.environ['PATH']
+        os.environ['PATH'] = directory+os.pathsep+original
+        try:
+            start = time.monotonic()
+            chain = worker_module.ancestors(4242)
+            return chain, time.monotonic()-start
+        finally:
+            os.environ['PATH'] = original
+
+    def test_ancestors_gives_up_on_a_ps_that_hangs(self):
+        chain,took = self.lookup_with(self.fake_ps('sleep 30'))
+        self.assertEqual(chain,[4242,-1])
+        self.assertLess(took,worker_module.LOOKUP_TIMEOUT+1)
+
+    def test_ancestors_bounds_the_whole_lookup_not_each_ps(self):
+        # Every ps answers, slowly, with a parent that has a parent: 64 links at 0.6 s each
+        # would take far longer than the lookup timeout.
+        chain,took = self.lookup_with(self.fake_ps('sleep .6; echo $(($4+1))'))
+        self.assertEqual(chain[-1],-1)
+        self.assertGreater(len(chain),2)
+        self.assertLess(took,worker_module.LOOKUP_TIMEOUT+1)
+
+    def test_a_caller_that_cannot_be_read_at_start_ends_before_the_server(self):
+        self.env['PATH'] = self.fake_ps('exit 1')+os.pathsep+self.env['PATH']
+        r = self.run_cli(code=2)
+        self.assertEqual(r['error_kind'],'caller_lookup_failed')
+        self.assertIsNone(r['status'])
+        self.assertEqual(self.calls(),[])
+
+    def test_settled_ancestors_retries_a_failed_lookup(self):
+        answers = iter([[10,-1],[10,-1],[10,20]])
+        original,sleep = worker_module.ancestors,worker_module.time.sleep
+        worker_module.ancestors = lambda pid: next(answers)
+        worker_module.time.sleep = lambda s: None
+        try:
+            self.assertEqual(worker_module.settled_ancestors(5),[10,20])
+        finally:
+            worker_module.ancestors,worker_module.time.sleep = original,sleep
+
     def test_sigterm_interrupts_the_turn_and_leaves_no_server(self):
         self.config(wait=True)
         process = subprocess.Popen(self.command(),env=self.env,text=True,
                                    stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         try:
             self.await_turn()
-            servers = self.children(process.pid)
-            self.assertEqual(len(servers),1,'expected one app-server child')
+            servers = [self.await_children(process.pid,'app-server child')]
             process.terminate()
             out,err = process.communicate(timeout=30)
         finally:

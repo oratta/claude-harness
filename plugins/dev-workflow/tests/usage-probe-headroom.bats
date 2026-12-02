@@ -92,3 +92,22 @@ teardown() {
   [ ! -e "${WORK}/home/.claude/.headroom.json" ]
   [ ! -e "$HEADROOM" ]
 }
+
+@test "skip Codex refresh still writes headroom; only exact 1 suppresses refresh" {
+  # Copy the real probe next to a recording headroom stub, never use real Codex.
+  cp "$PROBE" "$WORK/usage-probe.sh"
+  cp "$PLUGIN_DIR/scripts/usage_view.py" "$WORK/usage_view.py"
+  printf 'import sys\nfrom pathlib import Path\nPath(__file__).with_name("headroom-args").write_text(" ".join(sys.argv[1:]))\n' > "$WORK/headroom.py"
+  for flag in 1 0 ''; do
+    export USAGE_PROBE_STATE="$WORK/state-$flag"
+    USAGE_PROBE_SKIP_CODEX_REFRESH="$flag" USAGE_PROBE_RESPONSE_FILE="$WORK/r.json" run "$WORK/usage-probe.sh"
+    [ "$status" -eq 0 ]
+    [ -e "$SNAP" ]
+    args="$(cat "$WORK/headroom-args")"
+    if [ "$flag" = 1 ]; then
+      [ "$args" = "write --now $NOW" ]
+    else
+      [ "$args" = "write --refresh-codex --now $NOW" ]
+    fi
+  done
+}

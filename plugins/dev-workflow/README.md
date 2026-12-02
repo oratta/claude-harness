@@ -11,7 +11,7 @@
 - **本体はオーケストレータ専任**: Edit でコードを書かず、レビューを代行しない。作業者 W（dev-workflow:worker）・仕様レビュアー R1・ゲート実行者 G（dev-workflow:gate-runner） を `model` 明示で spawn し、return の要約と記録先のコメント・ラベルだけを見て次に誰を起こすかを決める（役割の指示書は `skills/develop/references/roles/`）
 - **入口 0（記録先の決定）**: issue があればそれ、無ければ issue を切らず、worktree 直後の空 commit → push → Draft PR を記録先にする（受け入れ条件は PR 本文。PR 本文に issue 参照を書かない）
 - **1 ループ**: W（仕様化判断の記録 → 分割判定 → `openspec new change`）→ R1（別コンテキストの仕様レビュー・2 周キャップ）→ W 再開（(3a) TDD 実装 → verify で return。本体が計測してから (3b) archive → PR → 仕様宣言）→ G（pr-review-gate 手順 1〜5・2 周キャップ）
-- **モデル**: W（dev-workflow:worker）と G（dev-workflow:gate-runner）は既定 `sonnet`、R1 は既定 `opus`。G が要求するレビュアーは既定 `opus` で、編集の道具を持たない `dev-workflow:reviewer` で起こす。**W（実行役）の上限は `opus`** で、`skills/develop/references/pre-classification.md` の事前分類（聖域パス・マージ権限・層間契約・課金/法務）に当たってもそこ止まり。Fable を使うのは読んで判断する役（R1・G が要求するレビュアー）が事前分類に当たるときだけで、`subagent_type: dev-workflow:decider` で spawn する（`general-purpose` に `model: fable` は付けない。判定は `scripts/agent-model-guard.sh`）。共有枠モード（`SHARED_BUDGET_MODE`。全モデル共通の週次枠から導出）が `throttled` / `depleted` なら全役割 `sonnet` 起点。W の SendMessage 再開は毎回 `scripts/subagent-context.sh` で測る（G は段ごとに新しく起こすので測らない）。上限超を検知したあとの扱い（送ってよい／送ってはならない SendMessage・手渡しを行ってよい条件・return の 1 行目の宣言・前任が動作中のまま交代させる手順）は `skills/develop/references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」 が正本で、正本を読むまで手渡さない。残量モード（`FABLE_BUDGET_MODE`）は `skills/develop/references/decision-criteria.md`
+- **モデル**: W（dev-workflow:worker）と G（dev-workflow:gate-runner）は既定 `sonnet`、R1 は既定 `opus`。G が要求するレビュアーは既定 `opus` で、編集の道具を持たない `dev-workflow:reviewer` で起こす。**W（実行役）の上限は `opus`** で、`skills/develop/references/pre-classification.md` の事前分類（聖域パス・マージ権限・層間契約・課金/法務）に当たってもそこ止まり。Fable を使うのは読んで判断する役（R1・G が要求するレビュアー）が事前分類に当たるときだけで、`subagent_type: dev-workflow:decider` で spawn する（`general-purpose` に `model: fable` は付けない。判定は `scripts/agent-model-guard.sh`）。共有枠モード（`SHARED_BUDGET_MODE`。全モデル共通の週次枠から導出）が `throttled` / `depleted` なら全役割 `sonnet` 起点。W の SendMessage 再開は毎回 `scripts/subagent-context.sh` で測る（G は段ごとに新しく起こすので測らない）。上限超を検知したあとの扱い（送ってよい／送ってはならない SendMessage・手渡しを行ってよい条件・前任が動作中のまま交代させる手順）は `skills/develop/references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」、W と G が return の 1 行目に置く宣言は `skills/develop/references/return-declaration.md` が正本で、正本を読むまで手渡さない。残量モード（`FABLE_BUDGET_MODE`）は `skills/develop/references/decision-criteria.md`
 - **エピック**: 条件・作り方・回し方・完了条件を skills/develop/references/epic.md に規定。子 issue ごとに 1 ループを並列に回し（`orca` があり本体が Orca 管理のワークツリーにいれば Orca の子ワークツリー、そうでなく本体が tmux の中にいれば tmux のウィンドウで独立した Claude Code セッションとして起動する。どちらでもないときと unmanned は `isolation: "worktree"` のサブエージェント。起動部品は `scripts/epic-launch-<名前>.sh` の差し替えで、`scripts/epic-dispatch.sh` が呼ぶ）、子が全部マージされただけでは閉じない。別セッション方式では、子がループの終わりに「用が済んだ」の印を付けたワークツリーを、親セッションが安全確認（マージ済み PR の最終コミットと HEAD の一致・作業ツリーがきれい・`LLM/` が無い）のうえで片付ける。Orca を使う場合の前提は、`orca` CLI があり本体が Orca 管理のワークツリーにいること。子セッションの起動コマンドは `EPIC_DISPATCH_CLAUDE_CMD` で決め、未設定なら `epic-dispatch.sh` の既定（`bin/cld` の絶対パス。シェル関数には頼らず、非ログインのシェルでも起動できる。説明は下の「Claude アカウントの起動時選択」）になる。Orca 側の Claude の起動コマンドを変えたら `EPIC_DISPATCH_CLAUDE_CMD` も合わせて変える
 
 人間が `/develop` で直接依頼した場合でも、loop-dev-agent（各リポの憲法 `docs/agent-loop.md`）が無人サイクルの中から呼ぶ場合でも同じループを回す（`--unmanned` では憲法のメインが本体を務め、G は憲法 Step 1 に委ねる）。
@@ -83,6 +83,41 @@ Codex を使わない期間は、`accounts.json` のトップレベル（`accoun
 
 オフのあいだ、develop の自動選択は Codex の使用量を読まずに Claude 既定構成を選び（reason `codex-off`）、Codex に投げる明示指定（Codex の role を含む `--profile`、旧形式の `--account`/`--model`）は戻し方を出して exit 2 で終わる。pr-review-gate の従来経路は、full 判定でも Codex を探さず呼ばず、Task サブエージェントでレビューする（`レビュー実行者: Task サブエージェント（full・Codex オフ）`）。ステータスラインは Codex 行を出さない。オフになるのは値が JSON の `false` のときだけで、`"false"`・`0`・`null` や `codex` の省略はオンとして読む。いまの設定は `python3 scripts/usage_view.py --codex-enabled` が `on` / `off` で返す。戻すときは `codex` のキーを消すか `enabled` を `true` にする。
 
+### Codex の登録と起動への移行
+
+`cdx [codex-args...]` は Codex の明示登録だけから選ぶ。未登録の `CODEX_HOME` や既定 home は追加しない。まず現在使う home を登録する（既定 home なら次の例）。別 home も同じ方法で登録でき、空白入りパスは引用する。
+
+```bash
+"$CLAUDE_HARNESS_SCRIPTS/accounts.sh" codex add personal --home "${CODEX_HOME:-$HOME/.codex}" --label Personal
+"$CLAUDE_HARNESS_SCRIPTS/accounts.sh" codex list
+"$CLAUDE_HARNESS_SCRIPTS/accounts.sh" codex off personal
+# 各 home の認証・導入確認が済んだら戻す
+"$CLAUDE_HARNESS_SCRIPTS/accounts.sh" codex on personal
+```
+
+add は home の中身を変更せず、`CODEX_HOME=<引用済み home> codex` という手動ログイン用コマンドを表示するだけ。各 home の認証と dev-workflow / hook の導入・更新・信頼を利用者が個別に確認する。登録は導入保証ではなく、古い / 未導入 home も選ばれ得る暫定運用である。未確認 home は個別 off、または上記の `codex.enabled: false` で全体を止める。全体オフが個別オンより優先する。登録操作は未知キーを保ち、変更前を .bak に保存する。
+
+登録と導入確認を先に済ませてから、`.zshrc` に PATH と任意の既定引数を置く。
+
+```zsh
+export PATH="$HOME/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflow/bin:$PATH"
+export CDX_DEFAULT_ARGS=""  # 任意の空白区切り引数。モデル等は Codex 側の設定でも指定できる
+```
+
+その後 `.zshrc` から旧 cdx エイリアスを削除し、現シェルでも `unalias cdx` を実行する。新しいシェルで `cdx` / `sbscllm` を使う。既定引数は空白・タブ・改行で分割し、eval・glob・コマンド置換はしない。cdx の利用者引数は境界を保って後置する。
+
+`sbscllm` は引数なしで Claude / Codex の余裕最大を選ぶ。引数が一つでもあれば更新前に exit 2 で止まり、cld / cdx を案内する。選ばれた provider の `CLD_DEFAULT_ARGS` / `CDX_DEFAULT_ARGS` だけを使う。Claude の securestorage が空なら環境変数を unset し、Codex なら登録 home を CODEX_HOME に渡す。
+
+両コマンドはリセット権を含めない `surplus_pct`（週次リセットまでの予測消費を引いた余裕）で比較する。margin やアカウント間の絶対容量補正ではない。天井と通常ペースは既存 HEADROOM 設定を使い、同点は Claude 優先、provider 内は宣言順。既存 cld の選び方は変わらない。Codex は今回の更新失敗で旧キャッシュがあっても除外し、Claude は既存の実効値（有効な旧観測値も含む）を使う。5 時間枠 90% 以上も除外するが、未知の短期使用率や余裕 0 の適格行は選べる。
+
+起動前の stderr 一行に `selected=provider:id reason=max-surplus` と各アカウントの余裕（小数点以下2桁）または `off` / `missing` / `stale` / `refresh-failed` / `five-hour-limit` / `unattended` を示す。全件除外なら `no-candidate` と理由を出して exit 1、CLI は起動しない。設定エラーは exit 2。更新失敗時は、確認済み home で次のように直接起動できる。この直接起動には CDX_DEFAULT_ARGS は適用されないので、必要な引数は直接渡す。
+
+```bash
+CODEX_HOME="<確認済みホームの絶対パス>" codex
+```
+
+無人印 `DEV_WORKFLOW_UNATTENDED` が trim 後に空でも `0` でもなければ、sbscllm は Codex の取得・選択を止め、適格な Claude だけを使う。無人の Codex 制限を外すのは歯止め整備後。モデル既定と根拠は #1850、版検知と古い home の自動除外は #1860 / #1864 を待つ。実アカウント2つの出力は配布後に主が issue #1851 に残す作業であり、この PR のスタブ試験では達成済みにしない。
+
 ## references/（他プラグインと共有する契約）
 
 複数プラグインから参照される契約と、dev-workflow 内の複数スキル（develop の役割指示書と pr-review-gate）が共通で読む契約は、スキル配下ではなくプラグイン直下の `references/` に置く（#205 で旧プラグインから移設）。
@@ -146,8 +181,7 @@ plugin.json の `description` は /plugin メニューに出るため 1 文に�
 - 規範パス接触の裏取りは scripts/spec-touch-check.sh。
 - レビューの重量は変更内容から light / full に事前判定し、既定と迷ったときは full＝Codex に倒す。
 - auto-merge workflow のリポ展開テンプレートは templates/auto-merge/）。
-- レビュー failed からの修正は実装品質起因のときだけ昇格し、失敗の原因が判断側か実行側かで決める役（dev-workflow:decider。
-- model は opus → fable）と実行役（sonnet → opus が上限）のどちらか一方だけを上げる（仕様曖昧・レビュアー誤検出はモデル昇格しない。
+- レビュー failed からの修正は実装品質起因のときだけ昇格し、失敗の原因が判断側か実行側かで、決める役（dev-workflow:decider。`--failure first|judgment` を渡して `codex-develop.py request` が返した値で上げる）と実行役（`--failure executor` を渡して返った値で上げる。最上位の格には上げない）のどちらか一方だけを上げる（仕様曖昧・レビュアー誤検出はモデル昇格しない。
 - フォールバック記録の正本は pr-review-gate）。
 - 上流の壁打ち（/opsx:explore）は呼ばず、issue 化前の壁打ちとは切り分ける。
 - references/（プラグイン直下）: 複数プラグインで共有する契約 — self-verification.md（自己検証の共通原則）・pr-body-format.md（PR / issue 本文の型）・model-tiers.md（Workflow 実行のロール別ティア → opts.model エイリアス）・workflow-execution.md（1 ループに収まらない規模をネイティブ Workflow で回す型。

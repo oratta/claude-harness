@@ -44,6 +44,7 @@ git -C "$CLAUDE_HARNESS_DEV_DIR" worktree add <worktree のパス> -b <ブラン
 - 変更の記録は `plugins/<name>/changes/<番号>.md` に 1 PR 1 ファイルで書く。番号は記録先の issue 番号、無ければ PR 番号（同じ issue の 2 本目の PR は PR 番号）。`CHANGELOG.md` は凍結しているので追記しない
 - `known_marketplaces.json` でリポジトリ URL を確認して commit & push
 - マージ前の動作確認は `claude --plugin-dir <worktree のパス>/plugins/<プラグイン名>` でそのセッションだけ読み込ませる。`--plugin-dir` はプラグイン 1 個のディレクトリ（`.claude-plugin/plugin.json` を持つもの）を取る。リポジトリのルート（`.claude-plugin/marketplace.json` を持つ marketplace）を渡しても警告なしに何も読み込まれない。複数見るなら繰り返し指定する
+- Codex 本体でのマージ前確認は [一時 CODEX_HOME に worktree の版を導入する手順](../plugins/dev-workflow/docs/codex-develop.md#codex-worktree) を使い、同一セッションの開始証拠と後続の停止位置を分けて記録する
 - マージ後の反映は `/plugin marketplace update oratta-claude-harness`（または新規セッション起動時の自動更新）→ `/reload-plugins` か新規セッション。`/plugin update` というスラッシュコマンドは存在しない
 - 状態がおかしくなったら手動削除せず `/plugin uninstall` → `/reload-plugins` → `/plugin install` → `/reload-plugins`
 

@@ -145,6 +145,15 @@
         "pull-request",
         "claude-code"
       ]
+    },
+    {
+      "name": "tool-defer",
+      "description": "Artifact ツールの説明文を起動時に読み込まず、使うときだけ読み込む Claude Code の mod。",
+      "source": "./plugins/tool-defer",
+      "category": "productivity",
+      "author": {
+        "name": "Oratta"
+      }
     }
   ],
   "skills": [],
@@ -160,7 +169,8 @@
         "statusline",
         "capability-registry",
         "casting",
-        "cost-ledger"
+        "cost-ledger",
+        "tool-defer"
       ],
       "skills": []
     }

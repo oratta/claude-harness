@@ -4,12 +4,12 @@ W が `openspec new change` と artifact の直書きで作った change（本�
 
 R1 は develop の本体が spawn するサブエージェント（W とは別コンテキスト）。R1 が読むのは**このファイル**と、本体から渡される change ディレクトリ・記録先。
 
-**長い処理の完了を待つ目的でターンを終えない**（`subagent_type: dev-workflow:decider` で起こされた R1 は `Bash` を持たず、待ちを伴う作業自体を持たない）。待ちが要る役割の待ち方の正本は `plugins/dev-workflow/references/subagent-waiting.md`。
+**長い処理の完了を待つ目的でターンを終えない**（[op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で起こされた R1 は `Bash` を持たず、待ちを伴う作業自体を持たない）。待ちが要る役割の待ち方の正本は `plugins/dev-workflow/references/subagent-waiting.md`。
 
 ## 前提
 
 - `gh`（記録先＝issue または Draft PR にコメントを投稿する権限）
-- Agent ツール（本体側。サブエージェントは孫を spawn できないので、R1 は本体が直接 spawn する）
+- [op:role-start](../../../../references/develop-operations.md#op-role-start)（本体側。サブエージェントは孫を spawn できないので、R1 は本体が直接 spawn する）
 - opsx コマンドまたは openspec CLI（どちらも無いリポは仕様化経路が無いので、この工程も発生しない）
 
 ## 判断記録の契約（W の記録・R1 の記録・後続の照合が共有する）
@@ -20,8 +20,9 @@ R1 は develop の本体が spawn するサブエージェント（W とは別�
 |---|---|
 | 判断記録の 1 行目 | 正規表現 `^仕様化判断: (する|しない)$` に完全一致。太字・全角コロン・末尾句点などの装飾を含めない |
 | レビュー結果の 1 行目 | 正規表現 `^仕様レビュー: (APPROVE|REQUEST_CHANGES)$` に完全一致。照合側は**最新のレビュー結果**が APPROVE であることを見る（件数ではない） |
-| 文言合わせの通し方の行 | 正規表現 `^通し方: 文言合わせ$` に完全一致する 1 行を、仕様化判断（`する`）のコメントの 2 行目以降に置く。直す要件ごとに `直す文: <spec のパス>「<要件名>」— <どう直すか>` の形の行を 1 行ずつ書く。この行がある判断では本体は R1 を起こさず、記録先に `仕様レビュー:` のコメントは無い。照合側は最新の仕様化判断のコメントの本文からこの行を読む。当てる条件の正本は `references/decision-criteria.md` Step B |
-| 記録先 | 元 issue のコメント。issue が無い依頼では Draft PR 自身のコメント（develop の入口 0 が W に先に作らせる） |
+| 文言合わせの通し方の行 | 正規表現 `^通し方: 文言合わせ$` に完全一致する 1 行を、仕様化判断（`する`）のコメントの 2 行目以降に置く。直す要件ごとに `直す文: <spec のパス>「<要件名>」— <どう直すか>` の形の行を 1 行ずつ書く。この行がある判断では本体は R1 を起こさず、記録先に `仕様レビュー:` のコメントは無い。照合側は最新の仕様化判断のコメントの本文からこの行を読む。当てる条件の正本は `references/spec-decision.md` Step B |
+| 軽い通し方の行 | 本体が `仕様化判断: しない` のコメントの 2 行目以降に、`^通し方: 軽い$`・`^種類: (typo|lint|コメント|フォーマット|ワンライナー fix|設定値)$`・`^確かめ方: .+` に当たる行を各 1 行置く。確かめ方は既存のテストかチェックのコマンド 1 つ。この行がある判断では R1 は起こされない。照合側は pr-review-gate の前提確認の段で最新の仕様化判断のコメントの本文から読む。当てる条件は `references/light-path.md` |
+| 記録先 | 元 issue のコメント。issue が無い依頼では Draft PR 自身のコメント（develop の入口 0。軽い通し方だけ本体が、それ以外は W が先に作る） |
 | 照合のしかた | `gh api --paginate --slurp … | jq -r 'add | …'` で**全ページ**を取り（`--slurp` は `--jq` と併用できない）、`body | split("\n")[0] | test("^…$")` のように**1 行目を切り出してから**正規表現に掛け、`last` で最新 1 件を選ぶ（jq の `^` `$` は文字列全体の先頭・末尾にしか掛からない。コメントは 30 件でページが切れる） |
 | 同接頭辞のコメントが複数あるとき | 作成日時が**最新の 1 件**を正とする（判定のやり直しを許す） |
 | PR から元 issue を解決する規則 | PR 本文中で**最初に現れる** `Closes #N` / `Fixes #N` / `Refs #N`（大文字小文字不問）。見つからなければ **PR 自身のコメント**を記録先として見る（issue 参照が無く PR にも記録が無ければ「記録なし」扱い） |
@@ -29,8 +30,8 @@ R1 は develop の本体が spawn するサブエージェント（W とは別�
 ## R1 の spawn（本体が行う。R1 は確認だけ）
 
 - 記録先の最新の仕様化判断のコメントに `通し方: 文言合わせ` の行（上の「判断記録の契約」）があるときは、本体は R1 を spawn しない。R1 が起こされるのは、この行が無い `仕様化判断: する` のときだけ
-- **モデルは必ず明示する**（Agent ツールの `model` パラメータ）。既定は `subagent_type: general-purpose` に `model: opus`。仕様が `references/pre-classification.md` の「重要実装の事前分類」表の分類（マージ権限・層間契約・課金/法務。正本はそこ）に当たる場合は、**`subagent_type: dev-workflow:decider` で spawn する**（`general-purpose` に `model: fable` を付けない。`scripts/agent-model-guard.sh` が拒否する）。聖域パスだけでは上げない。ただし共有枠モードが上限を先に決める（次項）
-- モデルの優先順位は全役割共通: ①共有枠モード `SHARED_BUDGET_MODE`（`depleted` → 全役割 `sonnet` 固定・昇格なし。`throttled` → 既定 `sonnet`・昇格上限 `opus`・`abundant` 無効）②その範囲内で事前分類（マージ権限・層間契約・課金/法務）による `dev-workflow:decider`（聖域パスは `opus` 止まり） ③Fable 残量モード（`reserve` は自動実行のみ・`exhausted` は全経路で `opus` 上限。このとき種別は `dev-workflow:decider` のまま `model: opus` に落とす）。正本は `references/decision-criteria.md`。 interactive の `reserve` は `conserve` と同一に扱う（仕様レビューは verify 側の役割なので決める役として立ててよい）。`throttled` では事前分類に当たっても `opus` 止まり、`depleted` では `sonnet`
+- **モデルは必ず明示する**（[op:role-start](../../../../references/develop-operations.md#op-role-start)の `model` パラメータ）。値は `codex-develop.py request --phase spec-review` が返す `model` を使う。既定は [op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `general-purpose`） に `model: opus`。仕様が `references/pre-classification.md` の「重要実装の事前分類」表の分類（マージ権限・層間契約・課金/法務。正本はそこ）に当たる場合は `--pre-class` を渡し、`request` が返す `role: decider` で **[op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で spawn する**（`general-purpose` に `model: fable` を付けない。`scripts/agent-model-guard.sh` が拒否する）。聖域パスだけでは上げない。ただし共有枠モードが上限を先に決める（次項）
+- 残量モードと共有枠モードの適用は `codex-develop.py request` が行う。優先順位の表は `skills/develop/references/decision-criteria.md`
 - R1 は**読み取り専用**。仕様ファイル・コードを一切変更しない（修正は本体が W を再開して行わせる）
 
 ## レビュアーへの入力
@@ -52,7 +53,7 @@ R1 は develop の本体が spawn するサブエージェント（W とは別�
 
 ## 指摘の条件を決める段（BLOCKER を残す前に全周で通す）
 
-R1 は全周で、BLOCKER に残す前に、指摘の「こういう条件だと、こうなる」の条件がいつ成り立つかを決め、次の表で分ける。分け方は PR レビューの振り分けの `stages/triage.md` の段 B と同じ。
+R1 は全周で、BLOCKER に残す前に、指摘の「こういう条件だと、こうなる」の条件がいつ成り立つかを決め、次の表で分ける。分け方は PR レビューの振り分けの `stages/triage-nonblocking.md` の段 B と同じ。
 
 | その条件が成り立つのは | 扱い |
 |---|---|
@@ -93,7 +94,7 @@ R1 は全周で、BLOCKER に残す前に、指摘の「こういう条件だと
 
 ## 結果を記録先に記録する（R1 が投稿する。decider 経路は本体が代理投稿する）
 
-**`subagent_type: dev-workflow:decider` で起こされた R1 は投稿しない。** 決める役は `Bash` を持たず `gh` を実行できないので、下の書式の本文を return し、本体が同じ書式で代理投稿する（コメントの 2 行目に「レビュアー fable（dev-workflow:decider）・本体が代理投稿」と書く）。`general-purpose` + `model` で起こされた R1 は従来どおり自分で投稿する。
+**[op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で起こされた R1 は投稿しない。** 決める役は `Bash` を持たず `gh` を実行できないので、下の書式の本文を return し、本体が同じ書式で代理投稿する（コメントの 2 行目に「レビュアー fable（dev-workflow:decider）・本体が代理投稿」と書く）。`general-purpose` + `model` で起こされた R1 は従来どおり自分で投稿する。
 
 return する前に、結果を記録先のコメントとして記録する。1 行目は正規表現 `^仕様レビュー: (APPROVE|REQUEST_CHANGES)$` に完全一致、2 行目以降に周回数（何周目で確定したか）・レビュアーのモデル・残課題を書く。残した BLOCKER ごとに条件・成り立つ判定・根拠（問いの添えられた指摘は `条件の問い:`）を出力書式の行のまま書く（新しいセッションの本体と当て直しの R1 は return を読めない）。捨てた指摘があれば `捨てた指摘:` の行に 1 件ずつ条件と理由を書く（周回数や残課題と同じ本文の中身で、照合に使わない）:
 
@@ -110,6 +111,6 @@ gh pr comment <PR番号> --body "$(printf '仕様レビュー: REQUEST_CHANGES\n
 
 - **既定 2 周**: 初回 ＋ 修正後の差分再レビュー 1 回。再レビューは前の周の指摘が閉じたかと、修正で新たに生じた矛盾だけを見る（新規の気づきは NOTE に留める）。3 周目以降の周も同じく差分再レビューで応じる
 - 2 周目以降の周の終わりに BLOCKER が残った場合（結果が `REQUEST_CHANGES`）: 本体が主に聞く前に決める役に直し方の判定を依頼する。残った BLOCKER がすべて直し方が決まっているもので、PR トークン上限の内側（`pr-token-budget.sh` が exit 2 でない）なら、本体は主に聞かず次の周を回す（W を再開して artifact を直させ、R1 に次の周の差分再レビューをさせる）。interactive と unmanned で同じに扱う
-- 主に聞くのは、方針の選び直しが要るとき（直し方の判定が「選び直しが要る」。入力不足で判定が出なかったときを含む）と、`pr-token-budget.sh` が exit 2 のときの 2 つだけ。方針の選び直しが要るときは、記録先に `needs-approval` を付けて経緯をコメントし、interactive モードでは本体が AskUserQuestion で判断を仰ぎ、unmanned モードではそのサイクルを終了する。exit 2 のときは develop の SKILL.md「PR トークン上限」の exit 2 の手順に従う。この 2 つは方針の問いの数で、条件の問いは数えない
+- 主に聞くのは、方針の選び直しが要るとき（直し方の判定が「選び直しが要る」。入力不足で判定が出なかったときを含む）と、`pr-token-budget.sh` が exit 2 のときの 2 つだけ。方針の選び直しが要るときは、記録先に `needs-approval` を付けて経緯をコメントし、interactive モードでは本体が [op:owner-ask](../../../../references/develop-operations.md#op-owner-ask) で判断を仰ぎ、unmanned モードではそのサイクルを終了する。exit 2 のときは `references/pr-token-budget.md`「exit 2（上限超）」の手順に従う。この 2 つは方針の問いの数で、条件の問いは数えない
 - 周によらず `条件の問い:` があるとき、2 周目以降の周の終わりの BLOCKER に節「指摘の条件を決める段」の判定が書かれていないとき、2 周目以降の周の終わりに `## 条件の答え` に行が足されているときは、本体が W の再開と決める役より先に R1 に当て直しを頼む。当て直しは周に数えない（手順の正本は develop の `references/fix-check.md` の節「残った指摘の条件を確かめる」）
 - 判定役・判定の入力・返答の 1 行目・判定の記録と事後報告の書式は、develop の `references/fix-check.md` の節「レビューの周を主に聞かずに続ける（直し方の判定）」が正本で、ここには書かない。R1 は何周目でも上の結果コメントの書式で記録する（周回数の欄に 3 周目以降の値が入ることがある）

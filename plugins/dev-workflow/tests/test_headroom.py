@@ -642,5 +642,43 @@ class Cli(unittest.TestCase):
             self.assertEqual(len(calls), 1)
 
 
+class LaunchComparison(unittest.TestCase):
+    def test_ignores_tickets_and_expiry_without_mutating_rows(self):
+        env = Env(self)
+        env.claude('a', used=60, grants=grants((12, 1)))
+        env.codex(used=40, resets={'available_count': 1, 'expires_at': [NOW + HOUR]})
+        before = h.compute(NOW)
+        rows = before['accounts']
+        original = json.loads(json.dumps(rows))
+        result = h.launch_comparison(rows, NOW)
+        self.assertEqual(result['best'], {'provider': 'codex', 'account': 'current'})
+        self.assertAlmostEqual(result['accounts'][1]['surplus_pct'], 90 - 40 - 40 / 144 * 24)
+        self.assertEqual(rows, original)
+        self.assertEqual(h.compute(NOW), before)
+        with patch.dict(os.environ, {'HEADROOM_NORMAL_RATE_PCT_PER_DAY': '0'}):
+            result = h.launch_comparison(rows, NOW)
+            self.assertEqual([r['surplus_pct'] for r in result['accounts']], [30, 50])
+        with patch.dict(os.environ, {'HEADROOM_NORMAL_RATE_PCT_PER_DAY': '12', 'HEADROOM_7D_CAP_PCT': '80'}):
+            self.assertEqual(h.launch_comparison(rows, NOW)['accounts'][1]['surplus_pct'], 28)
+
+    def test_boundaries_and_ties(self):
+        env = Env(self)
+        env.claude('a', used=90, five=90)
+        env.claude('b', used=90, five=89.9)
+        env.claude('c', used=90, five=None)
+        env.codex(used=90)
+        rows = h.compute(NOW)['accounts']
+        # Provider precedence applies even if the caller supplied Codex first.
+        rows = rows[-1:] + rows[:-1]
+        self.assertEqual(h.launch_comparison(rows, NOW)['best'], {'provider': 'claude', 'account': 'b'})
+        for row in rows:
+            row['status'] = 'off'
+        self.assertIsNone(h.launch_comparison(rows, NOW)['best'])
+        for status in ('missing', 'stale'):
+            for row in rows:
+                row['status'] = status
+            self.assertIsNone(h.launch_comparison(rows, NOW)['best'])
+
+
 if __name__ == '__main__':
     unittest.main()

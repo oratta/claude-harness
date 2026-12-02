@@ -7,6 +7,8 @@
 # reference は実行コードではないため、規定の記述が存在することを grep で検証する。
 # テスト名は ASCII のみ。
 
+load lib/develop-docs
+
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
@@ -138,6 +140,12 @@ setup() {
   grep -q 'Build Contract' "$WFEXEC"
 }
 
+@test "workflow-execution does not use escalation tripwire 1 as its entry (#1912)" {
+  ! grep -qE 'トリップワイヤー 1(（規模超過）)?が発火' "$WFEXEC" || return 1
+  ! grep -qF 'トリップワイヤーの発火' "$WFEXEC" || return 1
+  grep -qF '本体がエピック化では足りないと判断した場合' "$WFEXEC"
+}
+
 @test "workflow-execution keeps the verifier posture with thresholds and schema reports" {
   grep -q '100%' "$WFEXEC"
   grep -q '80%' "$WFEXEC"
@@ -159,7 +167,9 @@ setup() {
 
 @test "tripwires and develop SKILL.md route large work to workflow-execution instead of /lr:e" {
   grep -q 'workflow-execution.md' "$TRIPWIRES"
-  grep -q 'workflow-execution.md' "$SKILL"
+  local docs
+  docs="$(develop_docs)"
+  grep -qF 'workflow-execution.md' <<< "$docs"
   ! grep -qF '/lr:' "$TRIPWIRES" || return 1
   ! grep -qF '/lr:' "$SKILL" || return 1
   ! grep -q 'longrun' "$SKILL" || return 1

@@ -443,3 +443,101 @@ assert [s["label"] for s in d["accounts"] if s["id"]=="s3"]==["S3b"], d
   [ "$status" -eq 0 ]
   [[ "$output" == -a$'\t'A$'\t'on* ]] || return 1
 }
+
+@test "accounts-init.sh: a full-width id is rejected with exit 2 even under a UTF-8 locale, registry untouched" {
+  # macOS の /bin/bash 3.2 では [!A-Za-z0-9-] が照合順で評価され、全角の英数字が通っていた。
+  printf '{"schema":1,"accounts":[]}\n' > "$CLAUDE_ACCOUNTS_FILE"
+  cp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/orig"
+  export LC_ALL=en_US.UTF-8
+  run /bin/bash "$INIT" --id ｂ
+  [ "$status" -eq 2 ]
+  cmp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/orig"
+  run /bin/bash "$INIT" --id b
+  [ "$status" -eq 0 ]
+  run /bin/bash "$INIT" --id work-2
+  [ "$status" -eq 0 ]
+}
+
+@test "codex: add quotes home without creating it; list toggles preserve unknown keys and backup" {
+  home="$WORK/a ' spaced home"
+  printf '{"schema":1,"accounts":[],"extra":42,"codex":{"enabled":true,"other":7}}' > "$CLAUDE_ACCOUNTS_FILE"
+  run --separate-stderr "$CMD" codex add work --home "$home" --label Work
+  [ "$status" -eq 0 ]
+  login="$output"
+  [ ! -e "$home" ]
+  mkdir "$WORK/bin"
+  printf '#!/bin/sh\nprintf "%%s" "$CODEX_HOME"\n' > "$WORK/bin/codex"
+  chmod +x "$WORK/bin/codex"
+  PATH="$WORK/bin:$PATH" run bash -c "$login"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$home" ]
+  run "$CMD" codex off work
+  [ "$status" -eq 0 ]
+  run "$CMD" codex list
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'work\tWork\toff\t%s' "$home")" ]
+  [ "$(jq '.codex.accounts[0].enabled' "$CLAUDE_ACCOUNTS_FILE.bak")" = null ]
+  run "$CMD" codex on work
+  [ "$status" -eq 0 ]
+  [ "$(jq '.codex.accounts[0].enabled' "$CLAUDE_ACCOUNTS_FILE")" = true ]
+  [ "$(jq '.extra + .codex.other' "$CLAUDE_ACCOUNTS_FILE")" = 49 ]
+  [ ! -e "$home" ]
+}
+
+@test "codex: invalid arguments and malformed registry never change registry backup or home" {
+  "$CMD" codex add work --home "$WORK/not-created" >/dev/null
+  before="$(cat "$CLAUDE_ACCOUNTS_FILE")"
+  for args in 'codex add work --home /other' 'codex on unknown' 'codex add bad --home relative' 'codex add missing'; do
+    # Intentional splitting of the fixed test table.
+    run $CMD $args
+    [ "$status" -eq 2 ]
+    [ "$(cat "$CLAUDE_ACCOUNTS_FILE")" = "$before" ]
+  done
+  for broken in 'invalid' '{"accounts":[],"codex":{"accounts":{}}}'; do
+    printf '%s' "$broken" > "$CLAUDE_ACCOUNTS_FILE"
+    run "$CMD" codex add new --home "$WORK/new"
+    [ "$status" -eq 1 ]
+    [ "$(cat "$CLAUDE_ACCOUNTS_FILE")" = "$broken" ]
+    [ ! -e "$WORK/new" ]
+  done
+}
+
+@test "codex: --home is independent of the Claude credential directory base" {
+  CLAUDE_ACCOUNTS_HOME=relative run "$CMD" codex add work --home "$WORK/codex"
+  [ "$status" -eq 0 ]
+  [ ! -e "$WORK/codex" ]
+  [ "$(jq -r '.codex.accounts[0].home' "$CLAUDE_ACCOUNTS_FILE")" = "$WORK/codex" ]
+}
+
+@test "codex: toggles the first valid entry, preserving invalid and duplicate entries" {
+  printf '{"schema":1,"accounts":[],"codex":{"accounts":[{"id":"x","home":"relative"},{"id":"x","home":"%s/codex-x"},{"id":"x","home":"%s/duplicate"}]}}' "$WORK" "$WORK" > "$CLAUDE_ACCOUNTS_FILE"
+  for action in off on; do
+    cp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before"
+    run "$CMD" codex "$action" x
+    [ "$status" -eq 0 ]
+    run python3 - "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before" "$PLUGIN_DIR/scripts" "$action" <<'PYTEST'
+import json, sys
+sys.path.insert(0, sys.argv[3])
+from usage_view import read_codex_accounts
+new = json.load(open(sys.argv[1]))
+old = json.load(open(sys.argv[2]))
+assert read_codex_accounts(sys.argv[1])[0]['enabled'] is (sys.argv[4] == 'on')
+old['codex']['accounts'][1]['enabled'] = (sys.argv[4] == 'on')
+assert new == old
+PYTEST
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "codex: toggles reject ids with no valid home without writing" {
+  for home in relative /bad$'\n'path; do
+    python3 -c 'import json,sys; json.dump({"accounts":[],"codex":{"accounts":[{"id":"x","home":sys.argv[1]}]}},open(sys.argv[2],"w"))' "$home" "$CLAUDE_ACCOUNTS_FILE"
+    cp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before"
+    for action in off on; do
+      run "$CMD" codex "$action" x
+      [ "$status" -eq 2 ]
+      cmp "$CLAUDE_ACCOUNTS_FILE" "${WORK}/before"
+      [ ! -e "${CLAUDE_ACCOUNTS_FILE}.bak" ]
+    done
+  done
+}

@@ -1,0 +1,175 @@
+#!/usr/bin/env bats
+setup() {
+  PLUGIN="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  REF="$PLUGIN/skills/develop/references"
+}
+
+@test "Step C: CLI then record then representative children; counts are not split gates" {
+  run python3 - "$REF/spec-decision.md" <<'PY'
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text().split('## Step C:', 1)[1].split('## 判定に使わない', 1)[0]
+assert s.index('epic-granularity.py') < s.index('入力・出力') < s.index('代表子')
+assert 'epic-granularity.md' in s
+assert '1〜5個程度' not in s and '独立した capability ごとに change 候補' not in s
+assert '強制分割' in s and '逸脱' in s
+assert 'expected_handoffs' in s and '容量の見込みを分割の理由にしない' in s
+assert '聖域に触る／触らない' not in s and '配置不能' not in s and '容量超過も分割' not in s
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "entry points share the planner contract and preserve dispatch identity" {
+  grep -q 'epic-granularity.md' "$REF/epic.md"
+  grep -q 'epic-granularity.md' "$REF/roles/worker/spec.md"
+  grep -q '精算' "$REF/epic.md"
+  grep -q '精算' "$REF/epic-loop.md"
+  grep -q 'route/launch/wait/adopt' "$REF/epic-granularity.md"
+}
+
+@test "size tripwire stops only for another experience, repo or approval wait, never for capacity or counts" {
+  run python3 - "$PLUGIN" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+for file in ['templates/escalation-tripwires.md', 'skills/develop/references/roles/worker/common.md', 'skills/develop/SKILL.md']:
+    text = (p/file).read_text()
+    assert 'epic-granularity.md' in text
+    line = text.split('規模超過', 1)[1][:400] if file != 'skills/develop/SKILL.md' else text.split('規模超過を W が return したら', 1)[1][:400]
+    for term in ['別のユーザー体験', '別リポジトリ', '承認待ち', '容量', '量の不明']:
+        assert term in line, (file, term)
+    for old in ['配置不能', '容量超過／', '編集対象ファイルが5個を超えた', '編集対象ファイルが 5 個を超えた',
+                '編集対象5ファイル超', '作業項目が2回増えた']:
+        assert old not in text, (file, old)
+text = (p/'skills/develop/references/epic-granularity.md').read_text()
+assert '6 ファイル' in text and '2 回' in text and '上限を広げない' in text
+assert '初期値であり運用調整前提' in (p/'templates/escalation-tripwires.md').read_text()
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "unit criteria: one table, four documents point to it" {
+  run python3 - "$PLUGIN" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+ref = (p/'skills/develop/references/epic-granularity.md').read_text()
+assert ref.count('<!-- unit-criteria -->') == 1
+table = ref.split('<!-- unit-criteria -->', 1)[1].split('\n\n', 1)[0]
+rows = [l for l in table.splitlines() if l.startswith('|')][2:]
+assert len(rows) == 4, rows
+for row, terms in zip(rows, [['単独で取り消せて', 'ユーザー体験の変更 1 つ', '別リポジトリ', '承認待ち'],
+                             ['単独で取り消す見込みが薄い', 'まとめる'],
+                             ['実装役を交代', 'PR は増やさない'],
+                             ['文脈の量', 'PR トークンの上限', 'ファイルや受け入れ条件の数', '聖域', '理由にしない']]):
+    for t in terms:
+        assert t in row, (t, row)
+for file in ['skills/develop/references/epic.md', 'skills/develop/references/spec-decision.md',
+             'skills/pr-review-gate/stages/triage-epic.md', 'skills/develop/SKILL.md']:
+    text = (p/file).read_text()
+    assert '<!-- unit-criteria -->' not in text, file
+    assert 'epic-granularity.md' in text, file
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "merge fixtures: exactly four cases with fixed destinations" {
+  run python3 - "$REF/epic-granularity.md" <<'PY'
+import json
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text()
+assert s.count('<!-- merge-fixtures -->') == 1
+cases = json.loads(s.split('<!-- merge-fixtures -->\n```json\n', 1)[1].split('```', 1)[0])
+assert {c['case']: c['destination'] for c in cases} == {
+    'same_experience_unlaunched': 'merge', 'same_experience_unlaunched_added_midway': 'merge',
+    'same_experience_in_progress': 'new_child', 'different_experience': 'new_child'}
+assert len(cases) == 4
+for c in cases:
+    same = c['problem_experience'] == c['child']['experience']
+    assert (c['destination'] == 'merge') == (same and not c['child']['in_progress'])
+assert [c['child']['added_midway'] for c in cases].count(True) == 1
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "approval_wait children get needs-approval at creation, removed by the parent after the owner's approval" {
+  for f in "$REF/epic.md" "$REF/epic-granularity.md"; do
+    grep 'approval_wait=true' "$f" | grep '起票' | grep '`needs-approval` を付け' | grep -qF '親（本体）が、主の承認を受けたときに外す' || { echo "$f"; return 1; }
+  done
+}
+
+@test "pr token cap: the choices and the recommendation never include splitting" {
+  grep -qF '容量を理由に分割する選択肢・推奨を置かない' "$REF/pr-token-budget.md"
+  grep -qF '続けるか、範囲外として閉じるか' "$REF/pr-token-budget.md"
+}
+
+@test "aggregation procedure forbids nested originals, active sessions and unsafe reattachment" {
+  run python3 - "$REF/epic-granularity.md" <<'PY'
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text()
+for required in ['全項目が単一 group', '他 group が参照しない', '多対多', '直接の子',
+                 'nested', '外部依存', '未マージ PR', '付替え', '確認するまで起動しない',
+                 'completed', 'not_planned', 'idempotent', '実機確認']:
+    assert required in s, required
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "procedure fixtures: A/B to C and A to C/D launch only representatives and count once" {
+  run python3 - "$REF/epic-granularity.md" <<'PY'
+import json
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text()
+examples = json.loads(s.split('<!-- procedure-fixtures -->\n```json\n',1)[1].split('```',1)[0])
+for case in examples:
+    reps = set(case['mapping'])
+    originals = {o for sources in case['mapping'].values() for o in sources}
+    assert set(case['direct_children']) == reps
+    assert set(case['launch']) == reps
+    assert not reps & originals
+    assert case['nested_originals'] == []
+    assert case['launch_if_active'] == [] and case['launch_if_reattach_failed'] == []
+    counted, done = set(), set()
+    for step in case['events']:
+        done.update(step['done'])
+        counted.update(step['done'])
+        assert counted <= reps
+        for source in originals:
+            covering = {r for r, sources in case['mapping'].items() if source in sources}
+            assert (source in step['eligible_to_settle']) == (covering <= done)
+        assert step['progress'] == len(counted)
+    assert len(counted) == len(reps)
+    assert case['closes'] == {r: [r] for r in reps}
+assert examples[0]['mapping'] == {'C': ['A', 'B']}
+assert examples[1]['mapping'] == {'C': ['A'], 'D': ['A']}
+assert examples[1]['events'][0]['eligible_to_settle'] == []
+assert examples[1]['events'][-1]['progress'] == 2
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "planner unit acceptance tests run in the Bats CI discovery path" {
+  # 実行は tests/python-suites.bats が git 追跡下の全 test_*.py を回す。ここでは発見の対象に入っていることだけを見る
+  run git -C "$PLUGIN" ls-files --error-unmatch tests/test_epic_granularity.py
+  [ "$status" -eq 0 ]
+}
+
+@test "planned reads, declared experiences and capacity estimates have explicit instructions" {
+  run python3 - "$REF/epic-granularity.md" <<'PYTEST'
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text()
+for term in ['read_id', 'read_scope', '(repo, path, read_id)', '矛盾',
+             '部分的に重なる', '再取得', '0.77', '0.65', '出力文字数',
+             '二重計上', '切詰め', '検証済み予測精度', 'experience', 'minor_of', 'minor_reason',
+             'expected_handoffs', 'expected_cap_checks', 'split_comparison']:
+    assert term in s, term
+assert '最大全文' not in s and '追加のファイル全文' not in s
+for old in ['unplaced', 'merge_reasons', 'parallel_comparison', 'exit 2', '三境界', 'A だけを容量で割った']:
+    assert old not in s, old
+PYTEST
+  [ "$status" -eq 0 ]
+}
