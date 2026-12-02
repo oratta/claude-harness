@@ -188,13 +188,15 @@ Codex は cdx の実選択 account/home・読込元/指紋・実 thread を子�
 
 Codex 子を起動または再起動する dispatch は、同じ実行元 plugin の runtime helper で既存 guard のパスと依存を検証し、4 変数を Orca/tmux の子の起動コマンドから Codex CLI に届けなければならない（MUST）。承認済み一時 home の試験で明示した CLI の信頼引数を既存引数とともに渡さなければならない（MUST）。信頼省略を通常 home の既定にしてはならない（MUST NOT）。
 
+起動前検査の守備範囲は、起動元 plugin の helper が解決する hook 定義・adapter・guard と依存ファイル、検査時の `PATH` 上の実行系である。依存の欠落・読み取り不能・配布元不明と、親の指定による別 guard の採用を防ぐ。検査時に読めた依存が後から消える配置は通り得る。検査後の変更や実行時失敗を防ぎ切ることを完了条件にしてはならない（MUST NOT）。
+
 #### Scenario: 別のシェルで子を起動または再起動する
 - **WHEN** 親の guard 環境を継承しない Orca または tmux のシェルから Codex 子を起動する、または保存 account/home で起動し直す
 - **THEN** 4 変数はその起動試行の dispatch と同じ plugin の検証済みパスになり、空白・引用符を含むパスも値を保つ。信頼引数が明示されている承認済みの試験では Codex CLI の引数に届く
 
 #### Scenario: guard の依存を解決できない
 - **WHEN** 起動または再起動で guard のパスが欠ける、依存が読めない、または配布元を確認できない
-- **THEN** 非ゼロと理由を返し、端末の作成・既存端末の終了・入力送信を行わない。既存プロセスへ送るだけの通常 reply にこの事前検査を要求しない
+- **THEN** 非ゼロと理由を返す。初回は `launcher create` を呼ばず、Orca の `worktree create` による空の端末も作らない。再起動では既存端末を閉じない。いずれも新たな端末の作成や入力送信を行わない。既存プロセスへ送るだけの通常 reply にこの事前検査を要求しない
 
 #### Scenario: 実機で各 launcher の最初のツールを確認する
 - **WHEN** 承認済みの試験用 home を使って Orca と tmux で Codex 子をそれぞれ起動する

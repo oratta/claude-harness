@@ -77,9 +77,11 @@ Orca/tmux とも、選んだ CLI の入力待ち・確認画面・入力欄の�
 
 ### Codex 子の起動コマンドに hook の設定を渡す（群 10）
 
-初回起動と再起動で共用する `codex_launch_attempt` で、実行中の `epic-dispatch.sh` と同じ plugin の `codex-hook-runtime.py` にある `guard_environment()` を使う。選択結果の `codex_plugin_root` は `cdx` が選んだ home の手順キャッシュの記録であり、起動元の guard の解決には使わない。初回には子の保存値が無く、試験用 cache では別 plugin の依存の由来も解決できないため、群 6.3 では照合した候補の完全な worktree から dispatch を実行する。再起動でもその起動試行の dispatch と同じ plugin から再解決し、account/home は従来どおり保存値に固定する。試験中は初回と再起動で同じ候補を使う。
+初回起動と再起動の共通の事前検査では、実行中の `epic-dispatch.sh` と同じ plugin の `codex-hook-runtime.py` にある `guard_environment()` で guard のパスを解決し、runtime 準備と同じ依存検査を読み取り専用で使う。初回は `launcher create` の前に行う。Orca の `worktree create` が空のシェル端末を作る場合があるためである。再起動は、既存端末を閉じる `launcher deliver` の再起動経路を呼ぶ前に行う。解決・依存検査が失敗したら、その時点で理由付きの非ゼロを返し、端末の作成・終了や入力送信に進まない。既存プロセスへ送るだけの通常 reply では guard の再解決を要求しない。
 
-guard の 4 変数（`DEV_WORKFLOW_CODEX_GUARD_DIR`、`DEV_WORKFLOW_CODEX_GIT_GUARD`、`DEV_WORKFLOW_CODEX_SECRET_GUARD`、`DEV_WORKFLOW_CODEX_ASK_GUARD`）は、既存のクォート処理で値を個別に包み、共有の `agent_cmd` で `cdx` の前のコマンド内代入にする。Orca/tmux の対話シェルが親の環境を継承しなくても、`cdx` から最終 Codex CLI に届く。runtime 準備と同じ依存検査を読み取り専用で共用し、解決・依存検査が失敗したら端末の作成や再起動時の既存端末の終了、入力送信の前に理由付きの非ゼロで止める。実 home の hook の配布・設定変更は行わない。通常 reply は動作中のプロセスへ送るだけなので guard の再解決を要求しない。
+選択結果の `codex_plugin_root` は `cdx` が選んだ home の手順キャッシュの記録であり、起動元の guard の解決には使わない。初回には子の保存値が無く、試験用 cache では別 plugin の依存の由来も解決できないため、群 6.3 では照合した候補の完全な worktree から dispatch を実行する。再起動でもその起動試行の dispatch と同じ plugin から再解決し、account/home は従来どおり保存値に固定する。試験中は初回と再起動で同じ候補を使う。
+
+`codex_launch_attempt` は事前検査で得た guard の 4 変数（`DEV_WORKFLOW_CODEX_GUARD_DIR`、`DEV_WORKFLOW_CODEX_GIT_GUARD`、`DEV_WORKFLOW_CODEX_SECRET_GUARD`、`DEV_WORKFLOW_CODEX_ASK_GUARD`）の値を既存のクォート処理で個別に包み、共有の `agent_cmd` で `cdx` の前のコマンド内代入にする。Orca/tmux の対話シェルが親の環境を継承しなくても、`cdx` から最終 Codex CLI に届く。実 home の hook の配布・設定変更は行わない。
 
 信頼は CLI の `--dangerously-bypass-hook-trust` を、承認済みの hook 設定を持つ一時 home だけを登録した群 6.3 の起動・再起動で `CDX_DEFAULT_ARGS` に明示する。既存引数を保ったまま既存のコマンド内代入を通して届ける。群 6.3 はその指定と一時 home の hook 準備を確かめてから起動・再起動する。dispatch に全アカウント向けの信頼省略を追加せず、通常の起動は既存の信頼設定に従う。App Server の `thread_config` は worker の経路で使う。
 
