@@ -18,11 +18,22 @@
    python3 <plugin>/scripts/codex-worker.py run --request <外部private依頼ファイル>
    ```
 
+   worktree 版の完走試験では、上の `request` の plugin を実際に読んだ cache とする。
+   最初の委譲から作業役・レビュー役の両方で、`run` は初回入力で受け取った同じ `worker_run` に固定する。
+   [準備](../../docs/codex-develop.md#認証モデル呼出しを含まない準備) の証跡と照合し、候補 HEAD、
+   実 cache、元 worktree、helper と hook の準備結果が一致したときだけ起動する。
+   `request_file` はその試行で実 cache の `request` が出力した private 依頼ファイルの絶対パス。
+   初回からこのコマンドを使い、照合や依存検査で失敗したら停止する。
+
+   ```sh
+   python3 -B "$worker_run" run --request "$request_file"
+   ```
+
    profile 一般形は `--profile NAME [--profile-file PATH]`、旧形式は `--account NAME --model MODEL`、自動選択は両方省略。profile と旧形式を併用しない。account 対応は `--account-home NAME=PATH` の繰り返しか `--account-home-file PATH` の一方だけを渡す。値は既存絶対ディレクトリ。無指定の自動選択だけは既存 CODEX_HOME（未設定なら ~/.codex）の current 解決を使う。未登録 account を別 account に倒さない。開始時の明示指定は終わりまで維持し、変更は承認と `profile 変更:` の記録後だけ行う。
 
    格入力は該当する `--pre-class sacred|merge|contract|billing`（反復可）、`--design-judgment`、`--failure first|executor|judgment`、`--unmanned`。旧形式は受けて無視する。`pre-classification.md` の分類を保ち、聖域だけで読取判断役を上げない。profile 指定が無いときの margin・Codex オフ・残量による選択と登録境界は request が既存の選択表で処理する。本体は選択・上限を再計算しない。CLI が不在の場合の単独構成への自動選択は `--coordinator cli` が検査する。明示指定の上書きは禁止。負・欠測・未登録・オフで実行不能なら blocked・exit 2 で起動前に止まる。
 
-   executor=codex なら上の `run` を前景で完了まで回す。executor=claude（status=agent-required）なら、[claude-role-launch](../claude-role-launch.md) の検証済み launcher を使う。
+   executor=codex なら該当する上の `run` を前景で完了まで回す。executor=claude（status=agent-required）なら、[claude-role-launch](../claude-role-launch.md) の検証済み launcher を使う。
 
    ```sh
    python3 <plugin>/scripts/claude-role-launch.py \
@@ -74,6 +85,20 @@ interactive はこのセッションの質問手段を使って実際の返事�
 ## op:plugin-root
 
 明示 `$develop` で実際に読んだ SKILL.md の実体から `../..` を解決して plugin root を得る。同じrootの操作台帳・本対応・共通入口を読む。issueify は同じrootの skills/issueify/SKILL.md を直接読み、別pluginへ探索しない。候補導入/一時cacheの内容照合は [Codex worktree](../../docs/codex-develop.md#codex-worktree) に従う。版検査は [procedure-freshness](../../skills/develop/references/procedure-freshness.md) の記録先確定直後・編集前、WのDraft PR作成直後、候補commit後の mark-preview/check を維持する。cwdや開発cloneを読込元と偽らない。
+
+完走試験では、初回 `$develop` 入力から印の元 linked worktree の絶対パスを `preview_worktree`、
+記録先の完全 URL を `record_url` に設定する。実際に読んだ cache の root を `loaded_plugin_root`、
+明示した harness 比較用 clone を `comparison_repo` に設定する。試験 repo の cwd で補わず、
+候補パスや記録先の明示が欠けていれば停止する。本体が記録先確定直後に実行する。
+
+```sh
+python3 -B "$loaded_plugin_root/scripts/develop-procedure-freshness.py" check \
+  --loaded-plugin-root "$loaded_plugin_root" --record "$record_url" \
+  --comparison-repo "$comparison_repo" --preview-worktree "$preview_worktree"
+```
+
+同じ記録先の検査が exit 0 かつ JSON の `status` が `preview` または `same` の場合に完走試験を進める。
+exit 0 の `continue` では停止する。
 
 <a id="op-context-refresh"></a>
 ## op:context-refresh

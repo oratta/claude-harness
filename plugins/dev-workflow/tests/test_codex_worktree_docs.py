@@ -12,6 +12,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
+PLUGIN = ROOT/'plugins/dev-workflow'
+PROVIDER = PLUGIN/'references/develop-providers/codex.md'
 GUIDE = Path('plugins/dev-workflow/docs/codex-develop.md')
 UPDATE = Path('plugins/dev-workflow/docs/provider-compat-update.md')
 RECOVERY = Path('docs/worktree-recovery.md')
@@ -75,6 +77,13 @@ elif args == ['plugin', 'add', 'dev-workflow@oratta-claude-harness', '--json']:
     cache = home/'plugins/cache/oratta-claude-harness/dev-workflow/local'
     shutil.copytree(Path((home/'source').read_text())/'plugins/dev-workflow', cache)
     if mode == 'mismatch': (cache/'skills/develop/SKILL.md').write_text('stale')
+    if mode == 'helper-mismatch': (cache/'scripts/codex-worker.py').write_text('stale')
+    if mode == 'reference-mismatch': (cache/'references/develop-providers/codex.md').write_text('stale')
+    if mode == 'candidate-drift':
+        relative = 'scripts/codex-worker.py'
+        (cache/relative).write_text('different from HEAD')
+        (base/'worktree/plugins/dev-workflow'/relative).write_text('different from HEAD')
+    if mode == 'readme-difference': (cache/'README.md').write_text('different')
     if mode == 'outside-cache': cache = base/'worktree/plugins/dev-workflow'
     print(json.dumps(dict(pluginId='dev-workflow@oratta-claude-harness', installedPath=str(cache))))
 elif args == ['plugin', 'marketplace', 'list', '--json']:
@@ -240,7 +249,7 @@ class WorktreeDocsTests(unittest.TestCase):
         for entry in market['plugins']:
             self.assertNotIn('version', entry)
 
-    def run_preparation(self, mode='', mutation=None, *, agents=None):
+    def run_preparation(self, mode='', mutation=None, *, agents=None, preview=False):
         block = preparation((ROOT/GUIDE).read_text())
         if mutation:
             block = mutation(block)
@@ -279,10 +288,41 @@ class WorktreeDocsTests(unittest.TestCase):
             marketplace.write_text('{"name":"oratta-claude-harness"}')
             clean = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
             clean.update(HOME=str(base/'home'), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
-            subprocess.run(['git', 'init', '-q', str(base/'worktree')], env=clean, check=True)
-            subprocess.run(['git', '-C', str(base/'worktree'), '-c', 'user.name=Fixture',
-                            '-c', 'user.email=fixture@example.invalid', 'commit', '-qm',
-                            'fixture', '--allow-empty'], env=clean, check=True)
+            scripts = ('codex-develop.py', 'codex-worker.py', 'codex-hook-runtime.py',
+                       'codex-guard-source.py', 'develop-procedure-freshness.py',
+                       'git-destructive-guard.sh', 'git-guard-scratchpad.py', 'unattended-ask-guard.sh')
+            (plugin/'scripts').mkdir()
+            for name in scripts:
+                shutil.copy2(PLUGIN/'scripts'/name, plugin/'scripts'/name)
+            shutil.copytree(PLUGIN/'hooks/codex', plugin/'hooks/codex')
+            guards = base/'worktree/plugins/capability-registry/scripts'
+            guards.mkdir(parents=True)
+            for name in ('secret-guard.sh', 'secret-guard.py'):
+                shutil.copy2(ROOT/'plugins/capability-registry/scripts'/name, guards/name)
+            if mode == 'missing-guard':
+                (guards/'secret-guard.py').unlink()
+            (plugin/'README.md').touch()
+
+            def git(repo, *args):
+                return subprocess.check_output(['git', '-C', str(repo), '-c', 'user.name=Fixture',
+                                                '-c', 'user.email=fixture@example.invalid', *args],
+                                               env=clean, text=True).strip()
+
+            candidate = base/'worktree'
+            comparison = base/'comparison'
+            comparison.mkdir()
+            git(comparison, 'init', '-q', '-b', 'main')
+            git(comparison, 'commit', '-qm', 'main', '--allow-empty')
+            pending = base/'pending'
+            candidate.rename(pending)
+            git(comparison, 'worktree', 'add', '-q', '--detach', str(candidate))
+            shutil.copytree(pending, candidate, dirs_exist_ok=True)
+            git(candidate, 'add', '.')
+            git(candidate, 'commit', '-qm', 'candidate')
+            git(candidate, 'remote', 'add', 'origin', str(comparison))
+            gh = base/'bin/gh'
+            gh.write_text('#!/bin/sh\nexit 0\n')
+            gh.chmod(0o700)
             cli = base/'bin/codex'
             cli.write_text(FAKE)
             cli.chmod(0o700)
@@ -301,7 +341,7 @@ class WorktreeDocsTests(unittest.TestCase):
             if not mutation:
                 for call in calls:
                     self.assertTrue(Path(call['home']).is_relative_to(base/'tmp'))
-            if not mode and not mutation and agents is None:
+            if mode in ('', 'readme-difference') and not mutation and agents is None:
                 self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertIn('PREPARATION_PASSED', result.stdout)
                 self.assertEqual(len(calls), 4)
@@ -327,9 +367,19 @@ class WorktreeDocsTests(unittest.TestCase):
                 cache = Path(proof['cache_skill']).parents[2]
                 for name in references:
                     self.assertEqual((cache/name).read_bytes(), (plugin/name).read_bytes())
+                worker = candidate/'plugins/dev-workflow/scripts/codex-worker.py'
+                self.assertEqual(proof['worker_run'], str(worker))
+                self.assertEqual(proof['head'], git(candidate, 'rev-parse', 'HEAD'))
+                self.assertFalse(list(base.rglob('installed_plugins.json')))
+                metadata = json.loads((verified.parent/'hook-stage.stdout').read_text())
+                self.assertTrue(all(Path(value).is_relative_to(candidate)
+                                    for value in metadata['environment'].values()))
+                if preview:
+                    self.assert_preview_handoff(env, base, proof)
             else:
                 self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertNotIn('PREPARATION_PASSED', result.stdout)
+                self.assertFalse(list((base/'tmp').rglob('verified.json')))
             return calls
 
     def test_isolated_preparation(self):
@@ -341,6 +391,62 @@ class WorktreeDocsTests(unittest.TestCase):
         for agents in (b'', begin, begin+begin+end, begin+end+end, end+begin):
             with self.subTest(agents=agents):
                 self.assertEqual(self.run_preparation(agents=agents), [])
+
+    def assert_preview_handoff(self, env, base, proof):
+        guide = (ROOT/GUIDE).read_text()
+        provider = PROVIDER.read_text()
+        example = re.search(r'```text\n(\$develop [^\n]*<記録先の完全 URL>\n.*?)\n```', guide, re.S)[1]
+        replacements = {'<記録先の完全 URL>': 'https://github.com/example/test/issues/42',
+                        '<準備した codex_probe_home の絶対パス>': proof['codex_home'],
+                        '<verified.json の cwd の絶対パス>': proof['cwd'],
+                        '<verified.json の head>': proof['head'],
+                        '<verified.json の worker_run の絶対パス>': proof['worker_run']}
+        first_input = example
+        for placeholder, value in replacements.items():
+            self.assertIn(placeholder, first_input)
+            first_input = first_input.replace(placeholder, value)
+        lines = first_input.splitlines()
+        self.assertIn('current='+proof['codex_home'], lines[0])
+        record = lines[0].split()[-1]
+        assignments = dict(line.split('=', 1) for line in lines[1:4])
+        self.assertEqual(assignments, dict(preview_worktree=proof['cwd'], candidate_head=proof['head'],
+                                           worker_run=proof['worker_run']))
+        env = dict(env, **assignments, loaded_plugin_root=proof['installed_path'],
+                   comparison_repo=proof['cwd'], record_url=record)
+        target = base/'test repo'
+        target.mkdir()
+        script = Path(proof['installed_path'])/'scripts/develop-procedure-freshness.py'
+        subprocess.run(['python3', '-B', script, 'mark-preview', '--loaded-plugin-root',
+                        proof['installed_path'], '--preview-worktree', proof['cwd'],
+                        '--record', record], cwd=target, env=env, check=True, capture_output=True)
+        check = re.search(r'python3 -B "\$loaded_plugin_root/scripts/develop-procedure-freshness.py" check[^`]+',
+                          provider)[0].strip()
+        for updates, expected in (({}, 'preview'), ({'record_url': record+'0'}, 'continue'),
+                                  ({'preview_worktree': ''}, 'continue')):
+            command = check if updates.get('preview_worktree') != '' else check.replace(
+                ' --preview-worktree "$preview_worktree"', '')
+            result = subprocess.run(['bash', '-c', command], env=dict(env, **updates),
+                                    cwd=target, text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)['status'], expected, result.stdout+result.stderr)
+        self.assertIn('exit 0 の `continue`', provider)
+        run = re.search(r'^ +python3 -B "\$worker_run" run --request "\$request_file"$', provider, re.M)[0]
+        fake_python = base/'bin/python3'
+        fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake_python.chmod(0o700)
+        for phase in ('implement', 'review'):
+            request = base/(phase+'.json')
+            result = subprocess.check_output(['bash', '-c', run], cwd=target,
+                                             env=dict(env, request_file=str(request)), text=True)
+            self.assertEqual(result.splitlines(), ['-B', proof['worker_run'], 'run', '--request', str(request)])
+
+    def test_preview_and_worker_handoff_from_separate_test_cwd(self):
+        self.run_preparation(preview=True)
+
+    def test_cache_comparison_scope_and_missing_hook_dependency(self):
+        for mode in ('helper-mismatch', 'reference-mismatch', 'candidate-drift',
+                     'missing-guard', 'readme-difference'):
+            with self.subTest(mode=mode):
+                self.assertEqual(len(self.run_preparation(mode)), 4)
 
     def test_failed_commands_and_cache_mismatch_stop(self):
         for mode, count in [('fail-version', 1), ('fail-add', 2), ('fail-plugin', 3),

@@ -170,17 +170,44 @@ assert Path(market['marketplaceSource']['source']).resolve() == worktree
 assert installed['pluginId'] == 'dev-workflow@oratta-claude-harness'
 cache = Path(installed['installedPath']).resolve()
 assert cache.is_relative_to(home/'plugins/cache'), 'cache は一時 home 内に限定する'
-source_skill = worktree/'plugins/dev-workflow/skills/develop/SKILL.md'
+source = worktree/'plugins/dev-workflow'
+source_skill = source/'skills/develop/SKILL.md'
 cache_skill = cache/'skills/develop/SKILL.md'
 assert source_skill.resolve() != cache_skill.resolve(), '別実体の cache が必要'
 source_hash = hashlib.sha256(source_skill.read_bytes()).hexdigest()
 cache_hash = hashlib.sha256(cache_skill.read_bytes()).hexdigest()
 assert source_hash == cache_hash, 'SKILL 不一致。開始確認へ進まない'
+# 版検査と同じ対象集合で、実 cache・元 worktree・候補 HEAD を照合する。
+freshness = runpy.run_path(str(source/'scripts/develop-procedure-freshness.py'))
+fingerprint_at = freshness['fingerprint']
+fingerprint_at_head = freshness['tree_fingerprint']
+fingerprint = fingerprint_at(source)
+assert fingerprint == fingerprint_at(cache) == fingerprint_at_head(worktree, head), '手順の指紋不一致'
+helpers = ['codex-develop.py', 'codex-worker.py', 'codex-hook-runtime.py',
+           'codex-guard-source.py', 'develop-procedure-freshness.py']
+helper_hashes = {}
+for name in helpers:
+    relative = 'scripts/'+name
+    expected = subprocess.check_output(['git', '-C', str(worktree), 'show',
+                                        f'{head}:plugins/dev-workflow/{relative}'])
+    assert (cache/relative).read_bytes() == (source/relative).read_bytes() == expected, f'{relative} 不一致'
+    helper_hashes[relative] = hashlib.sha256(expected).hexdigest()
+
+# 既存 helper を空の別 target で検査する。一時 home の権限設定には手を加えない。
+stage = probe/'hook-stage'
+stage.mkdir(mode=0o700)
+metadata = json.loads(run([sys.executable, '-B', str(source/'scripts/codex-hook-runtime.py'),
+                           '--target', str(stage)], 'hook-stage'))
+assert all(Path(path).resolve().is_relative_to(worktree)
+           for path in metadata['environment'].values()), 'hook の出所が候補外'
+assert run(['git', 'rev-parse', 'HEAD'], 'head-after').strip() == head, '準備中に候補 HEAD が変わった'
 assert not (home/'auth.json').exists(), '準備に認証を含めない'
 proof = dict(time=datetime.now(timezone.utc).isoformat(), head=head, cli_version=version,
              cwd=str(worktree), codex_home=str(home), installed_path=str(cache),
              source_skill=str(source_skill), cache_skill=str(cache_skill),
-             source_sha256=source_hash, cache_sha256=cache_hash)
+             source_sha256=source_hash, cache_sha256=cache_hash,
+             procedure_fingerprint=fingerprint, helper_sha256=helper_hashes,
+             worker_run=str(source/'scripts/codex-worker.py'))
 (probe/'verified.json').write_text(json.dumps(proof, indent=2))
 print(json.dumps(proof, indent=2))
 PY
@@ -189,10 +216,10 @@ PY
 
 この後の手順は `set +e` を打ってから進める。準備の `set -e` を残さず、非0終了時も結果を確認して停止・リンク除去できるようにする。
 
-`verified.json` ができて全 exit が 0、登録元とハッシュが一致した場合だけ次へ進む。
-入力は明示パスと CLI の JSON/exit、元/cache の SKILL。取り違え・導入失敗・古い SKILL を拾う。
-references 未照合でもここは通してよい。全ファイルの同一性やモデル動作までは保証せず、
-照合外の穴をすべて塞ぐことを完了条件にしない。変更後は新しい一時 home で準備をやり直す。
+`verified.json` ができて全 exit が 0、登録元、候補 HEAD、手順の指紋、委譲 helper、
+候補 worktree からの hook 準備が一致した場合だけ次へ進む。hook の準備結果は
+`hook-stage.stdout` に残る。[worker の hook 準備](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) と同じ検査を使う。
+照合対象外の README の差は許容する。候補を更新したら新しい一時 home で準備をやり直す。
 
 準備直後に、モデルを起動せず権限を手で確かめてもよい。同じ Bash で次を実行する。
 worktree と外部一時領域への書込がともに `Operation not permitted` で拒否され、
@@ -265,6 +292,31 @@ env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL 
 終了と停止境界を観測する。所有するセッション・プロセスの終了を確認してから
 `test -L "$codex_probe_home/auth.json" && unlink "$codex_probe_home/auth.json"` でリンクだけを外す。
 リンクでなければ消さずに止めて報告する。所有していないプロセスは止めない。
+
+### 完走試験の初回入力
+
+入口確認用の read-only profile は保持し、完走試験用の別の一時 home では主が承認した書込・network 権限と
+hook 設定を適用する。同じ準備ブロックの `verified.json` を使う。試行の ready issue ごとに、
+実際に読む cache（`installed_path`）、元の linked worktree（`cwd`）、その issue の完全 URL を既存
+`mark-preview` に渡す。同じ候補で複数の子を起動する場合は、先の子自身の開始時判定を確認してから、
+次の子の URL で印を発行する。
+
+その試行の初回入力は次の形にする。山括弧の項目を明示値に置換する。
+作業先の試験 repo が別にあっても、`preview_worktree` は印に使った候補元である。
+
+```text
+$develop --profile codex-standard --account-home current=<準備した codex_probe_home の絶対パス> <記録先の完全 URL>
+preview_worktree=<verified.json の cwd の絶対パス>
+candidate_head=<verified.json の head>
+worker_run=<verified.json の worker_run の絶対パス>
+本体が実際に読んだ cache と上の記録先を使い、開始時の check に同じ preview_worktree を渡す。
+status が preview または same のときだけ続ける。作業役・レビュー役とも、最初の委譲から
+request は実 cache、run は同じ候補の worker_run を使う。候補や依存を照合できなければ停止する。
+```
+
+試験ごとに、選んだ一時 home、実 cache、候補 HEAD、版検査の status と記録先を証跡に残す。
+起動時の接続は [Codex 本体の版検査](../references/develop-providers/codex.md#op-plugin-root) と
+[委譲時の起動元](../references/develop-providers/codex.md#op-role-start) に従う。
 
 ### 同じセッションで必要な開始証拠（3 点）
 
