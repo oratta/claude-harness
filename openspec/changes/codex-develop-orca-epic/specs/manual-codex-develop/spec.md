@@ -66,12 +66,13 @@ Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex
 
 #### Scenario: 候補版で完走試験を準備する
 - **WHEN** マージ前の候補を使って完走試験を準備する
-- **THEN** 準備手順で共通ルールの管理区画とトップレベルの `project_doc_max_bytes = 131072` を専用一時 CODEX_HOME に配布し、その home を Codex の委譲に指定する。認証リンクの成功後、`cdx --version` の前に、同じ一時 home で `codex plugin list --json` を一度実行し、非 0 なら結果を記録して開始しない
+- **THEN** 準備手順で共通ルールの管理区画とトップレベルの `project_doc_max_bytes = 131072` を専用一時 CODEX_HOME に配布し、その home を Codex の委譲に指定する。認証リンクの成功後、同じ一時 home で `codex plugin list --json` を一度実行する。一覧取得が成功してから試行の記録先・実 cache・元 worktree に対する印を発行し、発行成功後に試験用登録簿で `cdx --version` を実行して一時アカウントの選択を確認する。いずれかが失敗したら結果を記録して開始しない
 
 #### Scenario: Codex 本体が候補版で試験を開始する
 - **WHEN** 試験の記録先に対して候補の印を発行し、Codex 本体が試験を開始する
 - **THEN** 本体は初回入力の `verified.json` の絶対パスを用い、文書の固定コマンドで実読込 cache、候補 worktree、候補 HEAD、手順・委譲 helper、候補の hook 依存を照合する。環境変数の一覧は取得しない。照合に失敗したら開始・委譲を止め、別の起動元で代行しない
-- **AND** 開始時の版検査には候補元を `--preview-worktree` として、実読込 cache と試験の記録先を渡す。照合が成功し、開始時の検査が exit 0 かつ `preview`（main と同じ指紋なら `same`）なら、照合対象外の README に差があっても進む。本体が自分の thread ID を `echo "$CODEX_THREAD_ID"` で得て登録・計測する。開始時の `continue` では進まない
+- **AND** 開始時の版検査には候補元を `--preview-worktree` として、実読込 cache と試験の記録先を渡す。照合が成功し、開始時の検査が exit 0 かつ `preview`（main と同じ指紋なら `same`）なら、照合対象外の README に差があっても進む。開始時の `continue` では進まない
+- **AND** 初回入力の本文は、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読み、`printenv` や `env` を読み取りや一覧取得に使わないよう指示する。本体は自分の thread ID を `echo "${CODEX_THREAD_ID:-unset}"` で得て登録・計測し、`unset` は欠測として扱う
 
 #### Scenario: 試験開始後の版検査が continue を返す
 - **WHEN** Draft PR 作成直後などの途中検査が exit 0 と `continue` を返す
@@ -83,7 +84,8 @@ Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex
 
 #### Scenario: Claude を使わない単発をゲートまで通す
 - **WHEN** Orca で claude の無い PATH と明示 codex-standard を使い ready な一件を流す
-- **THEN** 対象 worktree の開始〜終了に該当する Claude 会話セッションが 0 件と集計でき、Draft PR・独立レビュー・ゲートの証拠がある。欠測は 0 と扱わない
+- **THEN** 本体の起動に専用 PATH と非ログインシェルの設定を適用する。本体の最初の tool shell で `command -v claude` が exit 1、`command -v codex`、`command -v git`、`command -v gh` がそれぞれ exit 0 であることを記録してから進める。確認に失敗したら未達を記録して試行を止める
+- **AND** 対象 worktree の開始〜終了に該当する Claude 会話セッションが 0 件と集計でき、Draft PR・独立レビュー・ゲートの証拠がある。欠測は 0 と扱わない
 
 #### Scenario: 混在単発と親の退行を確認する
 - **WHEN** Claude の役を含む構成の単発と、Codex/Claude の親でそれぞれエピックを流す

@@ -121,15 +121,19 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 各試行の直前に、実読込 cache と元 linked worktree を、その試行の記録先を明示した既存 mark-preview/check に渡す。印は一ファイルなので、別 home/cache/HEAD/記録先へ変わるたび再発行し、一つの印を複数 tuple に使い回さない。子の launch 前に印の記録先とその ready issue の一致を確認する。cdx の selected account/home と CLI plugin list の実 root/指紋を控え、子の保存 account/home、cwd/thread と対応させる。通常 home を選ばないことと候補版を読むことの両方を確認する。reply/relaunch も保存 home だけの登録簿指定で固定する。試験 repo の cwd に変えても実読込元はこの候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。印は品質合格の証明ではない。
 
-試験の初回 `$develop` 入力に、印に使った元 worktree および `verified.json` の絶対パスと、その試行の記録先 URL を添える。Codex 本体は初回入力の節に示す固定コマンドで証跡を候補 HEAD、実読込 cache、元 worktree、委譲 helper と照合し、既存の hook 検査部品で候補の依存を確かめる。照合に失敗したら開始・委譲を止める。本体は実際に読んだ cache とその URL を使った開始時の `check` に同じ `--preview-worktree` を渡す。開始時は `preview`（main と同じ指紋なら `same`）が進行条件。途中の `check` は既存の版検査正本に従い、Draft PR 作成直後の `continue` では記録処理を経て進む。本体の初回登録・計測に使う thread ID は、本体自身の tool shell で `echo "$CODEX_THREAD_ID"` を実行して取得する。
+試験の初回 `$develop` 入力に、印に使った元 worktree および `verified.json` の絶対パスと、その試行の記録先 URL を添える。Codex 本体は初回入力の節に示す固定コマンドで証跡を候補 HEAD、実読込 cache、元 worktree、委譲 helper と照合し、既存の hook 検査部品で候補の依存を確かめる。照合に失敗したら開始・委譲を止める。本体は実際に読んだ cache とその URL を使った開始時の `check` に同じ `--preview-worktree` を渡す。開始時は `preview`（main と同じ指紋なら `same`）が進行条件。途中の `check` は既存の版検査正本に従い、Draft PR 作成直後の `continue` では記録処理を経て進む。
 
-一時 config のトップレベルで `check_for_update_on_startup = false` とし、試験中の更新確認を抑える。認証リンク成功後、`cdx --version` の前に同じ一時 home で一度 `codex plugin list --json` を実行し、初回の一覧取得を試験の準備に含める。再試験の記録では初回 89 秒、2 回目以降 3 秒だった。候補の launcher が参照する上限は 90 秒で、記録の 30 秒を適用した版は未確認のため、通常の選択側のタイムアウトを変える根拠に使わない。
+起動後の準備でも本体が同じ読み方を使えるよう、初回入力の本文で、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読むと指示する。本体の初回登録・計測に使う thread ID は本体自身の tool shell で `echo "${CODEX_THREAD_ID:-unset}"` で取得し、`unset` は欠測とする。手順書の別節にあった例だけでは、本体が `printenv` を実行して停止した。[再試験 2 回目の観測](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7330233109)
+
+一時 config のトップレベルで `check_for_update_on_startup = false` とし、試験中の更新確認を抑える。認証リンクの成功後、同じ一時 home で一度 `codex plugin list --json` を実行し、初回の一覧取得を試験の準備に含める。群 8 の候補では、印を発行する前の `cdx --version` が `procedure-unknown` を返した。温めの成功後に、その試行の印を発行し、印の発行が成功してから試験用登録簿で `cdx --version` を実行する。いずれかの段が失敗した場合は結果を記録して起動を止める。選択側のタイムアウトと版の適格判定は既存の手順に従う。
 
 同じ候補 worktree でエピックの子 A・B を起動するときは、A の issue URL で印を発行して A を起動し、A 自身の開始時の `check` が A の issue URL で `status=preview`（main と同一なら `same`）を返したことを確認してから、B の issue URL で印を再発行して B を起動する。B 自身の開始時の `check` でも B の issue URL で同じ判定を確認する。実機記録に両方の issue URL と各子の判定を残す。`check` は `continue` でも exit 0 を返すため、成立条件は出力の `status` で確認する。順序を固定するのは開始時検査までで、子の実装は並行できる。
 
 ### PATH と試験の順番
 
-claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg と試験に必要な実行ファイルだけのリンクを作り、PATH をその bin と `/usr/bin:/bin` に限定する。元の PATH からディレクトリを丸ごと残さない。`/bin/zsh -f` など rc を読まない起動を使い、Orca の既存 shell の .zshrc が PATH を戻さないよう実際の起動コマンドへ明示する。Codex の tool shell と子の起動環境でも `command -v claude` が失敗し、codex/git/gh が解けることを控える。alias/関数で claude を復活させない。PATH の変更は試験 process だけに適用する。
+claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg と試験に必要な実行ファイルだけのリンクを作り、PATH をその bin と `/usr/bin:/bin` に限定する。Orca からの起動には引き続き `/bin/zsh -f` など rc を読まない形を使う。群 8 の候補では Codex 本体の tool shell がログインシェルで PATH を戻したため、単発 Codex 本体の起動時だけ、同じ専用 PATH を起動環境と `-c "shell_environment_policy.set.PATH=$trial_path"` に明示し、`-c allow_login_shell=false` を付ける。0.172.0 の `codex --help` は `-c` のドット付きキーによる上書きを示す。公式スキーマでは `allow_login_shell` は boolean で、false の場合はログインシェル要求を拒否し、省略時は非ログインになる。`shell_environment_policy.set` はシェルツールのプロセス環境に渡す文字列の設定である。[ログインシェルの設定](https://raw.githubusercontent.com/openai/codex/rust-v0.172.0/codex-rs/core/config.schema.json#L8018-L8021) [シェル環境の設定](https://raw.githubusercontent.com/openai/codex/rust-v0.172.0/codex-rs/core/config.schema.json#L5112-L5119)
+
+設定の確認に加え、群 6.2 の実機で、単発 Codex 本体の最初の tool shell から `command -v claude` の exit 1 と `command -v codex`、`command -v git`、`command -v gh` の exit 0 を取得してから進める。起動元の shell での確認や Claude 会話 0 件とは別の証拠として、コマンドと exit を記録する。条件が揃わなければ試行を止め、未達を記録する。子の起動環境に対する既存の確認も行う。
 
 | 順 | 本体・子と題材 | 完了と観測 |
 |---|---|---|
