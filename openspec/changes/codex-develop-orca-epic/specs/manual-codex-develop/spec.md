@@ -49,6 +49,14 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 ### Requirement: Codex 本体の単発とエピックの実機証拠を区別して残す
 Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex 子の起動・入力・状態・終了、Orca の Codex/Claude 親のエピックの結果で検証しなければならない（MUST）。工程・コメント種別、指揮役の token・週次使用率・compact と再読、未達を記録しなければならない（MUST）。
 
+#### Scenario: 候補版で完走試験を準備する
+- **WHEN** マージ前の候補を使って完走試験を準備する
+- **THEN** 準備手順で共通ルールの管理区画とトップレベルの `project_doc_max_bytes = 131072` を専用一時 CODEX_HOME に配布し、その home を委譲に指定する。本体の手順読込には照合済みの実 cache を使い、最初の委譲から作業役・レビュー役の worker は hook 依存を検証した同じ候補の完全な worktree から起動する
+
+#### Scenario: Codex 本体が候補版で試験を開始する
+- **WHEN** 試験の記録先に対して候補の印を発行し、Codex 本体が試験を開始する
+- **THEN** 本体は初回入力で受け取った元 worktree を `--preview-worktree` として、実読込 cache と試験の記録先を使う開始時の版検査に渡す。結果が `preview`（main と同じ指紋なら `same`）であれば試験を進め、本体が自分の thread ID を `echo "$CODEX_THREAD_ID"` で得て登録・計測する
+
 #### Scenario: Claude を使わない単発をゲートまで通す
 - **WHEN** Orca で claude の無い PATH と明示 codex-standard を使い ready な一件を流す
 - **THEN** 対象 worktree の開始〜終了に該当する Claude 会話セッションが 0 件と集計でき、Draft PR・独立レビュー・ゲートの証拠がある。欠測は 0 と扱わない
