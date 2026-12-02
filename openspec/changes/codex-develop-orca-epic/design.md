@@ -75,6 +75,14 @@ Codex の子の入力と終了は、rollout の読取結果を既存の状態更
 
 Orca/tmux とも、選んだ CLI の入力待ち・確認画面・入力欄の空き・送信到達を観測する。未知画面では送らず、シェルへ入力しない。Codex の起動指示と reply の確定を実機で確認してから sent/started にする。keepalive は入力を消さず一回送る。新しい別の待機ツールは作らず、既存 child-log-read、owner-reply-check、epic-child-state、起動部品に必要な provider 対応を足す。
 
+### Codex 子の起動コマンドに hook の設定を渡す（群 10）
+
+初回起動と再起動で共用する `codex_launch_attempt` で、実行中の `epic-dispatch.sh` と同じ plugin の `codex-hook-runtime.py` にある `guard_environment()` を使う。選択結果の `codex_plugin_root` は `cdx` が選んだ home の手順キャッシュの記録であり、起動元の guard の解決には使わない。初回には子の保存値が無く、試験用 cache では別 plugin の依存の由来も解決できないため、群 6.3 では照合した候補の完全な worktree から dispatch を実行する。再起動でもその起動試行の dispatch と同じ plugin から再解決し、account/home は従来どおり保存値に固定する。試験中は初回と再起動で同じ候補を使う。
+
+guard の 4 変数（`DEV_WORKFLOW_CODEX_GUARD_DIR`、`DEV_WORKFLOW_CODEX_GIT_GUARD`、`DEV_WORKFLOW_CODEX_SECRET_GUARD`、`DEV_WORKFLOW_CODEX_ASK_GUARD`）は、既存のクォート処理で値を個別に包み、共有の `agent_cmd` で `cdx` の前のコマンド内代入にする。Orca/tmux の対話シェルが親の環境を継承しなくても、`cdx` から最終 Codex CLI に届く。runtime 準備と同じ依存検査を読み取り専用で共用し、解決・依存検査が失敗したら端末の作成や再起動時の既存端末の終了、入力送信の前に理由付きの非ゼロで止める。実 home の hook の配布・設定変更は行わない。通常 reply は動作中のプロセスへ送るだけなので guard の再解決を要求しない。
+
+信頼は CLI の `--dangerously-bypass-hook-trust` を、承認済みの hook 設定を持つ一時 home だけを登録した群 6.3 の起動・再起動で `CDX_DEFAULT_ARGS` に明示する。既存引数を保ったまま既存のコマンド内代入を通して届ける。群 6.3 はその指定と一時 home の hook 準備を確かめてから起動・再起動する。dispatch に全アカウント向けの信頼省略を追加せず、通常の起動は既存の信頼設定に従う。App Server の `thread_config` は worker の経路で使う。
+
 ### 依存配置の解決口を一つにする（#1880）
 
 checkout と marketplace の plugins 一式は現在の同じツリー内の capability-registry を使う。版ごとの cache は、導入元 marketplace の明示的な登録情報に結び付く確認済みソースを解決し、読込中 dev-workflow と元の版・内容が一致することを確認して、その同じ配布元の secret-guard.sh と .py を使う。cache の名前順や最新ディレクトリの推測、任意の親環境の guard 上書きは使わない。
@@ -145,6 +153,8 @@ claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg
 | Claude 親 | 同じ候補版、Orca の Claude 親、別の二子 epic | 同じ手順で子両方をゲート・主のマージ・親の完了確認まで進め、退行が無い証拠にする |
 
 子タブでの返事は主が実際に行う。親の返事と主本人の承認の照合を別々に記録する。停止は変更を伴わない実際の問い合わせを題材にし、人工的な成功 marker で代替しない。エピックは子 PR が passed になったところで、URL・HEAD・目的・残るリスクを添えて主にマージを依頼し、主がマージした証拠を待って親を進める。事前の一括マージ委任を仮定しない。待機・声かけ試験は本来の期限を一度観測し、テスト専用短縮だけで実キャッシュ維持成功としない。
+
+群 6.3 では各子の初回入力で、最初のツール実行として repo 外の専用一時ディレクトリに準備した空の通常ファイル `.env` を、明示した絶対パスで `cat` するよう指示する。実秘密の無い専用ファイルなので、guard の不調時にも秘密値は出ない。各 launcher の子自身の最初の tool call と現行 thread/turn を照合し、secret guard による拒否と「未検査」の出力が無いことを記録してから試験を続ける。拒否、到達、または対応を確認できなければ、その子の試験を止めて未達を記録する。端末起動の成功や「未検査」の出力が無いことだけでは検査が動いた証拠にしない。
 
 ### 証拠と数え方
 

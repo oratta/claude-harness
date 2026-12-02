@@ -184,6 +184,22 @@ Codex は cdx の実選択 account/home・読込元/指紋・実 thread を子�
 - **WHEN** 子 CLI に対応していない値を渡す
 - **THEN** 子を作成・起動せず理由を返し、Claude へ暗黙に置き換えない
 
+### Requirement: Orca と tmux の Codex 子に既存 hook の起動設定を届ける
+
+Codex 子を起動または再起動する dispatch は、同じ実行元 plugin の runtime helper で既存 guard のパスと依存を検証し、4 変数を Orca/tmux の子の起動コマンドから Codex CLI に届けなければならない（MUST）。承認済み一時 home の試験で明示した CLI の信頼引数を既存引数とともに渡さなければならない（MUST）。信頼省略を通常 home の既定にしてはならない（MUST NOT）。
+
+#### Scenario: 別のシェルで子を起動または再起動する
+- **WHEN** 親の guard 環境を継承しない Orca または tmux のシェルから Codex 子を起動する、または保存 account/home で起動し直す
+- **THEN** 4 変数はその起動試行の dispatch と同じ plugin の検証済みパスになり、空白・引用符を含むパスも値を保つ。信頼引数が明示されている承認済みの試験では Codex CLI の引数に届く
+
+#### Scenario: guard の依存を解決できない
+- **WHEN** 起動または再起動で guard のパスが欠ける、依存が読めない、または配布元を確認できない
+- **THEN** 非ゼロと理由を返し、端末の作成・既存端末の終了・入力送信を行わない。既存プロセスへ送るだけの通常 reply にこの事前検査を要求しない
+
+#### Scenario: 実機で各 launcher の最初のツールを確認する
+- **WHEN** 承認済みの試験用 home を使って Orca と tmux で Codex 子をそれぞれ起動する
+- **THEN** 子の最初のツールに対する既存 guard の拒否を現行 thread/turn と対応付け、未検査の出力が無いことを確認する。証拠を取得できない子の試験は未達とする
+
 ### Requirement: Codex 子の入力と終端を同じ状態契約で記録する
 Codex の子も観測した実セッションの入力と終端から、既存の世代・session・sender と三つの終了状態を同じ排他更新で保存しなければならない（MUST）。Claude hook の適用を仮定してはならない（MUST NOT）。対象の worktree/thread/turn を確認できないイベントや旧セッションで状態を書き換えてはならない（MUST NOT）。
 
