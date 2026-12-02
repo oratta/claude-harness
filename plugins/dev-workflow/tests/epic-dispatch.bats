@@ -292,6 +292,9 @@ case "$1 $2" in
       shift
     done
     printf "%s" "$cmd" > "$STUB_CFG/tcmd_$issue"
+    if [ -e "$STUB_CFG/run-codex-command" ]; then
+      bash "$STUB_CFG/codex-child-shell" "$cmd" || exit 1
+    fi
     if [ -e "$STUB_CFG/tcreate_json_$issue" ]; then
       cat "$STUB_CFG/tcreate_json_$issue"
     else
@@ -352,6 +355,9 @@ if [ "$1" = "-C" ]; then
     "rev-parse --path-format=absolute")
       if [ -e "$STUB_CFG/commondir_out" ]; then cat "$STUB_CFG/commondir_out"; else echo /stub/common/.git; fi
       exit "$(cat "$STUB_CFG/commondir_exit" 2>/dev/null || echo 0)" ;;
+    "worktree add")
+      if [ -e "$STUB_CFG/codex-tmux" ]; then mkdir -p "$5"; fi
+      exit 0 ;;
     "show-ref --verify") exit "$(cat "$STUB_CFG/show_ref_exit" 2>/dev/null || echo 1)" ;;
     "ls-remote origin"|"cat-file -e"|"worktree list"|"rev-parse --verify"|"update-ref -d") ;;
     *) exit 0 ;;
@@ -508,13 +514,22 @@ case "$1" in
     cat "$STUB_CFG/new_window_out" 2>/dev/null || echo %5
     exit "$(cat "$STUB_CFG/new_window_exit" 2>/dev/null || echo 0)" ;;
   send-keys)
+    if [ "$4" = -l ] && [ -e "$STUB_CFG/codex-tmux" ]; then
+      case "$6" in
+        CLAUDE_ACCOUNTS_FILE=*) bash "$STUB_CFG/codex-child-shell" "$6" ;;
+        *) bash "$STUB_CFG/codex-input" "$6" ;;
+      esac
+      exit $?
+    fi
     # -l で打った文を、子の会話ログ（tmux_log_file）に user の行として残す（送信の確かめ）
     if [ "$4" = -l ] && [ -e "$STUB_CFG/tmux_log_file" ]; then
       jq -cn --arg c "$6" "{type: \"user\", timestamp: \"2999-01-01T00:00:00\", message: {role: \"user\", content: \$c}}" >> "$(cat "$STUB_CFG/tmux_log_file")"
     fi
     exit 0 ;;
-  capture-pane) echo "  ? for shortcuts" ;;
-  display-message) echo node ;;
+  capture-pane)
+    if [ -e "$STUB_CFG/codex-tmux" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
+  display-message)
+    if [ -e "$STUB_CFG/codex-tmux" ]; then echo codex; else echo node; fi ;;
   list-panes) cat "$STUB_CFG/panes" 2>/dev/null ;;
   kill-pane) : > "$STUB_CFG/panes" ;;
 esac
@@ -11888,10 +11903,16 @@ orca_keepalive_bg() { EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT=1 orca_keepalive "
 
 # 子 CLI の契約は dispatch と launcher の境界で検査する。端末側の入力確定は別の検査で扱う。
 capture_child_cli() {
-  local copy="$BATS_TEST_TMPDIR/dispatch-plugin"
+  local copy="$BATS_TEST_TMPDIR/dispatch 'candidate/plugins/dev-workflow"
+  export CODEX_FIXTURE_PLUGIN="$copy"
   mkdir -p "$copy/scripts"
   ln -s "$PLUGIN_DIR/references" "$copy/references"
   cp "$SCRIPT" "$PLUGIN_DIR/scripts/epic-state.sh" "$copy/scripts/"
+  cp "$PLUGIN_DIR/scripts/"{codex-hook-runtime.py,codex-guard-source.py,git-destructive-guard.sh,git-guard-scratchpad.py,unattended-ask-guard.sh} "$copy/scripts/"
+  mkdir -p "$copy/hooks" "${copy%/*}/capability-registry/scripts"
+  cp -R "$PLUGIN_DIR/hooks/codex" "$copy/hooks/"
+  cp "$PLUGIN_DIR/../capability-registry/scripts/"secret-guard.{sh,py} "${copy%/*}/capability-registry/scripts/"
+
   for script in subscription-launch.py epic-child-state.sh child-log-read.py codex-session-read.py; do
     ln -s "$PLUGIN_DIR/scripts/$script" "$copy/scripts/$script"
   done
@@ -11916,21 +11937,38 @@ if [ "${EPIC_CODEX_PREFLIGHT:-}" = 1 ]; then
   printf 'cdx preflight\n' >> "$STUB_LOG"
   exit "${EPIC_TEST_PREFLIGHT_EXIT:-0}"
 fi
-if [ -n "${EPIC_CODEX_SELECTION:-}" ]; then
-  jq -cn --arg home "$CODEX_FIXTURE_HOME" --arg root "$BATS_TEST_TMPDIR/candidate" '
-    {account:"fixture", home:$home, plugin_root:$root, fingerprint:("sha256:" + ("a" * 64))}' > "$EPIC_CODEX_SELECTION"
-fi
+exec python3 -B - "$CODEX_FIXTURE_PLUGIN/scripts/subscription-launch.py" <<'PYCODE'
+import os, runpy, sys
+from pathlib import Path
+cfg = Path(os.environ['STUB_CFG'])
+keys = ('DEV_WORKFLOW_CODEX_GUARD_DIR', 'DEV_WORKFLOW_CODEX_GIT_GUARD',
+        'DEV_WORKFLOW_CODEX_SECRET_GUARD', 'DEV_WORKFLOW_CODEX_ASK_GUARD')
+(cfg/'cdx-guards').write_text(''.join(os.environ.get(k, 'unset')+'\n' for k in keys))
+main = runpy.run_path(sys.argv[1])['main']
+home = os.environ['CODEX_FIXTURE_HOME']
+best = {'provider': 'codex', 'account': 'fixture'}
+selection = dict(account='fixture', home=home, plugin_root=str(cfg/'candidate'),
+                 fingerprint='sha256:'+'a'*64)
+main.__globals__['collect'] = lambda *_: (
+    dict(best=best, accounts=[]), [dict(id='fixture', home=home)], [], {'fixture': selection})
+sys.exit(main(['cdx']))
+PYCODE
 SH
   chmod +x "$copy/bin/cdx"
+  cp "$PLUGIN_DIR/scripts/"epic-launch-{tmux.sh,codex.sh,codex.py} "$copy/scripts/"
+  cat > "$STUB_BIN/codex" <<'SH'
+#!/bin/bash
+printf '%s\n' "$@" > "$STUB_CFG/codex-args"
+printf '%s\n' "${DEV_WORKFLOW_CODEX_GUARD_DIR:-unset}" "${DEV_WORKFLOW_CODEX_GIT_GUARD:-unset}" \
+  "${DEV_WORKFLOW_CODEX_SECRET_GUARD:-unset}" "${DEV_WORKFLOW_CODEX_ASK_GUARD:-unset}" > "$STUB_CFG/codex-guards"
+SH
+  chmod +x "$STUB_BIN/codex"
   export EPIC_TEST_LAUNCHER="$PLUGIN_DIR/scripts/epic-launch-orca.sh"
   cat > "$copy/scripts/epic-launch-orca.sh" <<'SH'
 case "$1" in
   start|deliver)
     printf '%s\n' "${EPIC_DISPATCH_CHILD_CLI:-claude}" "$@" > "$STUB_CFG/child-cli-$1" ;;
 esac
-if [ "$1" = start ] && [ "${EPIC_DISPATCH_CHILD_CLI:-}" = codex ]; then
-  bash -c "$3" || exit 1
-fi
 exec bash "$EPIC_TEST_LAUNCHER" "$@"
 SH
   SCRIPT="$copy/scripts/epic-dispatch.sh"
@@ -11954,12 +11992,13 @@ codex_dispatch_launch_fixture() {
   CODEX_TEST_WT="$(cd "$CODEX_TEST_WT" && pwd -P)"
   jq -cn --arg wt "$CODEX_TEST_WT" '{ok:true,result:{worktree:{path:$wt}}}' > "$STUB_CFG/create_json_11"
   codex_orca_fixture "$CODEX_TEST_WT"
+  touch "$STUB_CFG/run-codex-command"
 }
 
 @test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
   codex_dispatch_launch_fixture
   EPIC_DISPATCH_MODEL='' EPIC_DISPATCH_CLAUDE_CMD='' CLD_DEFAULT_ARGS='--remote-control' \
-    CDX_DEFAULT_ARGS='--model test-model' run dispatch launch --cli codex 1122 11
+    DEV_WORKFLOW_CODEX_GUARD_DIR=/wrong CDX_DEFAULT_ARGS='--model test-model --dangerously-bypass-hook-trust' run dispatch launch --cli codex 1122 11
   [ "$status" -eq 0 ]
   [ "$output" = 'launched 11' ]
   jq -e --arg home "$CODEX_FIXTURE_HOME" --arg wt "$CODEX_TEST_WT" '
@@ -11968,9 +12007,70 @@ codex_dispatch_launch_fixture() {
     and .codex_plugin_fingerprint == ("sha256:" + ("a" * 64))
     and .codex_thread_id == "12345678-1234-1234-1234-123456789abc"' "$(rec_of 1122 11)"
   [ "$(head -1 "$STUB_CFG/child-cli-start")" = codex ]
-  grep -Fq "EPIC_DISPATCH_PARENT_EPIC=1122 CDX_DEFAULT_ARGS='--model test-model' '$BATS_TEST_TMPDIR/dispatch-plugin/bin/cdx'" "$STUB_CFG/child-cli-start"
+  assert_codex_child_guards
   grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-start"
   ! grep -Eq -- 'CLD_DEFAULT_ARGS|--settings|--prompt-suggestions' "$STUB_CFG/child-cli-start"
+}
+
+@test "Codex hook preflight: missing dependency stops Orca before worktree or terminal creation" {
+  codex_dispatch_launch_fixture
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]
+  grep -q 'hook_runtime_dependency_missing' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
+}
+
+@test "Codex hook preflight: tmux starts and relaunches with the same explicit CLI arguments and verified guards" {
+  tmux_env
+  capture_child_cli
+  touch "$STUB_CFG/codex-tmux"
+  local top="$BATS_TEST_TMPDIR/tmux-repo" wt
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  mkdir "$top"
+  top="$(cd "$top" && pwd -P)"
+  wt="$top/.claude/worktrees/issue-11"
+  printf '%s\n' "$top/.git" > "$STUB_CFG/commondir_out"
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture "$wt"
+  printf '%s\n' '›' '  GPT-6.2-Sol default · /work' '  ← for agents · ? for shortcuts' > "$STUB_CFG/screen"
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/account candidates.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  export EPIC_DISPATCH_LAUNCHER=tmux
+  export CDX_DEFAULT_ARGS='--model test-model --dangerously-bypass-hook-trust'
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]
+  grep -q 'hook_runtime_dependency_missing' "$BATS_TEST_TMPDIR/stderr"
+  [ ! -e "$wt" ]
+  [ "$(calls '^tmux (kill-pane|new-window|send-keys)')" -eq 0 ]
+  mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  assert_codex_child_guards
+  codex_fixture_stop "$old"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  printf '%%5\t%s\tcodex\n' "$wt" > "$STUB_CFG/panes"
+  : > "$STUB_LOG"
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch reply --relaunch --as owner 1122 11 返信
+  [ "$status" -eq 1 ]; [ "$output" = 'failed 11 launch-config' ]
+  [ "$(calls '^tmux (kill-pane|new-window|send-keys)')" -eq 0 ]
+  [ -s "$STUB_CFG/panes" ]
+  mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
+  sed "s/$old/$new/" "$STUB_CFG/codex-input" > "$STUB_CFG/codex-new-input"
+  mv "$STUB_CFG/codex-new-input" "$STUB_CFG/codex-input"
+  : > "$STUB_CFG/codex-args"
+  run dispatch reply --relaunch --as owner 1122 11 返信
+  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  [ "$output" = 'relaunched 11' ]
+  [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+  assert_codex_child_guards
 }
 
 @test "child CLI: Codex state write failure leaves the observed handle and reports failure" {
@@ -11985,6 +12085,7 @@ codex_dispatch_launch_fixture() {
 @test "child CLI: Codex relaunch checks the pinned registry before closing and records the new thread" {
   codex_dispatch_launch_fixture
   export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CDX_DEFAULT_ARGS='--model test-model --dangerously-bypass-hook-trust'
   local registry="$BATS_TEST_TMPDIR/account candidates.json"
   local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
   jq -cn --arg home "$CODEX_FIXTURE_HOME" '
@@ -11998,6 +12099,14 @@ codex_dispatch_launch_fixture() {
   [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
   echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
   : > "$STUB_LOG"
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch reply --relaunch --as owner 1122 11 返信
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed 11 launch-config' ]
+  grep -q 'hook_runtime_dependency_missing' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(rec_get 11 session)" = term-11 ]
+  mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
   EPIC_TEST_PREFLIGHT_EXIT=1 run dispatch reply --relaunch --as owner 1122 11 返信
   [ "$status" -eq 1 ]; [ "$output" = 'failed 11 saved-account' ]
   [ "$(calls '^orca terminal close')" -eq 0 ]
@@ -12010,6 +12119,7 @@ codex_dispatch_launch_fixture() {
   [ "$(first_line '^cdx preflight')" -lt "$(first_line '^orca terminal close')" ]
   [ "$(rec_get 11 codex_thread_id)" = "$new" ]
   [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+  assert_codex_child_guards
 }
 
 codex_fixture_stop() {
@@ -12027,15 +12137,7 @@ codex_fixture_relaunch() {
   cat > "$STUB_CFG/hook_send_term-11" <<'SH'
 bash "$STUB_CFG/codex-relaunch-input" "$(cat "$STUB_CFG/sent_term-11")"
 SH
-  mv "$STUB_BIN/orca" "$STUB_BIN/orca-fixture"
-  cat > "$STUB_BIN/orca" <<'SH'
-#!/bin/bash
-"${0%/*}/orca-fixture" "$@" || exit $?
-if [ "$1 $2" = "terminal create" ]; then
-  bash -c "$(cat "$STUB_CFG/tcmd_11")"
-fi
-SH
-  chmod +x "$STUB_BIN/orca"
+
 }
 
 @test "child CLI: invalid values are rejected before contacting the launcher" {
@@ -12144,6 +12246,7 @@ if [ "$1" = -p ]; then
   printf 'n%s/sessions/rollout-fixture-%s.jsonl\n' "$CODEX_FIXTURE_HOME" "$EPIC_TEST_ACTIVE_CODEX_THREAD"
 fi
 SH
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
   EPIC_DISPATCH_CHILD_CLI=claude EPIC_DISPATCH_MODEL='' run dispatch reply --as owner 1122 11 回答
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
   [ "$status" -eq 0 ]

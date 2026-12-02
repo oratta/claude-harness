@@ -659,6 +659,14 @@ class WorktreeDocsTests(unittest.TestCase):
     def test_preview_and_worker_handoff_from_separate_test_cwd(self):
         self.run_preparation(preview=True)
 
+    def test_terminal_trial_documents_guard_evidence(self):
+        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
+        for token in ('epic-dispatch.sh', 'preview_worktree', 'CLAUDE_ACCOUNTS_FILE',
+                      'hooks.json', '一時 home', 'CDX_DEFAULT_ARGS',
+                      '--dangerously-bypass-hook-trust', 'reply --relaunch',
+                      '最初のツール', '空の通常ファイル', 'thread/turn', '未検査'):
+            self.assertIn(token, guide)
+
     def test_cache_comparison_scope_and_missing_hook_dependency(self):
         for mode in ('helper-mismatch', 'reference-mismatch', 'candidate-drift',
                      'missing-guard', 'readme-difference'):

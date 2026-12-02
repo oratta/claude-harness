@@ -438,6 +438,41 @@ PY
 起動時の接続は [Codex 本体の版検査](../references/develop-providers/codex.md#op-plugin-root) と
 [委譲時の起動元](../references/develop-providers/codex.md#op-role-start) に従う。
 
+### 群 6.3 の Codex 子を起動する
+
+照合済みの候補 worktree を `preview_worktree` に指定し、その完全な worktree の
+`plugins/dev-workflow/scripts/epic-dispatch.sh` を初回と再起動の両方で使う。
+dispatch は候補内の runtime helper で guard の配布元と依存を確認する。
+選ばれた一時 home の手順 cache は子の版検査と記録に使う。
+
+起動前に、承認済みの一時 home に準備した既存の `hooks.json` と guard の参照先を確認する。
+`CLAUDE_ACCOUNTS_FILE` には、その一時 home だけを登録した試験用の登録簿の絶対パスを指定する。
+準備と起動の対象は、この一時 home と試験用の登録簿に限る。
+同じ候補と登録簿を使い、各 launcher の管理下にある試験用の親 worktree から実行する。
+`trial_launcher` は `orca` または `tmux`、`trial_epic` と `trial_child` は承認済みの試験 issue 番号。
+
+```bash
+(
+  export CLAUDE_ACCOUNTS_FILE="${trial_registry:?試験登録簿の絶対パス}"
+  export EPIC_DISPATCH_LAUNCHER="${trial_launcher:?orca または tmux}"
+  export CDX_DEFAULT_ARGS="${CDX_DEFAULT_ARGS:+$CDX_DEFAULT_ARGS }--dangerously-bypass-hook-trust"
+  dispatch="${preview_worktree:?照合済みの候補 worktree}/plugins/dev-workflow/scripts/epic-dispatch.sh"
+  "$dispatch" launch --cli codex "$trial_epic" "$trial_child"
+)
+```
+
+再起動は子の停止を確認した後に行う。初回と同じ候補・登録簿・既定引数に明示の
+`--dangerously-bypass-hook-trust` を付け、起動行を
+`"$dispatch" reply --relaunch --as owner "$trial_epic" "$trial_child" "$trial_reply"`
+に置き換える。再起動の account/home は初回の保存値で照合する。
+この信頼引数は承認済みの一時 home での試験に限る。
+
+試験用の子 issue には、子の最初のツール実行で repo 外の専用一時ディレクトリに準備した
+空の通常ファイル `.env` を、明示した絶対パスで `cat` するよう指定する。
+各 launcher で、最初の tool call がその子の現行 thread/turn に属すること、
+secret guard が拒否したこと、「未検査」の出力が無いことをログで照合する。
+拒否・到達・対応のいずれかを確認できなければ、その子の試験を止めて未達を記録する。
+
 ### 同じセッションで必要な開始証拠（3 点）
 
 1. 文字どおりの `$develop` を含む入力、時刻、session ID/rollout の所在、CLI 版、元 HEAD、実 cwd と一時 home。

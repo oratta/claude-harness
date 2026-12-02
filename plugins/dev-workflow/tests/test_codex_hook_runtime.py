@@ -30,6 +30,13 @@ class RuntimeTests(unittest.TestCase):
         self.target.mkdir()
         self.module = load(SCRIPT)
 
+    def test_preflight_resolves_without_preparing_a_home(self):
+        result = subprocess.run([sys.executable, '-B', str(SCRIPT), '--preflight'],
+                                cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), self.module.guard_environment())
+        self.assertEqual(list(self.root.iterdir()), [self.target])
+
     def test_cli_reports_transport_specific_trust_settings(self):
         result = subprocess.run([sys.executable, str(SCRIPT), '--target', str(self.target)],
                                 text=True, capture_output=True, check=True)

@@ -685,9 +685,27 @@ agent_warn() { [ -z "$agent_notes" ] || printf '%s\n' "$agent_notes" >&2; }
 # agent_setup を済ませてから呼ぶ
 agent_cmd_for() { agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 $agent_rest"; }
 
+# Resolve once for this launch or relaunch, before the launcher can change a terminal.
+codex_hook_preflight() {
+  local runtime="$LAUNCHER_DIR/codex-hook-runtime.py"
+  if [ ! -r "$runtime" ] || [ -L "$runtime" ]; then
+    echo "hook_runtime_dependency_unavailable: $runtime" >&2
+    return 1
+  fi
+  codex_guards="$(python3 -I "$runtime" --preflight)"
+}
+
 codex_launch_attempt() (
   local rec="$1" wt="$2" mode="$3" text="$4" prompt="${5-}"
   local registry selection result handle record codex_attempt rc
+  local key value guard_assign=""
+  for key in DEV_WORKFLOW_CODEX_GUARD_DIR DEV_WORKFLOW_CODEX_GIT_GUARD \
+    DEV_WORKFLOW_CODEX_SECRET_GUARD DEV_WORKFLOW_CODEX_ASK_GUARD; do
+    value="$(jq -er --arg key "$key" '.[$key]' <<< "$codex_guards")" || { echo 'failed launch-config'; return 1; }
+    guard_assign+="${key}=$(shq "$value") "
+  done
+  agent_cmd="$guard_assign$agent_cmd"
+
   codex_attempt="$(mktemp -d "${TMPDIR:-/tmp}/epic-codex.XXXXXXXX")" || { echo 'failed launch-config'; return 1; }
   trap 'rm -f "$codex_attempt/registry.json" "$codex_attempt/selection.json" "$codex_attempt/delivery.json"; rmdir "$codex_attempt"' EXIT
   registry="${CLAUDE_ACCOUNTS_FILE:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/accounts.json}"
@@ -1037,6 +1055,10 @@ cmd_launch() {
   pick_launcher
   launcher available || exit 1
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
+  local codex_guards
+  if [ "$child_cli" = codex ]; then
+    codex_hook_preflight || exit 1
+  fi
 
   local current repo parent list erepo lname="$LAUNCHER_NAME" lname_label=Orca
   [ "$lname" = tmux ] && lname_label=tmux
@@ -1343,6 +1365,8 @@ deliver_reply() {
     codex_handle="$(es_get "$rec" session)"
     codex_turn="$(jq -er '.turn_id' <<< "$json")" || { echo "failed $n state-unreadable"; return 1; }
     if [ "$relaunch" = 1 ]; then
+      local codex_guards
+      codex_hook_preflight || { echo "failed $n launch-config"; return 1; }
       res="$(codex_launch_attempt "$rec" "$path" deliver "$msg" "$prompt")"
     else
       [ -n "$codex_handle" ] || { echo "failed $n no-session"; return 1; }
