@@ -18,12 +18,10 @@
    python3 <plugin>/scripts/codex-worker.py run --request <外部private依頼ファイル>
    ```
 
-   worktree 版の完走試験では、上の `request` の plugin を実際に読んだ cache とする。
-   最初の委譲から作業役・レビュー役の両方で、`run` は初回入力で受け取った同じ `worker_run` に固定する。
-   [準備](../../docs/codex-develop.md#認証モデル呼出しを含まない準備) の証跡と照合し、候補 HEAD、
-   実 cache、元 worktree、helper と hook の準備結果が一致したときだけ起動する。
-   `request_file` はその試行で実 cache の `request` が出力した private 依頼ファイルの絶対パス。
-   初回からこのコマンドを使い、照合や依存検査で失敗したら停止する。
+   worktree 版の完走試験では `executor=codex` の役だけ、作業役・レビュー役とも最初の委譲から
+   実際に読んだ cache の `request` が出力した private 依頼を、候補の `worker_run` に渡す。
+   初回入力の [候補照合](../../docs/codex-develop.md#完走試験の初回入力) と開始時の版検査が成功してから使う。
+   `request_file` はその private 依頼ファイルの絶対パス。照合や依存検査が失敗したら起動元を切り替えず停止する。
 
    ```sh
    python3 -B "$worker_run" run --request "$request_file"
@@ -89,7 +87,10 @@ interactive はこのセッションの質問手段を使って実際の返事�
 完走試験では、初回 `$develop` 入力から印の元 linked worktree の絶対パスを `preview_worktree`、
 記録先の完全 URL を `record_url` に設定する。実際に読んだ cache の root を `loaded_plugin_root`、
 明示した harness 比較用 clone を `comparison_repo` に設定する。試験 repo の cwd で補わず、
-候補パスや記録先の明示が欠けていれば停止する。本体が記録先確定直後に実行する。
+候補パスや記録先の明示が欠けていれば停止する。記録先確定直後、本体が初回入力の
+`verified_json` の絶対パスを使って [文書の固定コマンド](../../docs/codex-develop.md#完走試験の初回入力) で
+候補 HEAD・元 worktree・実読込 cache・一時 CODEX_HOME・委譲 helper と hook 依存を照合する。
+照合に成功してから次の開始時の `check` を実行する。
 
 ```sh
 python3 -B "$loaded_plugin_root/scripts/develop-procedure-freshness.py" check \
@@ -97,8 +98,9 @@ python3 -B "$loaded_plugin_root/scripts/develop-procedure-freshness.py" check \
   --comparison-repo "$comparison_repo" --preview-worktree "$preview_worktree"
 ```
 
-同じ記録先の検査が exit 0 かつ JSON の `status` が `preview` または `same` の場合に完走試験を進める。
-exit 0 の `continue` では停止する。
+開始時の `check` だけは exit 0 かつ JSON の `status` が `preview` または `same` の場合に完走試験を進める。
+開始時の `continue` では試験を始めない。Draft PR 作成直後など途中の `check` は正本に従い、記録処理を経て exit 0 の `continue` では進む。
+exit 1 の停止、exit 2 の入力修正、記録失敗時の扱いは版検査の正本に従う。
 
 <a id="op-context-refresh"></a>
 ## op:context-refresh
@@ -108,7 +110,10 @@ exit 0 の `continue` では停止する。
 <a id="op-idle-config"></a>
 ## op:idle-config
 
-[reply-after-idle](../../skills/develop/references/reply-after-idle.md) の本体と子の区別・適用証拠を確認する。Claude役の設定はlauncherから継承する実設定を確認し、Codex本体へClaude settingsを書かない。Codexで必要な設定/自動再起動手段を確認できなければ、その条件を未適用として理由付き停止し、本体へ返す。
+[reply-after-idle](../../skills/develop/references/reply-after-idle.md) の本体と子の区別・適用証拠を確認する。Claude役の設定はlauncherから継承する実設定を確認し、Codex本体へClaude settingsを書かない。
+設定の検査・適用に失敗したら対象と理由を記録して開始を止める。
+検査と必要な適用が成功し、on 判明後の再確認でもない場合は、実効値の on/off がともに不明なら開始コメントに「未確認」を一度記録し続行する。
+実効値が on と判明したら正本に従って同じ worktree の新セッションで再確認し、再起動できない場合や再確認でも off を確認できない場合は開始を止める。
 
 <a id="op-launch-account"></a>
 ## op:launch-account

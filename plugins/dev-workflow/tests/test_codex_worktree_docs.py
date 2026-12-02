@@ -217,6 +217,47 @@ class WorktreeDocsTests(unittest.TestCase):
                 self.assertFalse((home/'auth.json').is_symlink())
                 self.assertTrue((account/'auth.json').is_file())
 
+    def test_trial_warmup_precedes_selector_and_stops_on_failure(self):
+        guide = (ROOT/GUIDE).read_text()
+        blocks = re.findall(r'```bash\n(.*?)\n```', guide, re.S)
+        link = next(block for block in blocks if 'ln -s ' in block)
+        warmup = next(block for block in blocks if 'codex plugin list --json' in block)
+        self.assertLess(guide.index(link), guide.index(warmup))
+        self.assertLess(guide.index(warmup), guide.index('codex -C "$harness_worktree"'))
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            home, account = base/'probe', base/'account'
+            home.mkdir()
+            account.mkdir()
+            (account/'auth.json').touch()
+            cli = base/'codex'
+            cli.write_text('#!/bin/bash\n'
+                           'test -L "$CODEX_HOME/auth.json" || exit 10\n'
+                           'test "$CODEX_HOME" = "$codex_probe_home" || exit 11\n'
+                           'test -z "${CODEX_ACCESS_TOKEN+x}${OPENAI_API_KEY+x}${GIT_DIR+x}" || exit 12\n'
+                           'test "$*" = "plugin list --json" || exit 13\n'
+                           'echo list >> "$codex_probe_dir/calls"\nexit "$fixture_exit"\n')
+            selector = base/'cdx'
+            selector.write_text('#!/bin/bash\necho "cdx $*" >> "$codex_probe_dir/calls"\n')
+            for path in (cli, selector):
+                path.chmod(0o700)
+            env = dict(os.environ, PATH=f'{base}:/usr/bin:/bin',
+                       codex_probe_home=str(home), codex_probe_dir=str(base),
+                       codex_account_home=str(account), CODEX_HOME=str(account),
+                       CODEX_ACCESS_TOKEN='fixture', OPENAI_API_KEY='fixture', GIT_DIR='fixture')
+            for code, expected in [('0', ['list', 'cdx --version']), ('7', ['list'])]:
+                with self.subTest(code=code):
+                    calls = base/'calls'
+                    calls.touch()
+                    result = subprocess.run(['bash', '-c', link+'\n'+warmup],
+                                            env=dict(env, fixture_exit=code),
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, int(code), result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(), expected)
+                    self.assertIn(f'exit={code}', (base/'plugin-list.status').read_text())
+                    calls.unlink()
+                    (home/'auth.json').unlink()
+
     def test_optimized_preparation_still_rejects_mismatch(self):
         with patch.dict(os.environ, {'PYTHONOPTIMIZE': '1'}):
             self.run_preparation('mismatch')
@@ -271,7 +312,13 @@ class WorktreeDocsTests(unittest.TestCase):
                           'references/develop-procedure-targets.json',
                           'references/develop-providers/claude.md',
                           'references/develop-providers/codex.md')
-            for name in references:
+            request_files = ('references/codex-role-profiles.json', 'references/model-tier-map.json',
+                             'skills/develop/references/roles/worker/common.md',
+                             'skills/develop/references/roles/worker/implement.md',
+                             'skills/develop/references/roles/gate-runner.md',
+                             'skills/develop/references/return-declaration.md',
+                             'skills/pr-review-gate/stages/reviewer-brief.md')
+            for name in (*references, *request_files):
                 target = plugin/name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((ROOT/'plugins/dev-workflow'/name).read_bytes())
@@ -290,7 +337,8 @@ class WorktreeDocsTests(unittest.TestCase):
             clean.update(HOME=str(base/'home'), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
             scripts = ('codex-develop.py', 'codex-worker.py', 'codex-hook-runtime.py',
                        'codex-guard-source.py', 'develop-procedure-freshness.py',
-                       'git-destructive-guard.sh', 'git-guard-scratchpad.py', 'unattended-ask-guard.sh')
+                       'git-destructive-guard.sh', 'git-guard-scratchpad.py', 'unattended-ask-guard.sh',
+                       'usage_view.py', 'headroom.py', 'tier_caps.py')
             (plugin/'scripts').mkdir()
             for name in scripts:
                 shutil.copy2(PLUGIN/'scripts'/name, plugin/'scripts'/name)
@@ -356,6 +404,7 @@ class WorktreeDocsTests(unittest.TestCase):
                 self.assertIs(config['permissions']['probe']['network']['enabled'], True)
                 self.assertEqual(config['cli_auth_credentials_store'], 'file')
                 self.assertIs(config['features']['apps'], False)
+                self.assertIs(config['check_for_update_on_startup'], False)
                 verified = next((base/'tmp').rglob('verified.json'))
                 proof = json.loads(verified.read_text())
                 self.assertEqual(proof['source_sha256'], proof['cache_sha256'])
@@ -400,6 +449,7 @@ class WorktreeDocsTests(unittest.TestCase):
                         '<準備した codex_probe_home の絶対パス>': proof['codex_home'],
                         '<verified.json の cwd の絶対パス>': proof['cwd'],
                         '<verified.json の head>': proof['head'],
+                        '<verified.json の絶対パス>': str(Path(proof['codex_home']).parent/'verified.json'),
                         '<verified.json の worker_run の絶対パス>': proof['worker_run']}
         first_input = example
         for placeholder, value in replacements.items():
@@ -408,13 +458,57 @@ class WorktreeDocsTests(unittest.TestCase):
         lines = first_input.splitlines()
         self.assertIn('current='+proof['codex_home'], lines[0])
         record = lines[0].split()[-1]
-        assignments = dict(line.split('=', 1) for line in lines[1:4])
+        assignments = dict(line.split('=', 1) for line in lines[1:5])
         self.assertEqual(assignments, dict(preview_worktree=proof['cwd'], candidate_head=proof['head'],
-                                           worker_run=proof['worker_run']))
+                                           worker_run=proof['worker_run'],
+                                           verified_json=replacements['<verified.json の絶対パス>']))
         env = dict(env, **assignments, loaded_plugin_root=proof['installed_path'],
-                   comparison_repo=proof['cwd'], record_url=record)
+                   comparison_repo=proof['cwd'], record_url=record, codex_probe_home=proof['codex_home'])
         target = base/'test repo'
         target.mkdir()
+        subprocess.run(['git', '-C', target, 'init', '-q'], env=env, check=True)
+        subprocess.run(['git', '-C', target, '-c', 'user.name=Fixture',
+                        '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty',
+                        '-qm', 'test HEAD'], env=env, check=True)
+        verification = re.search(r'```bash\n(PYTHONOPTIMIZE= [^\n]*"\$verified_json".*?\nPY)\n```',
+                                 guide, re.S)
+        self.assertIsNotNone(verification)
+        verification = verification[1]
+
+        def verify(**updates):
+            return subprocess.run(['bash', '-c', verification], cwd=target,
+                                  env=dict(env, **updates), text=True, capture_output=True)
+
+        result = verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        alternate_cache = base/'alternate-cache'
+        shutil.copytree(proof['installed_path'], alternate_cache)
+        for updates in ({'verified_json': str(base/'missing.json')},
+                        {'loaded_plugin_root': str(alternate_cache)},
+                        {'candidate_head': '0'*40},
+                        {'worker_run': str(alternate_cache/'scripts/codex-worker.py')},
+                        {'codex_probe_home': str(base/'home')}):
+            with self.subTest(updates=updates):
+                self.assertNotEqual(verify(**updates).returncode, 0)
+        for path, replacement, message in (
+            (Path(proof['worker_run']), b'changed worker', 'helper'),
+            (Path(proof['installed_path'])/'scripts/codex-develop.py', b'changed request', 'helper'),
+            (Path(proof['installed_path'])/'references/develop-providers/codex.md',
+             b'changed procedure', '手順の指紋'),
+            (Path(proof['cwd'])/'plugins/capability-registry/scripts/secret-guard.py', None, 'hook'),
+        ):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                if replacement is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(replacement)
+                try:
+                    result = verify()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                finally:
+                    path.write_bytes(original)
         script = Path(proof['installed_path'])/'scripts/develop-procedure-freshness.py'
         subprocess.run(['python3', '-B', script, 'mark-preview', '--loaded-plugin-root',
                         proof['installed_path'], '--preview-worktree', proof['cwd'],
@@ -428,16 +522,74 @@ class WorktreeDocsTests(unittest.TestCase):
             result = subprocess.run(['bash', '-c', command], env=dict(env, **updates),
                                     cwd=target, text=True, capture_output=True, check=True)
             self.assertEqual(json.loads(result.stdout)['status'], expected, result.stdout+result.stderr)
-        self.assertIn('exit 0 の `continue`', provider)
+        startup = example.split('worker_run=', 1)[1]
+        self.assertIn('開始時だけ', startup)
+        self.assertIn('途中の', startup)
+        self.assertIn('exit 0 の `continue` では進む', provider)
+        # Reissuing an exact preview mark for the next child makes the previous
+        # child's later check a normal continue, with the same loaded procedures.
+        subprocess.run(['python3', '-B', script, 'mark-preview', '--loaded-plugin-root',
+                        proof['installed_path'], '--preview-worktree', proof['cwd'],
+                        '--record', record+'0'], cwd=target, env=env, check=True, capture_output=True)
+        result = subprocess.run(['bash', '-c', check], env=env, cwd=target,
+                                text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout)['status'], 'continue')
+        self.assertIn('`executor=codex` の役だけ', provider)
+        self.assertIn('Claude launcher', startup)
+
+        subprocess.run(['git', '-C', proof['cwd'], '-c', 'user.name=Fixture',
+                        '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty',
+                        '-qm', 'new HEAD'], env=env, check=True)
+        self.assertNotEqual(verify().returncode, 0)
+        self.assert_trial_dispatch(env, base, proof, target, provider)
+
+    def assert_trial_dispatch(self, env, base, proof, target, provider):
+        request_script = Path(proof['installed_path'])/'scripts/codex-develop.py'
+        instructions = base/'instructions.txt'
+        instructions.write_text('Fixture instructions.')
+        # Availability only: executing the Claude CLI would fail this fixture.
+        claude = base/'bin/claude'
+        claude.write_text('#!/bin/sh\nexit 81\n')
+        claude.chmod(0o700)
+        accounts = base/'accounts.json'
+        accounts.write_text('{}')
+        env = dict(env, CLAUDE_ACCOUNTS_FILE=str(accounts),
+                   FABLE_BUDGET_MODE='conserve', SHARED_BUDGET_MODE='ok')
+        self.assertIn('executor=claude（status=agent-required）なら、[claude-role-launch]', provider)
+        self.assertIn('/scripts/claude-role-launch.py', provider)
         run = re.search(r'^ +python3 -B "\$worker_run" run --request "\$request_file"$', provider, re.M)[0]
-        fake_python = base/'bin/python3'
+        stub_bin = base/'run-bin'
+        stub_bin.mkdir()
+        fake_python = stub_bin/'python3'
         fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
         fake_python.chmod(0o700)
-        for phase in ('implement', 'review'):
-            request = base/(phase+'.json')
-            result = subprocess.check_output(['bash', '-c', run], cwd=target,
-                                             env=dict(env, request_file=str(request)), text=True)
-            self.assertEqual(result.splitlines(), ['-B', proof['worker_run'], 'run', '--request', str(request)])
+        for profile, phase, executor in (('codex-standard', 'implement', 'codex'),
+                                         ('codex-standard', 'review', 'codex'),
+                                         ('hybrid-standard', 'implement', 'codex'),
+                                         ('claude-write-codex-review', 'review', 'codex'),
+                                         ('hybrid-standard', 'review', 'claude'),
+                                         ('claude-default', 'review', 'claude')):
+            with self.subTest(profile=profile, phase=phase):
+                request = base/f'{profile}-{phase}.json'
+                result = subprocess.run(
+                    ['python3', '-B', request_script, 'request', '--phase', phase, '--input',
+                     instructions, '--cwd', target, '--profile', profile, '--account-home',
+                     'current='+proof['codex_home'], '--coordinator', 'cli', '--out', request],
+                    cwd=target, env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+                resolved = json.loads(result.stdout)
+                self.assertEqual(resolved['executor'], executor)
+                if executor == 'claude':
+                    self.assertEqual((resolved['status'], resolved['model']), ('agent-required', 'opus'))
+                    self.assertFalse(request.exists())
+                else:
+                    self.assertEqual(resolved['status'], 'request-written')
+                    self.assertEqual(json.loads(request.read_text())['codex_home'], proof['codex_home'])
+                    output = subprocess.check_output(
+                        ['bash', '-c', run], cwd=target, text=True,
+                        env=dict(env, request_file=resolved['request'], PATH=f'{stub_bin}:{env["PATH"]}'))
+                    self.assertEqual(output.splitlines(),
+                                     ['-B', proof['worker_run'], 'run', '--request', str(request)])
 
     def test_preview_and_worker_handoff_from_separate_test_cwd(self):
         self.run_preparation(preview=True)

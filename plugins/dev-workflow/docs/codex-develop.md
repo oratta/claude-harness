@@ -138,7 +138,7 @@ bounds = managed(generated)
 assert bounds is not None, '管理区画が無い。開始確認へ進まない'
 start, stop = bounds
 (home/'AGENTS.md').write_bytes(generated[start:stop])
-(home/'config.toml').write_text('project_doc_max_bytes = 131072\ncli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
+(home/'config.toml').write_text('project_doc_max_bytes = 131072\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
 (home/'config.toml').chmod(0o600)
 # CODEX_HOME は各子コマンドだけに渡し、呼び出し元の HOME/CODEX_HOME を変更しない。
 env = dict(os.environ, CODEX_HOME=str(home))
@@ -260,7 +260,27 @@ set +e
 test -f "$codex_account_home/auth.json" && ln -s "$codex_account_home/auth.json" "$codex_probe_home/auth.json" || echo '認証リンクを作れない。開始確認へ進まない'
 ```
 
-リンクを作れた場合だけ、次の別ブロックで起動する。失敗なら開始確認へ進まない。
+リンク作成に成功した場合だけ、完走試験では次のブロックを実行する。
+試験用登録簿の `CLAUDE_ACCOUNTS_FILE` を引き継いだシェルで行う。
+一覧取得の所要秒数と終了コード、および `cdx --version` で選択されたアカウントを控える。
+失敗時は結果を記録して開始せず、アカウントを切り替えない。
+
+```bash
+(
+  SECONDS=0
+  env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex plugin list --json \
+    > "$codex_probe_dir/plugin-list.stdout" 2> "$codex_probe_dir/plugin-list.stderr"
+  list_exit=$?
+  printf 'exit=%s seconds=%s\n' "$list_exit" "$SECONDS" > "$codex_probe_dir/plugin-list.status"
+  if [ "$list_exit" -ne 0 ]; then
+    printf 'plugin list: exit %s。試験を開始しない。\n' "$list_exit" >&2
+    exit "$list_exit"
+  fi
+  cdx --version
+)
+```
+
+リンク作成と、完走試験の場合は上のブロックが成功してから起動する。
 
 ```bash
 env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
@@ -309,9 +329,66 @@ $develop --profile codex-standard --account-home current=<準備した codex_pro
 preview_worktree=<verified.json の cwd の絶対パス>
 candidate_head=<verified.json の head>
 worker_run=<verified.json の worker_run の絶対パス>
-本体が実際に読んだ cache と上の記録先を使い、開始時の check に同じ preview_worktree を渡す。
-status が preview または same のときだけ続ける。作業役・レビュー役とも、最初の委譲から
-request は実 cache、run は同じ候補の worker_run を使う。候補や依存を照合できなければ停止する。
+verified_json=<verified.json の絶対パス>
+本体は下の固定コマンドで候補を照合し、成功後に実際に読んだ cache と上の記録先、同じ preview_worktree で開始時の check を行う。
+開始時だけ status が preview または same の場合に続ける。途中の check は版検査の正本に従い、exit 0 の continue では記録処理を経て進む。
+作業役・レビュー役とも executor=codex の場合だけ、最初の委譲から request は実 cache、run は同じ候補の worker_run を使う。
+executor=claude / status=agent-required の役は共通の役選択どおり既存の Claude launcher で起こす。
+```
+
+本体は、初回入力のパスと HEAD を引数に設定する。`codex_probe_home` は明示された
+`current` の一時 home、`loaded_plugin_root` は今回実際に読んだ cache の root を使う。
+試験先の cwd から次の照合コマンドを実行する。非 0 なら版検査・開始・委譲に進まず、起動元を切り替えない。
+
+```bash
+PYTHONOPTIMIZE= python3 -B - "$verified_json" "$preview_worktree" "$candidate_head" "$worker_run" "$codex_probe_home" "$loaded_plugin_root" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+
+proof_path, worktree, head, worker, home, cache = sys.argv[1:]
+for value in (proof_path, worktree, worker, home, cache):
+    assert Path(value).is_absolute(), '明示絶対パスが必要'
+proof = json.loads(Path(proof_path).read_text())
+assert proof['head'] == head, '候補 HEAD が証跡と不一致'
+for key, value in (('cwd', worktree), ('worker_run', worker),
+                   ('codex_home', home), ('installed_path', cache)):
+    assert Path(value).resolve() == Path(proof[key]), f'{key} が証跡と不一致'
+worktree, worker, home, cache = (Path(value).resolve() for value in (worktree, worker, home, cache))
+source = worktree/'plugins/dev-workflow'
+assert worker == source/'scripts/codex-worker.py', 'worker_run が候補外'
+assert cache.is_relative_to(home/'plugins/cache'), '実読込 cache が一時 home 外'
+git = ['git', '-C', str(worktree)]
+assert Path(subprocess.check_output(git+['rev-parse', '--show-toplevel'], text=True).strip()).resolve() == worktree
+assert subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip() == head, '現物 HEAD が不一致'
+
+for name in ('codex-develop.py', 'codex-worker.py', 'codex-hook-runtime.py',
+             'codex-guard-source.py', 'develop-procedure-freshness.py'):
+    relative = 'scripts/'+name
+    expected = subprocess.check_output(git+['show', f'{head}:plugins/dev-workflow/{relative}'])
+    assert hashlib.sha256(expected).hexdigest() == proof['helper_sha256'][relative], f'helper 証跡不一致: {relative}'
+    for root in (source, cache):
+        path = root/relative
+        assert path.resolve().is_relative_to(root), f'helper の出所が候補外: {path}'
+        assert path.is_file() and path.read_bytes() == expected, f'helper 不一致: {path}'
+
+freshness = runpy.run_path(str(source/'scripts/develop-procedure-freshness.py'))
+fingerprint_at = freshness['fingerprint']
+fingerprint_at_head = freshness['tree_fingerprint']
+assert (proof['procedure_fingerprint'] == fingerprint_at(source)
+        == fingerprint_at(cache) == fingerprint_at_head(worktree, head)), '手順の指紋不一致'
+with tempfile.TemporaryDirectory(prefix='codex-hook-check-') as target:
+    result = subprocess.check_output([sys.executable, '-B', str(source/'scripts/codex-hook-runtime.py'),
+                                      '--target', str(Path(target).resolve())], text=True)
+    metadata = json.loads(result)
+    assert all(Path(path).resolve().is_relative_to(worktree)
+               for path in metadata['environment'].values()), 'hook の出所が候補外'
+assert subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip() == head, '照合中に候補 HEAD が変わった'
+PY
 ```
 
 試験ごとに、選んだ一時 home、実 cache、候補 HEAD、版検査の status と記録先を証跡に残す。
