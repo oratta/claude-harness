@@ -208,6 +208,25 @@ class RuntimeTests(unittest.TestCase):
                 else:
                     self.assertEqual(result.stdout, '')
 
+    def test_coordinator_thread_id_documented_command_passes_hook(self):
+        guide = (ROOT/'plugins/dev-workflow/references/claude-role-launch.md').read_text()
+        command = 'echo "$CODEX_THREAD_ID"'
+        self.assertIn(command, guide)
+        self.assertIn('その値を `THREAD`', guide)
+        env = dict(os.environ, **self.module.prepare(self.target), CODEX_THREAD_ID='fixture-thread')
+        hook = json.loads((self.target/'hooks.json').read_text())['hooks']['PreToolUse'][0]['hooks'][0]
+        for shell_command in (command, 'printenv CODEX_THREAD_ID'):
+            payload = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                       'tool_input': {'command': shell_command}}
+            result = subprocess.run(hook['command'], shell=True, env=env, cwd=self.root,
+                                    input=json.dumps(payload), capture_output=True, text=True, check=True)
+            if shell_command == command:
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(subprocess.check_output(['bash', '-c', command], env=env, text=True),
+                                 'fixture-thread\n')
+            else:
+                self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'], 'deny')
+
     def test_deployed_command_denies_and_allows_without_executing_payloads(self):
         self.assert_payloads(self.module.prepare(self.target))
 

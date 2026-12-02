@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -239,7 +240,7 @@ class WorktreeDocsTests(unittest.TestCase):
         for entry in market['plugins']:
             self.assertNotIn('version', entry)
 
-    def run_preparation(self, mode='', mutation=None):
+    def run_preparation(self, mode='', mutation=None, *, agents=None):
         block = preparation((ROOT/GUIDE).read_text())
         if mutation:
             block = mutation(block)
@@ -265,6 +266,14 @@ class WorktreeDocsTests(unittest.TestCase):
                 target = plugin/name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((ROOT/'plugins/dev-workflow'/name).read_bytes())
+            generation = base/'worktree/generated/codex/AGENTS.md'
+            generation.parent.mkdir(parents=True)
+            published = (ROOT/'generated/codex/AGENTS.md').read_bytes()
+            generation.write_bytes(b'outside before\n' + (published if agents is None else agents)
+                                   + b'outside after\n')
+            script = base/'worktree/scripts/codex-shared-instructions.py'
+            script.parent.mkdir()
+            shutil.copy2(ROOT/'scripts/codex-shared-instructions.py', script)
             marketplace = base/'worktree/.claude-plugin/marketplace.json'
             marketplace.parent.mkdir()
             marketplace.write_text('{"name":"oratta-claude-harness"}')
@@ -287,15 +296,21 @@ class WorktreeDocsTests(unittest.TestCase):
                 self.assertEqual(path.read_text(), 'unchanged')
             self.assertFalse(list(base.rglob('auth.json')))
             self.assertEqual(env['CODEX_HOME'], str(base/'home/.codex'))
-            calls = [json.loads(line) for line in (base/'calls.jsonl').read_text().splitlines()]
+            log = base/'calls.jsonl'
+            calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             if not mutation:
                 for call in calls:
                     self.assertTrue(Path(call['home']).is_relative_to(base/'tmp'))
-            if not mode and not mutation:
+            if not mode and not mutation and agents is None:
                 self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertIn('PREPARATION_PASSED', result.stdout)
                 self.assertEqual(len(calls), 4)
                 config = tomllib.loads(Path(calls[0]['home'], 'config.toml').read_text())
+                self.assertEqual(config['project_doc_max_bytes'], 131072)
+                begin = published.index(b'<!-- BEGIN claude-harness shared instructions -->\n')
+                end = b'<!-- END claude-harness shared instructions -->\n'
+                stop = published.index(end) + len(end)
+                self.assertEqual(Path(calls[0]['home'], 'AGENTS.md').read_bytes(), published[begin:stop])
                 self.assertEqual(config['default_permissions'], 'probe')
                 self.assertEqual(config['permissions']['probe']['extends'], ':read-only')
                 self.assertIs(config['permissions']['probe']['network']['enabled'], True)
@@ -319,6 +334,13 @@ class WorktreeDocsTests(unittest.TestCase):
 
     def test_isolated_preparation(self):
         self.run_preparation()
+
+    def test_malformed_managed_blocks_stop_before_cli(self):
+        begin = b'<!-- BEGIN claude-harness shared instructions -->\n'
+        end = b'<!-- END claude-harness shared instructions -->\n'
+        for agents in (b'', begin, begin+begin+end, begin+end+end, end+begin):
+            with self.subTest(agents=agents):
+                self.assertEqual(self.run_preparation(agents=agents), [])
 
     def test_failed_commands_and_cache_mismatch_stop(self):
         for mode, count in [('fail-version', 1), ('fail-add', 2), ('fail-plugin', 3),

@@ -27,6 +27,8 @@ probe は上限到達・ログの実効 model・実行ツールの許可集合�
 ## 本体の登録と毎回の計測
 
 初回計測の前に、自身の実 thread / rollout / home をリポジトリ外の JSONL に登録する。
+本体自身の tool shell で `echo "$CODEX_THREAD_ID"` を実行し、その値を `THREAD` に設定する。
+空なら計測欠測として記録し、別 thread の値で補わない。
 以下は実値を渡す例（`PLUGIN` は作業ツリーの `plugins/dev-workflow` の絶対パス、`LEDGER` は外部パス）。
 登録・指示・verification・会話ログ・証跡を作業 repo に置かない。持続的な会話ログ保存先を新設する場合は
 `LLM_LOG_DIR` に従い、未設定なら本体が主へ確認する。一時証跡は `mktemp -d` の外部領域を使う。

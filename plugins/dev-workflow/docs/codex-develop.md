@@ -101,6 +101,8 @@ rm -rf -- "$HOME/.local/state/claude-harness-codex"
 同じ Bash で `harness_worktree` に開発 worktree の **marketplace root** の絶対パス、
 `codex_account_home` に利用者が選んだログイン済み account home の絶対パスを設定する。
 どちらも明示必須で、既定アカウントへ fallback しない。実ホームの config はコピーしない。
+共通ルールの管理区画と文書容量は [共通ルール配布](../../../docs/codex-shared-instructions.md) に従う。
+完走試験では初回入力で `--account-home current=<準備した codex_probe_home の絶対パス>` を明示し、委譲にもこの一時 home を渡す。
 次は準備だけで、認証には触れない。各コマンドの exit、版、元 HEAD/status、source/cache/hash は
 外部一時領域へ保存する。失敗時はこのブロックをそこで止め、開始確認へ進まない。
 
@@ -114,7 +116,7 @@ chmod 700 "$codex_probe_dir"
 codex_probe_home="$codex_probe_dir/codex-home"
 mkdir -m 700 "$codex_probe_home"
 PYTHONOPTIMIZE= python3 - "$harness_worktree" "$codex_account_home" "$codex_probe_dir" <<'PY'
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, runpy, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -129,7 +131,14 @@ assert '/.codex/plugins/' not in str(worktree)+'/', 'インストール先では
 assert (worktree/'.claude-plugin/marketplace.json').is_file(), 'marketplace root が必要'
 top = subprocess.check_output(['git', '-C', str(worktree), 'rev-parse', '--show-toplevel'], text=True).strip()
 assert Path(top).resolve() == worktree, 'git worktree root を指定する'
-(home/'config.toml').write_text('cli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
+# 公開生成物の管理区画だけを、完走試験で委譲にも使う一時 home に置く。
+generated = (worktree/'generated/codex/AGENTS.md').read_bytes()
+managed = runpy.run_path(str(worktree/'scripts/codex-shared-instructions.py'))['managed']
+bounds = managed(generated)
+assert bounds is not None, '管理区画が無い。開始確認へ進まない'
+start, stop = bounds
+(home/'AGENTS.md').write_bytes(generated[start:stop])
+(home/'config.toml').write_text('project_doc_max_bytes = 131072\ncli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
 (home/'config.toml').chmod(0o600)
 # CODEX_HOME は各子コマンドだけに渡し、呼び出し元の HOME/CODEX_HOME を変更しない。
 env = dict(os.environ, CODEX_HOME=str(home))
