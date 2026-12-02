@@ -24,8 +24,12 @@
 - **THEN** Claude の親と同じ依存・停止・承認・ゲート・マージ待ちの条件を使い、子の CLI を明示して起動し、実際のホストの操作から結果を回収できる。Claude 固有ツールや hook が動いたとは推定しない
 
 #### Scenario: Codex 本体がアイドル時の設定の実効値を観測できない
-- **WHEN** Codex 本体が `op:idle-config` を行い、実効値の on/off の証拠がともに無い
+- **WHEN** Codex 本体が `op:idle-config` で設定の検査と必要な適用に成功し、実効値の on/off の証拠がともに無く、過去に on と判明した後の再確認でもない
 - **THEN** 開始コメントに「未確認」を一度記録し、続行する。Claude の設定を Codex 本体へ書かず、実効値 off を推定しない
+
+#### Scenario: Codex 本体でアイドル時の設定の検査または適用が失敗する
+- **WHEN** Codex 本体が `op:idle-config` を行い、設定の検査または必要な適用が失敗する
+- **THEN** 実効値を観測できない場合も、対象と失敗理由を記録して開始を止める
 
 ### Requirement: worktree の版を Codex 本体で隔離検証する手順を持つ
 Codex 向け文書は、明示指定した worktree とログイン済み account home を使い、新しい一時 CODEX_HOME へ local marketplace と dev-workflow を導入する手順を提供しなければならない（MUST）。実ホームの設定・キャッシュを変えず、認証の中身を表示・複製・記録せず、インストール結果と読込元の一致を照合しなければならない（MUST）。端末固有の絶対パスを公開例に固定してはならない（MUST NOT）。共通の worktree 文書から案内し、既存の品質正本を参照する。

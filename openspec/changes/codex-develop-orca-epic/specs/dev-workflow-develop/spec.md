@@ -11,7 +11,7 @@ SKILL.md の (4) の Status 表から必読にした `skills/develop/references/
 
 #### Scenario: claude-default が選ばれる
 - **WHEN** adapter 経路（自動選択）で G が `needs-reviewer` を返し、`request --phase review` が構成 `claude-default`・executor `claude`・model `opus` を返す
-- **THEN** 本体は構成・reason・両 provider の margin と `fetched_at` を記録先に投稿してから、Agent ツールで `opus` のレビュアーを起動し、Codex を呼ばない。要約を渡すとき `claude/opus` と dispatch 記録の URL も G に渡す
+- **THEN** 本体は構成・reason・両 provider の margin と `fetched_at` を記録先に投稿してから、本体に対応する `op:role-start` で解決済みの `opus` のレビュアーを起動する。Claude 本体は Agent ツールを、Codex 本体は既存の Claude launcher を使う。要約とともに `claude/opus` と dispatch 記録の URL を G に渡す
 
 #### Scenario: Codex が選ばれる
 - **WHEN** adapter 経路で `request --phase review` が executor `codex` を返し、worker JSON に要求値・解決値・実効値・観測元が揃う
