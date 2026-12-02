@@ -695,6 +695,25 @@ codex_hook_preflight() {
   codex_guards="$(python3 -I "$runtime" --preflight)"
 }
 
+# cdx owns the fetch and version check. Resolve its comparison checkout in the parent cwd.
+codex_comparison_preflight() {
+  local checkout="${CLAUDE_HARNESS_DEV_DIR:-}"
+  if [ -z "$checkout" ]; then
+    echo 'Set CLAUDE_HARNESS_DEV_DIR to the Git checkout used for procedure comparison.' >&2
+    return 1
+  fi
+  case "$checkout" in /*) ;; *) checkout="./$checkout" ;; esac
+  if ! codex_comparison="$(cd -P -- "$checkout" 2>/dev/null && pwd -P)" ||
+    [ "$(git -C "$codex_comparison" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
+    echo 'CLAUDE_HARNESS_DEV_DIR must point to a readable Git checkout.' >&2
+    return 1
+  fi
+  if ! git -C "$codex_comparison" remote get-url origin >/dev/null 2>&1; then
+    echo 'Configure the origin remote in the Git checkout specified by CLAUDE_HARNESS_DEV_DIR.' >&2
+    return 1
+  fi
+}
+
 codex_launch_attempt() (
   local rec="$1" wt="$2" mode="$3" text="$4" prompt="${5-}"
   local registry selection result handle record codex_attempt rc
@@ -704,7 +723,7 @@ codex_launch_attempt() (
     value="$(jq -er --arg key "$key" '.[$key]' <<< "$codex_guards")" || { echo 'failed launch-config'; return 1; }
     guard_assign+="${key}=$(shq "$value") "
   done
-  agent_cmd="$guard_assign$agent_cmd"
+  agent_cmd="CLAUDE_HARNESS_DEV_DIR=$(shq "$codex_comparison") $guard_assign$agent_cmd"
 
   codex_attempt="$(mktemp -d "${TMPDIR:-/tmp}/epic-codex.XXXXXXXX")" || { echo 'failed launch-config'; return 1; }
   trap 'rm -f "$codex_attempt/registry.json" "$codex_attempt/selection.json" "$codex_attempt/delivery.json"; rmdir "$codex_attempt"' EXIT
@@ -1055,9 +1074,10 @@ cmd_launch() {
   pick_launcher
   launcher available || exit 1
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
-  local codex_guards
+  local codex_guards codex_comparison
   if [ "$child_cli" = codex ]; then
     codex_hook_preflight || exit 1
+    codex_comparison_preflight || exit 1
   fi
 
   local current repo parent list erepo lname="$LAUNCHER_NAME" lname_label=Orca
@@ -1365,8 +1385,10 @@ deliver_reply() {
     codex_handle="$(es_get "$rec" session)"
     codex_turn="$(jq -er '.turn_id' <<< "$json")" || { echo "failed $n state-unreadable"; return 1; }
     if [ "$relaunch" = 1 ]; then
-      local codex_guards
-      codex_hook_preflight || { echo "failed $n launch-config"; return 1; }
+      local codex_guards codex_comparison
+      if ! codex_hook_preflight || ! codex_comparison_preflight; then
+        echo "failed $n launch-config"; return 1
+      fi
       res="$(codex_launch_attempt "$rec" "$path" deliver "$msg" "$prompt")"
     else
       [ -n "$codex_handle" ] || { echo "failed $n no-session"; return 1; }
