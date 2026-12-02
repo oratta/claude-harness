@@ -24,7 +24,7 @@ needs-reviewer → adapter 経路では G は full でも light でもこれを�
      ③ 同正本の provider 操作でレビュアーを起動する。Codex は plugin の `references/codex-develop-exceptions.md` を必ず Read して従う。
         一周目で payload に区画があり executor が claude なら、区画ごとに 1 体ずつ並列に起こす。description は
         `Reviewer: 区画 <k>/<n> for PR #<N> (#<issue>)` とする。executor が codex なら区画を使わず差分全体を 1 つの request に渡す。
-     ④ レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。Codex では worker JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` も渡す。未観測の resolved は null とし、要求値・dispatch の model で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result とともに渡す（pr-review-gate stages/prepare-reviewer.md「needs-reviewer の return」）。Codex の G は新しい phase gate の入力に渡す（codex-develop.md「品質と transport 差分」）。
+     ④ レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。Codex では同じ worker JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` と `execution.effective.model` / `execution.evidence.model` の四項目を fresh G の起動入力に明示する。null や観測元の `unavailable` はそのまま渡し、欠測は null として渡す。要求値・解決値・dispatch の model・レビュー本文から補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result とともに渡す（pr-review-gate stages/prepare-reviewer.md「needs-reviewer の return」）。Codex の G は新しい phase gate の入力に渡す（codex-develop.md「品質と transport 差分」）。
         全区画の要約が揃ったら、各要約の先頭に `区画 <k>/<n>` の見出しを付け、G を 1 体だけ起こして渡す。G は見出しで区画レビューかを判定する。
      Codex 結果は同正本「品質と transport 差分」を必ず Read し、本体・G の確認に従う。
      通常の初回レビュー依頼も補足要求も同じ ①〜④ で進める。`needs-reviewer` が一周目照合の補足要求である場合に限り、③ のレビュアーへ

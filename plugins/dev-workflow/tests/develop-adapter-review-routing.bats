@@ -301,3 +301,25 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
   grep -qE 'adapter 経路.*`needs-reviewer`.*phase `review` で投げ先を選び直す' <<<"$row"
   grep -qE '従来経路.*G が full レビューを Bash から' <<<"$row"
 }
+
+@test "Codex reviewer observations travel independently to either fresh gate" {
+  local handoff
+  handoff="$(step4)"
+  for field in execution.model_resolution.requested execution.model_resolution.resolved execution.effective.model execution.evidence.model; do
+    grep -qF "$field" <<<"$handoff"
+    grep -qF "$field" "$TRIAGE"
+    grep -qF "$field" "$REVIEW_RUN"
+  done
+  grep -qF 'Claude の G は照合と振り分けの G を新しく起こし' <<<"$handoff"
+  grep -qF 'Codex の G は新しい phase gate の入力に渡す' <<<"$handoff"
+  grep -qF '通常の初回レビュー依頼も補足要求も同じ ①〜④' <<<"$handoff"
+  for file in "$TRIAGE" "$REVIEW_RUN"; do
+    grep -qF '実効モデル: <実効値>（観測元: <観測元>）' "$file"
+    grep -qF '観測元の `unavailable`' "$file"
+    grep -qF '各欄を独立に' "$file"
+  done
+  grep -qF 'sol→resolved-model | 実効モデル: observed-model（観測元: turn/start:result.turn.model）' "$REVIEW_RUN"
+  grep -qF 'sol→resolved-model | 実効モデル: 未観測（観測元: 未観測）' "$REVIEW_RUN"
+  grep -qF 'sol→resolved-model | 実効モデル: observed-model（観測元: 未観測）' "$REVIEW_RUN"
+  grep -qF 'sol→未観測 | 実効モデル: observed-model（観測元: turn/start:result.turn.model）' "$REVIEW_RUN"
+}
