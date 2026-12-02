@@ -175,6 +175,31 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertNotIn('--sandbox', launch)
         self.assertIn('codex sandbox --', guide)
 
+    def test_single_codex_trial_launch_uses_restricted_tool_shell(self):
+        guide = (ROOT/GUIDE).read_text().split('### 完走試験の初回入力', 1)[1]
+        block = next(block for block in re.findall(r'```bash\n(.*?)\n```', guide, re.S)
+                     if 'allow_login_shell=false' in block)
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            bin_dir = base/'trial bin'
+            bin_dir.mkdir()
+            cli = bin_dir/'codex'
+            cli.write_text('#!' + os.sys.executable + '\nimport json, os, sys\n'
+                           'print(json.dumps([sys.argv[1:], os.environ["PATH"], '
+                           'os.environ["CODEX_HOME"], '
+                           '[k for k in ("CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "GIT_DIR") '
+                           'if k in os.environ]]))\n')
+            cli.chmod(0o700)
+            result = subprocess.run(['bash', '-c', block], check=True, text=True,
+                                    capture_output=True, env=dict(
+                                        os.environ, trial_bin=str(bin_dir), trial_worktree='test repo',
+                                        codex_probe_home='probe home', CODEX_ACCESS_TOKEN='fixture',
+                                        OPENAI_API_KEY='fixture', GIT_DIR='fixture'))
+            path = f'{bin_dir}:/usr/bin:/bin'
+            self.assertEqual(json.loads(result.stdout), [
+                ['-c', 'allow_login_shell=false', '-c', f'shell_environment_policy.set.PATH={path}',
+                 '-C', 'test repo'], path, 'probe home', []])
+
     def test_launch_failure_cleanup_and_environment(self):
         guide = (ROOT/GUIDE).read_text()
         worker = ast.parse((ROOT/'plugins/dev-workflow/scripts/codex-worker.py').read_text())
@@ -222,6 +247,9 @@ class WorktreeDocsTests(unittest.TestCase):
         blocks = re.findall(r'```bash\n(.*?)\n```', guide, re.S)
         link = next(block for block in blocks if 'ln -s ' in block)
         warmup = next(block for block in blocks if 'codex plugin list --json' in block)
+        selection = next(block for block in blocks if 'mark-preview \\' in block and 'cdx --version' in block)
+        self.assertNotIn('cdx --version', warmup)
+        self.assertLess(guide.index(warmup), guide.index(selection))
         self.assertLess(guide.index(link), guide.index(warmup))
         self.assertLess(guide.index(warmup), guide.index('codex -C "$harness_worktree"'))
         with tempfile.TemporaryDirectory() as directory:
@@ -238,23 +266,54 @@ class WorktreeDocsTests(unittest.TestCase):
                            'test "$*" = "plugin list --json" || exit 13\n'
                            'echo list >> "$codex_probe_dir/calls"\nexit "$fixture_exit"\n')
             selector = base/'cdx'
-            selector.write_text('#!/bin/bash\necho "cdx $*" >> "$codex_probe_dir/calls"\n')
+            selector.write_text('#!/bin/bash\n'
+                                'test "$CLAUDE_ACCOUNTS_FILE" = "$codex_probe_dir/accounts.json" || exit 14\n'
+                                'echo "cdx $*" >> "$codex_probe_dir/calls"\n'
+                                'echo "cdx: selected=codex:$fixture_selected reason=max-surplus" >&2\n'
+                                'exit "$fixture_selector_exit"\n')
+            marker = base/'develop-procedure-freshness.py'
+            marker.write_text('import os, sys\nfrom pathlib import Path\n'
+                              'assert sys.argv[1:] == ["mark-preview", "--loaded-plugin-root", '
+                              'os.environ["loaded_plugin_root"], "--preview-worktree", '
+                              'os.environ["harness_worktree"], "--record", os.environ["record_url"]]\n'
+                              'with (Path(os.environ["codex_probe_dir"])/"calls").open("a") as calls:\n'
+                              '    calls.write("mark-preview\\n")\n'
+                              'sys.exit(int(os.environ["fixture_mark_exit"]))\n')
             for path in (cli, selector):
                 path.chmod(0o700)
+            cache = base/'actual cache'
+            (cache/'scripts').mkdir(parents=True)
+            shutil.copyfile(marker, cache/'scripts'/marker.name)
+            (base/'accounts.json').write_text('{}')
+            (base/'python3').symlink_to(os.sys.executable)
             env = dict(os.environ, PATH=f'{base}:/usr/bin:/bin',
                        codex_probe_home=str(home), codex_probe_dir=str(base),
                        codex_account_home=str(account), CODEX_HOME=str(account),
-                       CODEX_ACCESS_TOKEN='fixture', OPENAI_API_KEY='fixture', GIT_DIR='fixture')
-            for code, expected in [('0', ['list', 'cdx --version']), ('7', ['list'])]:
-                with self.subTest(code=code):
+                       CODEX_ACCESS_TOKEN='fixture', OPENAI_API_KEY='fixture', GIT_DIR='fixture',
+                       loaded_plugin_root=str(cache), harness_worktree=str(base/'linked worktree'),
+                       record_url='https://github.com/example/trial/issues/42',
+                       trial_account_id='trial', CLAUDE_ACCOUNTS_FILE=str(base/'accounts.json'))
+            for list_exit, mark_exit, selector_exit, account_id, exit_code, expected in [
+                (0, 0, 0, 'trial', 0, ['list', 'mark-preview', 'cdx --version']),
+                (7, 0, 0, 'trial', 7, ['list']),
+                (0, 8, 0, 'trial', 8, ['list', 'mark-preview']),
+                (0, 0, 9, 'trial', 9, ['list', 'mark-preview', 'cdx --version']),
+                (0, 0, 0, 'other', 1, ['list', 'mark-preview', 'cdx --version']),
+            ]:
+                with self.subTest(list_exit=list_exit, mark_exit=mark_exit,
+                                  selector_exit=selector_exit, account_id=account_id):
                     calls = base/'calls'
                     calls.touch()
-                    result = subprocess.run(['bash', '-c', link+'\n'+warmup],
-                                            env=dict(env, fixture_exit=code),
+                    result = subprocess.run(['bash', '-c', link+'\n'+warmup+' && '+selection],
+                                            env=dict(env, fixture_exit=str(list_exit),
+                                                     fixture_mark_exit=str(mark_exit),
+                                                     fixture_selector_exit=str(selector_exit),
+                                                     fixture_selected=account_id),
                                             capture_output=True, text=True)
-                    self.assertEqual(result.returncode, int(code), result.stderr)
+                    self.assertEqual(result.returncode, exit_code, result.stderr)
                     self.assertEqual(calls.read_text().splitlines(), expected)
-                    self.assertIn(f'exit={code}', (base/'plugin-list.status').read_text())
+                    self.assertRegex((base/'plugin-list.status').read_text(),
+                                     rf'^exit={list_exit} seconds=\d+\n$')
                     calls.unlink()
                     (home/'auth.json').unlink()
 
@@ -456,6 +515,12 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertIn(placeholder, first_input)
             first_input = first_input.replace(placeholder, value)
         lines = first_input.splitlines()
+        for token in ('環境変数の一覧や値をまとめて出すコマンドを使わず',
+                      'echo "${名前:-unset}"', 'echo "${CODEX_THREAD_ID:-unset}"',
+                      '`unset` は欠測', '最初の tool shell', '`command -v claude` の exit 1',
+                      '`command -v codex`、`command -v git`、`command -v gh` の exit 0',
+                      '条件未達', 'Claude 会話数'):
+            self.assertIn(token, first_input)
         self.assertIn('current='+proof['codex_home'], lines[0])
         record = lines[0].split()[-1]
         assignments = dict(line.split('=', 1) for line in lines[1:5])

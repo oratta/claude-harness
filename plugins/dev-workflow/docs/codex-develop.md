@@ -261,9 +261,8 @@ test -f "$codex_account_home/auth.json" && ln -s "$codex_account_home/auth.json"
 ```
 
 リンク作成に成功した場合だけ、完走試験では次のブロックを実行する。
-試験用登録簿の `CLAUDE_ACCOUNTS_FILE` を引き継いだシェルで行う。
-一覧取得の所要秒数と終了コード、および `cdx --version` で選択されたアカウントを控える。
-失敗時は結果を記録して開始せず、アカウントを切り替えない。
+同じ一時 home で一覧を取得し、所要秒数と終了コードを控える。
+一覧取得に失敗した場合は試験を止める。
 
 ```bash
 (
@@ -276,11 +275,11 @@ test -f "$codex_account_home/auth.json" && ln -s "$codex_account_home/auth.json"
     printf 'plugin list: exit %s。試験を開始しない。\n' "$list_exit" >&2
     exit "$list_exit"
   fi
-  cdx --version
 )
 ```
 
-リンク作成と、完走試験の場合は上のブロックが成功してから起動する。
+入口確認だけの場合は、リンク作成が成功してから次の例で起動する。
+完走試験の場合は「完走試験の初回入力」の起動前確認へ進む。
 
 ```bash
 env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
@@ -321,6 +320,48 @@ hook 設定を適用する。同じ準備ブロックの `verified.json` を使�
 `mark-preview` に渡す。同じ候補で複数の子を起動する場合は、先の子自身の開始時判定を確認してから、
 次の子の URL で印を発行する。
 
+一覧取得が exit 0 になった後、準備時の `harness_worktree`（`verified.json` の `cwd`）を維持し、
+`loaded_plugin_root` に同ファイルの `installed_path`、`record_url` に試行の issue の完全 URL、
+`trial_account_id` に準備した一時 home を登録した ID を指定する。
+`CLAUDE_ACCOUNTS_FILE` には、その一時 home だけを登録した試験用登録簿の絶対パスを使う。
+印の発行が成功してから `cdx --version` の終了コードと選択アカウントを控える。
+どちらかが失敗した場合や想定のアカウントが選ばれなかった場合は、結果を記録して試験を止める。
+アカウントの切り替えは行わない。
+
+```bash
+(
+  : "${CLAUDE_ACCOUNTS_FILE:?試験用登録簿を指定する}" "${trial_account_id:?試験用アカウント ID を指定する}"
+  python3 "$loaded_plugin_root/scripts/develop-procedure-freshness.py" mark-preview \
+    --loaded-plugin-root "$loaded_plugin_root" --preview-worktree "$harness_worktree" --record "$record_url"
+  mark_exit=$?
+  printf 'mark-preview: exit %s\n' "$mark_exit"
+  if [ "$mark_exit" -ne 0 ]; then
+    exit "$mark_exit"
+  fi
+  CLAUDE_ACCOUNTS_FILE="$CLAUDE_ACCOUNTS_FILE" cdx --version 2> "$codex_probe_dir/cdx-version.stderr"
+  cdx_exit=$?
+  cat "$codex_probe_dir/cdx-version.stderr" >&2
+  printf 'cdx --version: exit %s\n' "$cdx_exit"
+  if [ "$cdx_exit" -ne 0 ]; then
+    exit "$cdx_exit"
+  fi
+  grep -Fq "cdx: selected=codex:$trial_account_id reason=" "$codex_probe_dir/cdx-version.stderr" ||
+    { printf '想定の試験用アカウントを確認できない。試験を開始しない。\n' >&2; exit 1; }
+)
+```
+
+起動前確認が成功したら、単発試験の本体は同じ一時 home を指定して起動する。
+Claude を使わない単発 Codex 本体では、試験に必要な実行ファイル（codex、git、gh、python3、
+bash、jq、rg など）のリンクだけを置いた repo 外の専用 bin の絶対パスを `trial_bin` に、
+試験先の worktree を `trial_worktree` に指定し、rc を読まないシェル（例 `/bin/zsh -f`）で次を実行する。
+それ以外の試行は所定の起動手順を使う。
+
+```bash
+trial_path="${trial_bin:?試験用 bin の絶対パスを指定する}:/usr/bin:/bin"
+PATH="$trial_path" env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" \
+  codex -c allow_login_shell=false -c "shell_environment_policy.set.PATH=$trial_path" -C "$trial_worktree"
+```
+
 その試行の初回入力は次の形にする。山括弧の項目を明示値に置換する。
 作業先の試験 repo が別にあっても、`preview_worktree` は印に使った候補元である。
 
@@ -330,6 +371,8 @@ preview_worktree=<verified.json の cwd の絶対パス>
 candidate_head=<verified.json の head>
 worker_run=<verified.json の worker_run の絶対パス>
 verified_json=<verified.json の絶対パス>
+Claude を使わない単発 Codex 本体では、最初の tool shell で `command -v claude` の exit 1 と、`command -v codex`、`command -v git`、`command -v gh` の exit 0 をそれぞれ記録してから進む。想定と異なるか観測できない場合は停止し、条件未達を Claude 会話数とは別に記録する。
+環境変数の一覧や値をまとめて出すコマンドを使わず、必要な非秘密の変数だけを `echo "${名前:-unset}"` で個別に読む。本体の登録・計測用の thread ID は本体の tool shell で `echo "${CODEX_THREAD_ID:-unset}"` を実行して読み、`unset` は欠測とする。
 本体は下の固定コマンドで候補を照合し、成功後に実際に読んだ cache と上の記録先、同じ preview_worktree で開始時の check を行う。
 開始時だけ status が preview または same の場合に続ける。途中の check は版検査の正本に従い、exit 0 の continue では記録処理を経て進む。
 作業役・レビュー役とも executor=codex の場合だけ、最初の委譲から request は実 cache、run は同じ候補の worker_run を使う。
