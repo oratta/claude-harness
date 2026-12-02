@@ -5,6 +5,8 @@
 
 共通本文の混入検査は `develop-provider-operations` の要件「対象一覧と禁止表現を検査する」に集約し、同要件の守備範囲を適用する。ここに別の検査基準を置かない。
 
+本体別の `op:idle-config` は、実効値の on/off がともに不明なとき、`reply-after-idle.md` の「開始時の設定」に従って開始コメントに「未確認」と一度記録して続行しなければならない（MUST）。on 判明、設定の検査・適用失敗、および本体と役の設定対象は同正本に従う。
+
 #### Scenario: 仕様不要の通常判断
 - **WHEN** W が既存 develop に従い仕様化判断をしないと理由付きで返す
 - **THEN** 本体はその記録を使って既存 develop の実装工程へ進み、adapter は仕様 artifact や R1 承認を追加要求しない
@@ -21,6 +23,10 @@
 - **WHEN** Orca の Codex 本体が子を二本以上持つエピックを develop する
 - **THEN** Claude の親と同じ依存・停止・承認・ゲート・マージ待ちの条件を使い、子の CLI を明示して起動し、実際のホストの操作から結果を回収できる。Claude 固有ツールや hook が動いたとは推定しない
 
+#### Scenario: Codex 本体がアイドル時の設定の実効値を観測できない
+- **WHEN** Codex 本体が `op:idle-config` を行い、実効値の on/off の証拠がともに無い
+- **THEN** 開始コメントに「未確認」を一度記録し、続行する。Claude の設定を Codex 本体へ書かず、実効値 off を推定しない
+
 ### Requirement: worktree の版を Codex 本体で隔離検証する手順を持つ
 Codex 向け文書は、明示指定した worktree とログイン済み account home を使い、新しい一時 CODEX_HOME へ local marketplace と dev-workflow を導入する手順を提供しなければならない（MUST）。実ホームの設定・キャッシュを変えず、認証の中身を表示・複製・記録せず、インストール結果と読込元の一致を照合しなければならない（MUST）。端末固有の絶対パスを公開例に固定してはならない（MUST NOT）。共通の worktree 文書から案内し、既存の品質正本を参照する。
 
@@ -28,9 +34,12 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 
 起動例は TUI/exec とも CODEX_ACCESS_TOKEN を除去し、個人の絶対パスを固定せず明示した account home を使用しなければならない（MUST）。入口確認用の読取権限と、承認を経た完走試験の書込権限を混同してはならない（MUST NOT）。
 
+準備ブロックが作る一時 CODEX_HOME の config.toml は、トップレベルに `check_for_update_on_startup = false` を含まなければならない（MUST）。
+
 #### Scenario: 別アカウントの利用者が試す
 - **WHEN** 利用者が自分の worktree root と account home を明示して文書に従う
 - **THEN** marketplace add と plugin add は専用の一時 CODEX_HOME を使い、通常の設定・キャッシュを更新せず、ハードコードされた個人パスや既定アカウントへの fallback を必要としない
+- **AND** 一時 config の起動時更新確認は boolean false で、入口確認用の読取権限設定を保持する
 
 #### Scenario: 読み込む版を照合する
 - **WHEN** 一時 home への dev-workflow 導入が成功する
@@ -49,15 +58,24 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 ### Requirement: Codex 本体の単発とエピックの実機証拠を区別して残す
 Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex 子の起動・入力・状態・終了、Orca の Codex/Claude 親のエピックの結果で検証しなければならない（MUST）。工程・コメント種別、指揮役の token・週次使用率・compact と再読、未達を記録しなければならない（MUST）。
 
-完走試験の開始判定には、候補 worktree、専用一時 CODEX_HOME、実読込 cache、および試行の記録先を明示した `check` の出力を使う。共通ルールの管理区画の破損（欠落・重複・逆順）、候補や起動元の取り違えを検出して試験を止め、`check` の結果が `continue` なら exit 0 でも試験を進めてはならない（MUST NOT）。指定した手順・委譲 helper の照合と候補 worktree の hook 依存の検査を通り、`check` が `preview` または `same` なら、照合対象外の README に差があっても試験を開始してよい。照合対象外の差をすべて検出することは完了条件に含めない。
+完走試験の開始には、初回入力の固定コマンドでの候補照合成功と、開始時の `check` の `preview` または `same` が必要である（MUST）。共通ルールの管理区画の欠落・重複・逆順も開始前に検出する。途中の `check` は通常の版検査の正本に従う（MUST）。
 
 #### Scenario: 候補版で完走試験を準備する
 - **WHEN** マージ前の候補を使って完走試験を準備する
-- **THEN** 準備手順で共通ルールの管理区画とトップレベルの `project_doc_max_bytes = 131072` を専用一時 CODEX_HOME に配布し、その home を委譲に指定する。本体の手順読込には照合済みの実 cache を使い、最初の委譲から作業役・レビュー役の worker は hook 依存を検証した同じ候補の完全な worktree から起動する
+- **THEN** 準備手順で共通ルールの管理区画とトップレベルの `project_doc_max_bytes = 131072` を専用一時 CODEX_HOME に配布し、その home を Codex の委譲に指定する。認証リンクの成功後、`cdx --version` の前に、同じ一時 home で `codex plugin list --json` を一度実行し、非 0 なら結果を記録して開始しない
 
 #### Scenario: Codex 本体が候補版で試験を開始する
 - **WHEN** 試験の記録先に対して候補の印を発行し、Codex 本体が試験を開始する
-- **THEN** 本体は初回入力で受け取った元 worktree を `--preview-worktree` として、実読込 cache と試験の記録先を使う開始時の版検査に渡す。結果が `preview`（main と同じ指紋なら `same`）であれば試験を進め、本体が自分の thread ID を `echo "$CODEX_THREAD_ID"` で得て登録・計測する
+- **THEN** 本体は初回入力の `verified.json` の絶対パスを用い、文書の固定コマンドで実読込 cache、候補 worktree、候補 HEAD、手順・委譲 helper、候補の hook 依存を照合する。環境変数の一覧は取得しない。照合に失敗したら開始・委譲を止め、別の起動元で代行しない
+- **AND** 開始時の版検査には候補元を `--preview-worktree` として、実読込 cache と試験の記録先を渡す。照合が成功し、開始時の検査が exit 0 かつ `preview`（main と同じ指紋なら `same`）なら、照合対象外の README に差があっても進む。本体が自分の thread ID を `echo "$CODEX_THREAD_ID"` で得て登録・計測する。開始時の `continue` では進まない
+
+#### Scenario: 試験開始後の版検査が continue を返す
+- **WHEN** Draft PR 作成直後などの途中検査が exit 0 と `continue` を返す
+- **THEN** 本体は通常の版検査の記録規則に従って結果を扱い、`continue` を理由に試験を止めない
+
+#### Scenario: Codex 本体が混在構成で役を起こす
+- **WHEN** 役の executor が解決し、最初の委譲を行う
+- **THEN** Codex で動く役は実読込 cache の `request` と、hook 依存を照合済みの候補 worktree の `worker_run` を使う。Claude で動く役は既存 Claude launcher を使う
 
 #### Scenario: Claude を使わない単発をゲートまで通す
 - **WHEN** Orca で claude の無い PATH と明示 codex-standard を使い ready な一件を流す

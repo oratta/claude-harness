@@ -115,13 +115,15 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 #1866 の read-only は入口確認用とする。準備と内容照合の手順は共用し、完走試験には主が承認した一時 home の書込・network 権限と hook runtime の設定差分を別に用意する。完走試験の準備では、候補 worktree の `generated/codex/AGENTS.md` から共通ルールの管理区画だけを一時 CODEX_HOME の `AGENTS.md` へ配布し、同 home の `config.toml` のトップレベルに `project_doc_max_bytes = 131072` を設定する。worker は選択した account home からこの区画を読むため、委譲時にも準備済みの一時 home を指定する。通常 home の設定・キャッシュ・認証内容は取り込まない。認証は既存の auth.json symlink 方式、除去変数は修正済みの TUI/exec 例に従い CODEX_ACCESS_TOKEN も外す。認証更新が必要なら停止して主へ返す。
 
-完走試験では最初の委譲から、候補の完全な worktree の `plugins/dev-workflow/scripts/codex-worker.py` で `run` する。導入した cache は本体の手順読込、版検査と `request` に使う。現行の cache 経路は Claude の登録ファイルを使って版・導入元・内容を照合する。一時 Codex home の local cache にその登録は無く、App Server 起動前に出所検査で止まる。完全な worktree では既存の CODEX-WORKER.md の手順に沿って同じツリーの guard を検証できる。開始前に候補 HEAD、cache との手順・委譲 helper の一致、候補 worktree からの hook 準備を確認し、照合できなければ試験を止める。作業役とレビュー役の起動元は同じ絶対パスに固定し、候補を更新したら一時 home を作り直す。通常利用の cache の出所検査は維持する。
+完走試験の Codex executor の役は最初の委譲から、候補の完全な worktree の `plugins/dev-workflow/scripts/codex-worker.py` で `run` する。導入した cache は本体の手順読込、版検査と `request` に使う。現行の cache 経路は Claude の登録ファイルを使って版・導入元・内容を照合する。一時 Codex home の local cache にその登録は無く、App Server 起動前に出所検査で止まる。完全な worktree では既存の CODEX-WORKER.md の手順に沿って同じツリーの guard を検証できる。候補を更新したら一時 home を作り直す。Claude executor の役は解決済みの選択結果に従って既存 Claude launcher で起こす。通常利用の cache の出所検査は維持する。
 
 候補を commit 後、試験 process だけに CLAUDE_ACCOUNTS_FILE を設定し、repo 外の試験用登録簿へ既存の `accounts.sh codex add <id> --home <一時homeの絶対パス>` で登録する。登録するのは準備した一時 home だけで、通常 home は含めない。親に一時 CODEX_HOME を設定するだけで子への配布済みとしない。usage の試験用保存先も既存指定で外部へ向け、認証はこの home の既存 symlink から使い、通常登録簿をコピー・更新しない。Orca/tmux の実起動コマンドへこの登録簿指定を明示し、rc が解除しないことを確認する。
 
 各試行の直前に、実読込 cache と元 linked worktree を、その試行の記録先を明示した既存 mark-preview/check に渡す。印は一ファイルなので、別 home/cache/HEAD/記録先へ変わるたび再発行し、一つの印を複数 tuple に使い回さない。子の launch 前に印の記録先とその ready issue の一致を確認する。cdx の selected account/home と CLI plugin list の実 root/指紋を控え、子の保存 account/home、cwd/thread と対応させる。通常 home を選ばないことと候補版を読むことの両方を確認する。reply/relaunch も保存 home だけの登録簿指定で固定する。試験 repo の cwd に変えても実読込元はこの候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。印は品質合格の証明ではない。
 
-試験の初回 `$develop` 入力に、印に使った元 worktree の絶対パスとその試行の記録先 URL を添える。Codex 本体自身が、実際に読んだ cache とその URL を使った開始時の `check` に同じ `--preview-worktree` を渡す。完走試験は `preview`（main と同じ指紋なら `same`）が確認できたときに先へ進む。この試験条件は通常の版検査 CLI の判定を変更しない。本体の初回登録・計測に使う thread ID は、本体自身の tool shell で `echo "$CODEX_THREAD_ID"` を実行して取得する。
+試験の初回 `$develop` 入力に、印に使った元 worktree および `verified.json` の絶対パスと、その試行の記録先 URL を添える。Codex 本体は初回入力の節に示す固定コマンドで証跡を候補 HEAD、実読込 cache、元 worktree、委譲 helper と照合し、既存の hook 検査部品で候補の依存を確かめる。照合に失敗したら開始・委譲を止める。本体は実際に読んだ cache とその URL を使った開始時の `check` に同じ `--preview-worktree` を渡す。開始時は `preview`（main と同じ指紋なら `same`）が進行条件。途中の `check` は既存の版検査正本に従い、Draft PR 作成直後の `continue` では記録処理を経て進む。本体の初回登録・計測に使う thread ID は、本体自身の tool shell で `echo "$CODEX_THREAD_ID"` を実行して取得する。
+
+一時 config のトップレベルで `check_for_update_on_startup = false` とし、試験中の更新確認を抑える。認証リンク成功後、`cdx --version` の前に同じ一時 home で一度 `codex plugin list --json` を実行し、初回の一覧取得を試験の準備に含める。再試験の記録では初回 89 秒、2 回目以降 3 秒だった。候補の launcher が参照する上限は 90 秒で、記録の 30 秒を適用した版は未確認のため、通常の選択側のタイムアウトを変える根拠に使わない。
 
 同じ候補 worktree でエピックの子 A・B を起動するときは、A の issue URL で印を発行して A を起動し、A 自身の開始時の `check` が A の issue URL で `status=preview`（main と同一なら `same`）を返したことを確認してから、B の issue URL で印を再発行して B を起動する。B 自身の開始時の `check` でも B の issue URL で同じ判定を確認する。実機記録に両方の issue URL と各子の判定を残す。`check` は `continue` でも exit 0 を返すため、成立条件は出力の `status` で確認する。順序を固定するのは開始時検査までで、子の実装は並行できる。
 
