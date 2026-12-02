@@ -11927,6 +11927,11 @@ fi
 SH
   mkdir -p "$copy/bin"
   ln -s "$PLUGIN_DIR/bin/cld" "$copy/bin/cld"
+  cat > "$STUB_CFG/record-codex-guards" <<'SH'
+while IFS= read -r name; do
+  echo "${!name:-unset}"
+done < <(compgen -e DEV_WORKFLOW_CODEX_ | LC_ALL=C sort) > "$1"
+SH
   cat > "$copy/bin/cdx" <<'SH'
 #!/bin/bash
 if [ "${EPIC_CODEX_PREFLIGHT:-}" = 1 ] || [ "${EPIC_TEST_PINNED_RELAUNCH:-}" = 1 ]; then
@@ -11938,12 +11943,10 @@ if [ "${EPIC_CODEX_PREFLIGHT:-}" = 1 ]; then
   exit "${EPIC_TEST_PREFLIGHT_EXIT:-0}"
 fi
 exec python3 -B - "$CODEX_FIXTURE_PLUGIN/scripts/subscription-launch.py" <<'PYCODE'
-import os, runpy, sys
+import os, runpy, subprocess, sys
 from pathlib import Path
 cfg = Path(os.environ['STUB_CFG'])
-keys = ('DEV_WORKFLOW_CODEX_GUARD_DIR', 'DEV_WORKFLOW_CODEX_GIT_GUARD',
-        'DEV_WORKFLOW_CODEX_SECRET_GUARD', 'DEV_WORKFLOW_CODEX_ASK_GUARD')
-(cfg/'cdx-guards').write_text(''.join(os.environ.get(k, 'unset')+'\n' for k in keys))
+subprocess.run(['bash', cfg/'record-codex-guards', cfg/'cdx-guards'], check=True)
 main = runpy.run_path(sys.argv[1])['main']
 home = os.environ['CODEX_FIXTURE_HOME']
 best = {'provider': 'codex', 'account': 'fixture'}
@@ -11959,8 +11962,7 @@ SH
   cat > "$STUB_BIN/codex" <<'SH'
 #!/bin/bash
 printf '%s\n' "$@" > "$STUB_CFG/codex-args"
-printf '%s\n' "${DEV_WORKFLOW_CODEX_GUARD_DIR:-unset}" "${DEV_WORKFLOW_CODEX_GIT_GUARD:-unset}" \
-  "${DEV_WORKFLOW_CODEX_SECRET_GUARD:-unset}" "${DEV_WORKFLOW_CODEX_ASK_GUARD:-unset}" > "$STUB_CFG/codex-guards"
+bash "$STUB_CFG/record-codex-guards" "$STUB_CFG/codex-guards"
 SH
   chmod +x "$STUB_BIN/codex"
   export EPIC_TEST_LAUNCHER="$PLUGIN_DIR/scripts/epic-launch-orca.sh"
