@@ -148,6 +148,8 @@ claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg
 
 単発二件と Claude 親の該当子について、仕様化判断・R1 の有無と理由・実装/verify・archive/仕様宣言・独立レビュー・ゲート・リスク/動作確認のコメント URL と時刻を列にして、工程順とコメント種別を比較する。transport completed をゲート合格に置き換えない。
 
+混在単発の Codex レビューでは、worker JSON に `sol` の解決値と `thread/start` で観測した実効値がある一方、G が受け取った証拠では解決値が欠けた。現行の渡し方には実効値と観測元の指定もない。初回と補足のどちらでも、既存の fresh G の起動指示に worker JSON から要求値・解決値・実効値・観測元を渡す。`レビュー実行者:` 行の要求値→解決値を保ち、同じコメントに実効値と観測元を添える。解決は起動前のモデル選択、実効値は起動後の観測なので、欠測欄は他の欄から補わない。単発二件で worker JSON と PR コメントを照合する。
+
 指揮役と委譲 role の token は thread/session ごとに分ける。既存 pr-token-measure と session-records の契約を使い、Codex の累計 token は各 session の最大値、Claude は既存 usage 四項/request ID の重複排除で集計する。開始前/終了後の週次使用率と reset 時刻を控え、同じ週の差を percentage point で記録する。並行利用があれば指揮役だけの差とは呼ばず、その条件を書き、reset を跨げば別窓として扱う。欠測を 0 にしない。
 
 Codex の compact は rollout の実 compact event を数え、thread ID と時刻を残す。compact 後に同じ plugin の工程手順を読み直した操作と、次の実操作を対応させる。0 回なら 0 回とし「compact 後の再読確認済み」にはしない。再読受け入れ用に試験セッションで明示 compact を一回行える場合は実施し、自動 compact と分けて記録する。できなければ当該条件を未取得として残す。

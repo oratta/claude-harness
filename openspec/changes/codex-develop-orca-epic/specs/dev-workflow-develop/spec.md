@@ -1,5 +1,34 @@
 ## MODIFIED Requirements
 
+### Requirement: 本体は adapter 経路の needs-reviewer で phase review の投げ先を選び直して記録する
+SKILL.md の (4) の Status 表から必読にした `skills/develop/references/gate-result.md` は、adapter 経路で G から `needs-reviewer` を受けた本体の手順として、次の順序を書かなければならない（MUST）: `codex-develop.py request --phase review` で投げ先を選び直す（実行先オプションはその develop の開始時と同じ）→ 返った選択（構成・reason・Claude と最良 Codex の margin・各 `fetched_at`。欠測は `missing`）と解決した executor / model を記録先の dispatch 記録に投稿する → 投稿に成功してから、選ばれた投げ先でレビュアーを起動する → レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。
+
+初回・補足とも review phase の executor が `codex` のときは、本体は同じ worker の結果 JSON の `execution.model_resolution.requested`、`execution.model_resolution.resolved`、`execution.effective.model`、`execution.evidence.model` も G に渡さなければならない（MUST）。各欠測はそのまま渡し、要求値・解決値・dispatch の model・レビュー本文の自己申告などで埋めてはならない（MUST NOT）。
+
+レビュー結果は新しい G の起動指示に渡さなければならない（MUST）。Claude の G は照合と振り分けの新しい G に前の Gate Result とともに渡し、Codex の G は新しい phase `gate` の入力に渡す。従来経路（`レビュー経路: 従来` または行が無い G）のレビュー起動手順は従来の `gate-runner.md` に従う。
+
+`pr-review-gate/stages/triage.md` と `pr-review-gate/stages/review-run.md` は同じ adapter 経路の記録形式を示さなければならない（MUST）。`レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` の `<light|full>` は手順 2-0 の判定。executor が `codex` なら `<model>` は `<requested>→<resolved>` とし、同じコメントに `実効モデル: <実効値>（観測元: <観測元>）` を添える。欠測欄（null、観測元の `unavailable` を含む）は「未観測」と記録する。executor が `claude` なら従来の model 値を使う。
+
+#### Scenario: claude-default が選ばれる
+- **WHEN** adapter 経路（自動選択）で G が `needs-reviewer` を返し、`request --phase review` が構成 `claude-default`・executor `claude`・model `opus` を返す
+- **THEN** 本体は構成・reason・両 provider の margin と `fetched_at` を記録先に投稿してから、Agent ツールで `opus` のレビュアーを起動し、Codex を呼ばない。要約を渡すとき `claude/opus` と dispatch 記録の URL も G に渡す
+
+#### Scenario: Codex が選ばれる
+- **WHEN** adapter 経路で `request --phase review` が executor `codex` を返し、worker JSON に要求値・解決値・実効値・観測元が揃う
+- **THEN** 本体は選択を記録先に投稿してから reviewer を起動し、レビュー要約・dispatch 記録 URL とともに 4 項目を fresh G に渡す。G の executor が Claude、Codex のいずれでも同じ 4 項目が渡る
+
+#### Scenario: G がレビュー実行者を記録する
+- **WHEN** adapter 経路の G が本体から Codex レビュー要約、requested=`sol`、resolved=`gpt-6-sol`、effective=`gpt-6.2-sol`、観測元=`thread/start`、dispatch 記録の URL を受け取る
+- **THEN** G は `レビュー実行者: codex/sol→gpt-6-sol（adapter 経路・<light|full>・dispatch 記録: <URL>）` と `実効モデル: gpt-6.2-sol（観測元: thread/start）` を同じ PR コメントに記録し、その埋め方は `pr-review-gate/stages/review-run.md` にも説明される
+
+#### Scenario: 実効モデルの観測が無い
+- **WHEN** Codex レビューの解決値が既知で、実効モデルと観測元が未観測である
+- **THEN** G は解決値を記録し、実効値と観測元には「未観測」を記録する。逆に実効値が既知で解決値が欠測なら、解決値だけを「未観測」とし、実効値の観測を記録する
+
+#### Scenario: 回帰テスト
+- **WHEN** `bash scripts/test.sh` を実行する
+- **THEN** `gate-runner.md`・`SKILL.md` とその必読先・`codex-develop.md`・`pr-review-gate/stages/triage.md`・`pr-review-gate/stages/review-run.md` の上記文言を照合する bats を含めて exit 0 になる
+
 ### Requirement: 子への声かけ文と返事の形は一か所の定義を共有する
 
 声かけの受信契約と child-log の除外・保証の正本は `references/epic-keepalive.md` とし、子は停止前にそこから予約文の受信契約と共通定義 `references/child-cache-keepalive.json` を読む（MUST）。作業待ちの子の本体も、専用手順で待ちを開始または延長する前に受信正本と共通定義の `background` を読み、固定文と応答形式を保持しなければならない（MUST）。`child-background-wait.md` はこの事前読み込みと受信分岐へ接続し、固定文全文と生成規則は複写してはならない（MUST NOT）。親の送信判定一式（対象・TTL・期限・除外・端末状態・失敗時の扱い）の正本は `references/epic-keepalive-watch.md` とし、loop・stop・reply-after-idle は該当場面で読むよう案内する（MUST）。受信契約と送信条件を複写せず、子から watch を読ませてはならない（MUST NOT）。一回確認と片付け待ちだけの wait では送らないこと、入力を消去しないこと、timeout 後の一回の掛け直しは loop 手順５に従うことも watch に置く（MUST）。
