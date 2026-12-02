@@ -49,6 +49,8 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 ### Requirement: Codex 本体の単発とエピックの実機証拠を区別して残す
 Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex 子の起動・入力・状態・終了、Orca の Codex/Claude 親のエピックの結果で検証しなければならない（MUST）。工程・コメント種別、指揮役の token・週次使用率・compact と再読、未達を記録しなければならない（MUST）。
 
+完走試験の開始判定には、候補 worktree、専用一時 CODEX_HOME、実読込 cache、および試行の記録先を明示した `check` の出力を使う。共通ルールの管理区画の破損（欠落・重複・逆順）、候補や起動元の取り違えを検出して試験を止め、`check` の結果が `continue` なら exit 0 でも試験を進めてはならない（MUST NOT）。指定した手順・委譲 helper の照合と候補 worktree の hook 依存の検査を通り、`check` が `preview` または `same` なら、照合対象外の README に差があっても試験を開始してよい。照合対象外の差をすべて検出することは完了条件に含めない。
+
 #### Scenario: 候補版で完走試験を準備する
 - **WHEN** マージ前の候補を使って完走試験を準備する
 - **THEN** 準備手順で共通ルールの管理区画とトップレベルの `project_doc_max_bytes = 131072` を専用一時 CODEX_HOME に配布し、その home を委譲に指定する。本体の手順読込には照合済みの実 cache を使い、最初の委譲から作業役・レビュー役の worker は hook 依存を検証した同じ候補の完全な worktree から起動する
