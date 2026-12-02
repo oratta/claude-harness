@@ -202,6 +202,22 @@ Codex 子を起動または再起動する dispatch は、同じ実行元 plugin
 - **WHEN** 承認済みの試験用 home を使って Orca と tmux で Codex 子をそれぞれ起動する
 - **THEN** 子の最初のツールに対する既存 guard の拒否を現行 thread/turn と対応付け、未検査の出力が無いことを確認する。証拠を取得できない子の試験は未達とする
 
+### Requirement: Orca と tmux の Codex 子に親の手順版の比較元を届ける
+
+Codex 子を起動または再起動する dispatch は、親の `CLAUDE_HARNESS_DEV_DIR` が指定する Git checkout を親側で解決し、その絶対パスを引用したコマンド内代入で子の `cdx` に渡さなければならない（MUST）。再起動前の保存 home の適格性検査にも同じ値を渡す。比較元をローカルで解決できない場合は、理由付きの非ゼロで端末の変更前に止まらなければならない（MUST）。版の適格性は既存の `cdx` の比較で判定する。
+
+#### Scenario: 親の比較元を継承しない別シェル
+- **WHEN** Orca または tmux の子シェルに比較元が未設定か親と異なる値があり、親が Codex 子を初回起動または再起動する
+- **THEN** 子の `cdx` が親で解決した比較元を受け取る。パスの空白と引用符を保ち、親の相対指定は親の cwd を基準とする。再起動前の適格性検査と実起動は同じ比較元と保存 account/home を使う
+
+#### Scenario: 親で比較元が解決できない
+- **WHEN** 親の指定が未設定、空、存在しない、Git checkout として読み取れない、または checkout に `origin` の設定が無い
+- **THEN** 初回の worktree・端末作成、再起動の既存端末の終了・新規作成、いずれの入力送信も行わず、比較元の設定を案内して非ゼロを返す。起動しない通常 reply と Claude 経路にはこの検査を要求しない
+
+#### Scenario: 実機の子が試験用 home を選ぶ
+- **WHEN** 有効な候補版と試験用の登録簿を使い、Orca と tmux の各子を起動する
+- **THEN** 各子自身の `cdx` の `selected` 行と、一時登録簿の account/home を保存した記録、初回入力を受け付けた現行 thread を対応付ける。確認できない子の試験は未達とする
+
 ### Requirement: Codex 子の入力と終端を同じ状態契約で記録する
 Codex の子も観測した実セッションの入力と終端から、既存の世代・session・sender と三つの終了状態を同じ排他更新で保存しなければならない（MUST）。Claude hook の適用を仮定してはならない（MUST NOT）。対象の worktree/thread/turn を確認できないイベントや旧セッションで状態を書き換えてはならない（MUST NOT）。
 

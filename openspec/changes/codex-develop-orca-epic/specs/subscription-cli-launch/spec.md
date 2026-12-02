@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: README は登録から移行までと暫定状態を示す
-README は Codex の登録・一覧・オン/オフ、各 home の認証・dev-workflow と hook の導入/信頼の手動確認、PATH・既定引数、旧エイリアス削除の順を説明しなければならない（SHALL）。版が古い/比較不能の home の自動除外、実機一件の指揮役 token・週次使用率・compact を根拠に選んだモデル/推論の既定を CDX_DEFAULT_ARGS で設定する手順、無人の暫定制限、候補なし時の直接起動を説明する（SHALL）。実行ファイルに個人のモデルやフラグを固定してはならない（MUST NOT）。既存結果は `changes/1851.md`、今回の残条件と実機証拠は `changes/1917.md` に対応付ける（SHALL）。
+README は Codex の登録・一覧・オン/オフ、各 home の認証・dev-workflow と hook の導入/信頼の手動確認、PATH・既定引数、旧エイリアス削除の順を説明しなければならない（SHALL）。版が古い/比較不能の home の自動除外、起動元のシェルから比較用 checkout を指定する方法、実機一件の指揮役 token・週次使用率・compact を根拠に選んだモデル/推論の既定を CDX_DEFAULT_ARGS で設定する手順、無人の暫定制限、候補なし時の直接起動を説明する（SHALL）。実行ファイルに個人のモデルやフラグを固定してはならない（MUST NOT）。既存結果は `changes/1851.md`、今回の残条件と実機証拠は `changes/1917.md` に対応付ける（SHALL）。
 
 #### Scenario: 登録ゼロからエイリアスを移行する
 - **WHEN** 利用者が README の順で旧 `cdx` エイリアスから移行する
@@ -18,6 +18,10 @@ README は Codex の登録・一覧・オン/オフ、各 home の認証・dev-w
 #### Scenario: 実測から既定を設定する
 - **WHEN** 利用者が README の推奨設定で Codex の指揮役を起動する
 - **THEN** モデルと推論の既定、その測定 account/CLI/条件・token/週の percentage point/compact・選定理由を読め、個人の絶対パスや実認証をコピーせず CDX_DEFAULT_ARGS または明示した home の設定へ反映できる
+
+#### Scenario: Claude の設定を読み込まない端末で比較元を設定する
+- **WHEN** 利用者が通常の端末で `cdx`・`sbscllm` を使う、または Orca/tmux の Codex 子を起動する
+- **THEN** 利用者が用意した比較用 checkout の絶対パスを起動元のシェルで `CLAUDE_HARNESS_DEV_DIR` として export する方法と、`procedure-comparison-unavailable` 時に設定・checkout・`origin/main` の取得を確認する方法が分かる。例には利用者自身のパスを指定できる
 
 ## ADDED Requirements
 
