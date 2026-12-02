@@ -318,8 +318,4 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
     grep -qF '観測元の `unavailable`' "$file"
     grep -qF '各欄を独立に' "$file"
   done
-  grep -qF 'sol→resolved-model | 実効モデル: observed-model（観測元: turn/start:result.turn.model）' "$REVIEW_RUN"
-  grep -qF 'sol→resolved-model | 実効モデル: 未観測（観測元: 未観測）' "$REVIEW_RUN"
-  grep -qF 'sol→resolved-model | 実効モデル: observed-model（観測元: 未観測）' "$REVIEW_RUN"
-  grep -qF 'sol→未観測 | 実効モデル: observed-model（観測元: turn/start:result.turn.model）' "$REVIEW_RUN"
 }

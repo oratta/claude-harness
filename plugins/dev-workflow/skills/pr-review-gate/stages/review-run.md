@@ -25,18 +25,9 @@ Codex CLI は区画に分けず差分全体を渡す。150,000 トークンの�
 
 Codex を full の既定にする理由: **実装者と別モデル系列で読ませたほうがレビューの独立性が上がる**（同一モデルは同じ盲点を共有する）。加えて**レビューで Claude の 5h/7d 枠を消費しない**ので、枠を実装サイクルに残せる。
 
-**2-0 の事前判定と、この障害時フォールバックは役割が違う** — 前者はレビュー開始前に**変更内容**から重量を決める設計上の選択、後者は full と判定した後に **Codex の可用性**が理由で発生する迂回路。どちらの経路で Task サブエージェントになったかを PR コメントで書き分ける（`レビュー実行者: Task サブエージェント（light 判定のため）` / `レビュー実行者: Task サブエージェント（full・実測した Codex 不可: <条件>）` / `レビュー実行者: Task サブエージェント（full・Codex オフ）`）。develop の adapter 経路（G が `needs-reviewer` を返し、本体が phase `review` で投げ先を選び直した場合）では `レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` と書く（手順は develop の `references/roles/gate-runner.md`「レビュー経路の判別」）。executor が codex なら、worker 結果の `execution.model_resolution.requested` と `execution.model_resolution.resolved` を使って `<model>` を `<requested>→<resolved>` と書く。同じコメントに、受け取った `execution.effective.model` と `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` として記録する。各欄を独立に扱い、欠測（null、観測元の `unavailable` を含む）は「未観測」と記録する。要求値・解決値・dispatch 時の model・レビュー本文から補完しない。executor が claude なら従来の model 値を使う。**どちらの経路でも手順3のリスク宣言・手順4の動作確認・fail-closed の判定順序は一切変わらない** — 変わるのはレビューを実行する主体だけで、免除される工程は無い。
+2-0 は変更内容で重量を判定し、従来 full のフォールバックは Codex の実測で決める。実行者行には `light 判定のため` / `full・実測した Codex 不可: <条件>` / `full・Codex オフ` の該当理由を書く。adapter では `レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` と書く。Codex の `<model>` は `execution.model_resolution.requested` / `execution.model_resolution.resolved` の `<requested>→<resolved>`。同じコメントに `execution.effective.model` / `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` と書く。各欄を独立に扱い、null・観測元の `unavailable` は未観測と記録し、他欄・dispatch 値・レビュー本文で補完しない。Claude は従来のモデル値を書く。リスク宣言・動作確認・fail-closed の判定順序は共通。
 
 adapter の Codex PR レビューは exit 0 / completed / error_kind=null / review_integrity.valid=true を本体と G が確認する。欠落・無効な比較、実行失敗、自己再実行不能は合格にしない。比較は対象 HEAD / status の前後差だけを検出し、輸送成功は品質承認ではない。
-
-同じ worker 結果の四項目を記録する例。モデル名と観測元は例示値。
-
-| 要求値 | 解決値 | 実効値 | 観測元 | 実行者行のモデル | 実効モデル行 |
-|---|---|---|---|---|---|
-| sol | resolved-model | observed-model | turn/start:result.turn.model | sol→resolved-model | 実効モデル: observed-model（観測元: turn/start:result.turn.model） |
-| sol | resolved-model | null | unavailable | sol→resolved-model | 実効モデル: 未観測（観測元: 未観測） |
-| sol | resolved-model | observed-model | null | sol→resolved-model | 実効モデル: observed-model（観測元: 未観測） |
-| sol | null | observed-model | turn/start:result.turn.model | sol→未観測 | 実効モデル: observed-model（観測元: turn/start:result.turn.model） |
 
 **従来モードの不可判定**: companion / slash command が無ければ、`command -v codex` 等でバイナリを確認し、あれば exec を試す。companion 導入は任意で、不在だけでは Codex 不可にしない。設定による Codex オフ（上の「Codex がオフのとき」）は三条件とは別で、ここでは扱わない。不可と判定できるのは次の実測だけ:
 
