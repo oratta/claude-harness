@@ -112,6 +112,14 @@ export CDX_DEFAULT_ARGS=""  # 任意の空白区切り引数。モデル等は C
 
 `cdx` と `sbscllm` は登録 home の CLI 導入一覧から実キャッシュを特定し、`CLAUDE_HARNESS_DEV_DIR` の比較用 checkout で取得した `origin/main` と [develop の手順書と同じ範囲](skills/develop/references/procedure-freshness.md) を照合する。内容が同じ版と、有効な既存の `mark-preview` の印がある明示 local 登録版を候補にする。古い版、未導入、比較用 checkout の未設定や取得失敗を含む判定不能の home は除外する。
 
+Claude の設定を読み込まない端末でも、`cdx`・`sbscllm` や Orca・tmux の Codex 子を起動する親シェルで、用意した比較用 Git checkout の絶対パスを export する。
+
+```bash
+export CLAUDE_HARNESS_DEV_DIR="<比較用 Git checkout の絶対パス>"
+```
+
+`procedure-comparison-unavailable` が出たら、起動元のシェルで export したパスが読み取り可能な Git checkout を指し、`origin` が設定され、その `main` を取得できることを確認する。
+
 起動前の stderr 一行に `selected=provider:id reason=max-surplus` と各アカウントの余裕（小数点以下2桁）または `off` / `missing` / `stale` / `refresh-failed` / `five-hour-limit` / `unattended` や、版の除外理由 `procedure-*` を示す。全件除外なら `no-candidate` と理由を出して exit 1、CLI は起動しない。設定エラーは exit 2。更新失敗時は、確認済み home で次のように直接起動できる。この直接起動には CDX_DEFAULT_ARGS は適用されないので、必要な引数は直接渡す。
 
 ```bash

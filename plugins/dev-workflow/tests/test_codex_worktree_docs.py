@@ -667,6 +667,15 @@ class WorktreeDocsTests(unittest.TestCase):
                       '最初のツール', '空の通常ファイル', 'thread/turn', '未検査'):
             self.assertIn(token, guide)
 
+    def test_terminal_trial_documents_procedure_comparison(self):
+        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
+        self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', guide)
+        self.assertIn('開始時の版検査', guide)
+        self.assertIn('selected=codex:', guide)
+        readme = (ROOT/'plugins/dev-workflow/README.md').read_text()
+        self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
+        self.assertIn('procedure-comparison-unavailable', readme)
+
     def test_cache_comparison_scope_and_missing_hook_dependency(self):
         for mode in ('helper-mismatch', 'reference-mismatch', 'candidate-drift',
                      'missing-guard', 'readme-difference'):
