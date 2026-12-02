@@ -85,6 +85,7 @@ Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex
 #### Scenario: Claude を使わない単発をゲートまで通す
 - **WHEN** Orca で claude の無い PATH と明示 codex-standard を使い ready な一件を流す
 - **THEN** 本体の起動に専用 PATH と非ログインシェルの設定を適用する。本体の最初の tool shell で `command -v claude` が exit 1、`command -v codex`、`command -v git`、`command -v gh` がそれぞれ exit 0 であることを記録してから進める。確認に失敗したら未達を記録して試行を止める
+- **AND** 専用 PATH の外に `claude` がインストールされていても、本体の最初の tool shell で `claude` が名前で解決できず、`codex`、`git`、`gh` が名前で解決できれば、PATH の検査は合格とする。この検査の完了条件は上記 4 件の終了コードの確認までとし、実行可能ファイルの所在をすべて調べる必要はない
 - **AND** 対象 worktree の開始〜終了に該当する Claude 会話セッションが 0 件と集計でき、Draft PR・独立レビュー・ゲートの証拠がある。欠測は 0 と扱わない
 
 #### Scenario: 混在単発と親の退行を確認する
