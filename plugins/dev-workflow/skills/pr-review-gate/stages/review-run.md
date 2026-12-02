@@ -25,7 +25,7 @@ Codex CLI は区画に分けず差分全体を渡す。150,000 トークンの�
 
 Codex を full の既定にする理由: **実装者と別モデル系列で読ませたほうがレビューの独立性が上がる**（同一モデルは同じ盲点を共有する）。加えて**レビューで Claude の 5h/7d 枠を消費しない**ので、枠を実装サイクルに残せる。
 
-2-0 は変更内容で重量を判定し、従来 full のフォールバックは Codex の実測で決める。実行者行には `light 判定のため` / `full・実測した Codex 不可: <条件>` / `full・Codex オフ` の該当理由を書く。adapter では `レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` と書く。Codex の `<model>` は `execution.model_resolution.requested` / `execution.model_resolution.resolved` の `<requested>→<resolved>`。同じコメントに `execution.effective.model` / `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` と書く。各欄を独立に扱い、null・観測元の `unavailable` は未観測と記録し、他欄・dispatch 値・レビュー本文で補完しない。Claude は従来のモデル値を書く。リスク宣言・動作確認・fail-closed の判定順序は共通。
+2-0 は変更内容で重量を判定し、従来 full のフォールバックは Codex の実測で決める。実行者行は `レビュー実行者: Task サブエージェント（light 判定のため）` / `（full・実測した Codex 不可: <条件>）` / `レビュー実行者: Task サブエージェント（full・Codex オフ）` と書き分ける。adapter では `レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` と書く。Codex の `<model>` は `execution.model_resolution.requested` / `execution.model_resolution.resolved` の `<requested>→<resolved>`。同じコメントに `execution.effective.model` / `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` と書く。各欄を独立に扱い、null・観測元の `unavailable` は未観測と記録し、他欄・dispatch 値・レビュー本文で補完しない。Claude は従来のモデル値を書く。リスク宣言・動作確認・fail-closed の判定順序は共通。
 
 adapter の Codex PR レビューは exit 0 / completed / error_kind=null / review_integrity.valid=true を本体と G が確認する。欠落・無効な比較、実行失敗、自己再実行不能は合格にしない。比較は対象 HEAD / status の前後差だけを検出し、輸送成功は品質承認ではない。
 
