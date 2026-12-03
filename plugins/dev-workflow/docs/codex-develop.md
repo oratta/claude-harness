@@ -379,8 +379,9 @@ Claude を使わない単発 Codex 本体では、最初の tool shell で `comm
 executor=claude / status=agent-required の役は候補 worktree の Claude launcher、同じ候補の --plugin-dir と probe を使う。役の指示と実読込元の照合は provider 対応に従う。
 ```
 
-本体は、初回入力のパスと HEAD を引数に設定する。`codex_probe_home` は明示された
-`current` の一時 home、`loaded_plugin_root` は今回実際に読んだ cache の root を使う。
+本体は、初回入力のパスと HEAD を引数に設定する。`codex_probe_home` は単発なら明示された
+`current` の一時 home、エピックの子なら自身の tool shell で `echo "${CODEX_HOME:-unset}"` を実行して得た
+一時 home を使う。`loaded_plugin_root` は今回実際に読んだ cache の root を使う。いずれかが不明なら照合前に止める。
 試験先の cwd から次の照合コマンドを実行する。非 0 なら版検査・開始・委譲に進まず、起動元を切り替えない。
 
 ```bash
@@ -528,10 +529,18 @@ trust_level = "trusted"
   test "$(cd "$registered_home" && pwd -P)" = "$home"
   label="$(jq -r '"#" + (.number | tostring)' <<<"$record")"
   qualified="$(jq -r '.repo + "#" + (.number | tostring)' <<<"$record")"
+  record_url="$(jq -r '"https://github.com/" + .repo + "/issues/" + (.number | tostring)' <<<"$record")"
   python3 -B "${preview_worktree:?候補 worktree}/plugins/dev-workflow/scripts/codex-session-read.py" "$home" "$wt" "$thread" |
-    jq -e --arg local "$label" --arg qualified "$qualified" '
-      [.turns[0].events[] | select(.kind == "input")] | select(length == 1) | .[0]
+    jq -e --arg local "$label" --arg qualified "$qualified" --arg record_url "$record_url" \
+      --arg verified "${verified_json:?準備済み verified.json の絶対パス}" --slurpfile proof "$verified_json" '
+      $proof[0] as $candidate
+      | [.turns[0].events[] | select(.kind == "input")] | select(length == 1) | .[0]
       | select(.text | startswith("$develop " + $local + " ") or startswith("$develop " + $qualified + " "))
+      | (.text | split("\n")) as $lines
+      | select(all(("record_url="+$record_url, "verified_json="+$verified,
+                    "preview_worktree="+$candidate.cwd, "candidate_head="+$candidate.head,
+                    "worker_run="+$candidate.worker_run);
+                   . as $field | $lines | index($field) != null))
       | {turn_id, input_id: .id, at}'
   printf '%s\n' "$record"
 )
