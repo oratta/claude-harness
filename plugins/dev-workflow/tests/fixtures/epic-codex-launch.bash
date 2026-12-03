@@ -44,11 +44,44 @@ SH
 #!/bin/bash
 if [ "$1" = "-a" ]; then
   printf 'p4321\nccodex\nfcwd\nn%s\n' "$CODEX_FIXTURE_WT"
+  case "${CODEX_PROCESS_CASE:-}" in
+    coexist|multiple|changed)
+      printf 'p%s\nccodex\nfcwd\nn%s\n' 4500 "$CODEX_FIXTURE_WT" 4501 "$CODEX_FIXTURE_WT" 4601 "$CODEX_FIXTURE_WT"
+      ;;
+  esac
+  if [ "${CODEX_PROCESS_CASE:-}" = multiple ]; then
+    printf 'p4322\nccodex\nfcwd\nn%s\n' "$CODEX_FIXTURE_WT"
+  fi
 else
-  printf 'p4321\nn%s/state_5.sqlite\n' "$CODEX_FIXTURE_HOME"
+  printf 'p%s\nn%s/state_5.sqlite\n' "$2" "$CODEX_FIXTURE_HOME"
+  for path in "$CODEX_FIXTURE_HOME"/sessions/rollout-*.jsonl; do
+    if [ -f "$path" ]; then printf 'n%s\n' "$path"; fi
+  done
+fi
+exit 0
+EOF
+  cat > "$STUB_BIN/ps" <<'EOF'
+#!/bin/bash
+cat <<'PS'
+4000 1 ttys001 /usr/bin/login
+4100 4000 ttys001 /bin/zsh
+4321 4100 ttys001 /bin/codex
+PS
+case "${CODEX_PROCESS_CASE:-}" in
+  coexist|multiple|changed)
+    cat <<'PS'
+4500 4100 ttys001 /bin/codex app-server
+4501 4500 ttys001 /bin/codex
+4600 1 ttys002 /bin/zsh
+4601 4600 ttys002 /bin/codex
+PS
+    ;;
+esac
+if [ "${CODEX_PROCESS_CASE:-}" = multiple ]; then
+  echo '4322 4100 ttys001 /bin/codex'
 fi
 EOF
-  chmod +x "$STUB_BIN/lsof"
+  chmod +x "$STUB_BIN/lsof" "$STUB_BIN/ps"
   cat > "$STUB_CFG/codex-input" <<'EOF'
 #!/bin/bash
 python3 - "$1" <<'PY'
@@ -127,9 +160,12 @@ codex_wrapped_screen() {
     busy) printf '%s\n' '• Working (2s • esc to interrupt)' ;;
     history) composer=$'›\n\n• A reply in the conversation' ;;
     unknown) status='  text · unrelated' ;;
-    unrelated) continuation='  An unrelated line' ;;
+    missing-footer) footer='' ;;
+    titled-single) status+="trial · 実装の題名"; continuation='' ;;
+    titled) continuation+=' · 実装の題名' ;;
+    titled-long) continuation+=$' · 実装の題名\n  折り返した 日本語の続き' ;;
   esac
-  if [ "$state" != closed ]; then
+  if [ "$state" != closed ] && [ -n "$footer" ]; then
     footer+=$'                      ⚠ \033[38;2;196;167;103m2 warnings\033[39m · \033[1mf2\033[0m to view'
   fi
   printf '%s\n' "$composer" '' "$status" "$continuation" "$footer"

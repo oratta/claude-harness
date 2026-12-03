@@ -310,13 +310,13 @@ orca_codex_ready() {
 }
 
 orca_codex_send() {
-  local wt="$1" handle="$2" text="$3" pid since
+  local wt="$1" handle="$2" text="$3" identity since
   [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || [ -z "${EPIC_CODEX_HANDLE:-}" ] || \
     [ "$handle" = "$EPIC_CODEX_HANDLE" ] || return 1
-  pid="$(codex_check foreground "$wt")" && since="$(codex_send_time)" || return 1
+  identity="$(codex_check foreground "$wt" orca "$handle")" && since="$(codex_send_time)" || return 1
   [ "$(orca_codex_reason "$handle")" = ready ] || return 1
   orca terminal send --terminal "$handle" --text "$text" --enter --wait-submit "$submit" --json >&2 || return 1
-  codex_confirm "$wt" "$since" "$text" "$pid"
+  codex_confirm "$wt" orca "$handle" "$since" "$text" "$identity"
 }
 
 cmd_keepalive() {

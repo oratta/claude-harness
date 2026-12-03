@@ -76,13 +76,14 @@ class RolloutTests(unittest.TestCase):
         _, at = self.start("exact prompt")
         self.write()
         since = self.rows[0]["timestamp"]
-        with patch.object(launch, "foreground", return_value=("42", self.home, str(self.cwd))):
-            self.assertEqual(launch.delivered(str(self.cwd), since, "exact prompt", "42",
-                                              str(self.home), THREAD), THREAD)
-            self.assertFalse(launch.delivered(str(self.cwd), since, "exact prompt", "42",
-                                              str(self.home), OTHER))
-            self.assertFalse(launch.delivered(str(self.cwd), since, "exact prompt", "42",
-                                              str(self.home / "other"), THREAD))
+        args = (str(self.cwd), "tmux", "%5", since, "exact prompt", "fixture-terminal-process")
+        foreground = ("fixture-terminal-process", self.home.resolve(), str(self.cwd))
+        with patch.object(launch, "foreground", return_value=(*foreground, {self.path.resolve()})):
+            self.assertEqual(launch.delivered(*args, str(self.home), THREAD), THREAD)
+            self.assertFalse(launch.delivered(*args, str(self.home), OTHER))
+            self.assertFalse(launch.delivered(*args, str(self.home / "other"), THREAD))
+        with patch.object(launch, "foreground", return_value=(*foreground, set())):
+            self.assertFalse(launch.delivered(*args, str(self.home), THREAD))
 
     def test_keepalive_windows_and_deduplication(self):
         for background in (False, True):

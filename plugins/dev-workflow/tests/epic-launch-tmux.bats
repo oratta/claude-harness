@@ -41,6 +41,7 @@ case "$1" in
   send-keys)
     if [ "${4-}" = "-l" ] && [ -e "$STUB_CFG/record_codex_input" ] && [ "${6-}" != cdx ]; then
       bash "$STUB_CFG/codex-input" "$6"
+      if [ "${CODEX_PROCESS_CASE:-}" = changed ]; then touch "$STUB_CFG/identity-changed"; fi
     fi
     exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
   capture-pane)
@@ -48,7 +49,16 @@ case "$1" in
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
     if [ -e "$STUB_CFG/screen2" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
     elif [ -e "$STUB_CFG/screen" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
-  display-message) cat "$STUB_CFG/pane_cmd" 2>/dev/null || echo node ;;
+  display-message)
+    if [[ "${*: -1}" == *pane_pid* ]]; then
+      case "${CODEX_PROCESS_CASE:-}" in
+        unknown) exit 1 ;;
+        changed) if [ -e "$STUB_CFG/identity-changed" ]; then echo "4600 /dev/ttys002"; exit 0; fi ;;
+      esac
+      echo "4000 /dev/ttys001"
+    else
+      cat "$STUB_CFG/pane_cmd" 2>/dev/null || echo node
+    fi ;;
   list-panes)
     cat "$STUB_CFG/panes" 2>/dev/null
     exit "$(cat "$STUB_CFG/list_exit" 2>/dev/null || echo 0)" ;;
@@ -867,10 +877,11 @@ codex_pane() {
   codex_pane
   codex_wrapped_screen > "$STUB_CFG/screen"
   touch "$STUB_CFG/record_codex_input"
+  export CODEX_PROCESS_CASE=coexist
   run tm start "$WT" cdx '$develop #5' child
   [ "$status" -eq 0 ]
   [ "$output" = 'started %5' ]
-  codex_wrapped_screen closed > "$STUB_CFG/screen"
+  codex_wrapped_screen titled > "$STUB_CFG/screen"
   run tm deliver "$WT" 0 reply cdx launch
   [ "$status" -eq 0 ]
   [ "$output" = sent ]
@@ -885,7 +896,7 @@ codex_pane() {
 @test "Codex pane: wrapped status refuses non-ready screens and rechecks before startup send" {
   codex_pane
   local entry screen reason
-  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'unrelated unknown-state'; do
+  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'missing-footer unknown-state'; do
     read -r screen reason <<< "$entry"
     codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
     run tm keepalive "$WT" reserved
@@ -912,4 +923,24 @@ codex_pane() {
   awk '/tmux capture-pane -p -t/ {check=NR}
        /^resend: .* deliver .* 0 / {resend=NR; if (/launch[.]sh/) exit 1}
        END {if (!(check && check < resend)) exit 1}' "$diagnostic"
+}
+
+@test "Codex pane: titled screens and terminal-owned processes authorize input" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  export CODEX_PROCESS_CASE=coexist
+  for screen in titled-single titled titled-long; do
+    codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]; [ "$output" = sent ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  for CODEX_PROCESS_CASE in unknown multiple; do
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  CODEX_PROCESS_CASE=changed run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys')" -eq 8 ]
 }

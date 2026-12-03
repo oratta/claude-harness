@@ -19,9 +19,6 @@ reader_spec.loader.exec_module(reader)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 FOOTER = re.compile(r"← for agents · \? for shortcuts(?: +⚠\ufe0f? +[0-9]+ warnings? · f2 to view)?")
 STATUS = re.compile(r"\S+(?: +\w+)? · (?:~(?:/|$)|/|…/).*")
-# The observed second row is indented like the status row and contains
-# the remainder of the pathname, including a directory separator.
-PATH_CONTINUATION = re.compile(r"  [^\s/]*?/[^\s]+")
 PLACEHOLDER = "\x1b[2mAsk Codex to do anything\x1b[0m"
 
 
@@ -48,13 +45,15 @@ def screen_reason(mode, raw):
         return "skipped input-not-empty"
     if len(visible) < 3 or not FOOTER.fullmatch(visible[-1][1].strip()):
         return "skipped unknown-state"
-    status = len(visible) - 2
-    if PATH_CONTINUATION.fullmatch(visible[status][1]):
-        status -= 1
-    if status < 1 or not STATUS.fullmatch(visible[status][1].strip()):
+    for index in range(len(visible) - 2, -1, -1):
+        row, composer = visible[index]
+        composer = composer.strip()
+        if composer == "›" or composer.startswith("› "):
+            if STATUS.fullmatch(visible[index + 1][1].strip()):
+                break
+            return "skipped unknown-state"
+    else:
         return "skipped unknown-state"
-    row, composer = visible[status - 1]
-    composer = composer.strip()
     if composer == "›":
         return "ready"
     if composer == "› Ask Codex to do anything" and row.rstrip().endswith(" " + PLACEHOLDER):
@@ -67,10 +66,65 @@ def lsof(*args):
     return result.stdout.splitlines()
 
 
-def foreground(wt):
+def output(*args):
+    return subprocess.run(args, capture_output=True, text=True, check=True).stdout
+
+
+def terminal_identity(launcher, handle):
+    if launcher == "tmux":
+        pid, tty = output("tmux", "display-message", "-p", "-t", handle,
+                          "#{pane_pid} #{pane_tty}").split()
+        if not tty.startswith("/dev/"):
+            raise ValueError("tmux pane has no tty")
+        return pid, tty.removeprefix("/dev/"), [launcher, handle, pid, tty]
+    if launcher != "orca":
+        raise ValueError("unknown terminal launcher")
+
+    terminal = json.loads(output("orca", "terminal", "show", "--terminal", handle,
+                                 "--environment", "local", "--json"))["result"]["terminal"]
+    pty, incarnation = terminal["ptyId"], terminal["incarnationId"]
+    if (terminal["handle"] != handle or terminal["executionHostId"] != "local"
+            or not pty or not incarnation):
+        raise ValueError("Orca terminal has no local process identity")
+    worktrees = json.loads(output("orca", "diagnostics", "memory", "--environment",
+                                  "local", "--json"))["result"]["worktrees"]
+    pids = [session["pid"] for wt in worktrees for session in wt["sessions"]
+            if session["sessionId"] == pty]
+    if len(pids) != 1 or type(pids[0]) is not int or pids[0] <= 1:
+        raise ValueError("Orca terminal has no unique root process")
+    # Diagnostics uses the terminal PTY ID as its session ID.
+    pid = str(pids[0])
+    return pid, None, [launcher, handle, pty, incarnation, pid]
+
+
+def terminal_process_scope(launcher, handle):
+    root, pane_tty, identity = terminal_identity(launcher, handle)
+    processes = {}
+    for line in output("ps", "-axww", "-o", "pid=,ppid=,tty=,args=").splitlines():
+        pid, parent, tty, args = line.split(None, 3)
+        processes[pid] = parent, tty, args
+    _, tty, _ = processes[root]
+    if tty in ("?", "??", "-") or (pane_tty and pane_tty != tty):
+        raise ValueError("terminal root is not attached to the expected tty")
+
+    def attached(pid):
+        while pid in processes:
+            parent, process_tty, args = processes[pid]
+            if process_tty != tty or re.match(r"^(?:.*/)?codex\s+app-server(?:\s|$)", args):
+                return False
+            if pid == root:
+                return True
+            pid = parent
+        return False
+
+    return identity, attached
+
+
+def foreground(wt, launcher, handle):
     # Read process cwd and open state DB paths. cdx sets CODEX_HOME in the
     # child process, so the caller's CODEX_HOME cannot identify its rollout.
     cwd = str(Path(wt).resolve())
+    identity, attached = terminal_process_scope(launcher, handle)
     candidates = []
     pid = command = ""
     for line in lsof("-a", "-c", "codex", "-d", "cwd", "-Fpcn"):
@@ -78,16 +132,18 @@ def foreground(wt):
             pid, command = line[1:], ""
         elif line.startswith("c"):
             command = line[1:]
-        elif command == "codex" and line == "n" + cwd and pid.isdecimal():
+        elif command == "codex" and line == "n" + cwd and pid.isdecimal() and attached(pid):
             candidates.append(pid)
     if len(candidates) != 1:
-        raise ValueError("expected exactly one Codex process in the worktree")
+        raise ValueError("expected exactly one Codex process under the terminal")
     pid = candidates[0]
-    homes = {Path(line[1:]).parent.resolve() for line in lsof("-p", pid, "-Fn")
-             if re.fullmatch(r"n/.*?/state_\d+\.sqlite", line)}
+    paths = {Path(line[1:]).resolve() for line in lsof("-p", pid, "-Fn")
+             if line.startswith("n/")}
+    homes = {path.parent for path in paths if re.fullmatch(r"state_\d+\.sqlite", path.name)}
     if len(homes) != 1:
         raise ValueError("expected exactly one Codex state directory")
-    return pid, homes.pop(), cwd
+    active = {path for path in paths if path.name.startswith("rollout-") and path.suffix == ".jsonl"}
+    return json.dumps([*identity, pid]), homes.pop(), cwd, active
 
 
 def input_delivered(session, starts, text):
@@ -95,9 +151,9 @@ def input_delivered(session, starts, text):
                and event["text"] == text for event in session["turns"][-1]["events"])
 
 
-def delivered(wt, since, text, expected_pid, expected_home="", thread=""):
-    pid, home, cwd = foreground(wt)
-    if pid != expected_pid or (expected_home and home.resolve() != Path(expected_home).resolve()):
+def delivered(wt, launcher, handle, since, text, expected_process, expected_home="", thread=""):
+    identity, home, cwd, active = foreground(wt, launcher, handle)
+    if identity != expected_process or (expected_home and home.resolve() != Path(expected_home).resolve()):
         return False
     starts = reader.timestamp(since)
     if thread:
@@ -105,10 +161,10 @@ def delivered(wt, since, text, expected_pid, expected_home="", thread=""):
             session = reader.read_session(str(home), cwd, thread)
         except (OSError, ValueError, KeyError, TypeError):
             return False
-        return thread if input_delivered(session, starts, text) else False
+        return thread if Path(session["path"]).resolve() in active and input_delivered(session, starts, text) else False
     matches = []
-    for path in (home / "sessions").rglob("rollout-*.jsonl"):
-        if path.stat().st_mtime <= starts.timestamp():
+    for path in active:
+        if not path.is_relative_to(home / "sessions") or path.stat().st_mtime <= starts.timestamp():
             continue
         with path.open("rb") as handle:
             meta = json.loads(handle.readline())
@@ -136,19 +192,17 @@ def main(args):
             print(screen_reason(mode, sys.stdin.read()))
         elif mode == "foreground":
             home, thread, _ = expected_identity()
-            pid, observed, cwd = foreground(*values)
+            identity, observed, cwd, active = foreground(*values)
             if home and observed != Path(home).resolve():
                 return 1
             if thread:
                 session = reader.read_session(home, cwd, thread)
-                active = {Path(line[1:]).resolve() for line in lsof("-p", pid, "-Fn")
-                          if line.startswith("n/") and line.endswith(".jsonl")}
                 if Path(session["path"]).resolve() not in active:
                     return 1
                 expected_turn = os.environ.get("EPIC_CODEX_TURN")
                 if expected_turn and expected_turn != session["turn_id"]:
                     return 1
-            print(pid)
+            print(identity)
         elif mode == "delivered":
             home, thread, attempt = expected_identity()
             matched = delivered(*values, home, thread)

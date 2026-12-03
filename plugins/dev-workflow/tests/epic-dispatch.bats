@@ -302,6 +302,16 @@ case "$1 $2" in
     fi
     [ -e "$STUB_CFG/tcreate_fail_$issue" ] && exit 1
     exit 0 ;;
+  "terminal show")
+    [ "$3" = --terminal ] || exit 1
+    jq -cn --arg handle "$4" "{result:{terminal:{handle:\$handle,ptyId:\"fixture-pty\",incarnationId:\"fixture-incarnation\",executionHostId:\"local\"}}}"
+    exit 0 ;;
+  "diagnostics memory")
+    [ "${CODEX_PROCESS_CASE:-}" != unknown ] || exit 1
+    pid=4000
+    if [ "${CODEX_PROCESS_CASE:-}" = changed ] && [ -e "$STUB_CFG/identity-changed" ]; then pid=4600; fi
+    jq -cn --argjson pid "$pid" "{result:{worktrees:[{sessions:[{sessionId:\"fixture-pty\",pid:\$pid}]}]}}"
+    exit 0 ;;
   "terminal read")
     n=$(cat "$STUB_CFG/readcount" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB_CFG/readcount"
     [ ! -e "$STUB_CFG/read_exit" ] || exit "$(cat "$STUB_CFG/read_exit")"
@@ -533,6 +543,7 @@ case "$1" in
   capture-pane)
     if [ -e "$STUB_CFG/codex-tmux" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
   display-message)
+    if [[ "${*: -1}" == *pane_pid* ]]; then echo "4000 /dev/ttys001"; exit 0; fi
     if [ -e "$STUB_CFG/codex-tmux" ]; then
       if [ -e "$STUB_CFG/no-codex-ready" ]; then echo bash; else echo codex; fi
     else echo node; fi ;;
@@ -12010,6 +12021,7 @@ codex_dispatch_launch_fixture() {
 @test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
   codex_dispatch_launch_fixture
   orca_screen "$(codex_wrapped_screen)"
+  export CODEX_PROCESS_CASE=coexist
   cd "$EPIC_TEST_COMPARISON/.."
   export CLAUDE_HARNESS_DEV_DIR="${EPIC_TEST_COMPARISON##*/}"
   EPIC_DISPATCH_MODEL='' EPIC_DISPATCH_CLAUDE_CMD='' CLD_DEFAULT_ARGS='--remote-control' \
@@ -12342,6 +12354,7 @@ if [ "$1" = -p ]; then
   printf 'n%s/sessions/rollout-fixture-%s.jsonl\n' "$CODEX_FIXTURE_HOME" "$EPIC_TEST_ACTIVE_CODEX_THREAD"
 fi
 SH
+  orca_screen "$(codex_wrapped_screen titled)"
   mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
   unset CLAUDE_HARNESS_DEV_DIR
   EPIC_DISPATCH_CHILD_CLI=claude EPIC_DISPATCH_MODEL='' run dispatch reply --as owner 1122 11 回答
@@ -12394,7 +12407,7 @@ SH
   echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
   run orca_keepalive keepalive /work/issue-11 reserved
   [ "$status" -eq 0 ]; [ "$output" = sent ]
-  orca_screen "$(codex_wrapped_screen closed)"
+  orca_screen "$(codex_wrapped_screen titled)"
   run orca_keepalive keepalive /work/issue-11 reserved
   [ "$status" -eq 0 ]; [ "$output" = sent ]
   for screen in 'shell $' 'unrecognized' 'Choose how you want to use Codex.'; do
@@ -12415,7 +12428,7 @@ SH
   export EPIC_DISPATCH_CHILD_CLI=codex
   echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
   local entry screen reason
-  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'unrelated unknown-state'; do
+  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'missing-footer unknown-state'; do
     read -r screen reason <<< "$entry"
     orca_screen "$(codex_wrapped_screen "$screen")"
     run orca_keepalive keepalive /work/issue-11 reserved
@@ -12516,4 +12529,22 @@ codex_ready_retry() {
 
 @test "Codex short launch retries tmux failed ready on the same worktree" {
   assert_tmux_codex_launch_and_relaunch '' '' recovery
+}
+
+@test "Codex terminal: Orca scopes titled sends to one terminal-owned process" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex CODEX_PROCESS_CASE=coexist EPIC_DISPATCH_SUBMIT_WAIT=1
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  for screen in titled-single titled titled-long; do
+    orca_screen "$(codex_wrapped_screen "$screen")"
+    run orca_keepalive keepalive /work/issue-11 reserved
+    [ "$status" -eq 0 ]; [ "$output" = sent ]
+  done
+  echo 'touch "$STUB_CFG/identity-changed"' >> "$STUB_CFG/hook_send_term-11"
+  for CODEX_PROCESS_CASE in unknown multiple changed; do
+    run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  done
+  [ "$(calls '^orca terminal send ')" -eq 4 ]
 }

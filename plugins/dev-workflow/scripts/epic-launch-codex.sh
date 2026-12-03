@@ -9,11 +9,11 @@ codex_send_time() {
 }
 
 codex_confirm() {
-  local wt="$1" since="$2" text="$3" pid="$4" i tries="${EPIC_DISPATCH_SUBMIT_WAIT:-30}"
+  local i tries="${EPIC_DISPATCH_SUBMIT_WAIT:-30}"
   [ "$tries" -ge 1 ] 2>/dev/null || tries=1
   for (( i = 0; i < tries; i++ )); do
-    codex_check delivered "$wt" "$since" "$text" "$pid" && return 0
+    codex_check delivered "$@" && return 0
     sleep 1
   done
-  codex_check delivered "$wt" "$since" "$text" "$pid"
+  codex_check delivered "$@"
 }

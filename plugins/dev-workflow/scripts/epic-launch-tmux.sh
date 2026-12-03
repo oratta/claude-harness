@@ -165,11 +165,11 @@ send_and_confirm() {
   local pane="$1" wt="$2" text="$3" since i tries head20 resend=1
   pane_ready "$pane" || return 1
   if [ "$child_cli" = codex ]; then
-    local pid
+    local identity
     [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || [ -z "${EPIC_CODEX_HANDLE:-}" ] || \
       [ "$pane" = "$EPIC_CODEX_HANDLE" ] || return 1
-    pid="$(codex_check foreground "$wt")" && pane_ready "$pane" && since="$(codex_send_time)" || return 1
-    type_line "$pane" "$text" && codex_confirm "$wt" "$since" "$text" "$pid"
+    identity="$(codex_check foreground "$wt" tmux "$pane")" && pane_ready "$pane" && since="$(codex_send_time)" || return 1
+    type_line "$pane" "$text" && codex_confirm "$wt" tmux "$pane" "$since" "$text" "$identity"
     return
   fi
   head20="$(printf '%s' "$text" | jq -Rr '.[0:20]')"
@@ -312,10 +312,10 @@ EOF_PANES
     *) echo 'failed observe'; return 1 ;;
   esac
   if [ "$child_cli" = codex ]; then
-    local pid
+    local identity
     if { [ -z "${EPIC_CODEX_HANDLE:-}" ] || [ "$pane" = "$EPIC_CODEX_HANDLE" ]; } \
-      && pid="$(codex_check foreground "$1")" && pane_ready "$pane" && since="$(codex_send_time)" \
-      && type_line "$pane" "$2" && codex_confirm "$1" "$since" "$2" "$pid"; then
+      && identity="$(codex_check foreground "$1" tmux "$pane")" && pane_ready "$pane" && since="$(codex_send_time)" \
+      && type_line "$pane" "$2" && codex_confirm "$1" tmux "$pane" "$since" "$2" "$identity"; then
       echo sent; return 0
     fi
     echo 'failed send'; return 1
