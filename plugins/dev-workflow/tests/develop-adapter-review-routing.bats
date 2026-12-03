@@ -321,14 +321,17 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 }
 
 @test "Codex child owns the whole supplemental reviewer handoff within its turn" {
-  local contract="$PLUGIN_DIR/skills/develop/references/gate-result.md" supplement
+  local contract="$PLUGIN_DIR/skills/develop/references/gate-result.md" supplement wait
   supplement="$(section "$contract" needs-reviewer)"
-  for required in '子の Codex 本体' 'phase `review`' 'dispatch 記録' '新しい独立レビュアー' \
-    '固定 HEAD' '元の三表' '残差' '補足済み回数' 'op:role-wait' '同じターン' \
-    '前の Gate Result と補足結果・実行証拠' 'fresh G' '親エピックの返事を要求しない'; do
+  wait="$(section "$PLUGIN_DIR/references/develop-providers/codex.md" op:role-wait)"
+  for required in 'phase `review`' 'dispatch 記録' '固定 HEAD' '元の三表' '残差' '補足済み回数' 'op:role-wait'; do
     grep -qF "$required" <<<"$supplement"
   done
-  grep -qF '未回収のまま fresh G を起こさない' <<<"$supplement"
+  for required in '子の Codex 本体' '新しい独立レビュアー' '同じターン' 'gate-result.md' \
+    '前の Gate Result と補足結果・実行証拠' 'fresh G' '親エピックの返事を要求しない'; do
+    grep -qF "$required" <<<"$wait"
+  done
+  grep -qF '未回収のまま fresh G を起こさない' <<<"$wait"
   grep -qF 'reviewer を再起動しない' <<<"$(section "$contract" review-incomplete)"
   grep -qF '残差を報告して工程を止め' <<<"$(section "$contract" review-incomplete)"
 }

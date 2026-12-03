@@ -76,7 +76,9 @@ interactive はこのセッションの質問手段を使って実際の返事�
 
 別の役の終端、途中報告、個々の待機のタイムアウトを受けても、対象役の正式な return が未回収なら [subagent-waiting](../subagent-waiting.md#総待ちの上限と超過時の分岐) の総待ち上限まで同じターンで待機を続ける。終端通知や輸送完了を受けたら、同じ元 ID の正式な return と証拠を照合して品質を判定する。
 
-総待ち上限に達した場合やホストで必要な結果を回収できない場合は、[op:role-stop](#op-role-stop) の契約に従って元作業の停止を扱い、未回収の役 ID と理由、停止を確認できたかを記録して `工程中断:` で返す。前景コマンドも名前付き役も、実際に使えるホストの手段で扱う。補足レビュアーの回収は [gate-result.md](../../skills/develop/references/gate-result.md#needs-reviewer) に従う。
+総待ち上限に達した場合やホストで必要な結果を回収できない場合は、[op:role-stop](#op-role-stop) の契約に従って元作業の停止を扱い、未回収の役 ID と理由、停止を確認できたかを記録して `工程中断:` で返す。前景コマンドも名前付き役も、実際に使えるホストの手段で扱う。
+
+エピックの子の Codex 本体も、同じ PR と固定 HEAD の正式な Gate Result を受けてから Status を処理する。補足の場合も子の本体が [gate-result.md](../../skills/develop/references/gate-result.md#needs-reviewer) の ①〜③ で選択・記録し、新しい独立レビュアーに残差だけを渡す。本体が同じターンで結果を回収して検査し、④ で前の Gate Result と補足結果・実行証拠を fresh G に渡す。G とレビュアーには待機や中継を任せず、親エピックの返事を要求しない。未回収のまま fresh G を起こさない。残差が残った正式な `review-incomplete` は [gate-result.md の終端手順](../../skills/develop/references/gate-result.md#review-incomplete) に従う。
 
 <a id="op-usage-record"></a>
 ## op:usage-record

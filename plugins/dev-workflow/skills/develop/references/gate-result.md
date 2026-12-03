@@ -18,7 +18,7 @@ G の return に `issue で承認済み:` があれば、CI の見張りの前�
 
 ## needs-reviewer
 
-needs-reviewer → adapter 経路では G は full でも light でもこれを返す。本体は次の順で進む:
+needs-reviewer → adapter 経路では G は full でも light でもこれを返す。エピックの子も本体が次の順で進める:
      ① `plugins/dev-workflow/references/codex-develop.md`「起動と role 解決」を必ず Read し、phase `review` の投げ先を選び直す。
      ② 同正本の監査項目を dispatch 記録として投稿する。投稿に成功するまでレビュアーを起動しない
      ③ 同正本の provider 操作でレビュアーを起動する。Codex は plugin の `references/codex-develop-exceptions.md` を必ず Read して従う。
@@ -26,7 +26,7 @@ needs-reviewer → adapter 経路では G は full でも light でもこれを�
         `Reviewer: 区画 <k>/<n> for PR #<N> (#<issue>)` とする。executor が codex なら区画を使わず差分全体を 1 つの request に渡す。
      ④ 要約と executor / model・dispatch 記録のコメント URL を G に渡す。Codex は同じ worker JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` / `execution.effective.model` / `execution.evidence.model` を fresh G 入力に明示する。欠測は null とし、推測や他欄・本文で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result も渡す（prepare-reviewer.md）。Codex の G は新しい phase gate の入力に渡す。
         全区画の要約が揃ったら、各要約の先頭に `区画 <k>/<n>` の見出しを付け、G を 1 体だけ起こして渡す。G は見出しで区画レビューかを判定する。
-     Codex 結果は同正本「品質と transport 差分」を必ず Read し、本体・G の確認に従う。
+     Codex は同正本「品質と transport 差分」と [op:role-wait](../../../references/develop-providers/codex.md#op-role-wait) に従う。
      通常の初回レビュー依頼も補足要求も同じ ①〜④ で進める。`needs-reviewer` が一周目照合の補足要求である場合に限り、③ のレビュアーへ
      同じレビューの固定 HEAD・元の三表・残差・補足済み回数を payload のまま渡し、不足分だけを補わせ、④ で fresh G に渡す。補足済み回数は最新の `レビュー三表:` の PR コメントから読むため fresh thread でもリセットしない。
      補足は `一周目の区画:` の構成と既存 ID のまま、元の三表を置き換えず残差だけを補う。区画を計算し直さず、差分全体のレビューを始めない。
@@ -36,10 +36,6 @@ needs-reviewer → adapter 経路では G は full でも light でもこれを�
      一周目に区画が無く executor が claude なら補足レビュアーを 1 体だけ起こし、1 組の三表と残差を接頭辞の無い ID で補わせる。
      一周目に区画が無く executor が codex なら今までどおり 1 つの補足 request にする。補足済み回数は PR で 1 つだけ数える。
      develop の本体以外から G を起こす従来経路の手順（呼び出し元がレビュアーを起こす）は gate-runner.md のまま
-
-エピックの子の Codex 本体も、同じ PR と固定 HEAD の正式な Gate Result を受けてから Status を処理する。補足の場合も子の本体が ①〜③ の選択・記録を行い、新しい独立レビュアーに残差だけを渡す。本体が [op:role-wait](../../../references/develop-providers/codex.md#op-role-wait) で元の役 ID または前景コマンドの session ID を保持し、同じターンで結果を回収して検査する。G とレビュアーには待機や中継を任せず、親エピックの返事を要求しない。
-
-回収できたら ④ で前の Gate Result と補足結果・実行証拠を fresh G に渡す。別の役の終端や個々の待機のタイムアウトのあとも、対象のレビュアーを総待ち上限まで追う。未回収のまま fresh G を起こさない。総待ち上限や回収不能は未回収の ID と理由を記録して工程中断とする。残差が残った正式な `review-incomplete` は下の手順で扱う。
 
 ## 重複で降りた
 
