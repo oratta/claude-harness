@@ -80,6 +80,12 @@ assert subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip() == 
 PY
 ```
 
+## エピックの子のターン
+
+初回・reply 再起動ともに `route` が `nested` の子は、通常ターンの冒頭と最終発言直前に
+[状態行の正本](../skills/develop/references/epic-child-stop.md#毎ターンの入力と状態行)を確認する。
+以降のターンも[Codex 本体の通常ターンの手順](develop-providers/codex.md#nested-の子の通常ターン)に従う。
+
 ## 開始時の版検査
 
 固定照合が成功してから、同じ実読込 cache・記録先・候補元を使う。
@@ -101,5 +107,7 @@ exit 1 の停止、exit 2 の入力修正、記録失敗時の扱いは[版検�
 `executor=codex` の役は、作業役・レビュー役とも最初の委譲から実読込 cache で
 `request` を作り、照合済みの候補の `worker_run` で実行する。この起動元は完走試験に限る。
 `executor=claude`（`status=agent-required`）の役は、照合済みの候補の Claude launcher に、
-同じ候補の `--plugin-dir` と既存 probe 証跡を渡す。役の指示で読む root を明示し、実読込元を記録する。
-コマンドと probe の適用条件は [Codex 本体の役起動](develop-providers/codex.md#op-role-start) に従う。
+同じ候補の `--plugin-dir` と一致する probe 証跡を渡す。欠落・不一致なら
+[Codex 本体の役起動](develop-providers/codex.md#op-role-start)から同じ組で `--verify` を実行し、
+成功の確認後に通常起動する。失敗でターンを終えるときも[状態行の正本](../skills/develop/references/epic-child-stop.md#毎ターンの入力と状態行)に従う。
+役の指示で読む root を明示し、返された実読込元を候補と照合する。

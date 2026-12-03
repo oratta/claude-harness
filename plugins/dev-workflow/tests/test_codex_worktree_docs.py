@@ -605,14 +605,14 @@ class WorktreeDocsTests(unittest.TestCase):
         self.assertIn('途中の', trial_start)
         self.assertIn('exit 0 の `continue` では進む', trial_start)
         self.assertIn('../codex-trial-start.md', provider)
-        # Reissuing an exact preview mark for the next child makes the previous
-        # child's later check a normal continue, with the same loaded procedures.
+        # Each child keeps its own preview mark for the same loaded procedures.
         subprocess.run(['python3', '-B', script, 'mark-preview', '--loaded-plugin-root',
                         proof['installed_path'], '--preview-worktree', proof['cwd'],
                         '--record', record+'0'], cwd=target, env=env, check=True, capture_output=True)
-        result = subprocess.run(['bash', '-c', check], env=env, cwd=target,
-                                text=True, capture_output=True, check=True)
-        self.assertEqual(json.loads(result.stdout)['status'], 'continue')
+        for issue in (record, record+'0'):
+            result = subprocess.run(['bash', '-c', check], env=dict(env, record_url=issue),
+                                    cwd=target, text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)['status'], 'preview')
         self.assertIn('`executor=codex` の役だけ', provider)
         self.assertIn('Claude launcher', trial_start)
 
@@ -709,6 +709,22 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertIn(token, provider)
         for token in ('候補 worktree', 'probe 不一致', 'marketplace', '実読込元'):
             self.assertIn(token, launcher)
+
+    def test_trial_probe_recovery_and_nested_turn_exit_follow_canonical_guides(self):
+        references = ROOT/'plugins/dev-workflow/references'
+        startup = (references/'codex-trial-start.md').read_text()
+        provider = (references/'develop-providers/codex.md').read_text()
+        role = provider.split('## op:role-start', 1)[1].split('## op:role-resume', 1)[0]
+        launcher = (references/'claude-role-launch.md').read_text()
+        for token in ('--verify', 'verification_approved', '欠落', '不一致', '再開条件', '再利用'):
+            self.assertIn(token, role)
+            self.assertIn(token, launcher)
+        for token in ('初回', '再起動', '--verify', 'epic-child-stop.md'):
+            self.assertIn(token, startup)
+        for token in ('nested', '毎通常ターン', '最終発言直前', 'epic-child-stop.md',
+                      '主の返事待ち', '作業報告', '予約文'):
+            self.assertIn(token, provider)
+        self.assertIn('epic-child-stop.md', role)
 
     def test_terminal_trial_documents_folder_trust_in_temporary_home(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]

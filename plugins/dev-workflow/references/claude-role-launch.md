@@ -17,8 +17,16 @@ role_caps、Fable は decider だけ。worker 定義の既定値による上書�
 全経路に `--disallowedTools Agent` と正整数 `--max-turns` を渡す。`--mode explicit` は役本文を
 読み込み、同じツール集合を `--tools` へ明示する。decider に Bash / Edit / Write を渡さない。
 
-最初に小さい turn 上限の `--verify` を実行する。CLI の実体・版・plugin 全内容と担当・role・model・mode
-に結び付く外部 verification を生成する。通常起動はこの一致を要求する。CLI / plugin が変われば再検証する。
+## 起動検証
+
+証跡は CLI の実体・版・plugin 全内容と担当・role・model・mode に結び付く。一致する承認済みの
+外部証跡を `--verification` に渡して再利用する。証跡の欠落・読取不能や probe 不一致を launcher が
+`verification required` として返した場合は、同じ launcher・`--plugin-dir` と解決済みの担当・role・model・mode
+を保つ。通常起動の引数から再開用の `--resume` / `--transcript` を外し、小さい `--max-turns` と
+`--verify` を指定して前景で実行する。証跡は repo 外の `--verification` に保存する。
+exit 0 と JSON の `verification_approved: true` の両方を確認してから、その証跡で通常起動する。
+probe が失敗した場合はその役の起動を止め、失敗の原因と再開条件を返す。
+
 probe は上限到達・ログの実効 model・実行ツールの許可集合・回収を機械照合するが、役本文の実読込、
 全ツール集合と Agent 不在の照合、孫の不実行は本体が実機証跡で確認する。機械 probe の成功だけで
 実機受入れや品質合格を宣言しない。定義経路が使えないときだけ明示経路で同じ実機確認を行う。
@@ -65,8 +73,8 @@ python3 "$PLUGIN/scripts/claude-role-launch.py" --assignment W --role implement 
 ```
 
 候補版の完走試験では、固定照合済みの候補 worktree の `plugins/dev-workflow` を `PLUGIN` に使い、
-同じ launcher と `--plugin-dir "$PLUGIN"` で事前に `--verify` を実行する。対象と同じ担当・role・model・mode
-の外部証跡を `PROOF` に渡す。probe 不一致は起動不可。役への指示には `PLUGIN` の正本を読むよう実体パスを
+同じ launcher と `--plugin-dir "$PLUGIN"` で[起動検証](#起動検証)を行う。対象と同じ担当・role・model・mode
+の外部証跡を `PROOF` に渡す。役への指示には `PLUGIN` の正本を読むよう実体パスを
 明示し、返された実読込元を tool 記録と照合する。marketplace 等の別版を読んだ場合や実読込元が欠測した
 場合、その試行は候補版だけの完走として扱わない。
 

@@ -2,6 +2,14 @@
 
 [操作台帳](../develop-operations.md) と共有工程を使う。ここは具体的方法だけを定める。Codex 本体と役の executor を混同しない。
 
+## nested の子の通常ターン
+
+`epic-dispatch.sh route` が `nested` の Codex 子は、初回・再起動・通常の返事を含む毎通常ターンの冒頭で
+[子の状態行の正本](../../skills/develop/references/epic-child-stop.md#毎ターンの入力と状態行)を読む。
+最終発言直前に同じ書式を確認し、主の答え・承認・操作が必要なら `状態: 主の返事待ち — …`、
+主の操作が不要な中断なら `状態: 作業報告 — …` を引用・コード外の最終非空行に置く。
+声かけ予約文は正本の例外に従う。前景で回収すべき役が作業中なら、[同じターンで待つ](#op-role-wait)。
+
 <a id="op-role-start"></a>
 ## op:role-start
 
@@ -44,7 +52,14 @@
 
    完走試験では `claude_plugin="$preview_worktree/plugins/dev-workflow"` とし、起動スクリプトを
    `"$claude_plugin/scripts/claude-role-launch.py"`、`--plugin-dir` を `"$claude_plugin"` に置き換える。
-   `--verification` には同じ候補・役・モデル・mode の既存 probe 証跡を渡す。不一致では起動しない。
+   同じ候補・担当・role・model・mode に一致する証跡は `--verification` で再利用する。
+   証跡の欠落、または launcher が `verification required` として返した不一致・読取不能は、
+   [起動検証の正本](../claude-role-launch.md#起動検証)に従い、同じ解決済みの組で作り直す。
+   同じ候補の launcher と `--plugin-dir` を使い、外部の `--verification` へ小さい turn 上限付きの
+   `--verify` を前景で実行する。exit 0 と `verification_approved: true` を確認してから、
+   その証跡で同じ組を通常起動する。probe 失敗時はその役を起動せず、原因と再開条件を返す。
+   `nested` の子がそこでターンを終える場合は
+   [状態行の正本](../../skills/develop/references/epic-child-stop.md#毎ターンの入力と状態行)に従う。
    役への指示でその root の正本を明示し、役が返す実読込元を実行記録と照合する。別の版を読んだ場合と
    実読込元が欠測の場合は候補版だけの完走を未達とする。候補指定のない通常起動では上の共通手順を使う。
 
@@ -58,7 +73,7 @@ executor/account/effort/head/selection、requested_model/model/tier_reason、req
 <a id="op-role-resume"></a>
 ## op:role-resume
 
-同じ phase・今回の格入力（失敗の段の --failure を含む）・同じ実行先指定で request を再実行する。結果の tier/model だけを既存 thread の起動記録と比較し、executor/account/構成を選び直さない。tier 低下なし・同一modelの Claude W だけ、上の launcher 引数に `--resume <同じsession_id> --transcript <同じtranscript_path>` を付け再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従い、launcher の context 検査と終了理由を照合する。tier低下・model相違・担当境界・独立レビュー・G・Codex委譲は fresh。工程完了/停止確認後に前任returnと成果物を渡す。Gは各段fresh。verification/計測失敗を上限解除で回避しない。
+同じ phase・今回の格入力（失敗の段の --failure を含む）・同じ実行先指定で request を再実行する。結果の tier/model だけを既存 thread の起動記録と比較し、executor/account/構成を選び直さない。tier 低下なし・同一modelの Claude W だけ、上の launcher 引数に `--resume <同じsession_id> --transcript <同じtranscript_path>` を付け再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従い、launcher の context 検査と終了理由を照合する。tier低下・model相違・担当境界・独立レビュー・G・Codex委譲は fresh。工程完了/停止確認後に前任returnと成果物を渡す。Gは各段fresh。証跡の欠落・不一致は [役起動の検証手順](#op-role-start) に従う。probe は新規 session で実行する。verification/計測失敗を上限解除で回避しない。
 
 <a id="op-owner-ask"></a>
 ## op:owner-ask
@@ -156,4 +171,4 @@ Codex 子は保存 account/home・cwd・thread/turn に対応する一本の rol
 
 親は `epic-child-state.sh --sync-codex <記録>` と呼ぶ。更新のロック中に保存 thread の現行 turn を選ぶ。子が自身の終端を同期するときは現行 turn も渡す。
 
-`epic-child-state.sh --sync-codex <記録> <現行 turn>` を子の終了時と親の wait/reply/keepalive 判断直前に実行する。保存した CLI/account/home・cwd/thread と現行 turn に合う実入力・終端を同じ更新口に反映する。現世代の重複・旧世代・別実行の終端・通知を区別し、主が子へ直接入力した再開も照合する。Claude の Stop hook の実行は前提にしない。
+`epic-child-state.sh --sync-codex <記録> <現行 turn>` を子の終了時と親の wait/reply/keepalive 判断直前に実行する。保存した CLI/account/home・cwd/thread と現行 turn に合う実入力・終端を同じ更新口に反映する。現世代の重複・旧世代・別実行の終端・通知を区別し、主が子へ直接入力した再開も照合する。Claude の Stop hook の実行は前提にしない。前景作業中のターン、別のターン、状態行のない終端から停止・完了状態を保存しない。親の `wait --watch-stopped` は同期した現行ターンの有効な状態から停止を拾う。
