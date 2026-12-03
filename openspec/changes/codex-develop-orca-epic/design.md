@@ -137,6 +137,22 @@ Orca の `orca_codex_send` も単発の `terminal send --text … --enter --wait
 
 Codex の画面への切り替え後は tmux のスクロールバックにも `cdx: selected=…` が残らなかった。`codex_launch_attempt` は `selection.json` と `delivery.json` の home・作業フォルダなどを照合した上で account/home、端末、thread を子の状態記録に保存する。一時ファイルの片付け後も読めるこの記録を、一時登録簿と現行 thread の入力に照合する。再起動は保存した account/home と新しい thread の入力を対応付ける。
 
+### Codex 子の入力確定と候補版の引き継ぎ（群 16）
+
+[候補 `c48d47de` の実機一覧](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7330233109) と子 #19 の rollout を照合した。tmux の二度の親 reply は文が欄に残り、追加の手動 C-m の後にだけ新しい入力が現れた。最初の C-m が Codex 内でどのように処理されたかは未観測。採取した残留画面は、題名付き状態表示の下が `⚠ 2 warnings · f2 to view` だけだった。空欄の題名付き画面には同じ警告とショートカットが併記されている。`screen_reason` は入力欄を探す前に最下行をショートカット付きの `FOOTER` で照合するので、残留画面は `unknown-state` になり、`may_submit` が Enter を止めていた。
+
+待ち時間だけを増やしても、この画面では Enter の追加に進めない。既存の送信確認内で残留を再観測し、送った文を探すときだけ、既知の警告だけの最下行を許す。状態表示・現行入力欄・連続した折り返しから文全体を照合し、曖昧な行を拾わない。送信後のターン開始、同じ対話プロセスと保存済みの識別情報は既存のログ照合で確認する。初回・reply・再起動とも、条件成立時に Enter だけを最大一度追加する。最初の観測で描画が揃わなくても、既存期限内で再観測できる。keepalive は従来どおり一回送信とする。
+
+Orca 1.4.287 の子 #4 は `source=screen` の最下部に、空欄の案内、モデル名と作業パス、ショートカットと警告を返した。採取した JSON に ANSI と `draft` が無く、案内の行は ANSI 薄字を必須とする分岐を通らず `input-not-empty` になった。`orca_codex_ready` がここで時間切れになり、Codex に最初の文を送る分岐には入らなかった。送信前の救済は、ANSI と draft が無い Orca の画面で、既知のショートカット付き末尾と状態表示で特定した現行入力欄に案内文が一行で完全一致するときに限る。同じ文字列を打ち込んだ場合は観測上区別できない。非空の draft が取れた場合は常に見送り、それ以外の非空欄・不明画面にも送らない。
+
+Orca の最初の送信には既存の `terminal send --text … --enter` を使う。CLI の help では対応ホストの認識済みエージェントにブラケット付き貼り付けを使うため、tmux の生入力と同じ Enter 欠落が起きたとはいえない。Orca でも送信受理後に同じ文が現行入力欄に残ったことを他の追加条件とともに確認できれば、同じ期限内に端末への Enter 単独入力で回復する。CLI が `--enter` なしの `--text` に制御文字をそのまま渡す契約を使い、文を再送しない。案内と見分けられない文字列は残留としても扱わない。CLI の受理とタイムアウトは到達・残留の証拠に使わない。
+
+子 #19 の rollout の初回 `$develop` 入力には子と親の情報だけがあった。`codex_launch_attempt` が送る初回文・再起動文には候補の指定がなく、`codex_prepare_attempt` が `cdx` へ渡す `CLAUDE_HARNESS_DEV_DIR` は main 比較用である。候補の指紋が main と異なるとき、`--preview-worktree` を省くと版検査は候補の印を照合できず、main 履歴にも見つからないため `continue (fingerprint-not-in-main-history)` になった。完走試験の開始条件で止まり、親から候補の四項目を受け取った後は `preview` で続行した。
+
+完走試験の起動ブロックから、既存の `verified.json` の絶対パスを dispatch へ明示する。dispatch は証跡から `preview_worktree`（`cwd`）・`candidate_head`（`head`）・`worker_run` を得て、証跡のパスと対象の子 issue の完全 URL とともに、初回・reply 再起動の `$develop` 入力へ載せる。子のシェルや tool shell の環境継承に依存せず、短いシェル起動行はそのまま使える。子は自身の実読込 cache・選択した一時 home を既存の固定コマンドで候補と照合し、その子の URL と `--preview-worktree` を指定して開始時の版検査を行う。記録先ごとの印の発行順を維持し、再起動でもその子の印を確認する。候補指定を省略する通常の起動と既存端末への通常 reply には候補試験の条件を加えない。
+
+子 #19 は Codex 本体の照合が `preview` でも Claude の W が marketplace の手順書を読んだと報告した。候補に固定されていたのは Codex executor の `worker_run` で、Claude の例には「同じ plugin」とだけあり、候補元と役の実読込元の照合が指示されていなかった。配布後の一致を前提にすると、マージ前の候補だけで混在構成を通した証拠が残らない。完走試験の Codex 本体が Claude の役を起こすときは、照合した元 worktree の launcher、同じ plugin の `--plugin-dir`、同じ候補に結び付く既存の Claude launcher probe を使い、渡す役指示でもその root の正本を読むよう明示する。launcher は既に plugin の内容を probe に束縛し `claude -p` に `--plugin-dir` を渡す。実際に読んだ出所を子の役の記録と突き合わせ、marketplace を読んだ場合や出所が欠測なら候補版だけの完走は未確認とする。通常の Claude 設定やインストール先を変える必要はない。
+
 ### 依存配置の解決口を一つにする（#1880）
 
 checkout と marketplace の plugins 一式は現在の同じツリー内の capability-registry を使う。版ごとの cache は、導入元 marketplace の明示的な登録情報に結び付く確認済みソースを解決し、読込中 dev-workflow と元の版・内容が一致することを確認して、その同じ配布元の secret-guard.sh と .py を使う。cache の名前順や最新ディレクトリの推測、任意の親環境の guard 上書きは使わない。
@@ -215,6 +231,8 @@ claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg
 群 6.3 と群 6.4 では、一時 home の試験フォルダの信頼を起動前に確認する。子の画面で群 10 の警告が表示されている間に launcher が入力待ちを判定できたことを記録し、その試行の現行 thread への初回入力または再起動時の返事の到達と対応付ける。状態行の折り返しの有無を記録し、最初のターン後に題名が付いた入力待ち画面からの reply が同じ子の現行 thread に届くことを確認する。常駐サーバーの片付けを含む通常の準備を済ませた上で、試験用の同じ作業フォルダに常駐サーバーが同居する条件を別途用意し、両 launcher で対話の Codex が選ばれて初回入力が届くことを確認する。群 6.4 でも両方の親 CLI の下で、題名付きの画面での reply と常駐サーバーが同居する場合の初回入力を照合する。
 
 ### 証拠と数え方
+
+群 6.3 の tmux・Orca と群 6.4 の両親の下で、Codex 子の初回入力と reply が各現行 thread に操作者の Enter なしで到達したことを、端末観測・状態記録・入力イベントで照合する。reply 再起動では新しい thread と保存 account/home の対応も見る。初回と再起動の入力に候補の四項目と子 issue URL が届き、追加の親 reply なしで、子自身が固定照合とその URL での開始時検査（`preview` または `same`）まで進んだことを記録する。Orca は ready、送信受理、実入力をそれぞれ確認する。Claude の役を使った試行は役の実読込元を記録する。採取した試験用パスは配布文書に固定しない。
 
 群 6.3 の両 launcher と群 6.4 の両親の下で、Codex 子の Draft PR 作成から Ready・`agent-review:passed` まで、操作者の Enter や、親・操作者によるゲート再開の入力を挟まずに進むことを、同じ PR/HEAD のゲート記録と子のターンで照合する。補足が生じた場合は、補足の依頼・レビュアー完了・新しい G への受け渡しが同じ子のターンにあることも照合する。補足経路の再現が無い実機試行では、同一ターンの補足処理は実装の回帰検査で確認し、実機で未観測と記録する。題材所定の親 reply や、別に行う主の返事・マージの試験は、ゲートを進めるための介入と区別する。
 

@@ -38,6 +38,8 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 
 起動例は TUI/exec とも CODEX_ACCESS_TOKEN を除去し、個人の絶対パスを固定せず明示した account home を使用しなければならない（MUST）。入口確認用の読取権限と、承認を経た完走試験の書込権限を混同してはならない（MUST NOT）。
 
+完走試験の文書は、同じ候補を別作業フォルダの子へ届ける初回と reply 再起動の手順を示さなければならない（MUST）。候補、試験 home、比較用 checkout、各子の記録先と実際の読込元の対応を確認できるようにする。
+
 準備ブロックが作る一時 CODEX_HOME の config.toml は、トップレベルに `check_for_update_on_startup = false` を含まなければならない（MUST）。
 
 #### Scenario: 別アカウントの利用者が試す
@@ -62,7 +64,7 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 ### Requirement: Codex 本体の単発とエピックの実機証拠を区別して残す
 Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex 子の起動・入力・状態・終了、Orca の Codex/Claude 親のエピックの結果で検証しなければならない（MUST）。工程・コメント種別、指揮役の token・週次使用率・compact と再読、未達を記録しなければならない（MUST）。
 
-Orca/tmux と Orca の両親 CLI の下の Codex 子で、Draft PR からゲート合格まで介入なしで進んだ証拠を残す（MUST）。
+Orca/tmux と Orca の両親 CLI の下の Codex 子で、初回入力と親 reply が手動 Enter なしで到達し、初回・再起動の開始入力から候補照合と子自身の開始時の版検査に進み、Draft PR からゲート合格まで介入なしで進んだ証拠を残す（MUST）。
 
 完走試験の開始には、初回入力の固定コマンドでの候補照合成功と、開始時の `check` の `preview` または `same` が必要である（MUST）。共通ルールの管理区画の欠落・重複・逆順も開始前に検出する。途中の `check` は通常の版検査の正本に従う（MUST）。
 
@@ -84,13 +86,18 @@ Orca/tmux と Orca の両親 CLI の下の Codex 子で、Draft PR からゲー�
 - **AND** 開始時の版検査には候補元を `--preview-worktree` として、実読込 cache と試験の記録先を渡す。照合が成功し、開始時の検査が exit 0 かつ `preview`（main と同じ指紋なら `same`）なら、照合対象外の README に差があっても進む。開始時の `continue` では進まない
 - **AND** 初回入力の本文は、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読み、`printenv` や `env` を読み取りや一覧取得に使わないよう指示する。本体は自分の thread ID を `echo "${CODEX_THREAD_ID:-unset}"` で得て登録・計測し、`unset` は欠測として扱う
 
+#### Scenario: エピックの Codex 子が候補版で開始する
+- **WHEN** 群 6.3 または 6.4 で、当該子の issue に対して候補の印を発行し、Codex 子を初回起動または reply で再起動する
+- **THEN** 状態記録と現行 thread の最初の入力で候補情報と子の URL を照合する。子は実際に選ばれた一時 home と実読込 cache で固定の候補照合を行い、その子の URL と `--preview-worktree` 付きの開始時検査で `preview` または `same` を確認して進む。欠落・不一致や開始時の `continue` で進まず、候補を補う親の追加入力を要した試行は未達とする
+- **AND** Orca の入力待ち、初回入力と親 reply の現行 thread への到達、および操作者の Enter が無いことを、端末観測・状態記録・入力イベントで照合する。再起動は新しい thread と保存 account/home を照合する
+
 #### Scenario: 試験開始後の版検査が continue を返す
 - **WHEN** Draft PR 作成直後などの途中検査が exit 0 と `continue` を返す
 - **THEN** 本体は通常の版検査の記録規則に従って結果を扱い、`continue` を理由に試験を止めない
 
 #### Scenario: Codex 本体が混在構成で役を起こす
 - **WHEN** 役の executor が解決し、最初の委譲を行う
-- **THEN** Codex で動く役は実読込 cache の `request` と、hook 依存を照合済みの候補 worktree の `worker_run` を使う。Claude で動く役は既存 Claude launcher を使う
+- **THEN** Codex で動く役は実読込 cache の `request` と、hook 依存を照合済みの候補 worktree の `worker_run` を使う。Claude で動く役は照合済みの候補 worktree の既存 Claude launcher を使い、同じ候補の plugin root とそれに結び付く probe を渡す。役の指示にはその root の手順を読むよう明示し、実読込元を記録する。probe 不一致では起動せず、実読込元が別の版または未確認の場合は候補版だけの完走を未達とする
 
 #### Scenario: Claude を使わない単発をゲートまで通す
 - **WHEN** Orca で claude の無い PATH と明示 codex-standard を使い ready な一件を流す
