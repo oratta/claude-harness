@@ -40,6 +40,8 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 
 完走試験の文書は、同じ候補を別作業フォルダの子へ届ける初回と reply 再起動の手順を示さなければならない（MUST）。候補、試験 home、比較用 checkout、各子の記録先と実際の読込元の対応を確認できるようにする。
 
+単発の初回入力とエピックの Codex 子の初回・reply 再起動の入力は、実読込 dev-workflow plugin root の `references/codex-trial-start.md` にある共通手順を参照しなければならない（MUST）。共通の開始指示と固定照合コマンドはそこに置く。入力は、その手順を読み、環境確認から候補照合、開始時の版検査、委譲へ順に進むよう指示する。単発は明示の記録先と account-home を使い、子は自身の issue URL と選択された一時 home を使う。Claude なしの単発用の PATH 検査は単発のその試行に限る。
+
 準備ブロックが作る一時 CODEX_HOME の config.toml は、トップレベルに `check_for_update_on_startup = false` を含まなければならない（MUST）。
 
 #### Scenario: 別アカウントの利用者が試す
@@ -81,14 +83,15 @@ Orca/tmux と Orca の両親 CLI の下の Codex 子で、初回入力と親 rep
 - **THEN** 準備手順で共通ルールの管理区画とトップレベルの `project_doc_max_bytes = 131072` を専用一時 CODEX_HOME に配布し、その home を Codex の委譲に指定する。認証リンクの成功後、同じ一時 home で `codex plugin list --json` を一度実行する。一覧取得が成功してから試行の記録先・実 cache・元 worktree に対する印を発行し、発行成功後に試験用登録簿で `cdx --version` を実行して一時アカウントの選択を確認する。いずれかが失敗したら結果を記録して開始しない
 
 #### Scenario: Codex 本体が候補版で試験を開始する
-- **WHEN** 試験の記録先に対して候補の印を発行し、Codex 本体が試験を開始する
+- **WHEN** 試験の記録先に対して候補の印を発行し、単発の Codex 本体またはエピックの Codex 子が初回起動または reply 再起動で試験を開始する
 - **THEN** 本体は初回入力の `verified.json` の絶対パスを用い、文書の固定コマンドで実読込 cache、候補 worktree、候補 HEAD、手順・委譲 helper、候補の hook 依存を照合する。環境変数の一覧は取得しない。照合に失敗したら開始・委譲を止め、別の起動元で代行しない
 - **AND** 開始時の版検査には候補元を `--preview-worktree` として、実読込 cache と試験の記録先を渡す。照合が成功し、開始時の検査が exit 0 かつ `preview`（main と同じ指紋なら `same`）なら、照合対象外の README に差があっても進む。開始時の `continue` では進まない
-- **AND** 初回入力の本文は、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読み、`printenv` や `env` を読み取りや一覧取得に使わないよう指示する。本体は自分の thread ID を `echo "${CODEX_THREAD_ID:-unset}"` で得て登録・計測し、`unset` は欠測として扱う
+- **AND** 共通手順に従い、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読み、まとめて出力するコマンドや `printenv`、`env` で値を取得しない。本体は自分の thread ID を `echo "${CODEX_THREAD_ID:-unset}"` で得て登録・計測し、`unset` は欠測として扱う。子は一時 home を `echo "${CODEX_HOME:-unset}"` で確認する。共通手順や照合に必要な値が得られなければ開始・委譲を止める
 
 #### Scenario: エピックの Codex 子が候補版で開始する
 - **WHEN** 群 6.3 または 6.4 で、当該子の issue に対して候補の印を発行し、Codex 子を初回起動または reply で再起動する
 - **THEN** 状態記録と現行 thread の最初の入力で候補情報と子の URL を照合する。子は実際に選ばれた一時 home と実読込 cache で固定の候補照合を行い、その子の URL と `--preview-worktree` 付きの開始時検査で `preview` または `same` を確認して進む。欠落・不一致や開始時の `continue` で進まず、候補を補う親の追加入力を要した試行は未達とする
+- **AND** 群 6.3・6.4 では main と異なる手順の指紋を持つ候補で、共通手順への指示が初回と再起動で届いたことと、子自身による `--preview-worktree` 付きの開始時検査が exit 0・`preview` を返したことを実機記録で照合する
 - **AND** Orca の入力待ち、初回入力と親 reply の現行 thread への到達、および操作者の Enter が無いことを、端末観測・状態記録・入力イベントで照合する。再起動は新しい thread と保存 account/home を照合する
 
 #### Scenario: 試験開始後の版検査が continue を返す

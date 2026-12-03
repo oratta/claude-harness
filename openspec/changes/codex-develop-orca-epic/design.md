@@ -153,6 +153,18 @@ Orca の最初の送信には既存の `terminal send --text … --enter` を使
 
 子 #19 は Codex 本体の照合が `preview` でも Claude の W が marketplace の手順書を読んだと報告した。候補に固定されていたのは Codex executor の `worker_run` で、Claude の例には「同じ plugin」とだけあり、候補元と役の実読込元の照合が指示されていなかった。配布後の一致を前提にすると、マージ前の候補だけで混在構成を通した証拠が残らない。完走試験の Codex 本体が Claude の役を起こすときは、照合した元 worktree の launcher、同じ plugin の `--plugin-dir`、同じ候補に結び付く既存の Claude launcher probe を使い、渡す役指示でもその root の正本を読むよう明示する。launcher は既に plugin の内容を probe に束縛し `claude -p` に `--plugin-dir` を渡す。実際に読んだ出所を子の役の記録と突き合わせ、marketplace を読んだ場合や出所が欠測なら候補版だけの完走は未確認とする。通常の Claude 設定やインストール先を変える必要はない。
 
+### 単発と Codex 子は完走試験の開始手順を共有する（群 17）
+
+[候補 `f10c526a` の実機一覧](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7330233109) では、tmux の子 #21 に候補の四項目が届き、子は候補 HEAD と証跡を照合した。環境変数の確認が secret guard に拒否され、開始時の版検査には達しなかった。群 16 の入力は候補と記録先を渡す一方で、単発の初回入力にある環境変数の確認方法と続行条件を子に指示していなかった。secret guard の判定変更は [#1924](https://github.com/oratta/claude-harness/issues/1924) で扱う。
+
+共通の開始手順は、実際に読んだ dev-workflow plugin root の `references/codex-trial-start.md` に置く。手順の指紋に含まれる場所であり、試験先の repo が異なっても同じ版を参照できる。文書「完走試験の初回入力」と dispatch の初回・reply 再起動の入力は、候補値と記録先を渡し、環境確認・候補照合・開始時の版検査・委譲より前に、その手順を読んで従うよう短く指示する。固定照合コマンドも共通手順へ移し、Codex 本体の操作対応をリンクし直す。開始時の check のコマンドと通常の途中検査の扱いは、既存の provider 対応と版検査の正本を使う。
+
+共通手順には、環境変数を一覧化せず必要な非秘密の値だけを `echo "${名前:-unset}"` で個別に読み、thread ID の `unset` を欠測として扱うことを含める。固定コマンドで候補・実読込 cache・一時 home を照合し、成功後に自身の記録先 URL と `--preview-worktree` で開始時の check を行う。開始時は exit 0 かつ `preview` または `same` で続ける。途中の check は既存の記録規則の下で exit 0 の `continue` を許す。手順・入力が欠落するか照合に失敗した試行は開始・委譲前に止める。Codex executor の役は最初から実 cache の request と候補の `worker_run` を組み合わせ、Claude executor の役は群 16 の launcher・候補 probe・実読込元の照合に従う。
+
+単発は明示の記録先と account-home を使い、Claude なしの単発だけが専用 PATH と四つのコマンドの存在検査を使う。子は自身の issue URL を記録先とし、選ばれた一時 home を `echo "${CODEX_HOME:-unset}"` で確認する。reply 再起動も保存 account/home を使った新しい thread の開始として同じ手順をたどり、親の reply 本文を保持する。群 6.3 の隔離した最初の tool call の guard 検査は試験題材に残す。
+
+短い参照指示は Codex の `$develop` 入力側に置く。固定コマンドや共通本文を端末へ貼り付けると、長い入力が折り返して全文を観測しづらくなる。シェルの起動行は引き続き Enter 込みで 1,024 バイト未満とし、Codex の文の到達は現行 thread で確かめる。群 15・16 のとおり、同一端末・プロセスの現行入力欄に同じ文全体が残ったと確認できたときだけ既存期限内に Enter を一度追加する。候補なしの通常起動、起動を伴わない reply、Claude 子は既存の経路に従う。
+
 ### 依存配置の解決口を一つにする（#1880）
 
 checkout と marketplace の plugins 一式は現在の同じツリー内の capability-registry を使う。版ごとの cache は、導入元 marketplace の明示的な登録情報に結び付く確認済みソースを解決し、読込中 dev-workflow と元の版・内容が一致することを確認して、その同じ配布元の secret-guard.sh と .py を使う。cache の名前順や最新ディレクトリの推測、任意の親環境の guard 上書きは使わない。
@@ -232,7 +244,7 @@ claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg
 
 ### 証拠と数え方
 
-群 6.3 の tmux・Orca と群 6.4 の両親の下で、Codex 子の初回入力と reply が各現行 thread に操作者の Enter なしで到達したことを、端末観測・状態記録・入力イベントで照合する。reply 再起動では新しい thread と保存 account/home の対応も見る。初回と再起動の入力に候補の四項目と子 issue URL が届き、追加の親 reply なしで、子自身が固定照合とその URL での開始時検査（`preview` または `same`）まで進んだことを記録する。Orca は ready、送信受理、実入力をそれぞれ確認する。Claude の役を使った試行は役の実読込元を記録する。採取した試験用パスは配布文書に固定しない。
+群 6.3 の tmux・Orca と群 6.4 の両親の下で、Codex 子の初回入力と reply が各現行 thread に操作者の Enter なしで到達したことを、端末観測・状態記録・入力イベントで照合する。reply 再起動では新しい thread と保存 account/home の対応も見る。初回と再起動の入力に候補の四項目、子 issue URL、共通手順への指示が届き、追加の親 reply なしで、子自身が固定照合を経て、その URL と `--preview-worktree` 付きの開始時検査で exit 0・`preview` を得ることを採取する。群 6.3・6.4 のこの確認には main と手順の指紋が異なる候補を使う。main と同じ指紋での `same` は開始できる条件として記録する。Orca は ready、送信受理、実入力をそれぞれ確認する。Claude の役を使った試行は役の実読込元を記録する。採取した試験用パスは配布文書に固定しない。
 
 群 6.3 の両 launcher と群 6.4 の両親の下で、Codex 子の Draft PR 作成から Ready・`agent-review:passed` まで、操作者の Enter や、親・操作者によるゲート再開の入力を挟まずに進むことを、同じ PR/HEAD のゲート記録と子のターンで照合する。補足が生じた場合は、補足の依頼・レビュアー完了・新しい G への受け渡しが同じ子のターンにあることも照合する。補足経路の再現が無い実機試行では、同一ターンの補足処理は実装の回帰検査で確認し、実機で未観測と記録する。題材所定の親 reply や、別に行う主の返事・マージの試験は、ゲートを進めるための介入と区別する。
 
