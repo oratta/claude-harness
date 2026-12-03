@@ -2605,6 +2605,56 @@ stderr_has() {
   jq -e '.uuid == "msg_stop" and .stop_uuid == "msg_stop"' <<< "$output"
 }
 
+@test "Codex merge wait: sender controls stop and completed close permits done inference" {
+  make_stub orca
+  local wt="$BATS_TEST_TMPDIR/work/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  local home="$BATS_TEST_TMPDIR/codex" at=2026-01-01T00:00:00Z
+  local rollout="$home/sessions/rollout-test-$thread.jsonl" sender prompt
+  local report=$'主がこのセッションで次にすること: GitHub の PR #12 の画面でマージする\nhttps://github.com/example/project/pull/12\n止まった理由: PR のマージ待ち（human-merge）: https://github.com/example/project/pull/12\n状態: 主の返事待ち — PR #12 のマージ待ち'
+  mkdir -p "$home/sessions"
+  for sender in startup parent owner; do
+    put_record 11 child_cli=codex "codex_home=$home" "codex_thread_id=$thread"
+    case "$sender" in
+      startup) prompt='$develop #11 （エピック #1122 の子。親ワークツリー /work/parent から Orca で起動）' ;;
+      parent) prompt='親エピック #1122 の判断（主の承認ではない）: 続けてください' ;;
+      owner) prompt='作業を続けてください' ;;
+    esac
+    jq -cn --arg a "$at" --arg w "$wt" --arg t "$thread" --arg prompt "$prompt" --arg report "$report" '
+      def row($type; $payload): {type:$type,timestamp:$a,payload:$payload};
+      def event($payload): row("event_msg"; $payload + {turn_id:"turn-1"});
+      row("session_meta"; {id:$t,cwd:$w}),
+      event({type:"task_started"}),
+      event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:$prompt}]}}),
+      event({type:"item_completed",item:{type:"AgentMessage",id:"msg_merge",phase:"final_answer",content:[{type:"Text",text:$report}]}}),
+      event({type:"task_complete"})' > "$rollout"
+    gh_seq 11 open
+    if [ "$sender" = owner ]; then
+      EPIC_DISPATCH_OWNER_AWAY_SEC=999999999 run dispatch wait --timeout 0 --watch-stopped 11
+      [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+      gh_seq 11 open
+      EPIC_DISPATCH_OWNER_AWAY_SEC=0 run dispatch wait --timeout 0 --watch-stopped 11
+      [ "$status" -eq 0 ]; [ "$output" = 'owner-away 11' ]
+      [ "$(rec_get 11 stop)" = '' ]
+    else
+      run dispatch wait --timeout 0 --watch-stopped 11
+      [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+      [ "$(rec_get 11 stop)" = stopped-seen ]
+    fi
+    jq -e --arg sender "$sender" '.turn_input.sender == $sender
+      and .turn_state.value == "主の返事待ち" and .turn_state.summary == "PR #12 のマージ待ち"' "$(rec_of 1122 11)"
+    for issue_state in open 'closed not_planned 2400' 'closed completed 10'; do
+      gh_seq 11 "$issue_state"
+      run dispatch wait --timeout 0 --watch-done 11
+      [ "$status" -eq 2 ]; [ "$output" = timeout ]
+      [ "$(rec_get 11 status)" = running ]
+    done
+    gh_seq 11 'closed completed 2400'
+    run dispatch wait --timeout 0 --watch-done 11
+    [ "$status" -eq 0 ]; [ "$output" = 'done 11' ]
+    [ "$(rec_get 11 status)" = done ]
+  done
+}
+
 @test "wait limit: a parent writing the 1h cache waits 3000 seconds" {
   put_parent_cache s1 3 0 1200
   gh_seq 11 closed

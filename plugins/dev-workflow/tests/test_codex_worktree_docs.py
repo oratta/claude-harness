@@ -736,20 +736,23 @@ class WorktreeDocsTests(unittest.TestCase):
         self.assertIn('develop-providers/codex.md#nested-の子の通常ターン', startup)
         provider = (refs/'develop-providers/codex.md').read_text()
         turn = provider.split('## nested の子の通常ターン', 1)[1].split('\n## ', 1)[0]
-        for token in ('初回・再起動・通常の返事', state_link, 'マージ', '先頭', '末尾'):
+        for token in ('初回・再起動・通常の返事', state_link, 'マージ', '先頭', '末尾', 'PR の完全 URL'):
             self.assertIn(token, turn)
         stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
         state = stop.split('## 毎ターンの入力と状態行', 1)[1].split('\n## ', 1)[0]
-        for token in ('../SKILL.md#ループの終わり', '最終発言を書く直前', '1 行目',
-                      '主がこのセッションで次にすること:', 'PR の完全 URL',
-                      '止まった理由:', '最終非空行',
-                      '状態: 主の返事待ち — <対象 PR のマージ待ち>',
-                      '子タブでの返事は不要', '`mark waiting` も `mark done` も呼ばない'):
+        for token in ('../SKILL.md#ループの終わり', 'マージ依頼を書く直前',
+                      '先頭行と定型の止まり', '引用・コード外の最終非空行'):
             self.assertIn(token, state)
+        merge_wait = next(line for line in stop.splitlines() if line.startswith('  - マージ待ち:'))
+        for token in ('止まった理由:', 'ci-watch.md', '最終非空行',
+                      '状態: 主の返事待ち — <対象 PR のマージ待ち>'):
+            self.assertIn(token, merge_wait)
         skill = (plugin/'skills/develop/SKILL.md').read_text()
         end = skill.split('## ループの終わり', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('主がこのセッションで次にすること:', end)
-        self.assertIn('PR がマージされていないとき', end)
+        for token in ('1 行目を', '主がこのセッションで次にすること:', '<どの画面で何をするか>',
+                      'PR がマージされていないとき', 'は呼ばない',
+                      'マージしたらこのタブは放っておいてよい', 'はPR のマージだけにする'):
+            self.assertIn(token, end)
 
     def test_terminal_trial_documents_folder_trust_in_temporary_home(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
