@@ -39,15 +39,31 @@ case "$1" in
     cat "$STUB_CFG/new_window_out" 2>/dev/null || echo %5
     exit "$(cat "$STUB_CFG/new_window_exit" 2>/dev/null || echo 0)" ;;
   send-keys)
+    if [ -e "$STUB_CFG/stuck_codex_input" ]; then
+      case "${4-}" in
+        -l) if [ "${6-}" != cdx ]; then
+              printf "%s" "$6" > "$STUB_CFG/pending"
+              if [ "${CODEX_PROCESS_CASE:-}" = changed ]; then touch "$STUB_CFG/identity-changed"; fi
+            fi ;;
+        C-m) if [ -e "$STUB_CFG/pending" ]; then
+               if [ -e "$STUB_CFG/first_enter" ]; then
+                 bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/pending")"
+               else
+                 touch "$STUB_CFG/first_enter"
+               fi
+             fi ;;
+      esac
+    fi
     if [ "${4-}" = "-l" ] && [ -e "$STUB_CFG/record_codex_input" ] && [ "${6-}" != cdx ]; then
-      bash "$STUB_CFG/codex-input" "$6"
+      bash "$STUB_CFG/codex-input" "${CODEX_RECORDED_INPUT:-$6}"
       if [ "${CODEX_PROCESS_CASE:-}" = changed ]; then touch "$STUB_CFG/identity-changed"; fi
     fi
     exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
   capture-pane)
     [ ! -e "$STUB_CFG/capture_exit" ] || exit "$(cat "$STUB_CFG/capture_exit")"
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
-    if [ -e "$STUB_CFG/screen2" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
+    if [ -e "$STUB_CFG/first_enter" ]; then cat "$STUB_CFG/screen2"
+    elif [ -e "$STUB_CFG/switch_at" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
     elif [ -e "$STUB_CFG/screen" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
   display-message)
     if [[ "${*: -1}" == *pane_pid* ]]; then
@@ -923,6 +939,73 @@ codex_pane() {
   awk '/tmux capture-pane -p -t/ {check=NR}
        /^resend: .* deliver .* 0 / {resend=NR; if (/launch[.]sh/) exit 1}
        END {if (!(check && check < resend)) exit 1}' "$diagnostic"
+}
+
+stuck_codex_screen() {
+  codex_wrapped_screen titled | sed '1d' > "$STUB_CFG/status_rows"
+  { printf '› %s\n' "$1"; cat "$STUB_CFG/status_rows"; } > "$STUB_CFG/screen2"
+  touch "$STUB_CFG/stuck_codex_input"
+}
+
+@test "Codex pane: adds only Enter to retained startup, including wrapped input" {
+  codex_pane
+  stuck_codex_screen $'fixture\n  prompt'
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 0 ]; [ "$output" = 'started %5' ]
+  [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+  jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: retained reply is submitted but keepalive never adds Enter" {
+  codex_pane
+  stuck_codex_screen reply
+  run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls 'send-keys.*reply')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+  mv "$STUB_CFG/first_enter" "$STUB_CFG/reply_enter"
+  echo 0 > "$STUB_CFG/captures"
+  stuck_codex_screen reserved
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+}
+
+@test "Codex pane: relaunch submits retained input in the new pane once" {
+  codex_pane
+  : > "$STUB_CFG/panes"
+  stuck_codex_screen launch
+  run tm deliver "$WT" 1 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched %5' ]
+  [ "$(calls 'send-keys.*launch')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+  jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: refuses additional Enter after screen, process, or turn changes" {
+  codex_pane
+  local variant
+  for variant in changed-input history dialog busy unknown changed-process other-turn started; do
+    : > "$STUB_LOG"
+    echo 0 > "$STUB_CFG/captures"
+    stuck_codex_screen reply
+    case "$variant" in
+      changed-input) stuck_codex_screen 'reply edited' ;;
+      history) stuck_codex_screen $'reply\n\n• previous response\n\n›' ;;
+      dialog) printf 'Press enter to confirm\n' >> "$STUB_CFG/screen2" ;;
+      busy) printf '• Working (esc to interrupt)\n' >> "$STUB_CFG/screen2" ;;
+      unknown) echo '› reply' > "$STUB_CFG/screen2" ;;
+      changed-process) export CODEX_PROCESS_CASE=changed ;;
+      other-turn) touch "$STUB_CFG/record_codex_input"; export CODEX_RECORDED_INPUT='other input' ;;
+      started) touch "$STUB_CFG/record_codex_input" ;;
+    esac
+    run tm deliver "$WT" 0 reply cdx launch
+    if [ "$variant" = started ]; then [ "$status" -eq 0 ]; else [ "$status" -eq 1 ]; fi
+    [ "$(calls '^tmux send-keys.*C-m$')" -eq 1 ]
+    if [ -e "$STUB_CFG/first_enter" ]; then mv "$STUB_CFG/first_enter" "$STUB_CFG/enter-$variant"; fi
+    unset CODEX_PROCESS_CASE CODEX_RECORDED_INPUT
+  done
 }
 
 @test "Codex pane: titled screens and terminal-owned processes authorize input" {

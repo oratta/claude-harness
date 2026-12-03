@@ -169,7 +169,7 @@ send_and_confirm() {
     [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || [ -z "${EPIC_CODEX_HANDLE:-}" ] || \
       [ "$pane" = "$EPIC_CODEX_HANDLE" ] || return 1
     identity="$(codex_check foreground "$wt" tmux "$pane")" && pane_ready "$pane" && since="$(codex_send_time)" || return 1
-    type_line "$pane" "$text" && codex_confirm "$wt" tmux "$pane" "$since" "$text" "$identity"
+    type_line "$pane" "$text" && codex_confirm tmux "$wt" tmux "$pane" "$since" "$text" "$identity"
     return
   fi
   head20="$(printf '%s' "$text" | jq -Rr '.[0:20]')"
@@ -315,7 +315,7 @@ EOF_PANES
     local identity
     if { [ -z "${EPIC_CODEX_HANDLE:-}" ] || [ "$pane" = "$EPIC_CODEX_HANDLE" ]; } \
       && identity="$(codex_check foreground "$1" tmux "$pane")" && pane_ready "$pane" && since="$(codex_send_time)" \
-      && type_line "$pane" "$2" && codex_confirm "$1" tmux "$pane" "$since" "$2" "$identity"; then
+      && type_line "$pane" "$2" && codex_confirm none "$1" tmux "$pane" "$since" "$2" "$identity"; then
       echo sent; return 0
     fi
     echo 'failed send'; return 1

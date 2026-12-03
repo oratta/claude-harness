@@ -22,7 +22,7 @@ STATUS = re.compile(r"\S+(?: +\w+)? · (?:~(?:/|$)|/|…/).*")
 PLACEHOLDER = "\x1b[2mAsk Codex to do anything\x1b[0m"
 
 
-def screen_reason(mode, raw):
+def screen_reason(mode, raw, expected=None):
     draft = ""
     if mode == "orca":
         term = json.loads(raw)["result"]["terminal"]
@@ -33,8 +33,8 @@ def screen_reason(mode, raw):
             raise ValueError("invalid screen")
         raw = "\n".join(term["tail"])
     rows = [(row, ANSI.sub("", row).rstrip()) for row in raw.splitlines()]
-    visible = [(row, plain) for row, plain in rows if plain]
-    plain = "\n".join(line for _, line in visible)
+    visible = [(index, row, plain) for index, (row, plain) in enumerate(rows) if plain]
+    plain = "\n".join(line for _, _, line in visible)
     if re.search(r"Choose how you want to use Codex|Trust this folder\?|"
                  r"enter to (?:select|confirm|continue)|esc to cancel",
                  plain, re.I):
@@ -43,16 +43,35 @@ def screen_reason(mode, raw):
         return "skipped busy"
     if draft:
         return "skipped input-not-empty"
-    if len(visible) < 3 or not FOOTER.fullmatch(visible[-1][1].strip()):
+    if len(visible) < 3 or not FOOTER.fullmatch(visible[-1][2].strip()):
         return "skipped unknown-state"
     for index in range(len(visible) - 2, -1, -1):
-        row, composer = visible[index]
-        composer = composer.strip()
+        row_index, row, composer = visible[index]
+        composer = composer.lstrip()
         if composer == "›" or composer.startswith("› "):
-            if STATUS.fullmatch(visible[index + 1][1].strip()):
-                break
-            return "skipped unknown-state"
+            break
     else:
+        return "skipped unknown-state"
+    status_index = next((i for i in range(index + 1, len(visible) - 1)
+                         if STATUS.fullmatch(visible[i][2].strip())), None)
+    if status_index is None:
+        return "skipped unknown-state"
+    if expected is not None:
+        if not composer.startswith("› ") or row.rstrip().endswith(" " + PLACEHOLDER):
+            return "skipped unknown-state"
+        wrapped = visible[index + 1:status_index]
+        # Continuation rows belong to the composer only when contiguous and
+        # indented, with a blank line before the status block.
+        if wrapped and (
+            any(line_index != row_index + offset or not line.startswith("  ")
+                for offset, (line_index, _, line) in enumerate(wrapped, 1))
+            or visible[status_index][0] <= wrapped[-1][0] + 1
+        ):
+            return "skipped unknown-state"
+        parts = [composer[2:], *(line[2:] for _, _, line in wrapped)]
+        pattern = r"[ \n]?".join(re.escape(part) for part in parts)
+        return "retained" if expected and re.fullmatch(pattern, expected) else "skipped input-not-empty"
+    if status_index != index + 1:
         return "skipped unknown-state"
     if composer == "›":
         return "ready"
@@ -151,6 +170,28 @@ def input_delivered(session, starts, text):
                and event["text"] == text for event in session["turns"][-1]["events"])
 
 
+def may_submit(wt, launcher, handle, since, text, expected_process, screen):
+    if screen_reason(launcher, screen, text) != "retained":
+        return False
+    identity, home, cwd, active = foreground(wt, launcher, handle)
+    expected_home, thread, _ = expected_identity()
+    if identity != expected_process or (expected_home and home != Path(expected_home).resolve()):
+        return False
+    if not active:
+        # Before its first turn a fresh Codex may have no open rollout.
+        return not thread
+    if len(active) != 1:
+        return False
+    path = next(iter(active))
+    with path.open("rb") as log:
+        meta = json.loads(log.readline())
+    session = reader.read_session(str(home), cwd, thread or meta["payload"]["id"])
+    return (Path(session["path"]).resolve() == path
+            and session["turns"][-1]["status"] != "running"
+            and all(reader.timestamp(turn["at"]) < reader.timestamp(since)
+                    for turn in session["turns"]))
+
+
 def delivered(wt, launcher, handle, since, text, expected_process, expected_home="", thread=""):
     identity, home, cwd, active = foreground(wt, launcher, handle)
     if identity != expected_process or (expected_home and home.resolve() != Path(expected_home).resolve()):
@@ -211,6 +252,8 @@ def main(args):
             if attempt:
                 (attempt / "delivery.json").write_text(json.dumps(
                     dict(home=home, worktree=str(Path(values[0]).resolve()), thread=matched)))
+        elif mode == "may-submit":
+            return 0 if may_submit(*values, sys.stdin.read()) else 1
         else:
             return 2
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):

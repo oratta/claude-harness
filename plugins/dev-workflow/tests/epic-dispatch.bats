@@ -12375,7 +12375,7 @@ bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/sent_term-11")"
 SH
 }
 
-@test "Codex terminal: Orca turn_started alone cannot confirm reply or keepalive" {
+@test "Codex terminal: Orca acceptance or turn_started alone cannot confirm reply or keepalive" {
   keepalive_orca_setup
   source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
   codex_launch_fixture /work/issue-11
@@ -12384,13 +12384,17 @@ SH
   orca_screen '›
   GPT-6.2-Sol default · /work
   ← for agents · ? for shortcuts'
+  echo '{"ok":true,"result":{"stages":["input_accepted"]}}' > "$STUB_CFG/send_json_term-11"
   run orca_keepalive deliver /work/issue-11 0 reply cdx launch
   [ "$status" -eq 1 ]
   [ "$output" = 'failed send' ]
+  echo '{"ok":true,"result":{"stages":["input_accepted","turn_started"]}}' > "$STUB_CFG/send_json_term-11"
   run orca_keepalive keepalive /work/issue-11 reserved
   [ "$status" -eq 1 ]
   [ "$output" = 'failed send' ]
   [ "$(calls '^orca terminal send ')" -eq 2 ]
+  [ "$(calls '^orca terminal send .*--enter --json$')" -eq 1 ]
+  [ "$(calls '^orca terminal send .*--enter --wait-submit 1 --json$')" -eq 1 ]
   orca_screen '›
   GPT-6.2-Sol default · /work
   ← for agents · ? for shortcuts' 'unfinished input'

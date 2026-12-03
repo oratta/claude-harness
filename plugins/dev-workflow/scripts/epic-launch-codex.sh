@@ -9,10 +9,19 @@ codex_send_time() {
 }
 
 codex_confirm() {
-  local i tries="${EPIC_DISPATCH_SUBMIT_WAIT:-30}"
+  local recovery="$1" i screen deadline tries="${EPIC_DISPATCH_SUBMIT_WAIT:-30}"
+  shift
   [ "$tries" -ge 1 ] 2>/dev/null || tries=1
+  deadline=$((SECONDS + tries))
   for (( i = 0; i < tries; i++ )); do
     codex_check delivered "$@" && return 0
+    if [ "$recovery" = tmux ] && [ "$i" -eq 0 ] && [ "$SECONDS" -lt "$deadline" ]; then
+      if screen="$(tmux capture-pane -p -e -t "$3")" \
+        && printf '%s' "$screen" | codex_check may-submit "$@" \
+        && [ "$SECONDS" -lt "$deadline" ]; then
+        tmux send-keys -t "$3" C-m || return 1
+      fi
+    fi
     sleep 1
   done
   codex_check delivered "$@"

@@ -311,12 +311,15 @@ orca_codex_ready() {
 
 orca_codex_send() {
   local wt="$1" handle="$2" text="$3" identity since
+  local wait_submit=()
+  if [ "${4:-}" = keepalive ]; then wait_submit=(--wait-submit "$submit"); fi
   [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || [ -z "${EPIC_CODEX_HANDLE:-}" ] || \
     [ "$handle" = "$EPIC_CODEX_HANDLE" ] || return 1
   identity="$(codex_check foreground "$wt" orca "$handle")" && since="$(codex_send_time)" || return 1
   [ "$(orca_codex_reason "$handle")" = ready ] || return 1
-  orca terminal send --terminal "$handle" --text "$text" --enter --wait-submit "$submit" --json >&2 || return 1
-  codex_confirm "$wt" orca "$handle" "$since" "$text" "$identity"
+  # The send receipt is distinct from submission in the active rollout.
+  orca terminal send --terminal "$handle" --text "$text" --enter ${wait_submit[@]+"${wait_submit[@]}"} --json >&2 || return 1
+  codex_confirm none "$wt" orca "$handle" "$since" "$text" "$identity"
 }
 
 cmd_keepalive() {
@@ -345,7 +348,7 @@ cmd_keepalive() {
     esac
   done
   if [ "$child_cli" = codex ]; then
-    if orca_codex_send "$1" "$handle" "$2"; then echo sent; return 0; fi
+    if orca_codex_send "$1" "$handle" "$2" keepalive; then echo sent; return 0; fi
     echo 'failed send'; return 1
   fi
   sent="$(orca terminal send --terminal "$handle" --text "$2" --enter --wait-submit "$submit" --json)"; rc=$?
