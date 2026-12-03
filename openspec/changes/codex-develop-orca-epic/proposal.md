@@ -25,6 +25,7 @@ Codex を本体にして単発の develop、Orca/tmux の子、エピックの�
 - `dev-workflow-develop`: child-log の選択と wait の既定上限に Codex の適用範囲を追加し、Claude の既定規則を保つ。
 - `dev-workflow-owner-reply-check`: Claude の既定ログ検証を保ち、明示した Codex の account/thread の本人入力と親経由の返事を同じ出力契約で照合する。
 - `develop-provider-operations`: epic 文書の混入検査とその守備範囲を既存の対象一覧・禁止表現の検査へ集約する。
+- `develop-procedure-freshness`: `mark-preview` は記録先ごとに印を発行し、`check` は今回の記録先の印を照合する。同じ記録先の新しい印が存在しない場合に限り、その記録先に一致する旧印を読み、全項目を再照合する。
 - `codex-hook-runtime`: 配布配置ごとの確認済み依存の解決と、取得済み実機記録への説明の同期。
 - `codex-worker`: thread/start の遅延を許す有限の待機と停止の維持。
 - `subscription-cli-launch`: Codex home の手順書の版の除外、有効な既存 preview 印を持つ候補版の適格性、試験用登録簿から子への版の対応、実測に基づくモデル既定の案内。
