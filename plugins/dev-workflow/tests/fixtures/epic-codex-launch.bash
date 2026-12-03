@@ -114,3 +114,23 @@ assert_short_codex_launch() {
   [ ! -e "${path%/*}" ] || return 1
   [ "$(cat "$STUB_CFG/codex-cwd")" = "$CODEX_FIXTURE_WT" ]
 }
+
+# Reproduce the two status rows and the footer from an 80-column capture.
+codex_wrapped_screen() {
+  local state="${1:-warnings}" composer=$'\033[1m›\033[0m \033[2mAsk Codex to do anything\033[0m'
+  local status=$'  \033[38;2;246;226;183mGPT-6.2-Sol default\033[39m · \033[38;2;171;223;167m~/Example/Workspace/Trials/rehearsal/codex-\033[39m'
+  local continuation=$'  \033[38;2;171;223;167mtrial/.claude/worktrees/issue-11\033[39m'
+  local footer=$'  \033[1m←\033[0m for agents · \033[1m?\033[0m for shortcuts'
+  case "$state" in
+    typed) composer='› unfinished input' ;;
+    trust) printf '%s\n' 'Trust this folder?' ;;
+    busy) printf '%s\n' '• Working (2s • esc to interrupt)' ;;
+    history) composer=$'›\n\n• A reply in the conversation' ;;
+    unknown) status='  text · unrelated' ;;
+    unrelated) continuation='  An unrelated line' ;;
+  esac
+  if [ "$state" != closed ]; then
+    footer+=$'                      ⚠ \033[38;2;196;167;103m2 warnings\033[39m · \033[1mf2\033[0m to view'
+  fi
+  printf '%s\n' "$composer" '' "$status" "$continuation" "$footer"
+}

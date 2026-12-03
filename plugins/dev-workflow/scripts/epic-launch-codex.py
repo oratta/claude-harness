@@ -17,7 +17,11 @@ reader = importlib.util.module_from_spec(reader_spec)
 reader_spec.loader.exec_module(reader)
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-FOOTER = "← for agents · ? for shortcuts"
+FOOTER = re.compile(r"← for agents · \? for shortcuts(?: +⚠\ufe0f? +[0-9]+ warnings? · f2 to view)?")
+STATUS = re.compile(r"\S+(?: +\w+)? · (?:~(?:/|$)|/|…/).*")
+# The observed second row is indented like the status row and contains
+# the remainder of the pathname, including a directory separator.
+PATH_CONTINUATION = re.compile(r"  [^\s/]*?/[^\s]+")
 PLACEHOLDER = "\x1b[2mAsk Codex to do anything\x1b[0m"
 
 
@@ -31,19 +35,26 @@ def screen_reason(mode, raw):
         if not isinstance(draft, str) or not isinstance(term["tail"], list):
             raise ValueError("invalid screen")
         raw = "\n".join(term["tail"])
-    rows = [(row, ANSI.sub("", row).strip()) for row in raw.splitlines()]
+    rows = [(row, ANSI.sub("", row).rstrip()) for row in raw.splitlines()]
     visible = [(row, plain) for row, plain in rows if plain]
     plain = "\n".join(line for _, line in visible)
-    if re.search(r"Choose how you want to use Codex|enter to (?:select|confirm|continue)|esc to cancel",
+    if re.search(r"Choose how you want to use Codex|Trust this folder\?|"
+                 r"enter to (?:select|confirm|continue)|esc to cancel",
                  plain, re.I):
         return "skipped dialog"
     if re.search(r"esc to interrupt|tab to queue message", plain, re.I):
         return "skipped busy"
     if draft:
         return "skipped input-not-empty"
-    if len(visible) < 3 or visible[-1][1] != FOOTER or " · " not in visible[-2][1]:
+    if len(visible) < 3 or not FOOTER.fullmatch(visible[-1][1].strip()):
         return "skipped unknown-state"
-    row, composer = visible[-3]
+    status = len(visible) - 2
+    if PATH_CONTINUATION.fullmatch(visible[status][1]):
+        status -= 1
+    if status < 1 or not STATUS.fullmatch(visible[status][1].strip()):
+        return "skipped unknown-state"
+    row, composer = visible[status - 1]
+    composer = composer.strip()
     if composer == "›":
         return "ready"
     if composer == "› Ask Codex to do anything" and row.rstrip().endswith(" " + PLACEHOLDER):

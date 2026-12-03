@@ -12009,6 +12009,7 @@ codex_dispatch_launch_fixture() {
 
 @test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
   codex_dispatch_launch_fixture
+  orca_screen "$(codex_wrapped_screen)"
   cd "$EPIC_TEST_COMPARISON/.."
   export CLAUDE_HARNESS_DEV_DIR="${EPIC_TEST_COMPARISON##*/}"
   EPIC_DISPATCH_MODEL='' EPIC_DISPATCH_CLAUDE_CMD='' CLD_DEFAULT_ARGS='--remote-control' \
@@ -12393,16 +12394,46 @@ SH
   echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
   run orca_keepalive keepalive /work/issue-11 reserved
   [ "$status" -eq 0 ]; [ "$output" = sent ]
+  orca_screen "$(codex_wrapped_screen closed)"
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
   for screen in 'shell $' 'unrecognized' 'Choose how you want to use Codex.'; do
     orca_screen "$screen"
     run orca_keepalive keepalive /work/issue-11 reserved
     [ "$status" -eq 0 ]
     [[ "$output" = skipped\ * ]]
   done
-  [ "$(calls '^orca terminal send ')" -eq 1 ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
   run orca_keepalive close /work/issue-11 child
   [ "$status" -eq 0 ]
   [ "$(calls '^orca terminal close ')" -eq 1 ]
+}
+
+@test "Codex terminal: Orca wrapped status refuses non-ready screens and rechecks before send" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  local entry screen reason
+  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'unrelated unknown-state'; do
+    read -r screen reason <<< "$entry"
+    orca_screen "$(codex_wrapped_screen "$screen")"
+    run orca_keepalive keepalive /work/issue-11 reserved
+    [ "$status" -eq 0 ]
+    [ "$output" = "skipped $reason" ]
+  done
+  orca_screen "$(codex_wrapped_screen)" 'unfinished input'
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped input-not-empty' ]
+  [ "$(calls '^orca terminal send ')" -eq 0 ]
+  : > "$STUB_LOG"
+  echo 0 > "$STUB_CFG/readcount"
+  cp "$STUB_CFG/screen" "$STUB_CFG/screen_3"
+  orca_screen "$(codex_wrapped_screen)"
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^orca terminal read ')" -eq 3 ]
+  [ "$(calls '^orca terminal send ')" -eq 0 ]
 }
 
 # Count the final command as Bash sees it, including the expansion of a single

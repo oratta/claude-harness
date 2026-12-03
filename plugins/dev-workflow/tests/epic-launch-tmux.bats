@@ -865,10 +865,12 @@ codex_pane() {
 
 @test "Codex pane: confirms launch, reply and keepalive from new rollout inputs and closes the pane" {
   codex_pane
+  codex_wrapped_screen > "$STUB_CFG/screen"
   touch "$STUB_CFG/record_codex_input"
   run tm start "$WT" cdx '$develop #5' child
   [ "$status" -eq 0 ]
   [ "$output" = 'started %5' ]
+  codex_wrapped_screen closed > "$STUB_CFG/screen"
   run tm deliver "$WT" 0 reply cdx launch
   [ "$status" -eq 0 ]
   [ "$output" = sent ]
@@ -878,6 +880,27 @@ codex_pane() {
   run tm close "$WT" child
   [ "$status" -eq 0 ]
   [ "$(calls '^tmux kill-pane')" -eq 1 ]
+}
+
+@test "Codex pane: wrapped status refuses non-ready screens and rechecks before startup send" {
+  codex_pane
+  local entry screen reason
+  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'unrelated unknown-state'; do
+    read -r screen reason <<< "$entry"
+    codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]
+    [ "$output" = "skipped $reason" ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+  codex_wrapped_screen > "$STUB_CFG/screen"
+  codex_wrapped_screen typed > "$STUB_CFG/screen2"
+  echo 0 > "$STUB_CFG/captures"
+  echo 3 > "$STUB_CFG/switch_at"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls '^tmux send-keys')" -eq 2 ]
 }
 
 @test "Codex pane: failed send for an attempt only offers an existing-pane resend" {
