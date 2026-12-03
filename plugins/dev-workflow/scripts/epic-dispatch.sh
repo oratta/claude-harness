@@ -4,6 +4,7 @@
 #
 #   epic-dispatch.sh route <child>...
 #   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
+#   epic-dispatch.sh retry-start <epic> <child> <original-prompt>
 #   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
 #   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
 #   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
@@ -277,6 +278,7 @@ set -uo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage:
+  epic-dispatch.sh retry-start <epic> <child> <original-prompt>
   epic-dispatch.sh route <child>...
   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
@@ -477,7 +479,7 @@ launcher_run() {
   EPIC_DISPATCH_READY_TIMEOUT_MS="${ready-}" EPIC_DISPATCH_SUBMIT_WAIT="${submit-}" \
     EPIC_DISPATCH_REAP_CLOSE_RETRY_WAIT="$close_wait" \
     EPIC_DISPATCH_CHILD_CLI="${child_cli:-claude}" \
-    EPIC_CODEX_ATTEMPT="${codex_attempt-}" EPIC_CODEX_HOME="${codex_home-}" \
+    EPIC_CODEX_RETRY="${codex_retry-}" EPIC_CODEX_ATTEMPT="${codex_attempt-}" EPIC_CODEX_HOME="${codex_home-}" \
     EPIC_CODEX_THREAD="${codex_thread-}" EPIC_CODEX_HANDLE="${codex_handle-}" \
     EPIC_CODEX_TURN="${codex_turn-}" \
     EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT="${KEEPALIVE_BG_ALLOW-}" bash "$LAUNCHER_DIR/epic-launch-$name.sh" "$@"
@@ -645,7 +647,8 @@ agent_setup() {
     if [ "${CDX_DEFAULT_ARGS+set}" = set ]; then
       cdx_assign="CDX_DEFAULT_ARGS=$(shq "$CDX_DEFAULT_ARGS") "
     fi
-    agent_rest="${cdx_assign}$(shq "$bin_dir/cdx")"
+    # The launch script must hand its foreground process to cdx and then Codex.
+    agent_rest="${cdx_assign}exec $(shq "$bin_dir/cdx")"
     develop_cmd='$develop'
     agent_cmd_for "$1"
     return 0
@@ -714,19 +717,30 @@ codex_comparison_preflight() {
   fi
 }
 
-codex_launch_attempt() (
-  local rec="$1" wt="$2" mode="$3" text="$4" prompt="${5-}"
-  local registry selection result handle record codex_attempt rc
+codex_cleanup_attempt() {
+  [ -n "${codex_attempt-}" ] || return 0
+  rm -f "$codex_attempt/registry.json" "$codex_attempt/selection.json" \
+    "$codex_attempt/delivery.json" "$codex_attempt/launch.sh"
+  rmdir "$codex_attempt"
+  codex_attempt=""
+}
+
+codex_prepare_attempt() {
+  local rec="$1" mode="$2"
+  local registry selection command bytes tmp="${TMPDIR:-/tmp}"
   local key value guard_assign=""
   for key in DEV_WORKFLOW_CODEX_GUARD_DIR DEV_WORKFLOW_CODEX_GIT_GUARD \
     DEV_WORKFLOW_CODEX_SECRET_GUARD DEV_WORKFLOW_CODEX_ASK_GUARD; do
-    value="$(jq -er --arg key "$key" '.[$key]' <<< "$codex_guards")" || { echo 'failed launch-config'; return 1; }
+    value="$(jq -er --arg key "$key" '.[$key]' <<< "$codex_guards")" || return 1
     guard_assign+="${key}=$(shq "$value") "
   done
-  agent_cmd="CLAUDE_HARNESS_DEV_DIR=$(shq "$codex_comparison") $guard_assign$agent_cmd"
+  command="CLAUDE_HARNESS_DEV_DIR=$(shq "$codex_comparison") $guard_assign$agent_cmd"
 
-  codex_attempt="$(mktemp -d "${TMPDIR:-/tmp}/epic-codex.XXXXXXXX")" || { echo 'failed launch-config'; return 1; }
-  trap 'rm -f "$codex_attempt/registry.json" "$codex_attempt/selection.json" "$codex_attempt/delivery.json"; rmdir "$codex_attempt"' EXIT
+  case "$tmp" in /*) ;; *) tmp="$PWD/$tmp" ;; esac
+  if ! codex_attempt="$(umask 077; mktemp -d "$tmp/epic-codex.XXXXXXXX" 2>/dev/null)"; then
+    echo 'could not create Codex launch directory' >&2
+    return 1
+  fi
   registry="${CLAUDE_ACCOUNTS_FILE:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/accounts.json}"
   case "$registry" in /*) ;; *) registry="$PWD/$registry" ;; esac
   selection="$codex_attempt/selection.json"
@@ -735,14 +749,52 @@ codex_launch_attempt() (
     python3 -B "$LAUNCHER_DIR/subscription-launch.py" epic-registry \
       "$(es_get "$rec" codex_account)" "$codex_home" "$registry" \
       && CLAUDE_ACCOUNTS_FILE="$registry" EPIC_CODEX_PREFLIGHT=1 EPIC_CODEX_SELECTION='' \
-        bash -c "$agent_cmd" >&2 || { echo 'failed saved-account'; return 1; }
+        bash -c "$command" >&2 || return 2
   fi
-  agent_cmd="CLAUDE_ACCOUNTS_FILE=$(shq "$registry") EPIC_CODEX_SELECTION=$(shq "$selection") $agent_cmd"
+  if ! (umask 077; set -o noclobber; printf '%s\n' \
+    "CLAUDE_ACCOUNTS_FILE=$(shq "$registry") EPIC_CODEX_SELECTION=$(shq "$selection") $command" \
+    > "$codex_attempt/launch.sh") 2>/dev/null; then
+    echo 'could not write Codex launch script' >&2
+    return 1
+  fi
+  codex_line="bash $(shq "$codex_attempt/launch.sh")"
+  bytes="$(printf '%s' "$codex_line" | LC_ALL=C wc -c)"
+  if [ "$((bytes + 1))" -ge 1024 ]; then
+    printf 'Codex launch line is %d bytes including Enter (must be under 1024 bytes)\n' "$((bytes + 1))" >&2
+    return 1
+  fi
+}
+
+codex_dispatch_hint() {
+  local script arg
+  script="$(cd "$LAUNCHER_DIR" && pwd -P)/epic-dispatch.sh"
+  printf 'bash %s' "$(shq "$script")"
+  for arg in "$@"; do printf ' %s' "$(shq "$arg")"; done
+}
+
+codex_relaunch() (
+  local codex_attempt="" codex_line codex_retry rc
+  trap codex_cleanup_attempt EXIT
+  codex_prepare_attempt "$1" deliver
+  rc=$?
+  case "$rc" in
+    0) ;;
+    2) echo 'failed saved-account'; return 1 ;;
+    *) echo 'failed launch-config'; return 1 ;;
+  esac
+  codex_retry="$(codex_dispatch_hint reply --relaunch --as "$5" "$6" "$7" "$8")"
+  codex_launch_attempt "$1" "$2" deliver "$3" "$4"
+)
+
+codex_launch_attempt() {
+  local rec="$1" wt="$2" mode="$3" text="$4" prompt="$5"
+  local result handle record rc saved_account=""
+  if [ "$mode" = deliver ]; then saved_account="$(es_get "$rec" codex_account)"; fi
   if [ "$mode" = start ]; then
-    result="$(launcher start "$wt" "$agent_cmd" "$text" "$prompt")"
+    result="$(launcher start "$wt" "$codex_line" "$text" "$prompt")"
     rc=$?
   else
-    result="$(launcher deliver "$wt" 1 "$text" "$agent_cmd" "$prompt")"
+    result="$(launcher deliver "$wt" 1 "$text" "$codex_line" "$prompt")"
     rc=$?
   fi
   case "$result" in
@@ -752,16 +804,16 @@ codex_launch_attempt() (
   [ "$rc" -eq 0 ] && [ -n "$handle" ] || { echo "failed terminal $handle"; return 1; }
   local real_wt
   real_wt="$(cd "$wt" && pwd -P)" || { echo "failed launch-identity $handle"; return 1; }
-  record="$(jq -ces --arg wt "$real_wt" --arg home "${codex_home-}" '
+  record="$(jq -ces --arg wt "$real_wt" --arg home "${codex_home-}" --arg account "$saved_account" '
     select(length == 2) | .[0] as $s | .[1] as $d
     | select($d.worktree == $wt and $d.home == $s.home and ($home == "" or $s.home == $home))
-    | select(($s.account | test("^[A-Za-z0-9-]{1,32}$"))
+    | select(($account == "" or $s.account == $account) and ($s.account | test("^[A-Za-z0-9-]{1,32}$"))
       and ($s.home | startswith("/")) and ($s.plugin_root | startswith("/"))
       and ($s.fingerprint | test("^sha256:[a-f0-9]{64}$"))
       and ($d.thread | test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")))
     | {codex_account:$s.account, codex_home:$s.home, codex_plugin_root:$s.plugin_root,
        codex_plugin_fingerprint:$s.fingerprint, codex_thread_id:$d.thread}' \
-    "$selection" "$codex_attempt/delivery.json")" || { echo "failed launch-identity $handle"; return 1; }
+    "$codex_attempt/selection.json" "$codex_attempt/delivery.json")" || { echo "failed launch-identity $handle"; return 1; }
   es_modify "$rec" 'select(.worktree == $wt and .child_cli == "codex"
     and (.session // "") == $old and (.codex_thread_id // "") == $thread)
     | . + $identity | .session = $handle | .worktree = $real_wt | .launch_failed = ""' \
@@ -769,7 +821,7 @@ codex_launch_attempt() (
     --arg old "${codex_handle-}" --arg thread "${codex_thread-}" >/dev/null \
     || { echo "failed state-save $handle"; return 1; }
   printf '%s\n' "$result"
-)
+}
 
 # 同時に枠を使う子の上限を決める（launch と max-parallel が共用）。結果は max_par（数）と max_par_src
 # （出どころ）に入れる。EPIC_DISPATCH_MAX_PARALLEL の値が誤っていれば stderr に理由を出して 1 を返す。
@@ -1074,8 +1126,9 @@ cmd_launch() {
   pick_launcher
   launcher available || exit 1
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
-  local codex_guards codex_comparison
+  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry
   if [ "$child_cli" = codex ]; then
+    trap codex_cleanup_attempt EXIT
     codex_hook_preflight || exit 1
     codex_comparison_preflight || exit 1
   fi
@@ -1232,10 +1285,19 @@ cmd_launch() {
       crid=""
     fi
     [ -n "$note" ] && prompt="$prompt $note"
+    if [ "$child_cli" = codex ]; then
+      if ! codex_prepare_attempt "$f" start; then
+        codex_cleanup_attempt
+        rm -f "$f"
+        echo "failed $n launch-config"; failed=1; continue
+      fi
+      codex_retry="$(codex_dispatch_hint retry-start "$epic" "$n" "$prompt")"
+    fi
     # 子のワークツリーを作る（部品の出力は {"path","branch"} の 1 行。1 = 作れなかった / 2 = パスを読めない）
     out="$(launcher create "$cclone" "$crid" "$num" "$cbase" "$parent")"
     rc=$?
     if [ "$rc" -eq 1 ] || { [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; }; then
+      codex_cleanup_attempt
       rm -f "$f"
       echo "failed $n"; failed=1; continue
     fi
@@ -1259,6 +1321,7 @@ cmd_launch() {
     child=""
     [ "$rc" -eq 0 ] && child="$(printf '%s' "$out" | jq -r '.path // empty' 2>/dev/null)"
     if [ -z "$child" ]; then
+      codex_cleanup_attempt
       echo "no worktree path for #$num in orca worktree create --json" >&2
       es_modify "$f" '.launch_failed = "create"' >/dev/null || true
       echo "failed $n"; failed=1; continue
@@ -1272,6 +1335,7 @@ cmd_launch() {
     handle=""; stage=""
     if [ "$child_cli" = codex ]; then
       sent="$(codex_launch_attempt "$f" "$child" start "$prompt" "$num")"
+      codex_cleanup_attempt
     else
       sent="$(launcher start "$child" "$agent_cmd" "$prompt" "$num")"
     fi
@@ -1293,6 +1357,48 @@ cmd_launch() {
   done
   exit "$failed"
 }
+
+# The parent inspects the failed terminal before retrying in the recorded worktree.
+cmd_retry_start() (
+  [ "$#" -eq 3 ] && is_num "$1" && [ -n "$3" ] || usage
+  local epic="$1" n="$2" prompt="$3" child_cli=codex
+  check_children "$n"
+  need_parent
+  local rec wt sent stage handle="" epic_ref repo parent_epic codex_handle
+  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry
+  child_record "$PARENT_TOP" "$n" || { echo "failed $n no-worktree"; return 1; }
+  rec="$ES_HIT"
+  codex_handle="$(es_get "$rec" session)"
+  wt="$(es_get "$rec" worktree)"
+  epic_ref="$(es_get "$rec" epic)"
+  repo="$(es_get "$rec" repo)"
+  if [ -z "$wt" ] || [ "${epic_ref##*#}" != "$epic" ] || [ "$(es_child_cli "$rec")" != codex ] ||
+    [ -n "$(es_get "$rec" codex_thread_id)" ]; then
+    echo "failed $n retry-state"; return 1
+  fi
+  case "$(es_get "$rec" launch_failed)" in
+    terminal|ready|create) ;;
+    *) echo "failed $n retry-state"; return 1 ;;
+  esac
+  LAUNCHER_NAME="$(es_get "$rec" launcher)"
+  launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
+  parent_epic="$epic"
+  [ "$repo" = "${epic_ref%%#*}" ] || parent_epic="$epic_ref"
+  trap codex_cleanup_attempt EXIT
+  if ! agent_setup "$parent_epic" codex || ! codex_hook_preflight || ! codex_comparison_preflight ||
+    ! codex_prepare_attempt "$rec" start; then
+    echo "failed $n launch-config"; return 1
+  fi
+  codex_retry="$(codex_dispatch_hint retry-start "$epic" "$n" "$prompt")"
+  if sent="$(codex_launch_attempt "$rec" "$wt" start "$prompt" "$n")"; then
+    echo "launched $n"; return 0
+  fi
+  stage="${sent#failed }"
+  case "$stage" in *" "*) handle="${stage#* }"; stage="${stage%% *}" ;; esac
+  es_modify "$rec" '.launch_failed = $st | .session = $s' --arg st "$stage" --arg s "$handle" >/dev/null ||
+    echo "could not write launch_failed to the state record: $rec" >&2
+  echo "failed $n"; return 1
+)
 
 # 子の端末に、送り手を付けた返事を届ける（<relaunch 0|1> <parent|owner> <epic> <child> <text>）。
 # 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_timeouts を
@@ -1389,7 +1495,7 @@ deliver_reply() {
       if ! codex_hook_preflight || ! codex_comparison_preflight; then
         echo "failed $n launch-config"; return 1
       fi
-      res="$(codex_launch_attempt "$rec" "$path" deliver "$msg" "$prompt")"
+      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text")"
     else
       [ -n "$codex_handle" ] || { echo "failed $n no-session"; return 1; }
       res="$(launcher deliver "$path" 0 "$msg" "$agent_cmd" "$prompt")"
@@ -3289,6 +3395,7 @@ es_root_init || { case "$sub" in route|mark|max-parallel) ;; *) exit 1 ;; esac; 
 case "$sub" in
   route) cmd_route "$@" ;;
   launch) cmd_launch "$@" ;;
+  retry-start) cmd_retry_start "$@"; exit $? ;;
   reply) cmd_reply "$@" ;;
   notify-closed) cmd_notify_closed "$@" ;;
   wait) cmd_wait "$@" ;;

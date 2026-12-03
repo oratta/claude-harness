@@ -520,8 +520,8 @@ case "$1" in
   send-keys)
     if [ "$4" = -l ] && [ -e "$STUB_CFG/codex-tmux" ]; then
       case "$6" in
-        CLAUDE_ACCOUNTS_FILE=*) bash "$STUB_CFG/codex-child-shell" "$6" ;;
-        *) bash "$STUB_CFG/codex-input" "$6" ;;
+        CLAUDE_ACCOUNTS_FILE=*|"bash "*) bash "$STUB_CFG/codex-child-shell" "$6" ;;
+        *) [ -e "$STUB_CFG/no-codex-input" ] || bash "$STUB_CFG/codex-input" "$6" ;;
       esac
       exit $?
     fi
@@ -533,7 +533,9 @@ case "$1" in
   capture-pane)
     if [ -e "$STUB_CFG/codex-tmux" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
   display-message)
-    if [ -e "$STUB_CFG/codex-tmux" ]; then echo codex; else echo node; fi ;;
+    if [ -e "$STUB_CFG/codex-tmux" ]; then
+      if [ -e "$STUB_CFG/no-codex-ready" ]; then echo bash; else echo codex; fi
+    else echo node; fi ;;
   list-panes) cat "$STUB_CFG/panes" 2>/dev/null ;;
   kill-pane) : > "$STUB_CFG/panes" ;;
 esac
@@ -11969,6 +11971,7 @@ SH
   cat > "$STUB_BIN/codex" <<'SH'
 #!/bin/bash
 printf '%s\n' "$@" > "$STUB_CFG/codex-args"
+pwd -P > "$STUB_CFG/codex-cwd"
 bash "$STUB_CFG/record-codex-guards" "$STUB_CFG/codex-guards"
 SH
   chmod +x "$STUB_BIN/codex"
@@ -12078,10 +12081,10 @@ assert_tmux_codex_launch_and_relaunch() {
   jq -cn --arg home "$CODEX_FIXTURE_HOME" '
     {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
   export EPIC_DISPATCH_LAUNCHER=tmux
-  assert_invalid_codex_comparisons '^tmux (kill-pane|new-window|send-keys)|^git worktree add' \
+  assert_invalid_codex_comparisons '^tmux (kill-pane|new-window|send-keys)|^git -C .* worktree add' \
     launch --cli codex 1122 11
   [ ! -e "$wt" ]
-  export CDX_DEFAULT_ARGS='--model test-model --dangerously-bypass-hook-trust'
+  long_codex_args
   mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
   run dispatch launch --cli codex 1122 11
   [ "$status" -eq 1 ]
@@ -12089,10 +12092,20 @@ assert_tmux_codex_launch_and_relaunch() {
   [ ! -e "$wt" ]
   [ "$(calls '^tmux (kill-pane|new-window|send-keys)')" -eq 0 ]
   mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
-  EPIC_TEST_CHILD_COMPARISON="$1" run dispatch launch --cli codex 1122 11
+  if [ "${3-}" = recovery ]; then
+    touch "$STUB_CFG/no-codex-ready"
+    run dispatch launch --cli codex 1122 11
+    [ "$status" -eq 1 ]; [ "$(rec_get 11 launch_failed)" = ready ]
+    codex_ready_retry
+    [ "$output" = 'launched 11' ]
+    [ "$(calls '^git -C .* worktree add')" -eq 1 ]
+  else
+    EPIC_TEST_CHILD_COMPARISON="$1" run dispatch launch --cli codex 1122 11
+  fi
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
   assert_codex_child_guards
   assert_codex_comparison
+  assert_short_codex_launch
   codex_fixture_stop "$old"
   gh_seq 11 open
   run dispatch wait --watch-stopped --timeout 0 11
@@ -12110,13 +12123,30 @@ assert_tmux_codex_launch_and_relaunch() {
   sed "s/$old/$new/" "$STUB_CFG/codex-input" > "$STUB_CFG/codex-new-input"
   mv "$STUB_CFG/codex-new-input" "$STUB_CFG/codex-input"
   : > "$STUB_CFG/codex-args"
-  EPIC_TEST_CHILD_COMPARISON="$2" run dispatch reply --relaunch --as owner 1122 11 返信
+  if [ "${3-}" = recovery ]; then
+    local blocked='^tmux (new-window|kill-pane|send-keys)'
+    (
+      codex_tmpdir_for_line_bytes 1024
+      assert_codex_launch_preflight_failure "$blocked" '1024 bytes' reply --relaunch --as owner 1122 11 返信
+      codex_tmpdir_for_line_bytes 1023
+      stub_codex_script_write_failure
+      assert_codex_launch_preflight_failure "$blocked" 'write Codex launch script' reply --relaunch --as owner 1122 11 返信
+    ) || return 1
+    mv "$STUB_BIN/mktemp" "$STUB_CFG/mktemp"
+    touch "$STUB_CFG/no-codex-ready"
+    run dispatch reply --relaunch --as owner 1122 11 返信
+    [ "$status" -eq 1 ]; [ "$output" = 'failed 11 ready %5' ]
+    codex_ready_retry
+  else
+    EPIC_TEST_CHILD_COMPARISON="$2" run dispatch reply --relaunch --as owner 1122 11 返信
+  fi
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
   [ "$output" = 'relaunched 11' ]
   [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
   [ "$(rec_get 11 codex_thread_id)" = "$new" ]
   assert_codex_child_guards
   assert_codex_comparison relaunch
+  assert_short_codex_launch
 }
 
 @test "Codex hook preflight: tmux starts and relaunches with the same explicit CLI arguments and verified guards" {
@@ -12177,6 +12207,7 @@ assert_tmux_codex_launch_and_relaunch() {
   [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
   assert_codex_child_guards
   assert_codex_comparison relaunch
+  assert_short_codex_launch
 }
 
 codex_fixture_stop() {
@@ -12276,9 +12307,12 @@ SH
   jq -cn --arg home "$CODEX_FIXTURE_HOME" '
     {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
   local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  long_codex_args
   EPIC_TEST_CHILD_COMPARISON=/wrong run dispatch launch --cli codex 1122 11
   [ "$status" -eq 0 ]
   assert_codex_comparison
+  assert_short_codex_launch
+  assert_codex_child_guards
   codex_fixture_stop "$old"
   gh_seq 11 open
   run dispatch wait --watch-stopped --timeout 0 11
@@ -12296,6 +12330,8 @@ SH
     .child_cli == "codex" and .session == "term-11" and .worktree == $wt
     and .codex_home == $home and .codex_thread_id == $thread' "$(rec_of 1122 11)"
   assert_codex_comparison relaunch
+  assert_short_codex_launch
+  assert_codex_child_guards
   codex_fixture_stop "$new"
   run dispatch wait --watch-stopped --timeout 0 11
   [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
@@ -12367,4 +12403,86 @@ SH
   run orca_keepalive close /work/issue-11 child
   [ "$status" -eq 0 ]
   [ "$(calls '^orca terminal close ')" -eq 1 ]
+}
+
+# Count the final command as Bash sees it, including the expansion of a single
+# quote in the path and the one-byte Enter sent by the terminal.
+codex_tmpdir_for_line_bytes() {
+  local size="$1" component='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+  local path="$BATS_TEST_TMPDIR/launch é" quotes bytes
+  # Leave room for selection.json and its atomic-write suffix on macOS.
+  printf -v quotes '%90s' ''
+  path="$path/${quotes// /\'}"
+  while :; do
+    quotes="$(printf '%s' "$path" | tr -cd "'")"
+    bytes="$(printf '%s' "bash '$path/epic-codex.XXXXXXXX/launch.sh'" | wc -c)"
+    bytes=$((bytes + 3 * ${#quotes} + 1))
+    [ "$((size - bytes))" -gt 100 ] || break
+    path="$path/$component"
+  done
+  printf -v component '%*s' "$((size - bytes - 1))" ''
+  export TMPDIR="$path/${component// /x}"
+  mkdir -p "$TMPDIR"
+}
+
+assert_codex_launch_preflight_failure() {
+  local calls_pattern="$1" diagnostic="$2"
+  shift 2
+  : > "$STUB_LOG"
+  run dispatch "$@"
+  [ "$status" -eq 1 ] || return 1
+  grep -Fq "$diagnostic" "$BATS_TEST_TMPDIR/stderr" || return 1
+  [ "$(calls "$calls_pattern")" -eq 0 ] || return 1
+  [ -z "$(find "$TMPDIR" -name 'epic-codex.*' -print)" ]
+}
+
+stub_codex_script_write_failure() {
+  cat > "$STUB_BIN/mktemp" <<'SH'
+#!/bin/bash
+path="$(/usr/bin/mktemp "$@")" || exit 1
+case "$path" in */epic-codex.*) ln -s "$path/missing/script" "$path/launch.sh" ;; esac
+printf '%s\n' "$path"
+SH
+  chmod +x "$STUB_BIN/mktemp"
+}
+
+@test "Codex short launch rejects unwritable script and 1024 bytes before Orca create" {
+  codex_dispatch_launch_fixture
+  long_codex_args
+  local blocked='^orca (worktree create|terminal (create|close|send))'
+  codex_tmpdir_for_line_bytes 1024
+  assert_codex_launch_preflight_failure "$blocked" '1024 bytes' launch --cli codex 1122 11
+  [ ! -e "$(rec_of 1122 11)" ]
+  codex_tmpdir_for_line_bytes 1023
+  stub_codex_script_write_failure
+  assert_codex_launch_preflight_failure "$blocked" 'write Codex launch script' launch --cli codex 1122 11
+  mv "$STUB_BIN/mktemp" "$STUB_CFG/mktemp"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  [ "$(( $(wc -c < "$STUB_CFG/launch-line") + 1 ))" -eq 1023 ]
+  assert_short_codex_launch
+}
+
+codex_run_hint() {
+  PATH="$STUB_BIN:/usr/bin:/bin" bash -c "$1" 2>"$BATS_TEST_TMPDIR/stderr"
+}
+
+codex_ready_retry() {
+  local diagnostic="$BATS_TEST_TMPDIR/stderr" retry failed_path
+  failed_path="$(cat "$STUB_CFG/launch-path")" || return 1
+  [ ! -e "${failed_path%/*}" ] || return 1
+  ! grep -Fq "$failed_path" "$diagnostic" || return 1
+  retry="$(sed -n 's/^create: //p' "$diagnostic")"
+  awk '/tmux list-panes -a/ {check=NR} /^create: / {create=NR} END {exit !(check && check < create)}' "$diagnostic" || return 1
+  # Simulate inspecting and closing the shell pane before following the hint.
+  PATH="$STUB_BIN:$PATH" tmux kill-pane -t %5
+  mv "$STUB_CFG/no-codex-ready" "$STUB_CFG/inspected"
+  run codex_run_hint "$retry"
+  [ "$status" -eq 0 ] || return 1
+  [ "$(cat "$STUB_CFG/launch-path")" != "$failed_path" ] || return 1
+  assert_short_codex_launch
+}
+
+@test "Codex short launch retries tmux failed ready on the same worktree" {
+  assert_tmux_codex_launch_and_relaunch '' '' recovery
 }

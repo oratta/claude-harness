@@ -20,6 +20,24 @@ unset CDX_DEFAULT_ARGS CLAUDE_HARNESS_DEV_DIR
 if [ -n "${EPIC_TEST_CHILD_COMPARISON:-}" ]; then
   export CLAUDE_HARNESS_DEV_DIR="$EPIC_TEST_CHILD_COMPARISON"
 fi
+cd "$CODEX_FIXTURE_WT" || exit 1
+case "$1" in
+  "bash "*)
+    printf '%s' "$1" > "$STUB_CFG/launch-line"
+    python3 - "$1" <<'PYCODE' || exit 1
+import os, shlex, stat, sys
+from pathlib import Path
+command, script = shlex.split(sys.argv[1])
+path = Path(script)
+assert command == "bash" and path.is_absolute()
+assert stat.S_IMODE(path.stat().st_mode) == 0o600
+assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+if os.environ.get("CODEX_TEST_MODEL"):
+    assert len(path.read_bytes()) >= 1024
+Path(os.environ["STUB_CFG"], "launch-path").write_text(script)
+PYCODE
+    ;;
+esac
 exec bash -c "$1"
 SH
   cat > "$STUB_BIN/lsof" <<'EOF'
@@ -68,7 +86,7 @@ assert_codex_child_guards() {
     "$plugin/hooks/codex" "${plugin%/*}/capability-registry/scripts/secret-guard.sh") \
     "$STUB_CFG/cdx-guards" || return 1
   diff -u "$STUB_CFG/cdx-guards" "$STUB_CFG/codex-guards" || return 1
-  diff -u <(printf '%s\n' --model test-model --dangerously-bypass-hook-trust) "$STUB_CFG/codex-args"
+  diff -u <(printf '%s\n' --model "${CODEX_TEST_MODEL:-test-model}" --dangerously-bypass-hook-trust) "$STUB_CFG/codex-args"
 }
 
 assert_codex_comparison() {
@@ -77,4 +95,22 @@ assert_codex_comparison() {
     diff -u "$STUB_CFG/preflight-comparison" "$STUB_CFG/cdx-comparison" || return 1
     [ "$(cat "$STUB_CFG/preflight-home")" = "$(rec_get 11 codex_home)" ]
   fi
+}
+
+
+# Force the original command past the terminal limit while keeping the arguments observable.
+long_codex_args() {
+  local model
+  printf -v model "%1100s" ""
+  export CODEX_TEST_MODEL="${model// /x}'quoted'"
+  export CDX_DEFAULT_ARGS="--model $CODEX_TEST_MODEL --dangerously-bypass-hook-trust"
+}
+
+assert_short_codex_launch() {
+  local bytes path
+  bytes="$(wc -c < "$STUB_CFG/launch-line")" || return 1
+  [ "$((bytes + 1))" -lt 1024 ] || return 1
+  path="$(cat "$STUB_CFG/launch-path")" || return 1
+  [ ! -e "${path%/*}" ] || return 1
+  [ "$(cat "$STUB_CFG/codex-cwd")" = "$CODEX_FIXTURE_WT" ]
 }

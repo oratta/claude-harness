@@ -879,3 +879,14 @@ codex_pane() {
   [ "$status" -eq 0 ]
   [ "$(calls '^tmux kill-pane')" -eq 1 ]
 }
+
+@test "Codex pane: failed send for an attempt only offers an existing-pane resend" {
+  codex_pane
+  local script="$BATS_TEST_TMPDIR/attempt/launch.sh" diagnostic="$BATS_TEST_TMPDIR/stderr"
+  EPIC_CODEX_ATTEMPT="${script%/*}" run tm start "$WT" "bash '$script'" 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  awk '/tmux capture-pane -p -t/ {check=NR}
+       /^resend: .* deliver .* 0 / {resend=NR; if (/launch[.]sh/) exit 1}
+       END {if (!(check && check < resend)) exit 1}' "$diagnostic"
+}

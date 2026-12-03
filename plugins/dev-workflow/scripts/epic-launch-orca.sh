@@ -82,8 +82,12 @@ recreate_hint() {
   {
     echo "no agent terminal was started in $1 (relaunching launch skips this child)."
     echo "check that no terminal is already running claude there before creating one: orca terminal list --worktree path:$1 --json"
-    echo "create: orca terminal create --worktree path:$1 --command $(shq "$2") --json"
-    echo "then send: orca terminal send --terminal <handle from create> --text $(shq "$3") --enter --wait-submit $submit --json"
+    if [ -n "${EPIC_CODEX_RETRY:-}" ]; then
+      echo "create: $EPIC_CODEX_RETRY"
+    else
+      echo "create: orca terminal create --worktree path:$1 --command $(shq "$2") --json"
+      echo "then send: orca terminal send --terminal <handle from create> --text $(shq "$3") --enter --wait-submit $submit --json"
+    fi
   } >&2
 }
 
@@ -382,7 +386,12 @@ shell_start() {
   fi
   if ! out="$(orca terminal send --terminal "$h" --text "$2" --enter --json)"; then
     printf '%s\n' "$out" >&2
-    echo "could not type the start command into terminal $h. type it by hand: $2" >&2
+    if [ -n "${EPIC_CODEX_RETRY:-}" ]; then
+      echo "could not type the start command into terminal $h." >&2
+      recreate_hint "$1" "$2" ""
+    else
+      echo "could not type the start command into terminal $h. type it by hand: $2" >&2
+    fi
     return 3
   fi
   tries=$(( ready / 1000 )); [ "$tries" -ge 1 ] || tries=1
