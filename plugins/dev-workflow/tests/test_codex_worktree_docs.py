@@ -671,6 +671,10 @@ class WorktreeDocsTests(unittest.TestCase):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', guide)
         self.assertIn('開始時の版検査', guide)
+        for token in ('EPIC_DISPATCH_CODEX_VERIFIED_JSON', 'record_url', 'verified_json',
+                      'candidate_head', 'worker_run', '--preview-worktree',
+                      '実読込 cache', '保存した account/home'):
+            self.assertIn(token, guide)
         for token in ('trial_state_record', 'trial_registry', 'codex_account', 'codex_home',
                       'codex_thread_id', 'worktree', 'session', 'codex-session-read.py',
                       '再起動前', '新しい thread', '未達', 'スクロールバックは任意'):
@@ -682,6 +686,15 @@ class WorktreeDocsTests(unittest.TestCase):
         readme = (ROOT/'plugins/dev-workflow/README.md').read_text()
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
         self.assertIn('procedure-comparison-unavailable', readme)
+
+    def test_trial_claude_role_requires_candidate_probe_and_observed_source(self):
+        provider = (ROOT/'plugins/dev-workflow/references/develop-providers/codex.md').read_text()
+        launcher = (ROOT/'plugins/dev-workflow/references/claude-role-launch.md').read_text()
+        for token in ('$preview_worktree/plugins/dev-workflow', '--plugin-dir', '--verification',
+                      '実読込元', '候補版だけの完走', '通常起動'):
+            self.assertIn(token, provider)
+        for token in ('候補 worktree', 'probe 不一致', 'marketplace', '実読込元'):
+            self.assertIn(token, launcher)
 
     def test_terminal_trial_documents_folder_trust_in_temporary_home(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]

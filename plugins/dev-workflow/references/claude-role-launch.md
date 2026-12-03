@@ -64,6 +64,12 @@ python3 "$PLUGIN/scripts/claude-role-launch.py" --assignment W --role implement 
   --session-records "$LEDGER" --plugin-dir "$PLUGIN" --verification "$PROOF"
 ```
 
+候補版の完走試験では、固定照合済みの候補 worktree の `plugins/dev-workflow` を `PLUGIN` に使い、
+同じ launcher と `--plugin-dir "$PLUGIN"` で事前に `--verify` を実行する。対象と同じ担当・role・model・mode
+の外部証跡を `PROOF` に渡す。probe 不一致は起動不可。役への指示には `PLUGIN` の正本を読むよう実体パスを
+明示し、返された実読込元を tool 記録と照合する。marketplace 等の別版を読んだ場合や実読込元が欠測した
+場合、その試行は候補版だけの完走として扱わない。
+
 再開前も同じ ledger で計測する。その後 `--resume <session_id> --transcript <transcript_path>` を加える。
 別 session の最新ログを代用しない。launcher は直前に `subagent-context.sh --file` を呼び、exit 2 は上限中断、
 exit 1 は欠測中断で再開しない。fresh への手渡し判断は本体に残す。

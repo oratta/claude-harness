@@ -376,7 +376,7 @@ Claude を使わない単発 Codex 本体では、最初の tool shell で `comm
 本体は下の固定コマンドで候補を照合し、成功後に実際に読んだ cache と上の記録先、同じ preview_worktree で開始時の check を行う。
 開始時だけ status が preview または same の場合に続ける。途中の check は版検査の正本に従い、exit 0 の continue では記録処理を経て進む。
 作業役・レビュー役とも executor=codex の場合だけ、最初の委譲から request は実 cache、run は同じ候補の worker_run を使う。
-executor=claude / status=agent-required の役は共通の役選択どおり既存の Claude launcher で起こす。
+executor=claude / status=agent-required の役は候補 worktree の Claude launcher、同じ候補の --plugin-dir と probe を使う。役の指示と実読込元の照合は provider 対応に従う。
 ```
 
 本体は、初回入力のパスと HEAD を引数に設定する。`codex_probe_home` は明示された
@@ -481,6 +481,7 @@ trust_level = "trusted"
   export CLAUDE_ACCOUNTS_FILE="${trial_registry:?試験登録簿の絶対パス}"
   export CLAUDE_HARNESS_DEV_DIR="${trial_comparison_checkout:?開始時の比較用 checkout の絶対パス}"
   export EPIC_DISPATCH_LAUNCHER="${trial_launcher:?orca または tmux}"
+  export EPIC_DISPATCH_CODEX_VERIFIED_JSON="${verified_json:?準備済み verified.json の絶対パス}"
   export CDX_DEFAULT_ARGS="${CDX_DEFAULT_ARGS:+$CDX_DEFAULT_ARGS }--dangerously-bypass-hook-trust"
   dispatch="${preview_worktree:?照合済みの候補 worktree}/plugins/dev-workflow/scripts/epic-dispatch.sh"
   "$dispatch" launch --cli codex "$trial_epic" "$trial_child"
@@ -492,6 +493,15 @@ trust_level = "trusted"
 `"$dispatch" reply --relaunch --as owner "$trial_epic" "$trial_child" "$trial_reply"`
 に置き換える。再起動の account/home は初回の保存値で照合する。
 この信頼引数は承認済みの一時 home での試験に限る。
+
+初回と再起動の `$develop` 入力に `verified_json`、`preview_worktree`、`candidate_head`、
+`worker_run` と子 issue の完全 URL `record_url` が届く。子自身が
+[完走試験の初回入力](codex-develop.md#完走試験の初回入力)の固定コマンドで、選択した一時 home
+（再起動では保存した account/home）と実読込 cache を含めて照合する。
+同じ `record_url` と `--preview-worktree "$preview_worktree"` を開始時の版検査に渡し、
+`preview` または `same` をその子の記録に残す。別の子は先の子の開始時の判定を確認してから、
+次の子の URL で印を発行して起動する。ready 失敗時の再試行も同じ証跡を使う。
+候補の値が欠けた入力を後の reply で補った試行は未達とする。
 
 各 launcher で初回と再起動の直後に、dispatch が保存した起動情報を読み取る。
 `trial_state_record` に対象の子の状態ファイルの絶対パスを指定する。置き場は親が使った
@@ -533,7 +543,7 @@ trust_level = "trusted"
 対象の試行との対応が不明な場合は未達として記録する。Orca の送信受理・submit 観測・rollout
 への入力到達は別々に記録する。Orca で到達を確認できない場合は、同じ端末・対話プロセスの
 現行入力欄に送った文が残っているか、画面に確認・処理中の表示があるか、rollout にターン開始が
-あるかを読み取り、観測結果を控える。tmux で追加 Enter が発生した場合は、文を再送せず
+あるかを読み取り、観測結果を控える。両 launcher で追加 Enter が発生した場合は、文を再送せず
 一度だけ到達したかを記録する。
 
 試験用の子 issue には、子の最初のツール実行で repo 外の専用一時ディレクトリに準備した

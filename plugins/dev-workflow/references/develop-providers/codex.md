@@ -42,6 +42,12 @@
      --verification <同じ候補のprobe証拠>
    ```
 
+   完走試験では `claude_plugin="$preview_worktree/plugins/dev-workflow"` とし、起動スクリプトを
+   `"$claude_plugin/scripts/claude-role-launch.py"`、`--plugin-dir` を `"$claude_plugin"` に置き換える。
+   `--verification` には同じ候補・役・モデル・mode の既存 probe 証跡を渡す。不一致では起動しない。
+   役への指示でその root の正本を明示し、役が返す実読込元を実行記録と照合する。別の版を読んだ場合と
+   実読込元が欠測の場合は候補版だけの完走を未達とする。候補指定のない通常起動では上の共通手順を使う。
+
    assignment は W/G/reviewer/R1/decider、role は request の返した profile role を使う。W の phase は spec/implement/finish、G は gate（role=implement）、R1 は spec-review、独立 reviewer は review（role=impl-review）、判断役は decider。探索/要約は PHASES の既存契約に従う。事前分類で role=decider が返った R1/reviewer は assignment=decider にする。役本文・ツール集合・孫禁止・turn上限・実効modelの verification は launcher 正本に従い、失敗したら起動しない。effort を独自の Claude 起動 option に変換しない。
 3. stdout 1行 JSON を回収する。Codex の `text/status/usage/execution/thread_id/turn_id/error_kind/started_at/ended_at` と成功exit 0/失敗exit 2 を読む。Claude launcher の `session_id/transcript_path/requested_model/applied_models/cli_exit_code/termination_reason/role_return/cleanup/phase_declaration` は別々に確認する（exit 0=輸送正常、1=起動不可、2=中断）。輸送の完了は品質合格ではない。
 
@@ -90,8 +96,8 @@ interactive はこのセッションの質問手段を使って実際の返事�
 
 明示 `$develop` で実際に読んだ SKILL.md の実体から `../..` を解決して plugin root を得る。同じrootの操作台帳・本対応・共通入口を読む。issueify は同じrootの skills/issueify/SKILL.md を直接読み、別pluginへ探索しない。候補導入/一時cacheの内容照合は [Codex worktree](../../docs/codex-develop.md#codex-worktree) に従う。版検査は [procedure-freshness](../../skills/develop/references/procedure-freshness.md) の記録先確定直後・編集前、WのDraft PR作成直後、候補commit後の mark-preview/check を維持する。cwdや開発cloneを読込元と偽らない。
 
-完走試験では、初回 `$develop` 入力から印の元 linked worktree の絶対パスを `preview_worktree`、
-記録先の完全 URL を `record_url` に設定する。実際に読んだ cache の root を `loaded_plugin_root`、
+完走試験では、初回・再起動の `$develop` 入力から印の元 linked worktree の絶対パスを `preview_worktree`、
+記録先の完全 URL を `record_url` に設定する。エピックの子は自身の issue URL を使う。実際に読んだ cache の root を `loaded_plugin_root`、
 明示した harness 比較用 clone を `comparison_repo` に設定する。試験 repo の cwd で補わず、
 候補パスや記録先の明示が欠けていれば停止する。記録先確定直後、本体が初回入力の
 `verified_json` の絶対パスを使って [文書の固定コマンド](../../docs/codex-develop.md#完走試験の初回入力) で
