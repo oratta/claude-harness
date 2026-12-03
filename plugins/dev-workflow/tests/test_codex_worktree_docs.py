@@ -676,6 +676,8 @@ class WorktreeDocsTests(unittest.TestCase):
                       '再起動前', '新しい thread', '未達', 'スクロールバックは任意'):
             self.assertIn(token, guide)
         self.assertNotIn('/Users/', guide)
+        evidence = guide.split('trial_state_record', 1)[1]
+        self.assertIn('pwd -P', evidence)
         readme = (ROOT/'plugins/dev-workflow/README.md').read_text()
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
         self.assertIn('procedure-comparison-unavailable', readme)

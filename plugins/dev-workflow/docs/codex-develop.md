@@ -511,9 +511,11 @@ trust_level = "trusted"
   home="$(jq -r .codex_home <<<"$record")"
   wt="$(jq -r .worktree <<<"$record")"
   thread="$(jq -r .codex_thread_id <<<"$record")"
-  jq -e --arg id "$account" --arg home "$home" '
-    [.codex.accounts[] | select(.id == $id and .home == $home and .enabled != false)] | length == 1
-  ' "${trial_registry:?試験登録簿}" >/dev/null
+  registered_home="$(jq -er --arg id "$account" '
+    [.codex.accounts[] | select(.id == $id and .enabled != false)]
+    | select(length == 1) | .[0].home | select(startswith("/"))
+  ' "${trial_registry:?試験登録簿}")"
+  test "$(cd "$registered_home" && pwd -P)" = "$home"
   label="$(jq -r '"#" + (.number | tostring)' <<<"$record")"
   qualified="$(jq -r '.repo + "#" + (.number | tostring)' <<<"$record")"
   python3 -B "${preview_worktree:?候補 worktree}/plugins/dev-workflow/scripts/codex-session-read.py" "$home" "$wt" "$thread" |
