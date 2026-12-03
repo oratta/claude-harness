@@ -677,7 +677,8 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertIn(token, guide)
         self.assertNotIn('/Users/', guide)
         evidence = guide.split('trial_state_record', 1)[1]
-        self.assertIn('pwd -P', evidence)
+        for token in ('pwd -P', '送信受理', 'submit 観測', '現行入力欄', 'ターン開始'):
+            self.assertIn(token, evidence)
         readme = (ROOT/'plugins/dev-workflow/README.md').read_text()
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
         self.assertIn('procedure-comparison-unavailable', readme)
