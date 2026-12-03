@@ -726,6 +726,31 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertIn(token, provider)
         self.assertIn('epic-child-stop.md', role)
 
+    def test_nested_merge_request_checks_first_and_last_lines(self):
+        plugin = ROOT/'plugins/dev-workflow'
+        refs = plugin/'references'
+        state_link = 'epic-child-stop.md#毎ターンの入力と状態行'
+        startup = (refs/'codex-trial-start.md').read_text()
+        self.assertIn('初回・reply 再起動ともに', startup)
+        self.assertIn(state_link, startup)
+        self.assertIn('develop-providers/codex.md#nested-の子の通常ターン', startup)
+        provider = (refs/'develop-providers/codex.md').read_text()
+        turn = provider.split('## nested の子の通常ターン', 1)[1].split('\n## ', 1)[0]
+        for token in ('初回・再起動・通常の返事', state_link, 'マージ', '先頭', '末尾'):
+            self.assertIn(token, turn)
+        stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
+        state = stop.split('## 毎ターンの入力と状態行', 1)[1].split('\n## ', 1)[0]
+        for token in ('../SKILL.md#ループの終わり', '最終発言を書く直前', '1 行目',
+                      '主がこのセッションで次にすること:', 'PR の完全 URL',
+                      '止まった理由:', '最終非空行',
+                      '状態: 主の返事待ち — <対象 PR のマージ待ち>',
+                      '子タブでの返事は不要', '`mark waiting` も `mark done` も呼ばない'):
+            self.assertIn(token, state)
+        skill = (plugin/'skills/develop/SKILL.md').read_text()
+        end = skill.split('## ループの終わり', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('主がこのセッションで次にすること:', end)
+        self.assertIn('PR がマージされていないとき', end)
+
     def test_terminal_trial_documents_folder_trust_in_temporary_home(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
         preparation = guide.split('"$dispatch" launch', 1)[0]
