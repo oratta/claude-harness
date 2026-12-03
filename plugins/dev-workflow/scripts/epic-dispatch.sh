@@ -717,6 +717,23 @@ codex_comparison_preflight() {
   fi
 }
 
+# Optional trial evidence belongs to the input, independent of the child shell.
+codex_trial_preflight() {
+  local proof="${EPIC_DISPATCH_CODEX_VERIFIED_JSON-}"
+  [ "${EPIC_DISPATCH_CODEX_VERIFIED_JSON+x}" = x ] || return 0
+  if [[ "$proof" != /* || "$proof" = *$'\n'* ]] ||
+    ! codex_trial_fields="$(jq -ers --arg proof "$proof" '
+      def absolute: type == "string" and startswith("/") and (test("[[:cntrl:]]") | not);
+      select(length == 1) | .[0]
+      | select((.cwd | absolute) and (.worker_run | absolute)
+               and (.head | test("^[a-f0-9]{40}$")))
+      | "preview_worktree=\(.cwd)\ncandidate_head=\(.head)\nworker_run=\(.worker_run)\nverified_json=\($proof)"
+    ' "$proof" 2>/dev/null)"; then
+    echo 'EPIC_DISPATCH_CODEX_VERIFIED_JSON must name readable verified.json evidence with absolute cwd and worker_run, and a candidate HEAD.' >&2
+    return 1
+  fi
+}
+
 codex_cleanup_attempt() {
   [ -n "${codex_attempt-}" ] || return 0
   rm -f "$codex_attempt/registry.json" "$codex_attempt/selection.json" \
@@ -768,12 +785,16 @@ codex_prepare_attempt() {
 codex_dispatch_hint() {
   local script arg
   script="$(cd "$LAUNCHER_DIR" && pwd -P)/epic-dispatch.sh"
+  if [ "${EPIC_DISPATCH_CODEX_VERIFIED_JSON+x}" = x ]; then
+    printf 'EPIC_DISPATCH_CODEX_VERIFIED_JSON=%s ' "$(shq "$EPIC_DISPATCH_CODEX_VERIFIED_JSON")"
+  fi
   printf 'bash %s' "$(shq "$script")"
   for arg in "$@"; do printf ' %s' "$(shq "$arg")"; done
 }
 
 codex_relaunch() (
-  local codex_attempt="" codex_line codex_retry rc
+  local codex_attempt="" codex_line codex_retry codex_trial_fields="" rc
+  codex_trial_preflight || { echo 'failed launch-config'; return 1; }
   trap codex_cleanup_attempt EXIT
   codex_prepare_attempt "$1" deliver
   rc=$?
@@ -789,6 +810,13 @@ codex_relaunch() (
 codex_launch_attempt() {
   local rec="$1" wt="$2" mode="$3" text="$4" prompt="$5"
   local result handle record rc saved_account=""
+  if [ -n "${codex_trial_fields:-}" ]; then
+    local repo number suffix
+    repo="$(es_get "$rec" repo)" && number="$(es_get "$rec" number)" || return 1
+    suffix="$(printf '\n%s\nrecord_url=https://github.com/%s/issues/%s\n候補を固定照合し、この子の record_url と --preview-worktree で開始時の版検査を行う。' \
+      "$codex_trial_fields" "$repo" "$number")"
+    if [ "$mode" = start ]; then text+="$suffix"; else prompt+="$suffix"; fi
+  fi
   if [ "$mode" = deliver ]; then saved_account="$(es_get "$rec" codex_account)"; fi
   if [ "$mode" = start ]; then
     result="$(launcher start "$wt" "$codex_line" "$text" "$prompt")"
@@ -1126,9 +1154,10 @@ cmd_launch() {
   pick_launcher
   launcher available || exit 1
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
-  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry
+  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry codex_trial_fields=""
   if [ "$child_cli" = codex ]; then
     trap codex_cleanup_attempt EXIT
+    codex_trial_preflight || exit 1
     codex_hook_preflight || exit 1
     codex_comparison_preflight || exit 1
   fi
@@ -1365,7 +1394,7 @@ cmd_retry_start() (
   check_children "$n"
   need_parent
   local rec wt sent stage handle="" epic_ref repo parent_epic codex_handle
-  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry
+  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry codex_trial_fields=""
   child_record "$PARENT_TOP" "$n" || { echo "failed $n no-worktree"; return 1; }
   rec="$ES_HIT"
   codex_handle="$(es_get "$rec" session)"
@@ -1385,7 +1414,7 @@ cmd_retry_start() (
   parent_epic="$epic"
   [ "$repo" = "${epic_ref%%#*}" ] || parent_epic="$epic_ref"
   trap codex_cleanup_attempt EXIT
-  if ! agent_setup "$parent_epic" codex || ! codex_hook_preflight || ! codex_comparison_preflight ||
+  if ! codex_trial_preflight || ! agent_setup "$parent_epic" codex || ! codex_hook_preflight || ! codex_comparison_preflight ||
     ! codex_prepare_attempt "$rec" start; then
     echo "failed $n launch-config"; return 1
   fi

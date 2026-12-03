@@ -12076,6 +12076,42 @@ assert_invalid_codex_comparisons() {
   [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
 }
 
+codex_trial_proof() {
+  export EPIC_DISPATCH_CODEX_VERIFIED_JSON="$BATS_TEST_TMPDIR/candidate proof/verified.json"
+  mkdir -p "${EPIC_DISPATCH_CODEX_VERIFIED_JSON%/*}"
+  jq -cn --arg cwd "$BATS_TEST_TMPDIR/candidate source" \
+    '{cwd:$cwd,head:("a"*40),worker_run:($cwd+"/plugins/dev-workflow/scripts/codex-worker.py")}' \
+    > "$EPIC_DISPATCH_CODEX_VERIFIED_JSON"
+}
+
+assert_codex_trial_prompt() {
+  local input="$1" url="$2"
+  grep -Fx "record_url=$url" "$input"
+  grep -Fx "verified_json=$EPIC_DISPATCH_CODEX_VERIFIED_JSON" "$input"
+  grep -Fx "preview_worktree=$BATS_TEST_TMPDIR/candidate source" "$input"
+  grep -Fx "candidate_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$input"
+  grep -Fx "worker_run=$BATS_TEST_TMPDIR/candidate source/plugins/dev-workflow/scripts/codex-worker.py" "$input"
+}
+
+@test "Codex trial: explicit missing proof fails before Orca terminal changes" {
+  codex_dispatch_launch_fixture
+  EPIC_DISPATCH_CODEX_VERIFIED_JSON="$BATS_TEST_TMPDIR/missing.json" run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]
+  grep -Fq 'verified.json' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
+}
+
+@test "Codex trial: cross-repository Orca child receives its own issue URL" {
+  codex_dispatch_launch_fixture
+  codex_trial_proof
+  local clone
+  clone="$(xclone flat)"
+  set_repos "repo-b=$clone"
+  run dispatch launch --cli codex 1122 genetta-inc/flatmate#11
+  [ "$status" -eq 0 ]; [ "$output" = 'launched genetta-inc/flatmate#11' ]
+  assert_codex_trial_prompt "$STUB_CFG/sent_term-11" 'https://github.com/genetta-inc/flatmate/issues/11'
+}
+
 assert_tmux_codex_launch_and_relaunch() {
   tmux_env
   capture_child_cli
@@ -12106,11 +12142,15 @@ assert_tmux_codex_launch_and_relaunch() {
   [ "$(calls '^tmux (kill-pane|new-window|send-keys)')" -eq 0 ]
   mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
   if [ "${3-}" = recovery ]; then
+    codex_trial_proof
     touch "$STUB_CFG/no-codex-ready"
     run dispatch launch --cli codex 1122 11
     [ "$status" -eq 1 ]; [ "$(rec_get 11 launch_failed)" = ready ]
     codex_ready_retry
     [ "$output" = 'launched 11' ]
+    jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
+      "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$old.jsonl" > "$STUB_CFG/trial-input"
+    assert_codex_trial_prompt "$STUB_CFG/trial-input" 'https://github.com/oratta/claude-harness/issues/11'
     [ "$(calls '^git -C .* worktree add')" -eq 1 ]
   else
     EPIC_TEST_CHILD_COMPARISON="$1" run dispatch launch --cli codex 1122 11
@@ -12155,6 +12195,12 @@ assert_tmux_codex_launch_and_relaunch() {
   fi
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
   [ "$output" = 'relaunched 11' ]
+  if [ "${3-}" = recovery ]; then
+    jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
+      "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$new.jsonl" > "$STUB_CFG/trial-input"
+    assert_codex_trial_prompt "$STUB_CFG/trial-input" 'https://github.com/oratta/claude-harness/issues/11'
+    grep -Fq '返信' "$STUB_CFG/trial-input"
+  fi
   [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
   [ "$(rec_get 11 codex_thread_id)" = "$new" ]
   assert_codex_child_guards
@@ -12315,6 +12361,7 @@ SH
 
 @test "child CLI: reply and relaunch use the saved Codex CLI" {
   codex_dispatch_launch_fixture
+  codex_trial_proof
   export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
   export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/account candidates.json"
   jq -cn --arg home "$CODEX_FIXTURE_HOME" '
@@ -12323,6 +12370,7 @@ SH
   long_codex_args
   EPIC_TEST_CHILD_COMPARISON=/wrong run dispatch launch --cli codex 1122 11
   [ "$status" -eq 0 ]
+  assert_codex_trial_prompt "$STUB_CFG/sent_term-11" "https://github.com/oratta/claude-harness/issues/11"
   assert_codex_comparison
   assert_short_codex_launch
   assert_codex_child_guards
@@ -12336,6 +12384,8 @@ SH
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
   [ "$status" -eq 0 ]
   [ "$output" = 'relaunched 11' ]
+  assert_codex_trial_prompt "$STUB_CFG/sent_term-11" "https://github.com/oratta/claude-harness/issues/11"
+  grep -Fq '再開' "$STUB_CFG/sent_term-11"
   [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
   grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-deliver"
   ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver"
@@ -12373,6 +12423,76 @@ codex_orca_fixture() {
   cat > "$STUB_CFG/hook_send_term-11" <<'SH'
 bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/sent_term-11")"
 SH
+}
+
+@test "Codex terminal: Orca unstyled placeholder permits initial delivery" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  orca_screen '› Ask Codex to do anything
+  GPT-6.2-Sol default · /work/issue-11
+  ← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view'
+  jq 'del(.result.terminal.draft)' "$STUB_CFG/screen" > "$STUB_CFG/unstyled"
+  mv "$STUB_CFG/unstyled" "$STUB_CFG/screen"
+  run orca_keepalive start /work/issue-11 cdx 'fixture prompt' 11
+  [ "$status" -eq 0 ]; [ "$output" = 'started term-11' ]
+  [ "$(calls '^orca terminal send .*fixture.*prompt')" -eq 1 ]
+}
+
+@test "Codex terminal: Orca fallback requires an exact current unstyled placeholder" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  local variant text footer draft reason
+  for variant in warning draft similar wrap dialog busy history; do
+    text='› Ask Codex to do anything'
+    footer='← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view'
+    draft=''
+    reason=unknown-state
+    case "$variant" in
+      warning) footer='⚠ 2 warnings · f2 to view' ;;
+      draft) draft='unfinished reply'; reason=input-not-empty ;;
+      similar) text+='!'; reason=input-not-empty ;;
+      wrap) text+=$'\n  continued' ;;
+      dialog) text=$'Trust this folder?\n'"$text"; reason=dialog ;;
+      busy) text=$'Working (esc to interrupt)\n'"$text"; reason=busy ;;
+      history) text+=$'\n\n  Earlier result' ;;
+    esac
+    jq -cn --arg text "$text" --arg footer "$footer" --arg draft "$draft" '
+      {result:{terminal:{source:"screen",tail:(($text+"\n  GPT-6.2-Sol default · /work\n  "+$footer)|split("\n"))}}}
+      | if $draft == "" then . else .result.terminal.draft = $draft end
+    ' > "$STUB_CFG/screen"
+    run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    run python3 -B "$PLUGIN_DIR/scripts/epic-launch-codex.py" orca < "$STUB_CFG/screen"
+    [ "$output" = "skipped $reason" ]
+  done
+  [ "$(calls '^orca terminal send ')" -eq 0 ]
+}
+
+@test "Codex terminal: Orca submits only CR when the warning-only screen retains the reply" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex EPIC_DISPATCH_SUBMIT_WAIT=2
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  echo '{"ok":true,"result":{"stages":["input_accepted"]}}' > "$STUB_CFG/send_json_term-11"
+  orca_screen $'› reply\n\n  GPT-6.2-Sol default · /work · 実装 #11\n  ⚠ 2 warnings · f2 to view'
+  mv "$STUB_CFG/screen" "$STUB_CFG/retained"
+  orca_screen "$(codex_wrapped_screen titled)"
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+if cmp -s "$STUB_CFG/sent_term-11" <(printf '\r'); then
+  bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/pending")"
+else
+  cp "$STUB_CFG/sent_term-11" "$STUB_CFG/pending"
+  cp "$STUB_CFG/retained" "$STUB_CFG/screen"
+fi
+SH
+  run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls '^orca terminal send .*--text reply --enter --json$')" -eq 1 ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
+  cmp -s "$STUB_CFG/sent_term-11" <(printf '\r')
 }
 
 @test "Codex terminal: Orca acceptance or turn_started alone cannot confirm reply or keepalive" {
@@ -12521,6 +12641,9 @@ codex_ready_retry() {
   [ ! -e "${failed_path%/*}" ] || return 1
   ! grep -Fq "$failed_path" "$diagnostic" || return 1
   retry="$(sed -n 's/^create: //p' "$diagnostic")"
+  if [ -n "${EPIC_DISPATCH_CODEX_VERIFIED_JSON:-}" ]; then
+    [[ "$retry" = EPIC_DISPATCH_CODEX_VERIFIED_JSON=* ]] || return 1
+  fi
   awk '/tmux list-panes -a/ {check=NR} /^create: / {create=NR} END {exit !(check && check < create)}' "$diagnostic" || return 1
   # Simulate inspecting and closing the shell pane before following the hint.
   PATH="$STUB_BIN:$PATH" tmux kill-pane -t %5

@@ -62,7 +62,9 @@ case "$1" in
   capture-pane)
     [ ! -e "$STUB_CFG/capture_exit" ] || exit "$(cat "$STUB_CFG/capture_exit")"
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
-    if [ -e "$STUB_CFG/first_enter" ]; then cat "$STUB_CFG/screen2"
+    if [ -e "$STUB_CFG/first_enter" ]; then
+      if [ -e "$STUB_CFG/delay_retained" ]; then mv "$STUB_CFG/delay_retained" "$STUB_CFG/delayed"; cat "$STUB_CFG/screen";
+      else cat "$STUB_CFG/screen2"; fi
     elif [ -e "$STUB_CFG/switch_at" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
     elif [ -e "$STUB_CFG/screen" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
   display-message)
@@ -955,6 +957,29 @@ stuck_codex_screen() {
   [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
   [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
   jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: unstyled placeholder and warning-only idle screen do not authorize a send" {
+  codex_pane
+  for footer in '← for agents · ? for shortcuts' '⚠ 2 warnings · f2 to view'; do
+    printf '› Ask Codex to do anything\n  GPT-6.2-Sol default · /work\n  %s\n' "$footer" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]; [[ "$output" = skipped\ * ]]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+}
+
+@test "Codex pane: delayed retained reply has a warning-only footer" {
+  codex_pane
+  stuck_codex_screen $'reply\n  continued'
+  sed '$d' "$STUB_CFG/screen2" > "$STUB_CFG/retained"
+  printf '  ⚠ 2 warnings · f2 to view\n' >> "$STUB_CFG/retained"
+  mv "$STUB_CFG/retained" "$STUB_CFG/screen2"
+  touch "$STUB_CFG/delay_retained"
+  run tm deliver "$WT" 0 'reply continued' cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls 'send-keys.*reply.*continued')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
 }
 
 @test "Codex pane: retained reply is submitted but keepalive never adds Enter" {

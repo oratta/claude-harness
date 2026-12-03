@@ -17,13 +17,16 @@ reader = importlib.util.module_from_spec(reader_spec)
 reader_spec.loader.exec_module(reader)
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-FOOTER = re.compile(r"← for agents · \? for shortcuts(?: +⚠\ufe0f? +[0-9]+ warnings? · f2 to view)?")
+WARNING = r"⚠\ufe0f? +[0-9]+ warnings? · f2 to view"
+FOOTER = re.compile(rf"← for agents · \? for shortcuts(?: +{WARNING})?")
 STATUS = re.compile(r"\S+(?: +\w+)? · (?:~(?:/|$)|/|…/).*")
+PLACEHOLDER_TEXT = "› Ask Codex to do anything"
 PLACEHOLDER = "\x1b[2mAsk Codex to do anything\x1b[0m"
 
 
 def screen_reason(mode, raw, expected=None):
     draft = ""
+    unstyled_orca = False
     if mode == "orca":
         term = json.loads(raw)["result"]["terminal"]
         if term.get("source") != "screen":
@@ -32,6 +35,7 @@ def screen_reason(mode, raw, expected=None):
         if not isinstance(draft, str) or not isinstance(term["tail"], list):
             raise ValueError("invalid screen")
         raw = "\n".join(term["tail"])
+        unstyled_orca = "draft" not in term and not ANSI.search(raw)
     rows = [(row, ANSI.sub("", row).rstrip()) for row in raw.splitlines()]
     visible = [(index, row, plain) for index, (row, plain) in enumerate(rows) if plain]
     plain = "\n".join(line for _, _, line in visible)
@@ -43,7 +47,9 @@ def screen_reason(mode, raw, expected=None):
         return "skipped busy"
     if draft:
         return "skipped input-not-empty"
-    if len(visible) < 3 or not FOOTER.fullmatch(visible[-1][2].strip()):
+    footer = visible[-1][2].strip() if visible else ""
+    if len(visible) < 3 or not (FOOTER.fullmatch(footer) or
+                                (expected is not None and re.fullmatch(WARNING, footer))):
         return "skipped unknown-state"
     for index in range(len(visible) - 2, -1, -1):
         row_index, row, composer = visible[index]
@@ -57,7 +63,7 @@ def screen_reason(mode, raw, expected=None):
     if status_index is None:
         return "skipped unknown-state"
     if expected is not None:
-        if not composer.startswith("› ") or row.rstrip().endswith(" " + PLACEHOLDER):
+        if not composer.startswith("› ") or composer == PLACEHOLDER_TEXT:
             return "skipped unknown-state"
         wrapped = visible[index + 1:status_index]
         # Continuation rows belong to the composer only when contiguous and
@@ -75,7 +81,7 @@ def screen_reason(mode, raw, expected=None):
         return "skipped unknown-state"
     if composer == "›":
         return "ready"
-    if composer == "› Ask Codex to do anything" and row.rstrip().endswith(" " + PLACEHOLDER):
+    if composer == PLACEHOLDER_TEXT and (unstyled_orca or row.rstrip().endswith(" " + PLACEHOLDER)):
         return "ready"
     return "skipped input-not-empty" if composer.startswith("› ") else "skipped unknown-state"
 
