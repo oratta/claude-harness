@@ -151,7 +151,7 @@ Orca の最初の送信には既存の `terminal send --text … --enter` を使
 
 完走試験の起動ブロックから、既存の `verified.json` の絶対パスを dispatch へ明示する。dispatch は証跡から `preview_worktree`（`cwd`）・`candidate_head`（`head`）・`worker_run` を得て、証跡のパスと対象の子 issue の完全 URL とともに、初回・reply 再起動の `$develop` 入力へ載せる。子のシェルや tool shell の環境継承に依存せず、短いシェル起動行はそのまま使える。子は自身の実読込 cache・選択した一時 home を既存の固定コマンドで候補と照合し、その子の URL と `--preview-worktree` を指定して開始時の版検査を行う。記録先ごとの印の発行順を維持し、再起動でもその子の印を確認する。候補指定を省略する通常の起動と既存端末への通常 reply には候補試験の条件を加えない。
 
-子 #19 は Codex 本体の照合が `preview` でも Claude の W が marketplace の手順書を読んだと報告した。候補に固定されていたのは Codex executor の `worker_run` で、Claude の例には「同じ plugin」とだけあり、候補元と役の実読込元の照合が指示されていなかった。配布後の一致を前提にすると、マージ前の候補だけで混在構成を通した証拠が残らない。完走試験の Codex 本体が Claude の役を起こすときは、照合した元 worktree の launcher、同じ plugin の `--plugin-dir`、同じ候補に結び付く既存の Claude launcher probe を使い、渡す役指示でもその root の正本を読むよう明示する。launcher は既に plugin の内容を probe に束縛し `claude -p` に `--plugin-dir` を渡す。実際に読んだ出所を子の役の記録と突き合わせ、marketplace を読んだ場合や出所が欠測なら候補版だけの完走は未確認とする。通常の Claude 設定やインストール先を変える必要はない。
+子 #19 は Codex 本体の照合が `preview` でも Claude の W が marketplace の手順書を読んだと報告した。候補に固定されていたのは Codex executor の `worker_run` で、Claude の例には「同じ plugin」とだけあり、候補元と役の実読込元の照合が指示されていなかった。配布後の一致を前提にすると、マージ前の候補だけで混在構成を通した証拠が残らない。完走試験の Codex 本体が Claude の役を起こすときは、照合した元 worktree の launcher、同じ plugin の `--plugin-dir`、同じ候補に結び付く Claude launcher probe を使う。一致する probe が無い場合は群 18 の手順で作る。役指示でもその root の正本を読むよう明示する。launcher は既に plugin の内容を probe に束縛し `claude -p` に `--plugin-dir` を渡す。実際に読んだ出所を子の役の記録と突き合わせ、marketplace を読んだ場合や出所が欠測なら候補版だけの完走は未確認とする。通常の Claude 設定やインストール先を変える必要はない。
 
 ### 単発と Codex 子は完走試験の開始手順を共有する（群 17）
 
@@ -181,9 +181,21 @@ thread/start の応答期限を通常の RPC 15 秒から分離し、20 秒の�
 
 cdx/sbscllm の候補は従来の明示登録・オン・更新成功を満たす home に限る。その home の実際の dev-workflow cache を CLI の導入情報から特定し、既存 develop-procedure-freshness の対象集合・指紋比較・preview_tuple/valid_preview を再利用する。取得した origin/main の tip を固定して、(1) main と同一内容なら適格、(2) 有効な既存 mark-preview 印なら適格、(3) main の第一親の過去履歴と同一なら古い版として除外、(4) 未発見・履歴不足・取得不能等の判定不能なら除外、の順とする。無効な印は警告して通常判定へ戻すので main と同一なら通る。開始時 check の判定不能時の続行は起動候補へ移植しない。未導入・由来不明も除外し、候補なしは既存 exit 1。cld と develop の構成選択は維持する。
 
-preview の印は既存の6フィールドのままとし、試験 home の実 cache を loaded-plugin-root、候補の linked worktree を preview-worktree、試験対象 issue を record として既存 mark-preview で発行する。印の置き場はその worktree 専用 git-dir の一ファイルだけ。起動選択では home の CLI 導入情報に明示された local marketplace の登録元 worktree に限ってこのファイルを読む（他 home/cache/git-dir を探索しない）。既存 valid_preview に実 cache root・その登録元 worktree・印に記録された正規化済み record_url を渡し、schema/パス/HEAD/三者の指紋を含む6フィールドの一致を再検証する。local 登録元でない・一意でない場合は preview 不適格。印の有無だけで通さず、候補選択用の新しい印・期限・署名・例外フラグは作らない。
+preview の印は既存の6フィールドのままとし、試験 home の実 cache を loaded-plugin-root、候補の linked worktree を preview-worktree、試験対象 issue を record として既存 mark-preview で発行する。置き場と記録先ごとの読み分けは群 18 の決定に従う。起動選択は home の CLI 導入情報に明示された local marketplace の登録元 worktree に限って印を読み、実 cache root・登録元 worktree・正規化済み record_url を含む6フィールドを再検証する。local 登録元でない・一意でない場合は preview 不適格。
 
-既存 check CLI は record/preview-worktree の明示を要し、判定不能でも続行するため、終了コードだけを起動適格性には使えない。最小の接続は既存比較・印検証を内部で共用することであり、公開 check/mark-preview の入力・保存形式・判定を変えない。起動口には試験 issue を指定する引数が無いので、印の record_url は意図した候補を読む宣言の出典として検証する。現在の作業 issue と同じかは launch 前の準備で照合し、各本体/子の開始時にも従来どおり実記録先を明示した check を行う。起動選択の合格で開始時検査や品質を代替しない。
+既存 check CLI は record/preview-worktree の明示を要し、判定不能でも続行するため、終了コードだけを起動適格性には使えない。公開 check/mark-preview の入力と終了コードを保ち、既存比較・印検証を内部で共用する。起動口には試験 issue を指定する引数が無いので、印の record_url は意図した候補を読む宣言の出典として検証する。現在の作業 issue と同じかは launch 前の準備で照合し、各本体/子の開始時にも実記録先を明示した check を行う。起動選択の合格で開始時検査や品質を代替しない。
+
+### 群 18 の決定
+
+[候補 `242f5d1e` の実機一覧の最後の 3 件](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7330233109) では、子 23・4 は介入なしで Draft PR からゲート合格まで進んだ。子 26・27 を続けて起動すると、子 27 の印が子 26 の印を上書きし、子 26 の開始時検査は `continue` になった。
+
+既存の6フィールドの JSON を、候補 linked worktree 専用 git-dir の `develop-procedure-previews/<hash>.json` に記録先ごとに格納する。キーの `<hash>` は既存規則で正規化した URL の UTF-8 の SHA-256 小文字16進表記とする。記録先別のファイルにすると、共有 JSON の読み取り・更新・書き戻しを排他する必要がない。同一ディレクトリ内の一時ファイルから原子的に置き換え、同じキーの同時発行は最後に置き換えた完全な印を採用する。別キーは互いに残る。発行失敗は既存印を保つ。発行・検査による自動削除は行わず、個別の取り消しは当該キーのファイルを削除する。元 worktree の削除で印の置き場も失われる。
+
+旧 `develop-procedure-preview.json` は読取互換とし、同じ URL の新ファイルが存在しない場合だけ、その URL の印として従来の照合を行う。新ファイルが壊れていても同じ URL の旧印へは戻らない。旧印も残る URL を取り消す場合は該当する旧印も削除する。新規発行は旧ファイルを更新・削除しない。記録先付きの `check` は該当キーだけを使う。記録先を受け取らない `cdx` / `sbscllm` は、同じ登録元と実 cache に対し候補ディレクトリ内の正しいキーを持つ印、または新ファイルに置き換わっていない旧印のいずれかが全項目で一致すれば適格とする。他の記録先の破損印は、有効な印の判定を妨げない。
+
+子 27 のログでは、起動検証の照合処理と不一致を確認した後、`--verify` の実行を挟まず最終発言に進んだ。子 23 の再開ターンには `--verify` の実行、同じ組での通常起動、工程進行がある。子 27 が実際に読んだ Codex 本体の役起動手順は既存証跡を渡して不一致なら起動しないと指示し、不一致時に作り直す手順がその箇所に無かった。通常起動を拒否する launcher の照合は保つ。子は証跡が無いか検証済みの組に一致しないとき、候補と同じ launcher・`--plugin-dir`、解決済みの担当・role・model・起動 mode の小さい上限付き `--verify` を前景で実行する。試験の外部領域に証跡を出し、exit 0・`verification_approved: true` を得てからその証跡で通常起動する。既存の一致証跡は再利用する。probe が失敗した場合は理由と再開条件を報告し、その依頼の役起動を止める。単発試験の準備・開始時検査・候補照合は従来どおりとする。
+
+子 27 は `epic-child-stop.md` の状態行規則をツール出力で受け取ったが、最終発言でその行を省いた。後続の `task_complete` にも同じ発言が入っていた。子 23 では現行ターンの終端に `状態: 主の返事待ち — ...` があり、親が `stopped` を返した。Codex の同期は完了ターンの最終発言に有効な状態行がある場合だけ状態を保存する。`wait --watch-stopped` は同期した現世代の状態から主の返事待ちや所定の依存待ちを拾う。子 27 の欠落は、規則を一度も読めなかったことや、親が有効な行を読み落としたことでは説明できない。子がターンを終える経路で規則を適用できるよう、Codex 本体の手順で `nested` の子に毎通常ターン冒頭の参照と最終発言直前の書式確認を指示し、候補試験の共通入口と Claude 起動検証の失敗分岐からも参照する。主の返事・操作が必要な場合は `主の返事待ち`、必要な操作がない中断の報告は `作業報告` とする。声かけ予約文は既存の例外とする。親は状態行の無い発言から停止や完了を推定しない。
 
 PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残し、重複実装しない。指揮役のモデル・推論の既定は実機一件の token/週次使用率/compact の結果から選び、README の CDX_DEFAULT_ARGS の推奨設定と選定根拠にする。実行ファイルに個人のフラグを固定しない。二アカウントの実認証・登録が必要な出力は主の操作として扱う。
 
@@ -209,7 +221,7 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 候補を commit 後、試験 process だけに CLAUDE_ACCOUNTS_FILE を設定し、repo 外の試験用登録簿へ既存の `accounts.sh codex add <id> --home <一時homeの絶対パス>` で登録する。登録するのは準備した一時 home だけで、通常 home は含めない。親に一時 CODEX_HOME を設定するだけで子への配布済みとしない。usage の試験用保存先も既存指定で外部へ向け、認証はこの home の既存 symlink から使い、通常登録簿をコピー・更新しない。Orca/tmux の実起動コマンドへこの登録簿指定を明示し、rc が解除しないことを確認する。
 
-各試行の直前に、実読込 cache と元 linked worktree を、その試行の記録先を明示した既存 mark-preview/check に渡す。印は一ファイルなので、別 home/cache/HEAD/記録先へ変わるたび再発行し、一つの印を複数 tuple に使い回さない。子の launch 前に印の記録先とその ready issue の一致を確認する。cdx の selected account/home と CLI plugin list の実 root/指紋を控え、子の保存 account/home、cwd/thread と対応させる。通常 home を選ばないことと候補版を読むことの両方を確認する。reply/relaunch も保存 home だけの登録簿指定で固定する。試験 repo の cwd に変えても実読込元はこの候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。印は品質合格の証明ではない。
+実読込 cache と元 linked worktree を、その試行の記録先を明示した既存 mark-preview/check に渡す。別 home/cache/HEAD で同じ記録先を使うときは、その組で印を再発行する。子の launch 前にその ready issue に対する印が発行済みであることを確認する。cdx の selected account/home と CLI plugin list の実 root/指紋を控え、子の保存 account/home、cwd/thread と対応させる。通常 home を選ばないことと候補版を読むことの両方を確認する。reply/relaunch も保存 home だけの登録簿指定で固定する。試験 repo の cwd に変えても実読込元はこの候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。印は品質合格の証明ではない。
 
 試験の開始 `$develop` 入力に、印に使った元 worktree および `verified.json` の絶対パスと、その試行の記録先 URL を添え、実読込 dev-workflow plugin root の `references/codex-trial-start.md` を読むよう短く指示する。Codex 本体はその共通手順の固定コマンドで証跡を候補 HEAD、実読込 cache、元 worktree、委譲 helper と照合し、既存の hook 検査部品で候補の依存を確かめる。照合に失敗したら開始・委譲を止める。本体は実際に読んだ cache とその URL を使った開始時の `check` に同じ `--preview-worktree` を渡す。開始時は `preview`（main と同じ指紋なら `same`）が進行条件。途中の `check` は既存の版検査正本に従い、Draft PR 作成直後の `continue` では記録処理を経て進む。
 
@@ -217,7 +229,7 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 一時 config のトップレベルで `check_for_update_on_startup = false` とし、試験中の更新確認を抑える。認証リンクの成功後、同じ一時 home で一度 `codex plugin list --json` を実行し、初回の一覧取得を試験の準備に含める。群 8 の候補では、印を発行する前の `cdx --version` が `procedure-unknown` を返した。温めの成功後に、その試行の印を発行し、印の発行が成功してから試験用登録簿で `cdx --version` を実行する。いずれかの段が失敗した場合は結果を記録して起動を止める。選択側のタイムアウトと版の適格判定は既存の手順に従う。
 
-同じ候補 worktree でエピックの子 A・B を起動するときは、A の issue URL で印を発行して A を起動し、A 自身の開始時の `check` が A の issue URL で `status=preview`（main と同一なら `same`）を返したことを確認してから、B の issue URL で印を再発行して B を起動する。B 自身の開始時の `check` でも B の issue URL で同じ判定を確認する。実機記録に両方の issue URL と各子の判定を残す。`check` は `continue` でも exit 0 を返すため、成立条件は出力の `status` で確認する。順序を固定するのは開始時検査までで、子の実装は並行できる。
+群 6.3・6.4 では、main と異なる指紋の同じ候補で二件以上の Codex 子の印を発行し、先の子の開始時検査の結果を待たずに続けて起動する。再現条件を確かめるため、先の子の検査より前に後の子の印を発行する。各子自身の `check` が、各子の issue URL と同じ候補元を使い exit 0・`preview` を返した証拠を残す。子 27 の再現では、不一致の既存起動検証から再発行・役の起動まで進むこと、主への質問でターンを終える場合は有効な状態行を親が `stopped` として拾うことも確認する。
 
 ### PATH と試験の順番
 

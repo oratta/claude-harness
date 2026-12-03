@@ -7,6 +7,8 @@
 
 本体別の `op:idle-config` は、実効値の on/off がともに不明なとき、`reply-after-idle.md` の「開始時の設定」に従って開始コメントに「未確認」と一度記録して続行しなければならない（MUST）。on 判明、設定の検査・適用失敗、および本体と役の設定対象は同正本に従う。
 
+Codex の子が Claude 役を起こす際の手順は、通常起動に一致する起動検証が無ければ、同じ実 CLI・plugin・担当・role・model・mode で既存 launcher の上限付き `--verify` を実行し、成功後に役を起こすよう指示する（MUST）。`references/claude-role-launch.md` と Codex 本体の役起動の説明でこの分岐を明示する。候補試験では実読込 cache の共通開始手順からその分岐へ進み、固定照合した候補の launcher と `--plugin-dir` を使う。
+
 #### Scenario: 仕様不要の通常判断
 - **WHEN** W が既存 develop に従い仕様化判断をしないと理由付きで返す
 - **THEN** 本体はその記録を使って既存 develop の実装工程へ進み、adapter は仕様 artifact や R1 承認を追加要求しない
@@ -30,6 +32,11 @@
 #### Scenario: Codex 本体でアイドル時の設定の検査または適用が失敗する
 - **WHEN** Codex 本体が `op:idle-config` を行い、設定の検査または必要な適用が失敗する
 - **THEN** 実効値を観測できない場合も、対象と失敗理由を記録して開始を止める
+
+#### Scenario: Codex 子の Claude 役の検証証跡が無いか一致しない
+- **WHEN** Codex 子に Claude の役が解決され、通常起動を許す証跡が無い、または証跡が現在の候補などの組に一致しない
+- **THEN** 子は一致する組で `--verify` を実行し、exit 0 と `verification_approved: true` を確認してから外部に生成した証跡で同じ役の通常起動へ進む。一致する既存証跡は再利用する
+- **AND** 作り直しに失敗した場合は原因と再開条件を報告し、その役を起こさない。上限解除や別 provider・account・model による代行は行わない。役の実読込元と工程の品質は既存の証拠で確認する
 
 ### Requirement: worktree の版を Codex 本体で隔離検証する手順を持つ
 Codex 向け文書は、明示指定した worktree とログイン済み account home を使い、新しい一時 CODEX_HOME へ local marketplace と dev-workflow を導入する手順を提供しなければならない（MUST）。実ホームの設定・キャッシュを変えず、認証の中身を表示・複製・記録せず、インストール結果と読込元の一致を照合しなければならない（MUST）。端末固有の絶対パスを公開例に固定してはならない（MUST NOT）。共通の worktree 文書から案内し、既存の品質正本を参照する。
@@ -92,6 +99,7 @@ Orca/tmux と Orca の両親 CLI の下の Codex 子で、初回入力と親 rep
 - **WHEN** 群 6.3 または 6.4 で、当該子の issue に対して候補の印を発行し、Codex 子を初回起動または reply で再起動する
 - **THEN** 状態記録と現行 thread の最初の入力で候補情報と子の URL を照合する。子は実際に選ばれた一時 home と実読込 cache で固定の候補照合を行い、その子の URL と `--preview-worktree` 付きの開始時検査で `preview` または `same` を確認して進む。欠落・不一致や開始時の `continue` で進まず、候補を補う親の追加入力を要した試行は未達とする
 - **AND** 群 6.3・6.4 では main と異なる手順の指紋を持つ候補で、共通手順への指示が初回と再起動で届いたことと、子自身による `--preview-worktree` 付きの開始時検査が exit 0・`preview` を返したことを実機記録で照合する
+- **AND** 群 6.3・6.4 では同じ候補で二件以上の Codex 子を続けて起動する。先の子の開始時検査より前に後の子の印を発行し、各子自身の記録先で exit 0・`preview` が成立した証拠を残す
 - **AND** Orca の入力待ち、初回入力と親 reply の現行 thread への到達、および操作者の Enter が無いことを、端末観測・状態記録・入力イベントで照合する。再起動は新しい thread と保存 account/home を照合する
 
 #### Scenario: 試験開始後の版検査が continue を返す

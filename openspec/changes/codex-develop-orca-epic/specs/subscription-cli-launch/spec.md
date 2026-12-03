@@ -45,8 +45,12 @@ cdx/sbscllm は明示登録 home の実読込版を既存比較で「取得 main
 #### Scenario: 有効な候補版を試験用登録簿から選ぶ
 - **WHEN** 一時 home の候補版が main と異なり、その cache/source/HEAD に対する既存 mark-preview の印が有効で、CLAUDE_ACCOUNTS_FILE はその home だけを登録している
 - **THEN** cdx/sbscllm の Codex 候補として適格になり、通常 home は暗黙に追加されない。選んだ account/home と実読込 root/指紋、起動後の子 thread が対応する
-- **THEN** 既存 CLAUDE_ACCOUNTS_FILE で一時 home だけの登録簿を指定し、親の CODEX_HOME だけで配布済みとしない。印は実 cache に対して既存 mark-preview が元 linked worktree 専用 git-dir に発行した一ファイルを使う。CLI の明示 local 登録元だけから読み、既存検証で schema/root/worktree/HEAD/三者指紋/正規化 record_url を再照合する。他 home/cache/git-dir の探索、新しい印の形式や適格性 override は作らない
+- **THEN** 既存 CLAUDE_ACCOUNTS_FILE で一時 home だけの登録簿を指定し、親の CODEX_HOME だけで配布済みとしない。CLI の明示 local 登録元である元 linked worktree 専用 git-dir の記録先別の印を読む。schema/root/worktree/HEAD/三者指紋/正規化 record_url とそのファイルのキーが一致する有効印が一つ以上あれば適格とする。旧印は同じ URL の新ファイルが存在しない場合に限り全項目を照合する。他 home/cache/git-dir の探索や適格性 override は作らない
 - **THEN** 起動口には現在の作業 issue を指定する入力が無いため record_url は印の出典として検証し、現在の記録先との一致は試験準備と各本体/子の開始時 check で独立して照合する。印を品質合格と扱わない
+
+#### Scenario: 同じ候補の複数の記録先に印がある
+- **WHEN** ある記録先の印は破損または別 cache のものだが、同じ登録元の別の記録先の印はこの実 cache に対し全項目で有効である
+- **THEN** この home は起動選択で適格となる。各子の開始時 `check` は自身の URL の印で独立に判定する
 
 #### Scenario: 古い版と無効な preview を除外する
 - **WHEN** 有効印の無い過去 main の版、または main と異なる候補版に root/HEAD/指紋/record の破損した印や別 cache の印がある
