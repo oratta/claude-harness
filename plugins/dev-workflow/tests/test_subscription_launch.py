@@ -1,6 +1,7 @@
 """Subscription launch tests: all state belongs to temporary homes; CLIs are stubs."""
 import contextlib
 import io
+from hashlib import sha256
 import importlib.util
 import json
 import os
@@ -188,7 +189,9 @@ else:
                         '--preview-worktree', str(worktree),
                         '--record', 'https://github.com/example/harness/issues/1'],
                        env=self.env, capture_output=True, check=True)
-        return worktree, Path(self.git('rev-parse', '--absolute-git-dir', cwd=worktree)) / 'develop-procedure-preview.json'
+        directory = Path(self.git('rev-parse', '--absolute-git-dir', cwd=worktree))
+        key = sha256(b'https://github.com/example/harness/issues/1').hexdigest()
+        return worktree, directory / 'develop-procedure-previews' / f'{key}.json'
 
     def codex(self, sid='work', used=40, five=10, enabled=True, **extra):
         import base64
@@ -302,6 +305,26 @@ else:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.recorded('launch')[0]['home'], str(preview))
                 self.assertEqual([r['home'] for r in self.recorded('inventory')], [str(preview)])
+
+    def test_preview_discovery_isolates_broken_marks_and_checks_key(self):
+        home = self.codex()
+        _, mark = self.preview(home)
+        legacy = mark.parent.parent / 'develop-procedure-preview.json'
+        original = mark.read_text()
+        legacy.write_text(original)
+        mark.write_text('{broken')
+        wrong_key = mark.with_name('0' * 64 + '.json')
+        wrong_key.write_text(original)
+        self.assert_no_candidate('procedure-unknown')
+        mark.unlink()
+        self.assertEqual(self.run_cli().returncode, 0)
+        legacy.unlink()
+        valid = json.loads(original)
+        valid['record_url'] = 'https://github.com/example/harness/issues/2'
+        second = mark.with_name(sha256(valid['record_url'].encode()).hexdigest() + '.json')
+        second.write_text(json.dumps(valid))
+        mark.write_text('{broken')
+        self.assertEqual(self.run_cli().returncode, 0)
 
     def test_broken_preview_rejected_but_fetched_main_still_passes(self):
         home = self.codex()

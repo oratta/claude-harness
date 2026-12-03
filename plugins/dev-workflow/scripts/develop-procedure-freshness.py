@@ -8,11 +8,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import urlsplit, urlunsplit
 
 SKILL = 'skills/develop/SKILL.md'
 PREFIX = 'plugins/dev-workflow/'
-MARK = 'develop-procedure-preview.json'
+LEGACY_MARK = 'develop-procedure-preview.json'
+MARKS = 'develop-procedure-previews'
 
 
 def run(*args, **kwargs):
@@ -82,7 +84,7 @@ def preview_location(worktree):
     common = Path(git(worktree, 'rev-parse', '--git-common-dir').decode().strip())
     if directory == (worktree / common).resolve():
         raise ValueError('共有 git-common-dir には印を発行できません: linked worktree を指定してください')
-    return directory / MARK
+    return directory
 
 
 def preview_identity(args, loaded, worktree):
@@ -94,9 +96,57 @@ def preview_identity(args, loaded, worktree):
                 procedure_fingerprint=loaded, record_url=args.record)
 
 
-def preview_tuple(args, loaded):
-    worktree = Path(args.preview_worktree).resolve()
-    return preview_location(worktree), preview_identity(args, loaded, worktree)
+def mark_path(directory, record):
+    key = hashlib.sha256(record.encode('utf-8')).hexdigest()
+    return directory / MARKS / f'{key}.json'
+
+
+def write_mark(path, value):
+    path.parent.mkdir(exist_ok=True)
+    temporary = tempfile.NamedTemporaryFile(dir=path.parent, mode='w', encoding='utf-8',
+                                            delete=False)
+    staging = Path(temporary.name)
+    try:
+        with temporary:
+            temporary.write(json.dumps(value, ensure_ascii=False) + '\n')
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def present(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def preview_paths(directory, record):
+    legacy = directory / LEGACY_MARK
+    if record is not None:
+        path = mark_path(directory, record)
+        yield path if present(path) else legacy
+    else:
+        yield from (directory / MARKS).glob('*.json')
+        if present(legacy):
+            yield legacy
+
+
+def matching_mark(path, directory, expected):
+    actual = json.loads(readable(path))
+    if not isinstance(actual, dict) or type(actual.get('schema_version')) is not int:
+        raise ValueError('印の tuple 不一致')
+    record = actual.get('record_url')
+    if not isinstance(record, str):
+        raise ValueError('印の記録先が不正')
+    canonical = record_url(record)
+    if actual != dict(expected, record_url=expected['record_url'] or canonical):
+        raise ValueError('印の tuple 不一致')
+    keyed = mark_path(directory, canonical)
+    if path == directory / LEGACY_MARK:
+        return not present(keyed)
+    return path == keyed
 
 
 def valid_preview(args, loaded):
@@ -104,30 +154,19 @@ def valid_preview(args, loaded):
         return False
     try:
         worktree = Path(args.preview_worktree).resolve()
-        path = preview_location(worktree)
+        directory = preview_location(worktree)
+        expected = preview_identity(args, loaded, worktree)
+        for path in preview_paths(directory, args.record):
+            try:
+                if matching_mark(path, directory, expected):
+                    return True
+                raise ValueError('印のキー不一致または旧印の置換済み')
+            except (OSError, ValueError) as exc:
+                print(f'警告: マージ前の印を無視します: {exc}', file=sys.stderr)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         if args.record is not None:
             print(f'警告: マージ前の印を無視します: {exc}', file=sys.stderr)
-        return False
-    try:
-        actual = json.loads(readable(path))
-        expected = preview_identity(args, loaded, worktree)
-        if args.record is None:
-            # Launch has no issue argument. Require the mark's record to be canonical.
-            record = actual.get('record_url') if isinstance(actual, dict) else None
-            if not isinstance(record, str):
-                raise ValueError('印の記録先が不正')
-            expected['record_url'] = record_url(record)
-        if actual != expected or type(actual.get('schema_version')) is not int:
-            raise ValueError('印の tuple 不一致')
-        return True
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        if args.record is None:
-            if not isinstance(exc, FileNotFoundError):
-                print('警告: マージ前の印を無視します', file=sys.stderr)
-        else:
-            print(f'警告: マージ前の印を無視します: {exc}', file=sys.stderr)
-        return False
+    return False
 
 
 def emit(status, **fields):
@@ -233,8 +272,10 @@ def main():
         args.loaded_plugin_root = Path(args.loaded_plugin_root).resolve()
         loaded = fingerprint(args.loaded_plugin_root)
         if args.command == 'mark-preview':
-            path, value = preview_tuple(args, loaded)
-            path.write_text(json.dumps(value, ensure_ascii=False) + '\n', encoding='utf-8')
+            worktree = Path(args.preview_worktree).resolve()
+            directory = preview_location(worktree)
+            value = preview_identity(args, loaded, worktree)
+            write_mark(mark_path(directory, args.record), value)
             emit('preview-marked', **value)
             return 0
         if args.comparison_repo:

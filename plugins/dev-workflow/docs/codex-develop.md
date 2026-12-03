@@ -317,8 +317,8 @@ env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL 
 入口確認用の read-only profile は保持し、完走試験用の別の一時 home では主が承認した書込・network 権限と
 hook 設定を適用する。同じ準備ブロックの `verified.json` を使う。試行の ready issue ごとに、
 実際に読む cache（`installed_path`）、元の linked worktree（`cwd`）、その issue の完全 URL を既存
-`mark-preview` に渡す。同じ候補で複数の子を起動する場合は、先の子自身の開始時判定を確認してから、
-次の子の URL で印を発行する。
+`mark-preview` に渡す。同じ候補で複数の子を起動する場合も、各子の URL で印を発行してからその子を起動する。
+別の記録先の印は並行して発行できる。保存先と個別の取り消しは[版検査の正本](../skills/develop/references/procedure-freshness.md)に従う。
 
 一覧取得が exit 0 になった後、準備時の `harness_worktree`（`verified.json` の `cwd`）を維持し、
 `loaded_plugin_root` に同ファイルの `installed_path`、`record_url` に試行の issue の完全 URL、

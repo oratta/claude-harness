@@ -35,9 +35,13 @@ python3 <plugin-root>/scripts/develop-procedure-freshness.py mark-preview \
 # 検査にも --preview-worktree <元worktree-root> を明示する
 ```
 
-発行は読込元・元 worktree の `plugins/dev-workflow`・元 HEAD tree の3者の指紋一致が必要。発行成功は exit 0、不一致・入力不備は 2（未コミット対象は先に commit）。印は元 worktree の `git rev-parse --absolute-git-dir` 配下の `develop-procedure-preview.json` 1個だけ。tracked ファイル・共有 git-common-dir・キャッシュへの保存や自動探索はしない。
+発行は読込元・元 worktree の `plugins/dev-workflow`・元 HEAD tree の3者の指紋一致が必要。発行成功は exit 0、不一致・入力不備は 2（未コミット対象は先に commit）。印は元 worktree の `git rev-parse --absolute-git-dir` 配下の `develop-procedure-previews/<hash>.json` に保存する。キーは正規化 URL の UTF-8 の SHA-256 小文字16進表記。同じディレクトリの一時ファイルから原子的に置き換え、発行失敗時は既存印を保つ。同じキーを同時に発行した場合は最後に置き換えた完全な印を使う。別の記録先の印は並行して発行できる。
 
 6フィールドは `schema_version: 1`、`loaded_plugin_root`（実体絶対パス）、`worktree_root`（実体絶対パス）、`worktree_head`（完全 OID）、`procedure_fingerprint`（`sha256:<hex>`）、`record_url`（正規化 URL）。検査時は全フィールドと現在の3者の指紋を再照合する。無効・読取不能な印は警告し通常判定へ戻る。同じ tuple は再利用可。別 worktree・別キャッシュ・別記録先、HEAD 変更・対象改変・移動後には再発行する。印は候補を意図して読む宣言であり、テスト成功の証明ではない。署名・期限・使用回数制限は設けない。
+
+`check` は記録先のキーだけを検索する。同じ URL の新ファイルが無い場合は旧 `develop-procedure-preview.json` も全項目を照合する。破損を含め新ファイルが存在する場合は、その URL の旧印を使わない。記録先の引数を持たない `cdx` / `sbscllm` は明示 local 登録元の linked worktree だけを調べ、正しいキーと全項目が一致する印、または置換前の有効な旧印が一つ以上あれば適格とする。
+
+取り消すときは該当キーのファイルを削除する。同じ記録先の旧印が残っていれば併せて削除する。発行・検査は旧印や他のキーを自動削除しない。元 worktree を削除すると専用 git-dir の印も失われる。
 
 ## 取得不能・判定不能と投稿失敗
 
