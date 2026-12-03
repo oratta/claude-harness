@@ -679,8 +679,8 @@ class WorktreeDocsTests(unittest.TestCase):
     def test_terminal_trial_documents_folder_trust_in_temporary_home(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
         preparation = guide.split('"$dispatch" launch', 1)[0]
-        for token in ('群 6.4', '承認済みの試験フォルダ', 'CODEX_HOME=',
-                      'Trust this folder?', '子の作業場所', '通常の home'):
+        for token in ('群 6.4', '承認済みの試験フォルダ', 'config.toml', 'trust_level = "trusted"',
+                      'projects.', 'codex app-server', 'lsof', 'kill -TERM', '再確認', '通常の home'):
             self.assertIn(token, preparation)
         self.assertNotIn('/Users/', preparation)
 
