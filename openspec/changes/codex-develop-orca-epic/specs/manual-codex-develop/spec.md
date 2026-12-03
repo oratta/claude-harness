@@ -62,7 +62,17 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 ### Requirement: Codex 本体の単発とエピックの実機証拠を区別して残す
 Codex 本体の完走は、単発の Draft PR とゲート、Orca/tmux の Codex 子の起動・入力・状態・終了、Orca の Codex/Claude 親のエピックの結果で検証しなければならない（MUST）。工程・コメント種別、指揮役の token・週次使用率・compact と再読、未達を記録しなければならない（MUST）。
 
+Orca/tmux と Orca の両親 CLI の下の Codex 子で、Draft PR からゲート合格まで介入なしで進んだ証拠を残す（MUST）。
+
 完走試験の開始には、初回入力の固定コマンドでの候補照合成功と、開始時の `check` の `preview` または `same` が必要である（MUST）。共通ルールの管理区画の欠落・重複・逆順も開始前に検出する。途中の `check` は通常の版検査の正本に従う（MUST）。
+
+#### Scenario: Codex 子のゲートを途中から手で進めた
+- **WHEN** Codex 子が Draft PR を作った後、手動 Enter やゲートを再開するための親の入力を受けてからゲートを通過する
+- **THEN** PR とゲートの結果を記録し、介入なしの実機完走は未達とする
+
+#### Scenario: Codex 子が介入なしでゲートを通る
+- **WHEN** Codex 子が Draft PR から手動 Enter や親・操作者からのゲート再開入力を挟まず同じ PR/HEAD の Ready と `agent-review:passed` に進む
+- **THEN** ゲートの記録と子のターンを照合し、補足が生じた場合は同一ターンでの回収と fresh G への受け渡しを確かめる。題材所定の親 reply と別途の主の返事・マージは既存要件に従う
 
 #### Scenario: 候補版で完走試験を準備する
 - **WHEN** マージ前の候補を使って完走試験を準備する

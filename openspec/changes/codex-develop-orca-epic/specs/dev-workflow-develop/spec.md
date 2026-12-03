@@ -7,6 +7,8 @@ SKILL.md の (4) の Status 表から必読にした `skills/develop/references/
 
 レビュー結果は新しい G の起動指示に渡さなければならない（MUST）。Claude の G は照合と振り分けの新しい G に前の Gate Result とともに渡し、Codex の G は新しい phase `gate` の入力に渡す。従来経路（`レビュー経路: 従来` または行が無い G）のレビュー起動手順は従来の `gate-runner.md` に従う。
 
+Codex 本体は G の正式な Gate Result を受け取ってから Status を処理し、補足要求でも本体が phase `review` の選択・記録・fresh reviewer の起動を行う（MUST）。対象の PR と固定 HEAD、元の三表、一周目の区画・ID、残差、補足済み回数を既存契約どおり引き継ぎ、残差だけを補わせる。補足の結果を `op:role-wait` で同じターン内に回収し、前の Gate Result と結果・実行証拠を fresh G に渡す（MUST）。G にレビュアーの待機や結果の中継を任せてはならない（MUST NOT）。補足の上限と `review-incomplete` の終端は既存契約に従う。この待機を理由に親エピックの返事を要求してはならない（MUST NOT）。
+
 `pr-review-gate/stages/triage.md` と `pr-review-gate/stages/review-run.md` は同じ adapter 経路の記録形式を示さなければならない（MUST）。`レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` の `<light|full>` は手順 2-0 の判定。executor が `codex` なら `<model>` は `<requested>→<resolved>` とし、同じコメントに `実効モデル: <実効値>（観測元: <観測元>）` を添える。欠測欄（null、観測元の `unavailable` を含む）は「未観測」と記録する。executor が `claude` なら従来の model 値を使う。
 
 #### Scenario: claude-default が選ばれる
@@ -28,6 +30,10 @@ SKILL.md の (4) の Status 表から必読にした `skills/develop/references/
 #### Scenario: 回帰テスト
 - **WHEN** `bash scripts/test.sh` を実行する
 - **THEN** `gate-runner.md`・`SKILL.md` とその必読先・`codex-develop.md`・`pr-review-gate/stages/triage.md`・`pr-review-gate/stages/review-run.md` の上記文言を照合する bats を含めて exit 0 になる
+
+#### Scenario: Codex 本体が補足要求を処理する
+- **WHEN** 照合と振り分けの G が、固定 HEAD の一周目の三表の残差を添えて正式な `needs-reviewer` を返す
+- **THEN** 本体が dispatch を記録し、同じレビューの不足分だけを補う fresh reviewer を起こす。本体が同じターン内に結果を回収して検査し、前の Gate Result と補足結果を fresh G に渡す。残差が残る `review-incomplete` なら pending のまま止め、再補足も合格処理も行わない
 
 ### Requirement: 子への声かけ文と返事の形は一か所の定義を共有する
 
