@@ -446,6 +446,23 @@ dispatch は候補内の runtime helper で guard の配布元と依存を確認
 選ばれた一時 home の手順 cache は子の版検査と記録に使う。
 
 起動前に、承認済みの一時 home に準備した既存の `hooks.json` と guard の参照先を確認する。
+
+群 6.3 と群 6.4 の Codex 子は、起動前にフォルダの信頼を確認する。一時 home ごとに、操作者が
+承認済みの試験フォルダの絶対パスを `trial_child_dir`、一時 Codex home の絶対パスを
+`trial_codex_home` に指定し、子の作業場所から Codex を開く。
+
+```bash
+(
+  cd "${trial_child_dir:?承認済みの試験フォルダの絶対パス}" || exit 1
+  CODEX_HOME="${trial_codex_home:?一時 Codex home の絶対パス}" codex
+)
+```
+
+`Trust this folder?` が出たら、画面のパスが承認済みの試験フォルダと一致することを確認してから
+操作者が信頼を登録する。子の作業場所ごとに同じ一時 home で開き直し、確認画面を挟まず
+入力欄が表示されることを確認して終了する。信頼の登録先は一時 home に限り、通常の home の
+設定は変更しない。フォルダの信頼を確認してから launcher の手順へ進む。
+
 `CLAUDE_ACCOUNTS_FILE` には、その一時 home だけを登録した試験用の登録簿の絶対パスを指定する。
 準備と起動の対象は、この一時 home と試験用の登録簿に限る。
 同じ候補と登録簿を使い、各 launcher の管理下にある試験用の親 worktree から実行する。
