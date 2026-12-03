@@ -2567,6 +2567,7 @@ stderr_has() {
   local home="$BATS_TEST_TMPDIR/codex" at=2026-11-30T00:00:00Z
   put_record 11 child_cli=codex "codex_home=$home" "codex_thread_id=$thread"
   mkdir -p "$home/sessions"
+  local rollout="$home/sessions/rollout-test-$thread.jsonl"
   jq -cn --arg a "$at" --arg w "$wt" --arg t "$thread" '
     def row($type; $payload): {type:$type,timestamp:$a,payload:$payload};
     def event($payload): row("event_msg"; $payload + {turn_id:"turn-1"});
@@ -2574,12 +2575,31 @@ stderr_has() {
     event({type:"task_started"}),
     event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:"親エピック #1122の判断（主の承認ではない）: 確認"}]}}),
     event({type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",phase:"final_answer",content:[{type:"Text",text:"状態: 主の返事待ち — 確認してください"}]}}),
-    event({type:"task_complete"})' > "$home/sessions/rollout-test-$thread.jsonl"
+    event({type:"task_complete"})' > "$BATS_TEST_TMPDIR/completed-rollout"
+  # A final answer fragment is insufficient while the current turn is active.
+  sed '$d' "$BATS_TEST_TMPDIR/completed-rollout" > "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]
+  jq -e '.turn_state == null' "$(rec_of 1122 11)"
+
+  # A completed turn without a state line is also insufficient.
+  jq -c 'if .payload.item.id == "msg_stop" then
+    .payload.item.content[0].text = "確認しました" else . end' \
+    "$BATS_TEST_TMPDIR/completed-rollout" > "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]
+  jq -e '.turn_state == null' "$(rec_of 1122 11)"
+
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-2"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_2" else . end' \
+    "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
   gh_seq 11 open
   run dispatch wait --timeout 0 --watch-stopped 11
   [ "$status" -eq 0 ]
   [[ "$output" == stopped\ 11* ]]
-  jq -e '.turn_input.generation == 1 and .stop_uuid == "msg_stop"' "$(rec_of 1122 11)"
+  jq -e '.turn_input.generation == 2 and .stop_uuid == "msg_stop"' "$(rec_of 1122 11)"
   run dispatch child-log --last 11
   [ "$status" -eq 0 ]
   jq -e '.uuid == "msg_stop" and .stop_uuid == "msg_stop"' <<< "$output"

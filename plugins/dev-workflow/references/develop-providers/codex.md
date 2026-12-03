@@ -169,6 +169,6 @@ Codex 子は保存 account/home・cwd・thread/turn に対応する一本の rol
 <a id="op-child-state-sync"></a>
 ## op:child-state-sync
 
-親は `epic-child-state.sh --sync-codex <記録>` と呼ぶ。更新のロック中に保存 thread の現行 turn を選ぶ。子が自身の終端を同期するときは現行 turn も渡す。
+親は wait/reply/keepalive の判断直前に `epic-child-state.sh --sync-codex <記録>` を実行する。更新のロック中に保存 thread の現行 turn を選ぶ。子が自身の終端を同期するときは `epic-child-state.sh --sync-codex <記録> <現行 turn>` を実行する。
 
-`epic-child-state.sh --sync-codex <記録> <現行 turn>` を子の終了時と親の wait/reply/keepalive 判断直前に実行する。保存した CLI/account/home・cwd/thread と現行 turn に合う実入力・終端を同じ更新口に反映する。現世代の重複・旧世代・別実行の終端・通知を区別し、主が子へ直接入力した再開も照合する。Claude の Stop hook の実行は前提にしない。前景作業中のターン、別のターン、状態行のない終端から停止・完了状態を保存しない。親の `wait --watch-stopped` は同期した現行ターンの有効な状態から停止を拾う。
+保存した CLI/account/home・cwd/thread と現行 turn に合う実入力・終端を同じ更新口に反映する。現世代の重複・旧世代・別実行の終端・通知を区別し、主が子へ直接入力した再開も照合する。Claude の Stop hook の実行は前提にしない。前景作業中のターン、別のターン、状態行のない終端から停止・完了状態を保存しない。親の `wait --watch-stopped` は同期した現行ターンの有効な状態から停止を拾う。
