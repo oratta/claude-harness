@@ -319,3 +319,16 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
     grep -qF '各欄を独立に' "$file"
   done
 }
+
+@test "Codex child owns the whole supplemental reviewer handoff within its turn" {
+  local contract="$PLUGIN_DIR/skills/develop/references/gate-result.md" supplement
+  supplement="$(section "$contract" needs-reviewer)"
+  for required in '子の Codex 本体' 'phase `review`' 'dispatch 記録' '新しい独立レビュアー' \
+    '固定 HEAD' '元の三表' '残差' '補足済み回数' 'op:role-wait' '同じターン' \
+    '前の Gate Result と補足結果・実行証拠' 'fresh G' '親エピックの返事を要求しない'; do
+    grep -qF "$required" <<<"$supplement"
+  done
+  grep -qF '未回収のまま fresh G を起こさない' <<<"$supplement"
+  grep -qF 'reviewer を再起動しない' <<<"$(section "$contract" review-incomplete)"
+  grep -qF '残差を報告して工程を止め' <<<"$(section "$contract" review-incomplete)"
+}

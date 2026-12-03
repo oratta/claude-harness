@@ -671,7 +671,11 @@ class WorktreeDocsTests(unittest.TestCase):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', guide)
         self.assertIn('開始時の版検査', guide)
-        self.assertIn('selected=codex:', guide)
+        for token in ('trial_state_record', 'trial_registry', 'codex_account', 'codex_home',
+                      'codex_thread_id', 'worktree', 'session', 'codex-session-read.py',
+                      '再起動前', '新しい thread', '未達', 'スクロールバックは任意'):
+            self.assertIn(token, guide)
+        self.assertNotIn('/Users/', guide)
         readme = (ROOT/'plugins/dev-workflow/README.md').read_text()
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
         self.assertIn('procedure-comparison-unavailable', readme)

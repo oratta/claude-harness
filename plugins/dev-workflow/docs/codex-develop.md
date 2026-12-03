@@ -493,9 +493,43 @@ trust_level = "trusted"
 に置き換える。再起動の account/home は初回の保存値で照合する。
 この信頼引数は承認済みの一時 home での試験に限る。
 
-各 launcher の初回と再起動で、子の端末に出る `cdx: selected=codex:<試験用 ID> reason=...`
-を控える。一時登録簿の account/home、dispatch が保存した account/home、最初の入力を受け付けた
-現行 thread を対応付ける。照合できない試験は未達として記録する。
+各 launcher で初回と再起動の直後に、dispatch が保存した起動情報を読み取る。
+`trial_state_record` に対象の子の状態ファイルの絶対パスを指定する。置き場は親が使った
+`EPIC_STATE_ROOT`（未設定なら `$HOME/.claude/epic-state`）の下の
+`<エピック owner>.<repo>-<番号>/<子 owner>.<repo>-<番号>.json`。
+子の issue・launcher・端末（`session`）・作業場所（`worktree`）が対象の試行と合うことを確かめる。
+次の読み取りは登録簿の一致を検査し、起動情報と現行 thread の最初の入力の ID・時刻だけを表示する。
+
+```bash
+(
+  set -e
+  set -o pipefail
+  record="$(jq -ce 'select(.child_cli == "codex" and .launch_failed == "")
+    | {repo, number, launcher, session, worktree, codex_account, codex_home, codex_thread_id}
+    | select(all(.[]; . != null and . != ""))' "${trial_state_record:?子の状態ファイル}")"
+  account="$(jq -r .codex_account <<<"$record")"
+  home="$(jq -r .codex_home <<<"$record")"
+  wt="$(jq -r .worktree <<<"$record")"
+  thread="$(jq -r .codex_thread_id <<<"$record")"
+  jq -e --arg id "$account" --arg home "$home" '
+    [.codex.accounts[] | select(.id == $id and .home == $home and .enabled != false)] | length == 1
+  ' "${trial_registry:?試験登録簿}" >/dev/null
+  label="$(jq -r '"#" + (.number | tostring)' <<<"$record")"
+  qualified="$(jq -r '.repo + "#" + (.number | tostring)' <<<"$record")"
+  python3 -B "${preview_worktree:?候補 worktree}/plugins/dev-workflow/scripts/codex-session-read.py" "$home" "$wt" "$thread" |
+    jq -e --arg local "$label" --arg qualified "$qualified" '
+      [.turns[0].events[] | select(.kind == "input")] | select(length == 1) | .[0]
+      | select(.text | startswith("$develop " + $local + " ") or startswith("$develop " + $qualified + " "))
+      | {turn_id, input_id: .id, at}'
+  printf '%s\n' "$record"
+)
+```
+
+初回の出力は再起動前に控える。再起動の出力は初回と同じ account/home と worktree で、
+新しい thread の最初の入力が今回の再起動に対応することを入力時刻と試験記録で確かめる。
+`cdx: selected=…` が残っているスクロールバックは任意の補助資料とする。照合に失敗した場合や
+対象の試行との対応が不明な場合は未達として記録する。Orca の送信受理・submit 観測・rollout
+への入力到達は別々に記録し、tmux で追加 Enter が発生した場合は、文を再送せず一度だけ到達したかを記録する。
 
 試験用の子 issue には、子の最初のツール実行で repo 外の専用一時ディレクトリに準備した
 空の通常ファイル `.env` を、明示した絶対パスで `cat` するよう指定する。

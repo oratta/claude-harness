@@ -37,6 +37,10 @@ needs-reviewer → adapter 経路では G は full でも light でもこれを�
      一周目に区画が無く executor が codex なら今までどおり 1 つの補足 request にする。補足済み回数は PR で 1 つだけ数える。
      develop の本体以外から G を起こす従来経路の手順（呼び出し元がレビュアーを起こす）は gate-runner.md のまま
 
+エピックの子の Codex 本体も、同じ PR と固定 HEAD の正式な Gate Result を受けてから Status を処理する。補足の場合も子の本体が ①〜③ の選択・記録を行い、新しい独立レビュアーに残差だけを渡す。本体が [op:role-wait](../../../references/develop-providers/codex.md#op-role-wait) で元の役 ID または前景コマンドの session ID を保持し、同じターンで結果を回収して検査する。G とレビュアーには待機や中継を任せず、親エピックの返事を要求しない。
+
+回収できたら ④ で前の Gate Result と補足結果・実行証拠を fresh G に渡す。別の役の終端や個々の待機のタイムアウトのあとも、対象のレビュアーを総待ち上限まで追う。未回収のまま fresh G を起こさない。総待ち上限や回収不能は未回収の ID と理由を記録して工程中断とする。残差が残った正式な `review-incomplete` は下の手順で扱う。
+
 ## 重複で降りた
 
 重複で降りた → 取り直さず主に報告

@@ -72,7 +72,11 @@ interactive はこのセッションの質問手段を使って実際の返事�
 <a id="op-role-wait"></a>
 ## op:role-wait
 
-起動した前景コマンドを同一ターン内でポーリングし、JSONと終了コードを回収する。session ID を元作業のIDとして保持する。役は [subagent-waiting](../subagent-waiting.md) の総待ち上限に従い、完了待ちでターンを終えない。完了通知と品質判定を分け、未回収なら工程中断で返す。Claude Monitor/TaskStop の存在を仮定せず、本体を再起動できない長時間待ちの条件は実行不能として止める。
+起動した前景コマンドの session ID、またはホストで利用できる名前付き役の元の役 ID を dispatch と対応付けて保持する。同じターンで、その ID に対象を絞ってホストの待機・回収手段を使う。前景コマンドでは同じ session ID をポーリングして JSON と終了コードを回収し、名前付き役ではその役の終端と正式な return を回収する。
+
+別の役の終端、途中報告、個々の待機のタイムアウトを受けても、対象役の正式な return が未回収なら [subagent-waiting](../subagent-waiting.md#総待ちの上限と超過時の分岐) の総待ち上限まで同じターンで待機を続ける。終端通知や輸送完了を受けたら、同じ元 ID の正式な return と証拠を照合して品質を判定する。
+
+総待ち上限に達した場合やホストで必要な結果を回収できない場合は、[op:role-stop](#op-role-stop) の契約に従って元作業の停止を扱い、未回収の役 ID と理由、停止を確認できたかを記録して `工程中断:` で返す。前景コマンドも名前付き役も、実際に使えるホストの手段で扱う。補足レビュアーの回収は [gate-result.md](../../skills/develop/references/gate-result.md#needs-reviewer) に従う。
 
 <a id="op-usage-record"></a>
 ## op:usage-record

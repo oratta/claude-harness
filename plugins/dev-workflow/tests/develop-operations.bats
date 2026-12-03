@@ -351,3 +351,12 @@ PY
   grep -qE 'on の証拠も無い.*止まらずに進む.*「未確認」' <<<"$claude"
   grep -qE 'on と判明.*再起動.*off.*開始を止めて報告する' <<<"$claude"
 }
+
+@test "operations: Codex waits for the original role's formal return within the same turn" {
+  local wait
+  wait="$(sed -n '/^## op:role-wait$/,/^## op:usage-record$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
+  for required in '前景コマンドの session ID' '名前付き役の元の役 ID' '同じターン' '正式な return' \
+    '別の役の終端' '個々の待機のタイムアウト' '総待ち上限' '未回収の役 ID と理由' '工程中断'; do
+    grep -qF "$required" <<<"$wait"
+  done
+}
