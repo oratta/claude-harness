@@ -12091,6 +12091,8 @@ assert_codex_trial_prompt() {
   grep -Fx "preview_worktree=$BATS_TEST_TMPDIR/candidate source" "$input"
   grep -Fx "candidate_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$input"
   grep -Fx "worker_run=$BATS_TEST_TMPDIR/candidate source/plugins/dev-workflow/scripts/codex-worker.py" "$input"
+  [ "$(grep -Fc 'references/codex-trial-start.md' "$input")" -eq 1 ]
+  grep -F '実読込 dev-workflow' "$input"
 }
 
 @test "Codex trial: explicit missing proof fails before Orca terminal changes" {
@@ -12156,6 +12158,12 @@ assert_tmux_codex_launch_and_relaunch() {
     EPIC_TEST_CHILD_COMPARISON="$1" run dispatch launch --cli codex 1122 11
   fi
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  if [ "${3-}" != recovery ]; then
+    jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
+      "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$old.jsonl" > "$STUB_CFG/trial-input"
+    grep -F '$develop' "$STUB_CFG/trial-input"
+    [ "$(grep -Fc 'references/codex-trial-start.md' "$STUB_CFG/trial-input")" -eq 0 ]
+  fi
   assert_codex_child_guards
   assert_codex_comparison
   assert_short_codex_launch
@@ -12195,12 +12203,16 @@ assert_tmux_codex_launch_and_relaunch() {
   fi
   [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
   [ "$output" = 'relaunched 11' ]
+  jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
+    "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$new.jsonl" > "$STUB_CFG/trial-input"
+  grep -F '$develop' "$STUB_CFG/trial-input"
+  grep -Fq '返信' "$STUB_CFG/trial-input"
   if [ "${3-}" = recovery ]; then
-    jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
-      "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$new.jsonl" > "$STUB_CFG/trial-input"
     assert_codex_trial_prompt "$STUB_CFG/trial-input" 'https://github.com/oratta/claude-harness/issues/11'
-    grep -Fq '返信' "$STUB_CFG/trial-input"
+  else
+    [ "$(grep -Fc 'references/codex-trial-start.md' "$STUB_CFG/trial-input")" -eq 0 ]
   fi
+  [ "$(rec_get 11 codex_account)" = fixture ]
   [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
   [ "$(rec_get 11 codex_thread_id)" = "$new" ]
   assert_codex_child_guards

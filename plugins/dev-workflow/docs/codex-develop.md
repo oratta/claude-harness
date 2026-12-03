@@ -372,72 +372,10 @@ candidate_head=<verified.json の head>
 worker_run=<verified.json の worker_run の絶対パス>
 verified_json=<verified.json の絶対パス>
 Claude を使わない単発 Codex 本体では、最初の tool shell で `command -v claude` の exit 1 と、`command -v codex`、`command -v git`、`command -v gh` の exit 0 をそれぞれ記録してから進む。想定と異なるか観測できない場合は停止し、条件未達を Claude 会話数とは別に記録する。
-環境変数の一覧や値をまとめて出すコマンドを使わず、必要な非秘密の変数だけを `echo "${名前:-unset}"` で個別に読む。本体の登録・計測用の thread ID は本体の tool shell で `echo "${CODEX_THREAD_ID:-unset}"` を実行して読み、`unset` は欠測とする。
-本体は下の固定コマンドで候補を照合し、成功後に実際に読んだ cache と上の記録先、同じ preview_worktree で開始時の check を行う。
-開始時だけ status が preview または same の場合に続ける。途中の check は版検査の正本に従い、exit 0 の continue では記録処理を経て進む。
-作業役・レビュー役とも executor=codex の場合だけ、最初の委譲から request は実 cache、run は同じ候補の worker_run を使う。
-executor=claude / status=agent-required の役は候補 worktree の Claude launcher、同じ候補の --plugin-dir と probe を使う。役の指示と実読込元の照合は provider 対応に従う。
+実読込 dev-workflow plugin root の references/codex-trial-start.md を読み、環境確認、固定照合、開始時の版検査、委譲の順に進む。
 ```
 
-本体は、初回入力のパスと HEAD を引数に設定する。`codex_probe_home` は単発なら明示された
-`current` の一時 home、エピックの子なら自身の tool shell で `echo "${CODEX_HOME:-unset}"` を実行して得た
-一時 home を使う。`loaded_plugin_root` は今回実際に読んだ cache の root を使う。いずれかが不明なら照合前に止める。
-試験先の cwd から次の照合コマンドを実行する。非 0 なら版検査・開始・委譲に進まず、起動元を切り替えない。
-
-```bash
-PYTHONOPTIMIZE= python3 -B - "$verified_json" "$preview_worktree" "$candidate_head" "$worker_run" "$codex_probe_home" "$loaded_plugin_root" <<'PY'
-import hashlib
-import json
-from pathlib import Path
-import runpy
-import subprocess
-import sys
-import tempfile
-
-proof_path, worktree, head, worker, home, cache = sys.argv[1:]
-for value in (proof_path, worktree, worker, home, cache):
-    assert Path(value).is_absolute(), '明示絶対パスが必要'
-proof = json.loads(Path(proof_path).read_text())
-assert proof['head'] == head, '候補 HEAD が証跡と不一致'
-for key, value in (('cwd', worktree), ('worker_run', worker),
-                   ('codex_home', home), ('installed_path', cache)):
-    assert Path(value).resolve() == Path(proof[key]), f'{key} が証跡と不一致'
-worktree, worker, home, cache = (Path(value).resolve() for value in (worktree, worker, home, cache))
-source = worktree/'plugins/dev-workflow'
-assert worker == source/'scripts/codex-worker.py', 'worker_run が候補外'
-assert cache.is_relative_to(home/'plugins/cache'), '実読込 cache が一時 home 外'
-git = ['git', '-C', str(worktree)]
-assert Path(subprocess.check_output(git+['rev-parse', '--show-toplevel'], text=True).strip()).resolve() == worktree
-assert subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip() == head, '現物 HEAD が不一致'
-
-for name in ('codex-develop.py', 'codex-worker.py', 'codex-hook-runtime.py',
-             'codex-guard-source.py', 'develop-procedure-freshness.py'):
-    relative = 'scripts/'+name
-    expected = subprocess.check_output(git+['show', f'{head}:plugins/dev-workflow/{relative}'])
-    assert hashlib.sha256(expected).hexdigest() == proof['helper_sha256'][relative], f'helper 証跡不一致: {relative}'
-    for root in (source, cache):
-        path = root/relative
-        assert path.resolve().is_relative_to(root), f'helper の出所が候補外: {path}'
-        assert path.is_file() and path.read_bytes() == expected, f'helper 不一致: {path}'
-
-freshness = runpy.run_path(str(source/'scripts/develop-procedure-freshness.py'))
-fingerprint_at = freshness['fingerprint']
-fingerprint_at_head = freshness['tree_fingerprint']
-assert (proof['procedure_fingerprint'] == fingerprint_at(source)
-        == fingerprint_at(cache) == fingerprint_at_head(worktree, head)), '手順の指紋不一致'
-with tempfile.TemporaryDirectory(prefix='codex-hook-check-') as target:
-    result = subprocess.check_output([sys.executable, '-B', str(source/'scripts/codex-hook-runtime.py'),
-                                      '--target', str(Path(target).resolve())], text=True)
-    metadata = json.loads(result)
-    assert all(Path(path).resolve().is_relative_to(worktree)
-               for path in metadata['environment'].values()), 'hook の出所が候補外'
-assert subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip() == head, '照合中に候補 HEAD が変わった'
-PY
-```
-
-試験ごとに、選んだ一時 home、実 cache、候補 HEAD、版検査の status と記録先を証跡に残す。
-起動時の接続は [Codex 本体の版検査](../references/develop-providers/codex.md#op-plugin-root) と
-[委譲時の起動元](../references/develop-providers/codex.md#op-role-start) に従う。
+単発の本体は実読込 plugin root の [共通手順](../references/codex-trial-start.md) に従う。
 
 ### 群 6.3 の Codex 子を起動する
 
@@ -496,8 +434,9 @@ trust_level = "trusted"
 この信頼引数は承認済みの一時 home での試験に限る。
 
 初回と再起動の `$develop` 入力に `verified_json`、`preview_worktree`、`candidate_head`、
-`worker_run` と子 issue の完全 URL `record_url` が届く。子自身が
-[完走試験の初回入力](codex-develop.md#完走試験の初回入力)の固定コマンドで、選択した一時 home
+`worker_run`、子 issue の完全 URL `record_url`、実読込 plugin root の
+[`references/codex-trial-start.md`](../references/codex-trial-start.md) を読む指示が届く。
+子自身が共通手順の固定コマンドで、選択した一時 home
 （再起動では保存した account/home）と実読込 cache を含めて照合する。
 同じ `record_url` と `--preview-worktree "$preview_worktree"` を開始時の版検査に渡し、
 `preview` または `same` をその子の記録に残す。別の子は先の子の開始時の判定を確認してから、

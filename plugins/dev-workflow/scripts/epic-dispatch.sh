@@ -813,7 +813,7 @@ codex_launch_attempt() {
   if [ -n "${codex_trial_fields:-}" ]; then
     local repo number suffix
     repo="$(es_get "$rec" repo)" && number="$(es_get "$rec" number)" || return 1
-    suffix="$(printf '\n%s\nrecord_url=https://github.com/%s/issues/%s\n候補を固定照合し、この子の record_url と --preview-worktree で開始時の版検査を行う。' \
+    suffix="$(printf '\n%s\nrecord_url=https://github.com/%s/issues/%s\n実読込 dev-workflow plugin root の references/codex-trial-start.md を読み、環境確認、固定照合、開始時の版検査、委譲の順に進む。' \
       "$codex_trial_fields" "$repo" "$number")"
     if [ "$mode" = start ]; then text+="$suffix"; else prompt+="$suffix"; fi
   fi

@@ -20,7 +20,7 @@
 
    worktree 版の完走試験では `executor=codex` の役だけ、作業役・レビュー役とも最初の委譲から
    実際に読んだ cache の `request` が出力した private 依頼を、候補の `worker_run` に渡す。
-   初回入力の [候補照合](../../docs/codex-develop.md#完走試験の初回入力) と開始時の版検査が成功してから使う。
+   初回入力の [候補照合](../codex-trial-start.md#候補の固定照合) と開始時の版検査が成功してから使う。
    `request_file` はその private 依頼ファイルの絶対パス。照合や依存検査が失敗したら起動元を切り替えず停止する。
 
    ```sh
@@ -96,23 +96,8 @@ interactive はこのセッションの質問手段を使って実際の返事�
 
 明示 `$develop` で実際に読んだ SKILL.md の実体から `../..` を解決して plugin root を得る。同じrootの操作台帳・本対応・共通入口を読む。issueify は同じrootの skills/issueify/SKILL.md を直接読み、別pluginへ探索しない。候補導入/一時cacheの内容照合は [Codex worktree](../../docs/codex-develop.md#codex-worktree) に従う。版検査は [procedure-freshness](../../skills/develop/references/procedure-freshness.md) の記録先確定直後・編集前、WのDraft PR作成直後、候補commit後の mark-preview/check を維持する。cwdや開発cloneを読込元と偽らない。
 
-完走試験では、初回・再起動の `$develop` 入力から印の元 linked worktree の絶対パスを `preview_worktree`、
-記録先の完全 URL を `record_url` に設定する。エピックの子は自身の issue URL を使う。実際に読んだ cache の root を `loaded_plugin_root`、
-明示した harness 比較用 clone を `comparison_repo` に設定する。試験 repo の cwd で補わず、
-候補パスや記録先の明示が欠けていれば停止する。記録先確定直後、本体が初回入力の
-`verified_json` の絶対パスを使って [文書の固定コマンド](../../docs/codex-develop.md#完走試験の初回入力) で
-候補 HEAD・元 worktree・実読込 cache・一時 CODEX_HOME・委譲 helper と hook 依存を照合する。
-照合に成功してから次の開始時の `check` を実行する。
-
-```sh
-python3 -B "$loaded_plugin_root/scripts/develop-procedure-freshness.py" check \
-  --loaded-plugin-root "$loaded_plugin_root" --record "$record_url" \
-  --comparison-repo "$comparison_repo" --preview-worktree "$preview_worktree"
-```
-
-開始時の `check` だけは exit 0 かつ JSON の `status` が `preview` または `same` の場合に完走試験を進める。
-開始時の `continue` では試験を始めない。Draft PR 作成直後など途中の `check` は正本に従い、記録処理を経て exit 0 の `continue` では進む。
-exit 1 の停止、exit 2 の入力修正、記録失敗時の扱いは版検査の正本に従う。
+候補を指定した完走試験の初回・reply 再起動では、実読込 plugin root の
+[共通開始手順](../codex-trial-start.md) に従って環境確認、固定照合、開始時の版検査を済ませる。
 
 <a id="op-context-refresh"></a>
 ## op:context-refresh

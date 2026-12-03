@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = ROOT/'plugins/dev-workflow'
 PROVIDER = PLUGIN/'references/develop-providers/codex.md'
+TRIAL_START = PLUGIN/'references/codex-trial-start.md'
 GUIDE = Path('plugins/dev-workflow/docs/codex-develop.md')
 UPDATE = Path('plugins/dev-workflow/docs/provider-compat-update.md')
 RECOVERY = Path('docs/worktree-recovery.md')
@@ -369,6 +370,7 @@ class WorktreeDocsTests(unittest.TestCase):
             references = ('skills/develop/references/entry.md',
                           'references/develop-operations.md',
                           'references/develop-procedure-targets.json',
+                          'references/codex-trial-start.md',
                           'references/develop-providers/claude.md',
                           'references/develop-providers/codex.md')
             request_files = ('references/codex-role-profiles.json', 'references/model-tier-map.json',
@@ -515,12 +517,19 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertIn(placeholder, first_input)
             first_input = first_input.replace(placeholder, value)
         lines = first_input.splitlines()
+        self.assertIn('references/codex-trial-start.md', first_input)
+        self.assertIn('実読込', first_input)
+        trial_start = TRIAL_START.read_text()
         for token in ('環境変数の一覧や値をまとめて出すコマンドを使わず',
                       'echo "${名前:-unset}"', 'echo "${CODEX_THREAD_ID:-unset}"',
-                      '`unset` は欠測', '最初の tool shell', '`command -v claude` の exit 1',
+                      'echo "${CODEX_HOME:-unset}"', '`unset` は欠測',
+                      'printenv', '`env`', '`executor=codex`', '`worker_run`'):
+            self.assertIn(token, trial_start)
+        for token in ('最初の tool shell', '`command -v claude` の exit 1',
                       '`command -v codex`、`command -v git`、`command -v gh` の exit 0',
                       '条件未達', 'Claude 会話数'):
             self.assertIn(token, first_input)
+            self.assertNotIn(token, trial_start)
         self.assertIn('current='+proof['codex_home'], lines[0])
         record = lines[0].split()[-1]
         assignments = dict(line.split('=', 1) for line in lines[1:5])
@@ -536,9 +545,10 @@ class WorktreeDocsTests(unittest.TestCase):
                         '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty',
                         '-qm', 'test HEAD'], env=env, check=True)
         verification = re.search(r'```bash\n(PYTHONOPTIMIZE= [^\n]*"\$verified_json".*?\nPY)\n```',
-                                 guide, re.S)
+                                 trial_start, re.S)
         self.assertIsNotNone(verification)
         verification = verification[1]
+        self.assertNotIn(verification, guide)
 
         def verify(**updates):
             return subprocess.run(['bash', '-c', verification], cwd=target,
@@ -560,6 +570,10 @@ class WorktreeDocsTests(unittest.TestCase):
             (Path(proof['installed_path'])/'scripts/codex-develop.py', b'changed request', 'helper'),
             (Path(proof['installed_path'])/'references/develop-providers/codex.md',
              b'changed procedure', '手順の指紋'),
+            (Path(proof['installed_path'])/'references/codex-trial-start.md',
+             b'changed startup procedure', '手順の指紋'),
+            (Path(proof['codex_home'])/'AGENTS.md', b'missing managed block',
+             'shared_instructions_sync_required'),
             (Path(proof['cwd'])/'plugins/capability-registry/scripts/secret-guard.py', None, 'hook'),
         ):
             with self.subTest(path=path):
@@ -579,7 +593,7 @@ class WorktreeDocsTests(unittest.TestCase):
                         proof['installed_path'], '--preview-worktree', proof['cwd'],
                         '--record', record], cwd=target, env=env, check=True, capture_output=True)
         check = re.search(r'python3 -B "\$loaded_plugin_root/scripts/develop-procedure-freshness.py" check[^`]+',
-                          provider)[0].strip()
+                          trial_start)[0].strip()
         for updates, expected in (({}, 'preview'), ({'record_url': record+'0'}, 'continue'),
                                   ({'preview_worktree': ''}, 'continue')):
             command = check if updates.get('preview_worktree') != '' else check.replace(
@@ -587,10 +601,10 @@ class WorktreeDocsTests(unittest.TestCase):
             result = subprocess.run(['bash', '-c', command], env=dict(env, **updates),
                                     cwd=target, text=True, capture_output=True, check=True)
             self.assertEqual(json.loads(result.stdout)['status'], expected, result.stdout+result.stderr)
-        startup = example.split('worker_run=', 1)[1]
-        self.assertIn('開始時だけ', startup)
-        self.assertIn('途中の', startup)
-        self.assertIn('exit 0 の `continue` では進む', provider)
+        self.assertIn('開始時の `continue` では試験を始めない', trial_start)
+        self.assertIn('途中の', trial_start)
+        self.assertIn('exit 0 の `continue` では進む', trial_start)
+        self.assertIn('../codex-trial-start.md', provider)
         # Reissuing an exact preview mark for the next child makes the previous
         # child's later check a normal continue, with the same loaded procedures.
         subprocess.run(['python3', '-B', script, 'mark-preview', '--loaded-plugin-root',
@@ -600,7 +614,7 @@ class WorktreeDocsTests(unittest.TestCase):
                                 text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout)['status'], 'continue')
         self.assertIn('`executor=codex` の役だけ', provider)
-        self.assertIn('Claude launcher', startup)
+        self.assertIn('Claude launcher', trial_start)
 
         subprocess.run(['git', '-C', proof['cwd'], '-c', 'user.name=Fixture',
                         '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty',
@@ -672,7 +686,7 @@ class WorktreeDocsTests(unittest.TestCase):
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', guide)
         self.assertIn('開始時の版検査', guide)
         for token in ('EPIC_DISPATCH_CODEX_VERIFIED_JSON', 'record_url', 'verified_json',
-                      'candidate_head', 'worker_run', '--preview-worktree',
+                      'candidate_head', 'worker_run', '--preview-worktree', 'references/codex-trial-start.md',
                       '実読込 cache', '保存した account/home'):
             self.assertIn(token, guide)
         for token in ('trial_state_record', 'trial_registry', 'codex_account', 'codex_home',
