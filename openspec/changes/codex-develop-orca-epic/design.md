@@ -211,9 +211,9 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 各試行の直前に、実読込 cache と元 linked worktree を、その試行の記録先を明示した既存 mark-preview/check に渡す。印は一ファイルなので、別 home/cache/HEAD/記録先へ変わるたび再発行し、一つの印を複数 tuple に使い回さない。子の launch 前に印の記録先とその ready issue の一致を確認する。cdx の selected account/home と CLI plugin list の実 root/指紋を控え、子の保存 account/home、cwd/thread と対応させる。通常 home を選ばないことと候補版を読むことの両方を確認する。reply/relaunch も保存 home だけの登録簿指定で固定する。試験 repo の cwd に変えても実読込元はこの候補版のまま保つ。Claude 対照は同じ worktree の `plugins/dev-workflow` を `claude --plugin-dir` で明示する。印は品質合格の証明ではない。
 
-試験の初回 `$develop` 入力に、印に使った元 worktree および `verified.json` の絶対パスと、その試行の記録先 URL を添える。Codex 本体は初回入力の節に示す固定コマンドで証跡を候補 HEAD、実読込 cache、元 worktree、委譲 helper と照合し、既存の hook 検査部品で候補の依存を確かめる。照合に失敗したら開始・委譲を止める。本体は実際に読んだ cache とその URL を使った開始時の `check` に同じ `--preview-worktree` を渡す。開始時は `preview`（main と同じ指紋なら `same`）が進行条件。途中の `check` は既存の版検査正本に従い、Draft PR 作成直後の `continue` では記録処理を経て進む。
+試験の開始 `$develop` 入力に、印に使った元 worktree および `verified.json` の絶対パスと、その試行の記録先 URL を添え、実読込 dev-workflow plugin root の `references/codex-trial-start.md` を読むよう短く指示する。Codex 本体はその共通手順の固定コマンドで証跡を候補 HEAD、実読込 cache、元 worktree、委譲 helper と照合し、既存の hook 検査部品で候補の依存を確かめる。照合に失敗したら開始・委譲を止める。本体は実際に読んだ cache とその URL を使った開始時の `check` に同じ `--preview-worktree` を渡す。開始時は `preview`（main と同じ指紋なら `same`）が進行条件。途中の `check` は既存の版検査正本に従い、Draft PR 作成直後の `continue` では記録処理を経て進む。
 
-起動後の準備でも本体が同じ読み方を使えるよう、初回入力の本文で、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読むと指示する。本体の初回登録・計測に使う thread ID は本体自身の tool shell で `echo "${CODEX_THREAD_ID:-unset}"` で取得し、`unset` は欠測とする。手順書の別節にあった例だけでは、本体が `printenv` を実行して停止した。[再試験 2 回目の観測](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7330233109)
+開始入力が参照する同じ共通手順で、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読むと指示する。本体の初回登録・計測に使う thread ID は本体自身の tool shell で `echo "${CODEX_THREAD_ID:-unset}"` で取得し、`unset` は欠測とする。手順書の別節にあった例だけでは、本体が `printenv` を実行して停止した。[再試験 2 回目の観測](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7330233109)
 
 一時 config のトップレベルで `check_for_update_on_startup = false` とし、試験中の更新確認を抑える。認証リンクの成功後、同じ一時 home で一度 `codex plugin list --json` を実行し、初回の一覧取得を試験の準備に含める。群 8 の候補では、印を発行する前の `cdx --version` が `procedure-unknown` を返した。温めの成功後に、その試行の印を発行し、印の発行が成功してから試験用登録簿で `cdx --version` を実行する。いずれかの段が失敗した場合は結果を記録して起動を止める。選択側のタイムアウトと版の適格判定は既存の手順に従う。
 
