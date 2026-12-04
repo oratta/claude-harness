@@ -21,6 +21,8 @@ import time
 import types
 
 TERMINAL = {'completed', 'failed', 'interrupted'}
+# Verify the cached runtime before it checks the rest of the installed plugin.
+HOOK_RUNTIME_SHA256 = '58f75eac622e4bf9657c906d4e7eae05d669f7261ca020ef48786020911623c9'
 # How long a running turn tolerates an unreadable auth.json: a token refresh may be caught
 # mid-write, while a file that stays unreadable is treated like a switched account.
 AUTH_UNREADABLE_GRACE = 5.0
@@ -229,12 +231,23 @@ def reject_project_config(cwd, common):
 
 
 def hook_runtime_module():
-    # Compile the verified source directly: bytecode in __pycache__ is not part of the verified
-    # cache, so it must be neither written nor read.
-    path = Path(__file__).resolve().with_name('codex-hook-runtime.py')
+    script = Path(os.path.abspath(__file__))
+    runtime = script.with_name('codex-hook-runtime.py')
+    plugin = runtime.parents[1]
+    cached = len(plugin.parents) > 4 and plugin.parents[2].name == 'cache'
+    if cached:
+        home = plugin.parents[4]
+        if any(home.resolve()/path.relative_to(home) != path.resolve() for path in (script, runtime)):
+            raise ValueError('hook_runtime_dependency_source_unverified')
+    else:
+        runtime = script.resolve().with_name(runtime.name)
+    code = runtime.read_bytes()
+    if cached and hashlib.sha256(code).hexdigest() != HOOK_RUNTIME_SHA256:
+        raise ValueError('hook_runtime_dependency_content_mismatch')
+    # Compile the same source bytes we checked without reading or writing bytecode.
     module = types.ModuleType('codex_hook_runtime')
-    module.__file__ = str(path)
-    exec(compile(path.read_bytes(), str(path), 'exec'), module.__dict__)
+    module.__file__ = str(runtime)
+    exec(compile(code, str(runtime), 'exec'), module.__dict__)
     return module
 
 
@@ -494,13 +507,15 @@ class Rpc:
         self.send({'id': rid, 'method': method, 'params': params})
         deadline = self.deadline(THREAD_START_TIMEOUT if method == 'thread/start' else None)
         while time.monotonic() < deadline:
+            if self.aborted():
+                raise Rejected('stop_requested')
             wait = max(.001, deadline-time.monotonic())
             try:
                 msg = self.receive(min(wait, self.poll_wait) if self.poll_wait else wait)
             except queue.Empty:
-                if self.aborted():
-                    raise Rejected('stop_requested')
                 continue
+            if self.aborted():
+                raise Rejected('stop_requested')
             if msg.get('id') == rid and 'method' not in msg:
                 if msg.get('error'):
                     raise ServerRejected(msg['error'].get('code'))

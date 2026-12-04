@@ -71,7 +71,7 @@ setup() {
   export PATH="$GUARD_BIN:$PATH"
   # 外の環境（並列起動された子のセッション）の値をテストに漏らさない
   unset EPIC_DISPATCH_PARENT_EPIC EPIC_STATE_LOCK_TIMEOUT EPIC_DISPATCH_LAUNCHER TMUX EPIC_DISPATCH_TIMEOUT
-  unset CLD_DEFAULT_ARGS
+  unset CLD_DEFAULT_ARGS CLAUDE_HARNESS_DEV_DIR EPIC_TEST_CHILD_COMPARISON
   # 起動コマンドの既定の語は bin/cld の絶対パス（単一引用符で包む）
   CLD_Q="'${PLUGIN_DIR}/bin/cld'"
   # 既存の launch のテストが上限に当たらないよう大きくする（上限のテストだけで上書き・unset する）。
@@ -292,12 +292,25 @@ case "$1 $2" in
       shift
     done
     printf "%s" "$cmd" > "$STUB_CFG/tcmd_$issue"
+    if [ -e "$STUB_CFG/run-codex-command" ]; then
+      bash "$STUB_CFG/codex-child-shell" "$cmd" || exit 1
+    fi
     if [ -e "$STUB_CFG/tcreate_json_$issue" ]; then
       cat "$STUB_CFG/tcreate_json_$issue"
     else
       echo "{\"ok\":true,\"result\":{\"terminal\":{\"handle\":\"term-$issue\"}}}"
     fi
     [ -e "$STUB_CFG/tcreate_fail_$issue" ] && exit 1
+    exit 0 ;;
+  "terminal show")
+    [ "$3" = --terminal ] || exit 1
+    jq -cn --arg handle "$4" "{result:{terminal:{handle:\$handle,ptyId:\"fixture-pty\",incarnationId:\"fixture-incarnation\",executionHostId:\"local\"}}}"
+    exit 0 ;;
+  "diagnostics memory")
+    [ "${CODEX_PROCESS_CASE:-}" != unknown ] || exit 1
+    pid=4000
+    if [ "${CODEX_PROCESS_CASE:-}" = changed ] && [ -e "$STUB_CFG/identity-changed" ]; then pid=4600; fi
+    jq -cn --argjson pid "$pid" "{result:{worktrees:[{sessions:[{sessionId:\"fixture-pty\",pid:\$pid}]}]}}"
     exit 0 ;;
   "terminal read")
     n=$(cat "$STUB_CFG/readcount" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB_CFG/readcount"
@@ -330,6 +343,10 @@ exit 0' ;;
     git) body='
 if [ "$1" = "-C" ]; then
   cpath="$2"
+  case "$cpath" in
+    "${CODEX_TEST_MARKET_SOURCE-}"|"${EPIC_TEST_COMPARISON-}"|"${EPIC_TEST_NOT_CHECKOUT-}"|"${EPIC_TEST_NO_ORIGIN-}")
+      exec /usr/bin/git "$@" ;;
+  esac
   shift 2
   case "$1 ${2-}" in
     "remote get-url")
@@ -352,6 +369,9 @@ if [ "$1" = "-C" ]; then
     "rev-parse --path-format=absolute")
       if [ -e "$STUB_CFG/commondir_out" ]; then cat "$STUB_CFG/commondir_out"; else echo /stub/common/.git; fi
       exit "$(cat "$STUB_CFG/commondir_exit" 2>/dev/null || echo 0)" ;;
+    "worktree add")
+      if [ -e "$STUB_CFG/codex-tmux" ]; then mkdir -p "$5"; fi
+      exit 0 ;;
     "show-ref --verify") exit "$(cat "$STUB_CFG/show_ref_exit" 2>/dev/null || echo 1)" ;;
     "ls-remote origin"|"cat-file -e"|"worktree list"|"rev-parse --verify"|"update-ref -d") ;;
     *) exit 0 ;;
@@ -508,13 +528,25 @@ case "$1" in
     cat "$STUB_CFG/new_window_out" 2>/dev/null || echo %5
     exit "$(cat "$STUB_CFG/new_window_exit" 2>/dev/null || echo 0)" ;;
   send-keys)
+    if [ "$4" = -l ] && [ -e "$STUB_CFG/codex-tmux" ]; then
+      case "$6" in
+        CLAUDE_ACCOUNTS_FILE=*|"bash "*) bash "$STUB_CFG/codex-child-shell" "$6" ;;
+        *) [ -e "$STUB_CFG/no-codex-input" ] || bash "$STUB_CFG/codex-input" "$6" ;;
+      esac
+      exit $?
+    fi
     # -l で打った文を、子の会話ログ（tmux_log_file）に user の行として残す（送信の確かめ）
     if [ "$4" = -l ] && [ -e "$STUB_CFG/tmux_log_file" ]; then
       jq -cn --arg c "$6" "{type: \"user\", timestamp: \"2999-01-01T00:00:00\", message: {role: \"user\", content: \$c}}" >> "$(cat "$STUB_CFG/tmux_log_file")"
     fi
     exit 0 ;;
-  capture-pane) echo "  ? for shortcuts" ;;
-  display-message) echo node ;;
+  capture-pane)
+    if [ -e "$STUB_CFG/codex-tmux" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
+  display-message)
+    if [[ "${*: -1}" == *pane_pid* ]]; then echo "4000 /dev/ttys001"; exit 0; fi
+    if [ -e "$STUB_CFG/codex-tmux" ]; then
+      if [ -e "$STUB_CFG/no-codex-ready" ]; then echo bash; else echo codex; fi
+    else echo node; fi ;;
   list-panes) cat "$STUB_CFG/panes" 2>/dev/null ;;
   kill-pane) : > "$STUB_CFG/panes" ;;
 esac
@@ -2637,6 +2669,147 @@ stderr_has() {
   grep -qxF -- "$1" "$BATS_TEST_TMPDIR/stderr" || { echo "stderr:"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
 }
 
+@test "Codex saved conversation: wait syncs the terminal state and child-log reports its event ID" {
+  make_stub orca
+  local wt="$BATS_TEST_TMPDIR/work/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  local home="$BATS_TEST_TMPDIR/codex" at=2026-11-30T00:00:00Z
+  put_record 11 child_cli=codex "codex_home=$home" "codex_thread_id=$thread"
+  mkdir -p "$home/sessions"
+  local rollout="$home/sessions/rollout-test-$thread.jsonl"
+  jq -cn --arg a "$at" --arg w "$wt" --arg t "$thread" '
+    def row($type; $payload): {type:$type,timestamp:$a,payload:$payload};
+    def event($payload): row("event_msg"; $payload + {turn_id:"turn-1"});
+    row("session_meta"; {id:$t,cwd:$w}),
+    event({type:"task_started"}),
+    event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:"親エピック #1122の判断（主の承認ではない）: 確認"}]}}),
+    event({type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",phase:"final_answer",content:[{type:"Text",text:"止まった理由: 開始時の版検査が continue\n状態: 主の返事待ち — 子 issue 用の候補の印を発行してください"}]}}),
+    event({type:"task_complete"})' > "$BATS_TEST_TMPDIR/completed-rollout"
+  # A final answer fragment is insufficient while the current turn is active.
+  sed '$d' "$BATS_TEST_TMPDIR/completed-rollout" > "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]
+  jq -e '.turn_state == null' "$(rec_of 1122 11)"
+
+  # A completed turn without a state line is also insufficient.
+  jq -c 'if .payload.item.id == "msg_stop" then
+    .payload.item.content[0].text = "確認しました" else . end' \
+    "$BATS_TEST_TMPDIR/completed-rollout" > "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]
+  jq -e '.turn_state == null' "$(rec_of 1122 11)"
+
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-2"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_2" else . end' \
+    "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 0 ]
+  [[ "$output" == stopped\ 11* ]] || return 1
+  jq -e '.turn_input.generation == 2 and .stop_uuid == "msg_stop"' "$(rec_of 1122 11)"
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  jq -e '.uuid == "msg_stop" and .stop_uuid == "msg_stop"' <<< "$output"
+
+  # Relaunch input is recorded as startup, and an ordinary work report cannot
+  # revive the previous version-check stop.
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-3"
+    | if .payload.item.id == "input_1" then
+      .payload.item.id = "input_3" | .payload.item.content[0].text = "$develop #11 （エピック #1122 の子。返事を受けて起動し直し）"
+      elif .payload.item.id == "msg_stop" then .payload.item.id = "msg_startup"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+  jq -e '.turn_input.sender == "startup" and .stop_uuid == "msg_startup"' "$(rec_of 1122 11)"
+
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-4"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_4"
+      elif .payload.item.id == "msg_stop" then
+      .payload.item.id = "msg_report" | .payload.item.content[0].text = "状態: 作業報告 — 版検査を確認した"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  jq -e '.turn_state.value == "作業報告" and .turn_state.generation == .turn_input.generation' "$(rec_of 1122 11)"
+
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-5"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_5"
+      elif .payload.item.id == "msg_stop" then .payload.item.id = "msg_race_stop"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-6"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_6"
+      elif .payload.item.id == "msg_stop" then
+        .payload.item.id = "msg_after_race" | .payload.item.content[0].text = "状態: 作業報告 — 再開"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" > "$BATS_TEST_TMPDIR/next-turn"
+  export REAL_PYTHON_FOR_RACE="$(command -v python3)" CODEX_RACE_ROLLOUT="$rollout"
+  cat > "$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1" == */child-log-read.py && "$2" == --codex && -e "$BATS_TEST_TMPDIR/next-turn" ]]; then
+  cat "$BATS_TEST_TMPDIR/next-turn" >> "$CODEX_RACE_ROLLOUT"
+  mv "$BATS_TEST_TMPDIR/next-turn" "$BATS_TEST_TMPDIR/appended-turn"
+fi
+exec "$REAL_PYTHON_FOR_RACE" "$@"
+SH
+  chmod +x "$STUB_BIN/python3"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  [ -f "$BATS_TEST_TMPDIR/appended-turn" ]
+  jq -e '.turn_input.codex_turn_id == "turn-6" and .stop_uuid != "msg_after_race"' "$(rec_of 1122 11)"
+}
+
+@test "Codex merge wait: sender controls stop and completed close permits done inference" {
+  make_stub orca
+  local wt="$BATS_TEST_TMPDIR/work/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  local home="$BATS_TEST_TMPDIR/codex" at=2026-01-01T00:00:00Z
+  local rollout="$home/sessions/rollout-test-$thread.jsonl" sender prompt
+  local report=$'主がこのセッションで次にすること: GitHub の PR #12 の画面でマージする\nhttps://github.com/example/project/pull/12\n止まった理由: PR のマージ待ち（human-merge）: https://github.com/example/project/pull/12\n状態: 主の返事待ち — PR #12 のマージ待ち'
+  mkdir -p "$home/sessions"
+  for sender in startup parent owner; do
+    put_record 11 child_cli=codex "codex_home=$home" "codex_thread_id=$thread"
+    case "$sender" in
+      startup) prompt='$develop #11 （エピック #1122 の子。親ワークツリー /work/parent から Orca で起動）' ;;
+      parent) prompt='親エピック #1122 の判断（主の承認ではない）: 続けてください' ;;
+      owner) prompt='作業を続けてください' ;;
+    esac
+    jq -cn --arg a "$at" --arg w "$wt" --arg t "$thread" --arg prompt "$prompt" --arg report "$report" '
+      def row($type; $payload): {type:$type,timestamp:$a,payload:$payload};
+      def event($payload): row("event_msg"; $payload + {turn_id:"turn-1"});
+      row("session_meta"; {id:$t,cwd:$w}),
+      event({type:"task_started"}),
+      event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:$prompt}]}}),
+      event({type:"item_completed",item:{type:"AgentMessage",id:"msg_merge",phase:"final_answer",content:[{type:"Text",text:$report}]}}),
+      event({type:"task_complete"})' > "$rollout"
+    gh_seq 11 open
+    if [ "$sender" = owner ]; then
+      EPIC_DISPATCH_OWNER_AWAY_SEC=999999999 run dispatch wait --timeout 0 --watch-stopped 11
+      [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+      gh_seq 11 open
+      EPIC_DISPATCH_OWNER_AWAY_SEC=0 run dispatch wait --timeout 0 --watch-stopped 11
+      [ "$status" -eq 0 ]; [ "$output" = 'owner-away 11' ]
+      [ "$(rec_get 11 stop)" = '' ]
+    else
+      run dispatch wait --timeout 0 --watch-stopped 11
+      [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+      [ "$(rec_get 11 stop)" = stopped-seen ]
+    fi
+    jq -e --arg sender "$sender" '.turn_input.sender == $sender
+      and .turn_state.value == "主の返事待ち" and .turn_state.summary == "PR #12 のマージ待ち"' "$(rec_of 1122 11)"
+    for issue_state in open 'closed not_planned 2400' 'closed completed 10'; do
+      gh_seq 11 "$issue_state"
+      run dispatch wait --timeout 0 --watch-done 11
+      [ "$status" -eq 2 ]; [ "$output" = timeout ]
+      [ "$(rec_get 11 status)" = running ]
+    done
+    gh_seq 11 'closed completed 2400'
+    run dispatch wait --timeout 0 --watch-done 11
+    [ "$status" -eq 0 ]; [ "$output" = 'done 11' ]
+    [ "$(rec_get 11 status)" = done ]
+  done
+}
+
 @test "wait limit: a parent writing the 1h cache waits 3000 seconds" {
   put_parent_cache s1 3 0 1200
   gh_seq 11 closed
@@ -2645,6 +2818,42 @@ stderr_has() {
   [ "$output" = "closed 11" ]
   [ "${#lines[@]}" -eq 1 ]
   stderr_has "wait limit 3000 (parent cache 1h)"
+}
+
+@test "wait limit: Codex parent uses only its rollout and caps explicit waits" {
+  local home="$BATS_TEST_TMPDIR/codex" thread=12345678-1234-1234-1234-123456789abc
+  mkdir -p "$home/sessions"
+  cat > "$home/sessions/rollout-test-$thread.jsonl" <<EOF
+{"type":"session_meta","timestamp":"2026-11-30T00:00:00Z","payload":{"id":"$thread","cwd":"/work/parent"}}
+{"type":"event_msg","timestamp":"2026-11-30T00:00:00Z","payload":{"type":"task_started","turn_id":"turn-1"}}
+{"type":"event_msg","timestamp":"2026-11-30T00:00:00Z","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":100}}}}
+EOF
+  put_parent_cache s1 3 800 0
+  cat > "$STUB_BIN/date" <<'SH'
+#!/bin/bash
+printf '%s\n' "$TEST_NOW"
+SH
+  chmod +x "$STUB_BIN/date"
+  export TEST_NOW=1795996800
+  gh_seq 11 closed
+  run dispatch wait --codex "$home" /work/parent "$thread" 11
+  [ "$status" -eq 0 ]
+  stderr_has 'wait limit 1500 (parent cache codex)'
+  export TEST_NOW=1795997400
+  gh_seq 11 open
+  run dispatch wait --codex "$home" /work/parent "$thread" --interval 901 --timeout 21600 11
+  [ "$status" -eq 2 ]
+  stderr_has 'wait limit 900 (parent cache codex)'
+  export TEST_NOW=1795998300
+  gh_seq 11 open
+  run dispatch wait --codex "$home" /work/parent "$thread" 11
+  [ "$status" -eq 2 ]
+  [ "$output" = 'timeout 11' ]
+  stderr_has 'wait limit 0 (parent cache codex)'
+  gh_seq 11 open
+  run dispatch wait --codex "$home" /work/other "$thread" 11
+  [ "$status" -eq 2 ]
+  stderr_has 'wait limit 0 (parent cache codex-unknown)'
 }
 
 @test "wait limit: a parent writing only the 5m cache waits 21600 seconds" {
@@ -4166,7 +4375,7 @@ infer_ready() {
   printf '%s\n' "$r" | grep -qF 'epic-dispatch.sh route'
   printf '%s\n' "$r" | grep -qF 'launch'
   printf '%s\n' "$r" | grep -qF 'wait'
-  printf '%s\n' "$r" | grep -qF 'op:role-wait'
+  printf '%s\n' "$r" | grep -qF 'op:epic-watch'
   grep -qF 'run_in_background' "$PLUGIN_DIR/references/develop-providers/claude.md"
 }
 
@@ -4211,11 +4420,12 @@ infer_ready() {
 
 @test "skill: child sessions skip permissions and the parent never merges" {
   r="$(run_section)"
-  printf '%s\n' "$r" | grep -F -- '--dangerously-skip-permissions' | grep -qF 'cld'
-  printf '%s\n' "$r" | grep -F 'EPIC_DISPATCH_CLAUDE_CMD' | grep -qF 'cld'
-  printf '%s\n' "$r" | grep -F 'EPIC_DISPATCH_CLAUDE_CMD' | grep -qF '合わせて変える'
+  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -F -- '--dangerously-skip-permissions' "$provider" | grep -qF 'cld'
+  grep -F 'EPIC_DISPATCH_CLAUDE_CMD' "$provider" | grep -qF 'cld'
+  grep -F 'EPIC_DISPATCH_CLAUDE_CMD' "$provider" | grep -qF '合わせて変える'
   # 起動コマンドの組み立て（モデルの既定など）は手順書でなく --help が持つ
-  printf '%s\n' "$r" | grep -qF 'scripts/epic-dispatch.sh --help'
+  grep -qF 'scripts/epic-dispatch.sh --help' "$provider"
   "$SCRIPT" --help | grep -F 'EPIC_DISPATCH_MODEL' | grep -qF 'opus'
   printf '%s\n' "$r" | grep -qF 'pr-review-gate'
   printf '%s\n' "$r" | grep -F '直接マージしない' | grep -qF 'gh pr merge'
@@ -4980,10 +5190,11 @@ orca_cmd_scripts() {
 @test "reply-after-idle: the child turns off idle compaction with --settings, not in settings.json" {
   f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
   [ -f "$f" ]
-  grep -E '^\| 子 \|' "$f" | grep -F -- "--settings '{\"idleCompaction\":false}'" | grep -qF 'launch'
-  grep -E '^\| 子 \|' "$f" | grep -qF 'そのプロセスだけ'
-  grep -E '^\| 子 \|' "$f" | grep -F '通常の自動コンパクト' | grep -qF '止めない'
-  grep -E '^\| 子 \|' "$f" | grep -qF 'v2.1.290'
+  grep -E '^\| 子 \|' "$f" | grep -F 'op:child-session' | grep -qF 'launch'
+  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -F -- "--settings '{\"idleCompaction\":false}'" "$provider" | grep -qF 'そのプロセスだけ'
+  grep -F '通常の自動コンパクト' "$provider" | grep -qF '止めない'
+  grep -qF 'v2.1.290' "$provider"
   run grep -E '^\| 子 \|.*CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
   run grep -F 'EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
   grep -F 'ホームの共有設定' "$f" | grep -qF '置かない'
@@ -5053,8 +5264,8 @@ orca_cmd_scripts() {
 
 @test "skill: the Orca route turns off idle compaction on child sessions and points to reply-after-idle.md" {
   r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF -- "--settings '{\"idleCompaction\":false}'"
-  printf '%s\n' "$r" | grep -F '足すのは' | grep -F -- '--settings' | grep -qF -- '--model'
+  printf '%s\n' "$r" | grep -qF 'op:child-session'
+  grep -F -- "--settings '{\"idleCompaction\":false}'" "$PLUGIN_DIR/references/develop-providers/claude.md" | grep -qF -- '--model'
   printf '%s\n' "$r" | grep -F 'references/reply-after-idle.md' | grep -qF '起動し直す'
   run grep -F -e 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' -e 'EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS' "$EPIC"; [ "$status" -eq 1 ]
 }
@@ -5749,6 +5960,30 @@ nothing_sent() {
     [ ! -e "$STUB_CFG/comment_11" ]
     [ "$(calls '^gh issue comment')" -eq 1 ]
   done
+}
+
+@test "notify-closed: first notification reaches the waiting Codex thread with only its rollout open" {
+  closed_ready
+  local wt="$BATS_TEST_TMPDIR/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  mkdir -p "$wt"
+  wt="$(cd "$wt" && pwd -P)"
+  codex_orca_fixture "$wt"
+  export CODEX_FIXTURE_DB=''
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  put_record 11 status=waiting stop=stopped-seen worktree="$wt" child_cli=codex \
+    codex_account=fixture codex_home="$CODEX_FIXTURE_HOME" codex_thread_id="$thread" session=term-11
+  bash "$STUB_CFG/codex-input" startup
+  codex_fixture_stop "$thread"
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$thread.jsonl"
+  sed -E 's/"timestamp": *"[^"]+"/"timestamp":"2020-01-01T00:00:00Z"/g' "$rollout" > "$rollout.old"
+  mv "$rollout.old" "$rollout"
+  run dispatch notify-closed 400 11
+  [ "$status" -eq 0 ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'notified 11' ]
+  [ "$(calls '^orca terminal send ')" -eq 1 ]
+  [ "$(calls '^gh issue comment 400 ')" -eq 1 ]
+  jq -es --arg text "$(cat "$STUB_CFG/sent_term-11")" \
+    '[.[] | select(.payload.item.content[0].text == $text)] | length == 1' "$rollout"
 }
 
 @test "notify-closed: one unidentified terminal with the input frame gets the reply after the merge (#1598)" {
@@ -11930,4 +12165,910 @@ orca_keepalive_bg() { EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT=1 orca_keepalive "
   keepalive_wait_run
   bgw_sends 0; keepalive_note_is "skipped busy"
   unset EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT KEEPALIVE_BG_ALLOW
+}
+
+# 子 CLI の契約は dispatch と launcher の境界で検査する。端末側の入力確定は別の検査で扱う。
+capture_child_cli() {
+  local copy="$BATS_TEST_TMPDIR/dispatch 'candidate/plugins/dev-workflow"
+  export CODEX_FIXTURE_PLUGIN="$copy"
+  mkdir -p "$copy/scripts"
+  ln -s "$PLUGIN_DIR/references" "$copy/references"
+  cp "$SCRIPT" "$PLUGIN_DIR/scripts/epic-state.sh" "$copy/scripts/"
+  cp "$PLUGIN_DIR/scripts/"{codex-hook-runtime.py,codex-guard-source.py,git-destructive-guard.sh,git-guard-scratchpad.py,unattended-ask-guard.sh} "$copy/scripts/"
+  mkdir -p "$copy/hooks" "${copy%/*}/capability-registry/scripts"
+  cp -R "$PLUGIN_DIR/hooks/codex" "$copy/hooks/"
+  cp "$PLUGIN_DIR/../capability-registry/scripts/"secret-guard.{sh,py} "${copy%/*}/capability-registry/scripts/"
+
+  for script in subscription-launch.py epic-child-state.sh child-log-read.py codex-session-read.py; do
+    ln -s "$PLUGIN_DIR/scripts/$script" "$copy/scripts/$script"
+  done
+  cat >> "$copy/scripts/epic-state.sh" <<'SH'
+if [ "${EPIC_TEST_STATE_SAVE_FAIL:-}" = 1 ]; then
+  eval "$(declare -f es_modify | sed '1s/^es_modify /fixture_es_modify /')"
+  es_modify() {
+    case "$2" in *'. + $identity'*) return 3 ;; esac
+    fixture_es_modify "$@"
+  }
+fi
+SH
+  mkdir -p "$copy/bin"
+  ln -s "$PLUGIN_DIR/bin/cld" "$copy/bin/cld"
+  cat > "$STUB_CFG/record-codex-guards" <<'SH'
+while IFS= read -r name; do
+  echo "${!name:-unset}"
+done < <(compgen -e DEV_WORKFLOW_CODEX_ | LC_ALL=C sort) > "$1"
+SH
+  cat > "$copy/bin/cdx" <<'SH'
+#!/bin/bash
+if [ "${EPIC_CODEX_PREFLIGHT:-}" = 1 ] || [ "${EPIC_TEST_PINNED_RELAUNCH:-}" = 1 ]; then
+  jq -e --arg home "$CODEX_FIXTURE_HOME" '
+    .codex.accounts == [{id:"fixture",home:$home,enabled:true}]' "$CLAUDE_ACCOUNTS_FILE" >/dev/null || exit 1
+fi
+if [ "${EPIC_CODEX_PREFLIGHT:-}" = 1 ]; then
+  echo "${CLAUDE_HARNESS_DEV_DIR:-unset}" > "$STUB_CFG/preflight-comparison"
+  jq -r '.codex.accounts[0].home' "$CLAUDE_ACCOUNTS_FILE" > "$STUB_CFG/preflight-home"
+  printf 'cdx preflight\n' >> "$STUB_LOG"
+  exit "${EPIC_TEST_PREFLIGHT_EXIT:-0}"
+fi
+echo "${CLAUDE_HARNESS_DEV_DIR:-unset}" > "$STUB_CFG/cdx-comparison"
+exec python3 -B - "$CODEX_FIXTURE_PLUGIN/scripts/subscription-launch.py" <<'PYCODE'
+import os, runpy, subprocess, sys
+from pathlib import Path
+cfg = Path(os.environ['STUB_CFG'])
+subprocess.run(['bash', cfg/'record-codex-guards', cfg/'cdx-guards'], check=True)
+main = runpy.run_path(sys.argv[1])['main']
+home = os.environ['CODEX_FIXTURE_HOME']
+best = {'provider': 'codex', 'account': 'fixture'}
+selection = dict(account='fixture', home=home, plugin_root=str(cfg/'candidate'),
+                 fingerprint='sha256:'+'a'*64)
+main.__globals__['collect'] = lambda *_: (
+    dict(best=best, accounts=[]), [dict(id='fixture', home=home)], [], {'fixture': selection})
+sys.exit(main(['cdx']))
+PYCODE
+SH
+  chmod +x "$copy/bin/cdx"
+  cp "$PLUGIN_DIR/scripts/"epic-launch-{tmux.sh,codex.sh,codex.py} "$copy/scripts/"
+  cat > "$STUB_BIN/codex" <<'SH'
+#!/bin/bash
+printf '%s\n' "$@" > "$STUB_CFG/codex-args"
+pwd -P > "$STUB_CFG/codex-cwd"
+bash "$STUB_CFG/record-codex-guards" "$STUB_CFG/codex-guards"
+SH
+  chmod +x "$STUB_BIN/codex"
+  export EPIC_TEST_LAUNCHER="$PLUGIN_DIR/scripts/epic-launch-orca.sh"
+  cat > "$copy/scripts/epic-launch-orca.sh" <<'SH'
+case "$1" in
+  start|deliver)
+    printf '%s\n' "${EPIC_DISPATCH_CHILD_CLI:-claude}" "$@" > "$STUB_CFG/child-cli-$1" ;;
+esac
+exec bash "$EPIC_TEST_LAUNCHER" "$@"
+SH
+  SCRIPT="$copy/scripts/epic-dispatch.sh"
+}
+
+@test "child CLI: launch defaults to Claude and records the selected CLI" {
+  make_stub orca
+  capture_child_cli
+  run dispatch launch 1122 11
+  [ "$status" -eq 0 ]
+  [ "$output" = 'launched 11' ]
+  jq -e '.child_cli == "claude" and .launcher == "orca"' "$(rec_of 1122 11)"
+  grep -q '^/develop #11 ' "$STUB_CFG/child-cli-start"
+}
+
+codex_dispatch_launch_fixture() {
+  make_stub orca
+  capture_child_cli
+  CODEX_TEST_WT="$BATS_TEST_TMPDIR/work/issue-11"
+  mkdir -p "$CODEX_TEST_WT"
+  CODEX_TEST_WT="$(cd "$CODEX_TEST_WT" && pwd -P)"
+  jq -cn --arg wt "$CODEX_TEST_WT" '{ok:true,result:{worktree:{path:$wt}}}' > "$STUB_CFG/create_json_11"
+  codex_orca_fixture "$CODEX_TEST_WT"
+  touch "$STUB_CFG/run-codex-command"
+}
+
+@test "child CLI: explicit Codex uses cdx and its defaults independently of Claude settings" {
+  codex_dispatch_launch_fixture
+  orca_screen "$(codex_wrapped_screen)"
+  export CODEX_PROCESS_CASE=coexist
+  cd "$EPIC_TEST_COMPARISON/.."
+  export CLAUDE_HARNESS_DEV_DIR="${EPIC_TEST_COMPARISON##*/}"
+  EPIC_DISPATCH_MODEL='' EPIC_DISPATCH_CLAUDE_CMD='' CLD_DEFAULT_ARGS='--remote-control' \
+    DEV_WORKFLOW_CODEX_GUARD_DIR=/wrong CDX_DEFAULT_ARGS='--model test-model --dangerously-bypass-hook-trust' run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  [ "$output" = 'launched 11' ]
+  jq -e --arg home "$CODEX_FIXTURE_HOME" --arg wt "$CODEX_TEST_WT" '
+    .child_cli == "codex" and .launcher == "orca" and .worktree == $wt and .session == "term-11"
+    and .codex_account == "fixture" and .codex_home == $home and (.codex_plugin_root | endswith("/candidate"))
+    and .codex_plugin_fingerprint == ("sha256:" + ("a" * 64))
+    and .codex_thread_id == "12345678-1234-1234-1234-123456789abc"' "$(rec_of 1122 11)"
+  [ "$(head -1 "$STUB_CFG/child-cli-start")" = codex ]
+  assert_codex_child_guards
+  assert_codex_comparison
+  grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-start"
+  ! grep -Eq -- 'CLD_DEFAULT_ARGS|--settings|--prompt-suggestions' "$STUB_CFG/child-cli-start" || return 1
+}
+
+assert_invalid_codex_comparisons() {
+  local launcher_calls="$1" invalid
+  shift
+  for invalid in unset "" "$EPIC_TEST_COMPARISON/missing" "$EPIC_TEST_NOT_CHECKOUT" "$EPIC_TEST_NO_ORIGIN"; do
+    if [ "$invalid" = unset ]; then
+      unset CLAUDE_HARNESS_DEV_DIR
+    else
+      export CLAUDE_HARNESS_DEV_DIR="$invalid"
+    fi
+    : > "$STUB_LOG"
+    run dispatch "$@"
+    [ "$status" -eq 1 ] || return 1
+    grep -q 'CLAUDE_HARNESS_DEV_DIR' "$BATS_TEST_TMPDIR/stderr" || return 1
+    [ "$(calls "$launcher_calls")" -eq 0 ] || return 1
+    if [ "$1" = launch ]; then
+      [ ! -e "$(rec_of 1122 11)" ] || return 1
+    fi
+  done
+  export CLAUDE_HARNESS_DEV_DIR="$EPIC_TEST_COMPARISON"
+}
+
+@test "Codex comparison preflight: Orca rejects invalid checkouts before creating a worktree" {
+  codex_dispatch_launch_fixture
+  assert_invalid_codex_comparisons '^orca (worktree create|terminal (create|close|send))' \
+    launch --cli codex 1122 11
+}
+
+@test "Codex hook preflight: missing dependency stops Orca before worktree or terminal creation" {
+  codex_dispatch_launch_fixture
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]
+  grep -q 'hook_runtime_dependency_missing' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
+}
+
+@test "Codex local cache: launch and reply use the parent registration before terminal operations" {
+  codex_dispatch_launch_fixture
+  orca_screen "$(codex_wrapped_screen)"
+  local parent cache config saved old=12345678-1234-1234-1234-123456789abc
+  parent="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/parent-home"
+  export CODEX_TEST_MARKET_SOURCE="$parent/source"
+  cache="$parent/plugins/cache/oratta-claude-harness/dev-workflow/local"
+  mkdir -p "$CODEX_TEST_MARKET_SOURCE/plugins" "$CODEX_TEST_MARKET_SOURCE/.claude-plugin" "${cache%/*}"
+  cp -R -L "$CODEX_FIXTURE_PLUGIN" "${CODEX_FIXTURE_PLUGIN%/*}/capability-registry" "$CODEX_TEST_MARKET_SOURCE/plugins/"
+  cp "$PLUGIN_DIR/../../.claude-plugin/marketplace.json" "$CODEX_TEST_MARKET_SOURCE/.claude-plugin/"
+  /usr/bin/git -C "$CODEX_TEST_MARKET_SOURCE" init -q
+  /usr/bin/git -C "$CODEX_TEST_MARKET_SOURCE" add .
+  /usr/bin/git -C "$CODEX_TEST_MARKET_SOURCE" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm fixture
+  cp -R "$CODEX_TEST_MARKET_SOURCE/plugins/dev-workflow" "$cache"
+  SCRIPT="$cache/scripts/epic-dispatch.sh"
+  config="$parent/config.toml"
+  saved="$STUB_CFG/parent-config"
+  cat > "$saved" <<TOML
+[marketplaces.oratta-claude-harness]
+source_type = "local"
+source = "$CODEX_TEST_MARKET_SOURCE"
+[plugins."dev-workflow@oratta-claude-harness"]
+enabled = true
+TOML
+  export CODEX_HOME="$parent"
+  ln -s "$(command -v python3)" "$STUB_BIN/python3"
+  local phase invalid reason
+  local -a command
+  for phase in launch reply; do
+    if [ "$phase" = launch ]; then
+      command=(launch --cli codex 1122 11)
+    else
+      codex_fixture_stop "$old"
+      gh_seq 11 open
+      run dispatch wait --watch-stopped --timeout 0 11
+      [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+      command=(reply --relaunch --as owner 1122 11 返信)
+    fi
+    for invalid in registration content path; do
+      cp "$saved" "$config"
+      reason=source_unverified
+      case "$invalid" in
+        registration) : > "$config" ;;
+        content) touch "$cache/extra"; reason=content_mismatch ;;
+        path) sed 's|source = .*|source = "relative"|' "$saved" > "$config" ;;
+      esac
+      : > "$STUB_LOG"
+      run dispatch "${command[@]}"
+      [ "$status" -eq 1 ]
+      grep -q "hook_runtime_dependency_$reason" "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+      [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
+      if [ "$invalid" = content ]; then rm "$cache/extra"; fi
+    done
+    if [ "$phase" = launch ]; then
+      cp "$saved" "$config"
+      run dispatch "${command[@]}"
+      [ "$status" -eq 0 ]; [ "$output" = 'launched 11' ]
+      [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+      grep -Fx "$CODEX_TEST_MARKET_SOURCE/plugins/capability-registry/scripts/secret-guard.sh" "$STUB_CFG/codex-guards"
+    fi
+  done
+}
+
+codex_trial_proof() {
+  export EPIC_DISPATCH_CODEX_VERIFIED_JSON="$BATS_TEST_TMPDIR/candidate proof/verified.json"
+  mkdir -p "${EPIC_DISPATCH_CODEX_VERIFIED_JSON%/*}"
+  jq -cn --arg cwd "$BATS_TEST_TMPDIR/candidate source" \
+    '{cwd:$cwd,head:("a"*40),worker_run:($cwd+"/plugins/dev-workflow/scripts/codex-worker.py")}' \
+    > "$EPIC_DISPATCH_CODEX_VERIFIED_JSON"
+}
+
+assert_codex_trial_prompt() {
+  local input="$1" url="$2"
+  grep -Fx "record_url=$url" "$input"
+  grep -Fx "verified_json=$EPIC_DISPATCH_CODEX_VERIFIED_JSON" "$input"
+  grep -Fx "preview_worktree=$BATS_TEST_TMPDIR/candidate source" "$input"
+  grep -Fx "candidate_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$input"
+  grep -Fx "worker_run=$BATS_TEST_TMPDIR/candidate source/plugins/dev-workflow/scripts/codex-worker.py" "$input"
+  [ "$(grep -Fc 'references/codex-trial-start.md' "$input")" -eq 1 ]
+  grep -F '実読込 dev-workflow' "$input"
+}
+
+@test "Codex trial: explicit missing proof fails before Orca terminal changes" {
+  codex_dispatch_launch_fixture
+  EPIC_DISPATCH_CODEX_VERIFIED_JSON="$BATS_TEST_TMPDIR/missing.json" run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]
+  grep -Fq 'verified.json' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
+}
+
+@test "Codex trial: cross-repository Orca child receives its own issue URL" {
+  codex_dispatch_launch_fixture
+  codex_trial_proof
+  local clone
+  clone="$(xclone flat)"
+  set_repos "repo-b=$clone"
+  run dispatch launch --cli codex 1122 genetta-inc/flatmate#11
+  [ "$status" -eq 0 ]; [ "$output" = 'launched genetta-inc/flatmate#11' ]
+  assert_codex_trial_prompt "$STUB_CFG/sent_term-11" 'https://github.com/genetta-inc/flatmate/issues/11'
+}
+
+assert_tmux_codex_launch_and_relaunch() {
+  tmux_env
+  capture_child_cli
+  touch "$STUB_CFG/codex-tmux"
+  local top="$BATS_TEST_TMPDIR/tmux-repo" wt
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  mkdir "$top"
+  top="$(cd "$top" && pwd -P)"
+  wt="$top/.claude/worktrees/issue-11"
+  printf '%s\n' "$top/.git" > "$STUB_CFG/commondir_out"
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture "$wt"
+  printf '%s\n' '›' '  GPT-6.2-Sol default · /work' '  ← for agents · ? for shortcuts' > "$STUB_CFG/screen"
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/account candidates.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  export EPIC_DISPATCH_LAUNCHER=tmux
+  assert_invalid_codex_comparisons '^tmux (kill-pane|new-window|send-keys)|^git -C .* worktree add' \
+    launch --cli codex 1122 11
+  [ ! -e "$wt" ]
+  long_codex_args
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]
+  grep -q 'hook_runtime_dependency_missing' "$BATS_TEST_TMPDIR/stderr"
+  [ ! -e "$wt" ]
+  [ "$(calls '^tmux (kill-pane|new-window|send-keys)')" -eq 0 ]
+  mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
+  if [ "${3-}" = recovery ]; then
+    codex_trial_proof
+    touch "$STUB_CFG/no-codex-ready"
+    run dispatch launch --cli codex 1122 11
+    [ "$status" -eq 1 ]; [ "$(rec_get 11 launch_failed)" = ready ]
+    codex_ready_retry
+    [ "$output" = 'launched 11' ]
+    jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
+      "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$old.jsonl" > "$STUB_CFG/trial-input"
+    assert_codex_trial_prompt "$STUB_CFG/trial-input" 'https://github.com/oratta/claude-harness/issues/11'
+    [ "$(calls '^git -C .* worktree add')" -eq 1 ]
+  else
+    EPIC_TEST_CHILD_COMPARISON="$1" run dispatch launch --cli codex 1122 11
+  fi
+  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  if [ "${3-}" != recovery ]; then
+    jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
+      "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$old.jsonl" > "$STUB_CFG/trial-input"
+    grep -F '$develop' "$STUB_CFG/trial-input"
+    [ "$(grep -Fc 'references/codex-trial-start.md' "$STUB_CFG/trial-input")" -eq 0 ]
+  fi
+  assert_codex_child_guards
+  assert_codex_comparison
+  assert_short_codex_launch
+  codex_fixture_stop "$old"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  printf '%%5\t%s\tcodex\n' "$wt" > "$STUB_CFG/panes"
+  assert_invalid_codex_comparisons '^tmux (kill-pane|new-window|send-keys)' \
+    reply --relaunch --as owner 1122 11 返信
+  : > "$STUB_LOG"
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch reply --relaunch --as owner 1122 11 返信
+  [ "$status" -eq 1 ]; [ "$output" = 'failed 11 launch-config' ]
+  [ "$(calls '^tmux (kill-pane|new-window|send-keys)')" -eq 0 ]
+  [ -s "$STUB_CFG/panes" ]
+  mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
+  sed "s/$old/$new/" "$STUB_CFG/codex-input" > "$STUB_CFG/codex-new-input"
+  mv "$STUB_CFG/codex-new-input" "$STUB_CFG/codex-input"
+  : > "$STUB_CFG/codex-args"
+  if [ "${3-}" = recovery ]; then
+    local blocked='^tmux (new-window|kill-pane|send-keys)'
+    (
+      codex_tmpdir_for_line_bytes 1024
+      assert_codex_launch_preflight_failure "$blocked" '1024 bytes' reply --relaunch --as owner 1122 11 返信
+      codex_tmpdir_for_line_bytes 1023
+      stub_codex_script_write_failure
+      assert_codex_launch_preflight_failure "$blocked" 'write Codex launch script' reply --relaunch --as owner 1122 11 返信
+    ) || return 1
+    mv "$STUB_BIN/mktemp" "$STUB_CFG/mktemp"
+    touch "$STUB_CFG/no-codex-ready"
+    run dispatch reply --relaunch --as owner 1122 11 返信
+    [ "$status" -eq 1 ]; [ "$output" = 'failed 11 ready %5' ]
+    codex_ready_retry
+  else
+    EPIC_TEST_CHILD_COMPARISON="$2" run dispatch reply --relaunch --as owner 1122 11 返信
+  fi
+  [ "$status" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  [ "$output" = 'relaunched 11' ]
+  jq -r 'select(.payload.item.type == "UserMessage") | .payload.item.content[0].text' \
+    "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$new.jsonl" > "$STUB_CFG/trial-input"
+  grep -F '$develop' "$STUB_CFG/trial-input"
+  grep -Fq '返信' "$STUB_CFG/trial-input"
+  if [ "${3-}" = recovery ]; then
+    assert_codex_trial_prompt "$STUB_CFG/trial-input" 'https://github.com/oratta/claude-harness/issues/11'
+  else
+    [ "$(grep -Fc 'references/codex-trial-start.md' "$STUB_CFG/trial-input")" -eq 0 ]
+  fi
+  [ "$(rec_get 11 codex_account)" = fixture ]
+  [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+  assert_codex_child_guards
+  assert_codex_comparison relaunch
+  assert_short_codex_launch
+}
+
+@test "Codex hook preflight: tmux starts and relaunches with the same explicit CLI arguments and verified guards" {
+  assert_tmux_codex_launch_and_relaunch '' /wrong
+}
+
+@test "Codex comparison preflight: tmux overrides a different checkout on launch and supplies one on relaunch" {
+  assert_tmux_codex_launch_and_relaunch /wrong ''
+}
+
+@test "child CLI: Codex state write failure leaves the observed handle and reports failure" {
+  codex_dispatch_launch_fixture
+  EPIC_TEST_STATE_SAVE_FAIL=1 run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 1 ]; [ "$output" = 'failed 11' ]
+  jq -e '.session == "term-11" and .launch_failed == "state-save" and .codex_thread_id == null' \
+    "$(rec_of 1122 11)"
+  [ "$(calls '^orca terminal send ')" -eq 1 ]
+}
+
+@test "child CLI: Codex relaunch checks the pinned registry before closing and records the new thread" {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CDX_DEFAULT_ARGS='--model test-model --dangerously-bypass-hook-trust'
+  local registry="$BATS_TEST_TMPDIR/account candidates.json"
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home},{id:"other",home:($home + "-other")}]}}' > "$registry"
+  export CLAUDE_ACCOUNTS_FILE="$registry"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  codex_fixture_stop "$old"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  assert_invalid_codex_comparisons '^orca terminal (create|close|send)' \
+    reply --relaunch --as owner 1122 11 返信
+  : > "$STUB_LOG"
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  run dispatch reply --relaunch --as owner 1122 11 返信
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed 11 launch-config' ]
+  grep -q 'hook_runtime_dependency_missing' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(rec_get 11 session)" = term-11 ]
+  mv "$STUB_CFG/missing" "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh"
+  EPIC_TEST_PREFLIGHT_EXIT=1 run dispatch reply --relaunch --as owner 1122 11 返信
+  [ "$status" -eq 1 ]; [ "$output" = 'failed 11 saved-account' ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+  [ "$(rec_get 11 codex_thread_id)" = "$old" ]
+  codex_fixture_relaunch "$old" "$new"
+  : > "$STUB_LOG"
+  EPIC_TEST_CHILD_COMPARISON=/wrong EPIC_TEST_PINNED_RELAUNCH=1 run dispatch reply --relaunch --as owner 1122 11 返信
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched 11' ]
+  [ "$(first_line '^cdx preflight')" -lt "$(first_line '^orca terminal close')" ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+  [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+  assert_codex_child_guards
+  assert_codex_comparison relaunch
+  assert_short_codex_launch
+}
+
+codex_fixture_stop() {
+  # Add a stopping final to the completed startup turn.
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$1.jsonl"
+  jq -cs '.[-1] as $end | .[:-1][],
+    ($end | .payload += {type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",
+      phase:"final_answer",content:[{type:"Text",text:"状態: 主の返事待ち — 確認"}]}}),
+    $end' "$rollout" > "$rollout.tmp" && mv "$rollout.tmp" "$rollout"
+}
+
+codex_fixture_relaunch() {
+  # Execute the terminal's start command during creation, before the new first input.
+  sed "s/$1/$2/" "$STUB_CFG/codex-input" > "$STUB_CFG/codex-relaunch-input"
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+bash "$STUB_CFG/codex-relaunch-input" "$(cat "$STUB_CFG/sent_term-11")"
+SH
+
+}
+
+codex_auto_relaunch_fixture() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  codex_fixture_stop "$1"
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$1.jsonl"
+  jq -cs --argjson tokens "$3" --arg request_at "$4" '.[-1] as $end | .[:-1][],
+    ($end | .timestamp = $request_at | .payload += {type:"token_count",info:{
+      total_token_usage:{total_tokens:$tokens}, last_token_usage:{input_tokens:$tokens}}}),
+    $end' "$rollout" > "$rollout.tmp" && mv "$rollout.tmp" "$rollout"
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  codex_fixture_relaunch "$1" "$2"
+}
+
+@test "Codex automatic relaunch: direct reply uses saved rollout usage" {
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  codex_auto_relaunch_fixture "$old" "$new" 150000 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]
+  run dispatch reply --as owner 1122 11 再開
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched 11' ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+}
+
+@test "Codex automatic relaunch: wait resolve uses saved rollout request time" {
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  codex_auto_relaunch_fixture "$old" "$new" 200 '2025-01-01T00:00:00Z'
+  make_judge
+  judge_says judge_out 通す 範囲の内側 推奨どおり進めてよい
+  gh_seq 11 open closed
+  run dispatch wait --interval 0 --timeout 60 --watch-stopped --resolve 1122 11
+  [ "$status" -eq 0 ]; [ "$output" = 'closed 11' ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+}
+
+@test "child CLI: invalid values are rejected before contacting the launcher" {
+  make_stub orca
+  run dispatch launch --cli other 1122 11
+  [ "$status" -eq 1 ]
+  grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  [ ! -s "$STUB_LOG" ]
+  [ ! -e "$(rec_of 1122 11)" ]
+}
+
+@test "Codex saved conversation: wait sends within the window in the saved thread only" {
+  keepalive_wait_setup
+  local wt="$BATS_TEST_TMPDIR/work/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  wt="$(cd "$wt" && pwd -P)"
+  codex_orca_fixture "$wt"
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$thread.jsonl"
+  cat >> "$STUB_BIN/lsof" <<'SH'
+if [ "$1" = -p ]; then
+  printf 'n%s\n' "$CODEX_FIXTURE_HOME"/sessions/rollout-fixture-*.jsonl
+fi
+SH
+  local mode age at final expected
+  for mode in stopped background; do
+    for age in 1499 1500 1799 1800; do
+      at="$(bgw_stamp "$((KEEPALIVE_TEST_NOW - age))")"
+      final='状態: 主の返事待ち — 確認'
+      if [ "$mode" = background ]; then
+        final="$(printf '作業待ち: agent-A1 %s\n状態: 作業報告 — 待機' "$at")"
+      fi
+      put_record 11 "worktree=$wt" child_cli=codex session=term-11 \
+        "codex_home=$CODEX_FIXTURE_HOME" "codex_thread_id=$thread"
+      jq -cn --arg a "$at" --arg w "$wt" --arg t "$thread" --arg final "$final" '
+        def row($type; $payload): {type:$type,timestamp:$a,payload:$payload};
+        def event($payload): row("event_msg"; $payload + {turn_id:"turn-original"});
+        row("session_meta"; {id:$t,cwd:$w}),
+        event({type:"task_started"}),
+        event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:"親エピック #1122の判断（主の承認ではない）: 確認"}]}}),
+        event({type:"token_count",info:{total_token_usage:{total_tokens:100},last_token_usage:{input_tokens:80}}}),
+        event({type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",phase:"final_answer",content:[{type:"Text",text:$final}]}}),
+        event({type:"task_complete"})' > "$rollout"
+      if [ "$mode" = stopped ]; then
+        gh_seq 11 open
+        run dispatch wait --watch-stopped --timeout 0 11
+        [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+        local record
+        record="$(rec_of 1122 11)"
+        jq --arg at "$at" '.stop_at = $at' "$record" > "$record.tmp" && mv "$record.tmp" "$record"
+      fi
+      if [ "$age" -eq 1500 ]; then
+        jq '.result.terminal.draft = "主が入力中"' "$STUB_CFG/screen" > "$STUB_CFG/screen_3"
+        keepalive_wait_run
+        bgw_sends 0
+        rm -f "$STUB_CFG/screen_3"
+      fi
+      keepalive_wait_run
+      expected=0
+      case "$age" in
+        1500|1799)
+          expected=1
+          keepalive_note_is sent || {
+            printf '%s at %ss: %s\n' "$mode" "$age" "$(rec_get 11 keepalive)"
+            cat "$BATS_TEST_TMPDIR/stderr"
+            return 1
+          } ;;
+      esac
+      bgw_sends "$expected"
+      keepalive_wait_run
+      bgw_sends 0
+    done
+  done
+
+  # The last fixture has a 1,800-second-old background request. Begin at 1,799
+  # and advance the clock during either resync or terminal screen observation.
+  export KEEPALIVE_TEST_NOW=$((KEEPALIVE_TEST_NOW - 1))
+  export REAL_PYTHON_FOR_WINDOW="$(command -v python3)" KEEPALIVE_EXPIRE_AT
+  cat > "$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "${2-}" == */codex-session-read.py && "${3-}" == --keepalive ]]; then
+  touch "$STUB_CFG/read-$KEEPALIVE_EXPIRE_AT"
+elif [[ "$KEEPALIVE_EXPIRE_AT" == sync && "${4-}" == sync-codex && -e "$STUB_CFG/read-sync" ]] \
+  || [[ "$KEEPALIVE_EXPIRE_AT" == screen && "${2-}" == */epic-launch-codex.py && "${3-}" == orca ]]; then
+  touch "$STUB_CFG/expired-$KEEPALIVE_EXPIRE_AT"
+fi
+exec "$REAL_PYTHON_FOR_WINDOW" "$@"
+SH
+  cat > "$STUB_BIN/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = '+%s' ]; then
+  now="$KEEPALIVE_TEST_NOW"
+  [ ! -e "$STUB_CFG/expired-$KEEPALIVE_EXPIRE_AT" ] || now=$((now + 1))
+  echo "$now"
+else
+  /bin/date "$@"
+fi
+SH
+  chmod +x "$STUB_BIN/python3" "$STUB_BIN/date"
+  for KEEPALIVE_EXPIRE_AT in sync screen; do
+    keepalive_wait_run
+    [ -f "$STUB_CFG/expired-$KEEPALIVE_EXPIRE_AT" ]
+    bgw_sends 0
+  done
+}
+
+@test "child CLI: reply and relaunch use the saved Codex CLI" {
+  codex_dispatch_launch_fixture
+  codex_trial_proof
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/account candidates.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  long_codex_args
+  EPIC_TEST_CHILD_COMPARISON=/wrong run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  assert_codex_trial_prompt "$STUB_CFG/sent_term-11" "https://github.com/oratta/claude-harness/issues/11"
+  assert_codex_comparison
+  assert_short_codex_launch
+  assert_codex_child_guards
+  codex_fixture_stop "$old"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  codex_fixture_relaunch "$old" "$new"
+  EPIC_DISPATCH_CHILD_CLI=claude run dispatch reply --relaunch --as parent 1122 11 再開
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
+  [ "$status" -eq 0 ]
+  [ "$output" = 'relaunched 11' ]
+  assert_codex_trial_prompt "$STUB_CFG/sent_term-11" "https://github.com/oratta/claude-harness/issues/11"
+  grep -Fq '再開' "$STUB_CFG/sent_term-11"
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
+  grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-deliver"
+  ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver" || return 1
+  jq -e --arg wt "$CODEX_TEST_WT" --arg home "$CODEX_FIXTURE_HOME" --arg thread "$new" '
+    .child_cli == "codex" and .session == "term-11" and .worktree == $wt
+    and .codex_home == $home and .codex_thread_id == $thread' "$(rec_of 1122 11)"
+  assert_codex_comparison relaunch
+  assert_short_codex_launch
+  assert_codex_child_guards
+  codex_fixture_stop "$new"
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  export EPIC_TEST_ACTIVE_CODEX_THREAD="$new"
+  cat >> "$STUB_BIN/lsof" <<'SH'
+if [ "$1" = -p ]; then
+  printf 'n%s/sessions/rollout-fixture-%s.jsonl\n' "$CODEX_FIXTURE_HOME" "$EPIC_TEST_ACTIVE_CODEX_THREAD"
+fi
+SH
+  orca_screen "$(codex_wrapped_screen titled)"
+  mv "$CODEX_FIXTURE_PLUGIN/scripts/unattended-ask-guard.sh" "$STUB_CFG/missing"
+  unset CLAUDE_HARNESS_DEV_DIR
+  EPIC_DISPATCH_CHILD_CLI=claude EPIC_DISPATCH_MODEL='' run dispatch reply --as owner 1122 11 回答
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; cat "$BATS_TEST_TMPDIR/stderr"; fi
+  [ "$status" -eq 0 ]
+  [ "$output" = 'sent 11' ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
+}
+
+codex_orca_fixture() {
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture "${1:-/work/issue-11}"
+  orca_screen '›
+  GPT-6.2-Sol default · /work
+  ← for agents · ? for shortcuts'
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/sent_term-11")"
+SH
+}
+
+@test "Codex terminal: Orca unstyled placeholder permits initial delivery" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  orca_screen '› Ask Codex to do anything
+  GPT-6.2-Sol default · /work/issue-11
+  ← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view'
+  jq 'del(.result.terminal.draft)' "$STUB_CFG/screen" > "$STUB_CFG/unstyled"
+  mv "$STUB_CFG/unstyled" "$STUB_CFG/screen"
+  run orca_keepalive start /work/issue-11 cdx 'fixture prompt' 11
+  [ "$status" -eq 0 ]; [ "$output" = 'started term-11' ]
+  [ "$(calls '^orca terminal send .*fixture.*prompt')" -eq 1 ]
+}
+
+@test "Codex terminal: Orca fallback requires an exact current unstyled placeholder" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  local variant text footer draft reason
+  for variant in warning draft similar trailing wrap dialog busy history; do
+    text='› Ask Codex to do anything'
+    footer='← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view'
+    draft=''
+    reason=unknown-state
+    case "$variant" in
+      warning) footer='⚠ 2 warnings · f2 to view' ;;
+      draft) draft='unfinished reply'; reason=input-not-empty ;;
+      similar) text+='!'; reason=input-not-empty ;;
+      trailing) text+="   "; reason=input-not-empty ;;
+      wrap) text+=$'\n  continued' ;;
+      dialog) text=$'Trust this folder?\n'"$text"; reason=dialog ;;
+      busy) text=$'Working (esc to interrupt)\n'"$text"; reason=busy ;;
+      history) text+=$'\n\n  Earlier result' ;;
+    esac
+    jq -cn --arg text "$text" --arg footer "$footer" --arg draft "$draft" '
+      {result:{terminal:{source:"screen",tail:(($text+"\n  GPT-6.2-Sol default · /work\n  "+$footer)|split("\n"))}}}
+      | if $draft == "" then . else .result.terminal.draft = $draft end
+    ' > "$STUB_CFG/screen"
+    run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    run python3 -B "$PLUGIN_DIR/scripts/epic-launch-codex.py" orca < "$STUB_CFG/screen"
+    [ "$output" = "skipped $reason" ]
+  done
+  [ "$(calls '^orca terminal send ')" -eq 0 ]
+}
+
+@test "Codex terminal: Orca submits only CR when the warning-only screen retains the reply" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex EPIC_DISPATCH_SUBMIT_WAIT=2
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  echo '{"ok":true,"result":{"stages":["input_accepted"]}}' > "$STUB_CFG/send_json_term-11"
+  orca_screen $'› reply\n\n  GPT-6.2-Sol default · /work · 実装 #11\n  ⚠ 2 warnings · f2 to view'
+  mv "$STUB_CFG/screen" "$STUB_CFG/retained"
+  orca_screen "$(codex_wrapped_screen titled)"
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+if cmp -s "$STUB_CFG/sent_term-11" <(printf '\r'); then
+  bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/pending")"
+else
+  cp "$STUB_CFG/sent_term-11" "$STUB_CFG/pending"
+  cp "$STUB_CFG/retained" "$STUB_CFG/screen"
+fi
+SH
+  run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls '^orca terminal send .*--text reply --enter --json$')" -eq 1 ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
+  cmp -s "$STUB_CFG/sent_term-11" <(printf '\r')
+}
+
+@test "Codex terminal: Orca acceptance or turn_started alone cannot confirm reply or keepalive" {
+  keepalive_orca_setup
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture /work/issue-11
+  export EPIC_DISPATCH_CHILD_CLI=codex EPIC_DISPATCH_SUBMIT_WAIT=1
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  orca_screen '›
+  GPT-6.2-Sol default · /work
+  ← for agents · ? for shortcuts'
+  echo '{"ok":true,"result":{"stages":["input_accepted"]}}' > "$STUB_CFG/send_json_term-11"
+  run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send' ]
+  echo '{"ok":true,"result":{"stages":["input_accepted","turn_started"]}}' > "$STUB_CFG/send_json_term-11"
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send' ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
+  [ "$(calls '^orca terminal send .*--enter --json$')" -eq 1 ]
+  [ "$(calls '^orca terminal send .*--enter --wait-submit 1 --json$')" -eq 1 ]
+  orca_screen '›
+  GPT-6.2-Sol default · /work
+  ← for agents · ? for shortcuts' 'unfinished input'
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = 'skipped input-not-empty' ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
+}
+
+@test "Codex terminal: Orca verifies keepalive in the rollout, refuses other screens, and closes" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  orca_screen "$(codex_wrapped_screen titled)"
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  for screen in 'shell $' 'unrecognized' 'Choose how you want to use Codex.'; do
+    orca_screen "$screen"
+    run orca_keepalive keepalive /work/issue-11 reserved
+    [ "$status" -eq 0 ]
+    [[ "$output" = skipped\ * ]] || return 1
+  done
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
+  run orca_keepalive close /work/issue-11 child
+  [ "$status" -eq 0 ]
+  [ "$(calls '^orca terminal close ')" -eq 1 ]
+}
+
+@test "Codex terminal: Orca wrapped status refuses non-ready screens and rechecks before send" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  local entry screen reason
+  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'missing-footer unknown-state'; do
+    read -r screen reason <<< "$entry"
+    orca_screen "$(codex_wrapped_screen "$screen")"
+    run orca_keepalive keepalive /work/issue-11 reserved
+    [ "$status" -eq 0 ]
+    [ "$output" = "skipped $reason" ]
+  done
+  orca_screen "$(codex_wrapped_screen)" 'unfinished input'
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped input-not-empty' ]
+  [ "$(calls '^orca terminal send ')" -eq 0 ]
+  : > "$STUB_LOG"
+  echo 0 > "$STUB_CFG/readcount"
+  cp "$STUB_CFG/screen" "$STUB_CFG/screen_3"
+  orca_screen "$(codex_wrapped_screen)"
+  run orca_keepalive keepalive /work/issue-11 reserved
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^orca terminal read ')" -eq 3 ]
+  [ "$(calls '^orca terminal send ')" -eq 0 ]
+}
+
+# Count the final command as Bash sees it, including the expansion of a single
+# quote in the path and the one-byte Enter sent by the terminal.
+codex_tmpdir_for_line_bytes() {
+  local size="$1" component='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+  local path="$BATS_TEST_TMPDIR/launch é" quotes bytes
+  # Leave room for selection.json and its atomic-write suffix on macOS.
+  printf -v quotes '%90s' ''
+  path="$path/${quotes// /\'}"
+  while :; do
+    quotes="$(printf '%s' "$path" | tr -cd "'")"
+    bytes="$(printf '%s' "bash '$path/epic-codex.XXXXXXXX/launch.sh'" | wc -c)"
+    bytes=$((bytes + 3 * ${#quotes} + 1))
+    [ "$((size - bytes))" -gt 100 ] || break
+    path="$path/$component"
+  done
+  printf -v component '%*s' "$((size - bytes - 1))" ''
+  export TMPDIR="$path/${component// /x}"
+  mkdir -p "$TMPDIR"
+}
+
+assert_codex_launch_preflight_failure() {
+  local calls_pattern="$1" diagnostic="$2"
+  shift 2
+  : > "$STUB_LOG"
+  run dispatch "$@"
+  [ "$status" -eq 1 ] || return 1
+  grep -Fq "$diagnostic" "$BATS_TEST_TMPDIR/stderr" || return 1
+  [ "$(calls "$calls_pattern")" -eq 0 ] || return 1
+  [ -z "$(find "$TMPDIR" -name 'epic-codex.*' -print)" ]
+}
+
+stub_codex_script_write_failure() {
+  cat > "$STUB_BIN/mktemp" <<'SH'
+#!/bin/bash
+path="$(/usr/bin/mktemp "$@")" || exit 1
+case "$path" in */epic-codex.*) ln -s "$path/missing/script" "$path/launch.sh" ;; esac
+printf '%s\n' "$path"
+SH
+  chmod +x "$STUB_BIN/mktemp"
+}
+
+@test "Codex short launch rejects unwritable script and 1024 bytes before Orca create" {
+  codex_dispatch_launch_fixture
+  long_codex_args
+  local blocked='^orca (worktree create|terminal (create|close|send))'
+  codex_tmpdir_for_line_bytes 1024
+  assert_codex_launch_preflight_failure "$blocked" '1024 bytes' launch --cli codex 1122 11
+  [ ! -e "$(rec_of 1122 11)" ]
+  codex_tmpdir_for_line_bytes 1023
+  stub_codex_script_write_failure
+  assert_codex_launch_preflight_failure "$blocked" 'write Codex launch script' launch --cli codex 1122 11
+  mv "$STUB_BIN/mktemp" "$STUB_CFG/mktemp"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  [ "$(( $(wc -c < "$STUB_CFG/launch-line") + 1 ))" -eq 1023 ]
+  assert_short_codex_launch
+}
+
+codex_run_hint() {
+  PATH="$STUB_BIN:/usr/bin:/bin" bash -c "$1" 2>"$BATS_TEST_TMPDIR/stderr"
+}
+
+codex_ready_retry() {
+  local diagnostic="$BATS_TEST_TMPDIR/stderr" retry failed_path
+  failed_path="$(cat "$STUB_CFG/launch-path")" || return 1
+  [ ! -e "${failed_path%/*}" ] || return 1
+  ! grep -Fq "$failed_path" "$diagnostic" || return 1
+  retry="$(sed -n 's/^create: //p' "$diagnostic")"
+  if [ -n "${EPIC_DISPATCH_CODEX_VERIFIED_JSON:-}" ]; then
+    [[ "$retry" = EPIC_DISPATCH_CODEX_VERIFIED_JSON=* ]] || return 1
+  fi
+  awk '/tmux list-panes -a/ {check=NR} /^create: / {create=NR} END {exit !(check && check < create)}' "$diagnostic" || return 1
+  # Simulate inspecting and closing the shell pane before following the hint.
+  PATH="$STUB_BIN:$PATH" tmux kill-pane -t %5
+  mv "$STUB_CFG/no-codex-ready" "$STUB_CFG/inspected"
+  run codex_run_hint "$retry"
+  [ "$status" -eq 0 ] || return 1
+  [ "$(cat "$STUB_CFG/launch-path")" != "$failed_path" ] || return 1
+  assert_short_codex_launch
+}
+
+@test "Codex short launch retries tmux failed ready on the same worktree" {
+  assert_tmux_codex_launch_and_relaunch '' '' recovery
+}
+
+@test "Codex terminal: Orca scopes titled sends to one terminal-owned process" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex CODEX_PROCESS_CASE=coexist EPIC_DISPATCH_SUBMIT_WAIT=1
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  for screen in titled-single titled titled-long; do
+    orca_screen "$(codex_wrapped_screen "$screen")"
+    run orca_keepalive keepalive /work/issue-11 reserved
+    [ "$status" -eq 0 ]; [ "$output" = sent ]
+  done
+  echo 'touch "$STUB_CFG/identity-changed"' >> "$STUB_CFG/hook_send_term-11"
+  for CODEX_PROCESS_CASE in unknown multiple changed; do
+    run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  done
+  [ "$(calls '^orca terminal send ')" -eq 4 ]
 }

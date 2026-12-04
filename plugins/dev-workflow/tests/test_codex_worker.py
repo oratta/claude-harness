@@ -52,6 +52,11 @@ for line in sys.stdin:
  for name in ('calls.jsonl','calls-'+job+'.jsonl'):
   with (home/name).open('a') as f:f.write(json.dumps(m)+'\n')
  if rid is None:continue
+ if method=='thread/start' and 'thread_delay' in config:
+  time.sleep(config['thread_delay'])
+ if method==config.get('no_response'):
+  (home/'server-pid').write_text(str(os.getpid()))
+  while True:time.sleep(60)
  if method==config.get('change_auth_at'):
   (home/'auth.json').write_text(config['change_auth_text'])
  if method==config.get('reject'):
@@ -1208,6 +1213,53 @@ class ForegroundTest(unittest.TestCase):
         self.assertEqual(len(lines),1,out+err)
         self.assertEqual(json.loads(lines[0])['status'],'interrupted')
         self.assertEqual(self.ledgers(), [])
+
+    def test_thread_start_accepts_a_twenty_second_response(self):
+        self.config(thread_delay=20)
+        result = self.run_cli()
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['thread_id'], 'thread')
+        self.assertEqual(result['turn_id'], 'turn')
+
+    def test_thread_start_observes_stop_with_pending_notifications(self):
+        rpc = worker_module.Rpc.__new__(worker_module.Rpc)
+        rpc.tick = lambda: None
+        rpc.next_id = 0
+        rpc.send = lambda message: None
+        rpc.budget = lambda: None
+        rpc.poll_wait = None
+        rpc.buffer = []
+        notifications = iter([{'method': 'notice'}, {'id': 1, 'result': {}}])
+        rpc.receive = lambda timeout: next(notifications)
+        rpc.aborted = lambda: bool(rpc.buffer)
+        with self.assertRaisesRegex(worker_module.Rejected, 'stop_requested'):
+            rpc.request('thread/start', {})
+
+    def test_thread_start_timeout_reaps_server_without_retry(self):
+        self.config(no_response='thread/start')
+        started = time.monotonic()
+        result = self.run_cli(code=2, timeout=65)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result['error_kind'], 'rpc_timeout')
+        self.assertGreaterEqual(elapsed, worker_module.THREAD_START_TIMEOUT)
+        self.assertFalse(self.alive(int((self.home/'server-pid').read_text())))
+        self.assertEqual([m['method'] for m in self.calls()
+                          if m.get('method') in ('thread/start', 'turn/start')], ['thread/start'])
+
+    def test_sigterm_during_thread_start_reaps_server(self):
+        self.config(no_response='thread/start')
+        process = subprocess.Popen(self.command(), env=self.env, text=True,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: process.poll() is None and (process.kill(), process.communicate()))
+        pid_file = self.home/'server-pid'
+        self.await_calls(lambda: pid_file.exists() and pid_file.stat().st_size)
+        started = time.monotonic()
+        process.terminate()
+        out, err = process.communicate(timeout=12)
+        self.assertLess(time.monotonic() - started, 12)
+        self.assertEqual(json.loads(out)['error_kind'], 'stop_requested', err)
+        self.assertFalse(self.alive(int(pid_file.read_text())))
+        self.assertFalse(any(m.get('method') == 'turn/start' for m in self.calls()))
 
     def test_a_stalled_send_still_stops_on_sigterm(self):
         # The server answers thread/start and then stops reading, so the next write fills the

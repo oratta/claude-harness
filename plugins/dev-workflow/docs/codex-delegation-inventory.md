@@ -25,6 +25,7 @@ Codex を呼ぶ、または呼び方を書いている手順書・スクリプ�
 | `plugins/dev-workflow/references/develop-procedure-targets.json` | 共通本文・両対応・hook・生成依頼の検査対象一覧。呼出しは行わない | 言及のみ |
 | `plugins/dev-workflow/scripts/check-develop-operations.py` | 依頼の生成と hook fixture の本文を検査する。役の委譲は行わない | 言及のみ |
 | `plugins/dev-workflow/docs/codex-develop.md` | 手動で Codex 経路を試す人向けの使い方 | 移行済み |
+| `plugins/dev-workflow/references/codex-trial-start.md` | 単発とエピックの子が共有する開始時の照合・委譲手順 | 移行済み |
 | `plugins/dev-workflow/docs/codex-hook-inventory.md` | Claude hook の Codex 向け分類と対象別の未確認状態。起動は行わない | 言及のみ |
 | `plugins/dev-workflow/scripts/CODEX-WORKER.md` | 前景コマンド `codex-worker.py run` の使い方 | 移行済み |
 | `plugins/dev-workflow/skills/develop/references/pr-token-budget.md` | Codex 委譲前のトークン計測と消費記録の規約 | 言及のみ |

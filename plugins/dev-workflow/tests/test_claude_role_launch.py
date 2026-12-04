@@ -129,6 +129,16 @@ sys.exit(int(os.environ.get('FAKE_EXIT','0')))
         self.assertEqual(self.calls(), [])
         self.assertIn('verification', d['termination_reason'])
 
+    def test_probe_from_another_plugin_version_does_not_launch(self):
+        path = self.root/'verified'
+        proof = json.loads(path.read_text())
+        proof['identity']['plugin_sha256'] = '0' * 64
+        path.write_text(json.dumps(proof))
+        code, result = self.invoke()
+        self.assertEqual(code, 1, result)
+        self.assertIn('identity or capability mismatch', result['termination_reason'])
+        self.assertEqual(self.calls(), [])
+
     def test_turn_limit_and_return_interruption(self):
         for env in ({'FAKE_MODE':'limit'}, {'FAKE_MODE':'limit','FAKE_EXIT':'1'},
                     {'RETURN':'工程中断: fixture'}, {'RETURN':'no declaration'},

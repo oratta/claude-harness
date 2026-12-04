@@ -35,4 +35,4 @@ PRが存在するときはPRを記録先にして、関連 issue・既存の仕�
 
 ## エピックの入口
 
-issueの本文・ラベル・既存エピック記録を実照会し、エピック・通常のissue・親を持つ子を区別する。Codex 本体ではエピックだけ #1855 の実行が未導入のため理由と #1855 を示して、分割・子の起動より前に停止する。通常と親を持つ子は共有入口を続ける。Claude 本体の既存エピック経路は `epic.md` のまま。CodexへClaudeの実行手段を仮定しない。
+issueの本文・ラベル・既存エピック記録を実照会し、エピック・通常のissue・親を持つ子を区別する。エピックは `epic.md` に進み、実際の本体に対応する [op:child-session](../../../references/develop-operations.md#op-child-session) と [op:epic-watch](../../../references/develop-operations.md#op-epic-watch) を使う。通常の issue と親を持つ子は共有入口を続ける。
