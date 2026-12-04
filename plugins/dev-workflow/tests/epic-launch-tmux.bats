@@ -852,6 +852,69 @@ codex_pane() {
   printf '› \033[2mAsk Codex to do anything\033[0m\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen"
 }
 
+@test "Codex home: versioned logs DB alone identifies the fresh pane and agrees with its new rollout" {
+  codex_pane
+  export CODEX_FIXTURE_DB=logs_2.sqlite EPIC_CODEX_HOME="$CODEX_FIXTURE_HOME"
+  touch "$STUB_CFG/record_codex_input"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 0 ]; [ "$output" = 'started %5' ]
+  [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+}
+
+@test "Codex home: missing, conflicting, or mismatched observations prevent text and Enter" {
+  codex_pane
+  local other="$BATS_TEST_TMPDIR/other-home"
+  local -a rollout
+  local attempt="$BATS_TEST_TMPDIR/attempt"
+  mkdir -p "$attempt"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{home:$home}' > "$attempt/selection.json"
+  : > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s/logs_2.sqlite\n' "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s/state_5.sqlite\nn%s/logs_2.sqlite\n' "$CODEX_FIXTURE_HOME" "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  bash "$STUB_CFG/codex-input" startup
+  rollout=("$CODEX_FIXTURE_HOME"/sessions/rollout-*.jsonl)
+  printf 'n%s\nn%s/logs_2.sqlite\n' "${rollout[0]}" "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_HOME="$CODEX_FIXTURE_HOME" EPIC_CODEX_THREAD=12345678-1234-1234-1234-123456789abc \
+    run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s\n' "${rollout[0]}" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_HOME="$other" EPIC_CODEX_THREAD=12345678-1234-1234-1234-123456789abc \
+    run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+  [ ! -e "$attempt/delivery.json" ]
+}
+
+@test "Codex home: a conflicting DB after send prevents recovery Enter and delivery" {
+  codex_pane
+  stuck_codex_screen reply
+  local attempt="$BATS_TEST_TMPDIR/attempt"
+  mkdir -p "$attempt"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{home:$home}' > "$attempt/selection.json"
+  touch "$STUB_CFG/record_codex_input"
+  printf 'n%s/other-home/logs_2.sqlite\n' "$BATS_TEST_TMPDIR" > "$STUB_CFG/home-paths-after-send"
+  for outcome in retained submitted; do
+    : > "$STUB_LOG"
+    if [ "$outcome" = retained ]; then
+      mv "$STUB_CFG/record_codex_input" "$STUB_CFG/disabled"
+    else
+      mv "$STUB_CFG/disabled" "$STUB_CFG/record_codex_input"
+      mv "$STUB_CFG/first_enter" "$STUB_CFG/previous_enter"
+    fi
+    EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    [ "$(calls '^tmux send-keys.*C-m$')" -eq 1 ]
+    [ ! -e "$attempt/delivery.json" ]
+  done
+}
+
 @test "Codex pane: starts without Claude flags but requires a rollout input" {
   codex_pane
   put_log "2099-01-01T00:00:00Z" 'fixture prompt'

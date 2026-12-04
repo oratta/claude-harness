@@ -146,8 +146,8 @@ def terminal_process_scope(launcher, handle):
 
 
 def foreground(wt, launcher, handle):
-    # Read process cwd and open state DB paths. cdx sets CODEX_HOME in the
-    # child process, so the caller's CODEX_HOME cannot identify its rollout.
+    # cdx sets CODEX_HOME in the child. Observe the terminal's process and its
+    # open files so a saved home only serves as a check on the observed home.
     cwd = str(Path(wt).resolve())
     identity, attached = terminal_process_scope(launcher, handle)
     candidates = []
@@ -164,10 +164,14 @@ def foreground(wt, launcher, handle):
     pid = candidates[0]
     paths = {Path(line[1:]).resolve() for line in lsof("-p", pid, "-Fn")
              if line.startswith("n/")}
-    homes = {path.parent for path in paths if re.fullmatch(r"state_\d+\.sqlite", path.name)}
-    if len(homes) != 1:
-        raise ValueError("expected exactly one Codex state directory")
     active = {path for path in paths if path.name.startswith("rollout-") and path.suffix == ".jsonl"}
+    homes = {path.parent for path in paths if re.fullmatch(r".*_\d+\.sqlite", path.name)}
+    for path in active:
+        sessions = next((parent for parent in path.parents if parent.name == "sessions"), None)
+        if sessions is not None:
+            homes.add(sessions.parent)
+    if len(homes) != 1:
+        raise ValueError("expected exactly one Codex home from open files")
     return json.dumps([*identity, pid]), homes.pop(), cwd, active
 
 

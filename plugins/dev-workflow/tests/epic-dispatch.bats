@@ -5829,6 +5829,30 @@ nothing_sent() {
   done
 }
 
+@test "notify-closed: first notification reaches the waiting Codex thread with only its rollout open" {
+  closed_ready
+  local wt="$BATS_TEST_TMPDIR/issue-11" thread=12345678-1234-1234-1234-123456789abc
+  mkdir -p "$wt"
+  wt="$(cd "$wt" && pwd -P)"
+  codex_orca_fixture "$wt"
+  export CODEX_FIXTURE_DB=''
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  put_record 11 status=waiting stop=stopped-seen worktree="$wt" child_cli=codex \
+    codex_account=fixture codex_home="$CODEX_FIXTURE_HOME" codex_thread_id="$thread" session=term-11
+  bash "$STUB_CFG/codex-input" startup
+  codex_fixture_stop "$thread"
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$thread.jsonl"
+  sed -E 's/"timestamp": *"[^"]+"/"timestamp":"2020-01-01T00:00:00Z"/g' "$rollout" > "$rollout.old"
+  mv "$rollout.old" "$rollout"
+  run dispatch notify-closed 400 11
+  [ "$status" -eq 0 ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'notified 11' ]
+  [ "$(calls '^orca terminal send ')" -eq 1 ]
+  [ "$(calls '^gh issue comment 400 ')" -eq 1 ]
+  jq -es --arg text "$(cat "$STUB_CFG/sent_term-11")" \
+    '[.[] | select(.payload.item.content[0].text == $text)] | length == 1' "$rollout"
+}
+
 @test "notify-closed: one unidentified terminal with the input frame gets the reply after the merge (#1598)" {
   for mark in stopped-seen stopped; do
     : > "$STUB_LOG"; rm -f "$STUB_CFG"/comment_* "$STUB_CFG"/sent_* "$STUB_CFG"/ghcount_* "$STUB_CFG"/listcount "$STUB_CFG"/readcount

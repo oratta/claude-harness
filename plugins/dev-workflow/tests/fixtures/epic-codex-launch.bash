@@ -53,7 +53,17 @@ if [ "$1" = "-a" ]; then
     printf 'p4322\nccodex\nfcwd\nn%s\n' "$CODEX_FIXTURE_WT"
   fi
 else
-  printf 'p%s\nn%s/state_5.sqlite\n' "$2" "$CODEX_FIXTURE_HOME"
+  printf 'p%s\n' "$2"
+  if [ -e "$STUB_CFG/home-paths-after-send" ] && { [ -e "$STUB_CFG/first_enter" ] || [ -e "$STUB_CFG/sent_term-11" ]; }; then
+    cat "$STUB_CFG/home-paths-after-send"
+  fi
+  if [ -e "$STUB_CFG/home-paths" ]; then
+    cat "$STUB_CFG/home-paths"
+    exit 0
+  fi
+  if [ "${CODEX_FIXTURE_DB-state_5.sqlite}" ]; then
+    printf 'n%s/%s\n' "$CODEX_FIXTURE_HOME" "${CODEX_FIXTURE_DB-state_5.sqlite}"
+  fi
   for path in "$CODEX_FIXTURE_HOME"/sessions/rollout-*.jsonl; do
     if [ -f "$path" ]; then printf 'n%s\n' "$path"; fi
   done
