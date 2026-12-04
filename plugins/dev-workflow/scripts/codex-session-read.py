@@ -44,22 +44,42 @@ def input_kind(text):
     return "owner"
 
 
-def unquoted(text):
-    """Text eligible for matching an excerpt, keeping the original for MATCH output."""
+def unquoted_blocks(text):
     lines = []
     fence = None
-    for line in text.splitlines():
-        marker = re.match(r"\s*(`{3,}|~{3,})", line)
+    for line in text.splitlines(keepends=True):
+        marker = re.match(r"[ \t]*(`{3,}|~{3,})", line)
         if marker:
             run = marker[1]
             if fence is None:
                 fence = run
             elif run[0] == fence[0] and len(run) >= len(fence):
                 fence = None
+        elif fence is None and not line.lstrip().startswith(">"):
+            lines.append(line)
             continue
-        if fence is None and not line.lstrip().startswith(">"):
-            lines.append(re.sub(r'「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"', "", line))
-    return "\n".join(lines)
+        if lines:
+            yield "".join(lines)
+            lines.clear()
+    if lines:
+        yield "".join(lines)
+
+
+INLINE_QUOTE = re.compile(
+    r'「[^」]*」|『[^』]*』|“[^”]*”|"(?:\\.|[^"\\])*"'
+    r'|(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)',
+    re.DOTALL,
+)
+
+
+def unquoted(text):
+    """Yield contiguous ranges eligible for matching an excerpt."""
+    for block in unquoted_blocks(text):
+        start = 0
+        for quote in INLINE_QUOTE.finditer(block):
+            yield block[start:quote.start()]
+            start = quote.end()
+        yield block[start:]
 
 
 def message(item, at, turn_id, offset):
@@ -176,7 +196,7 @@ def owner_records(session):
         for event in turn["events"]:
             text = event["text"]
             if event["kind"] == "input":
-                if input_kind(text) != "owner" or not unquoted(text).strip():
+                if input_kind(text) != "owner" or not any(part.strip() for part in unquoted(text)):
                     continue
                 kind = "user"
             else:

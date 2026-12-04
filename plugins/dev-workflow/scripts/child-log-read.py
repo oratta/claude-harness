@@ -357,7 +357,8 @@ def codex_log(args):
                     "type": kind, "codex_id": event["id"], "timestamp": event["at"],
                     "message": {"content": text},
                     "codex_non_owner": kind == "user" and (
-                        reader.input_kind(text) == "startup" or not reader.unquoted(text).strip()
+                        reader.input_kind(text) == "startup" or not any(
+                            part.strip() for part in reader.unquoted(text))
                     ),
                 }))
         out = walk(rows, load_keepalive())

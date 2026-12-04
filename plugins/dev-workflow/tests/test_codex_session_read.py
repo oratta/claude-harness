@@ -247,6 +247,22 @@ class RolloutTests(unittest.TestCase):
             handle.write("{broken\n")
         self.assertEqual(self.owner(THREAD, "許容します").returncode, 2)
 
+    def test_owner_excerpt_must_be_contiguous_and_outside_quotes(self):
+        for text in ("引用した文は `許容します` です", "許容「別の発言」します",
+                     "変更を\n> 許容します\n進めます"):
+            self.start(text)
+            self.finish("了解")
+        self.write()
+        for excerpt in ("許容します", "変更を 進めます"):
+            check = self.owner(THREAD, excerpt)
+            self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+        ident, _ = self.start("「前の発言」を読みました。\n今回の変更を\n許容します")
+        self.finish("了解")
+        self.write()
+        check = self.owner("--locate", THREAD, "変更を 許容します")
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertIn(f"{ident} 「前の発言」を読みました。 今回の変更を 許容します", check.stdout)
+
     def test_located_codex_event_id_can_be_rechecked(self):
         self.start("作業を始めて")
         self.finish(URL)

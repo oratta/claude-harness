@@ -498,7 +498,8 @@ for rec in read_records(paths):
     if text is None:
         continue
     body = norm(text)
-    if excerpt not in (norm(codex.unquoted(text)) if codex is not None else body):
+    searchable = map(norm, codex.unquoted(text)) if codex is not None else (body,)
+    if not any(excerpt in part for part in searchable):
         continue
     if mode == "locate":
         uuid = rec.get("uuid")
