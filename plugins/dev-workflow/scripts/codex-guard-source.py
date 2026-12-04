@@ -26,8 +26,8 @@ def git(root, *args):
 
 
 def claude_registration(plugin, registry, marketplace):
-    installed = json.loads((registry/'installed_plugins.json').read_text())
-    known = json.loads((registry/'known_marketplaces.json').read_text())
+    installed = json.loads(regular_bytes(registry/'installed_plugins.json'))
+    known = json.loads(regular_bytes(registry/'known_marketplaces.json'))
     entries = installed['plugins']['dev-workflow@' + marketplace]
     matches = [entry for entry in entries if Path(entry['installPath']).is_absolute()
                and Path(entry['installPath']).resolve() == plugin]
@@ -65,6 +65,8 @@ def cache_source(plugin):
     registry = plugin.parents[3]
     claude = any(os.path.lexists(registry/name)
                  for name in ('installed_plugins.json', 'known_marketplaces.json'))
+    if claude and os.path.lexists(registry.parent/'config.toml'):
+        fail('source_unverified')
     try:
         if claude:
             origin, registered_revision = claude_registration(plugin, registry, marketplace)

@@ -174,6 +174,11 @@ class RuntimeTests(unittest.TestCase):
                         valid.replace(str(origin), 'relative')):
                 config.write_text(bad)
                 assert_stopped()
+            config.write_text(valid.replace('true', 'false'))
+            write_registries([entry])
+            assert_stopped()
+            known.unlink()
+            installed.unlink()
             config.write_text(valid)
             with patch.dict(os.environ, {'CODEX_HOME': str(self.root/'different-child-home')}):
                 self.assertEqual(module.guard_environment()['DEV_WORKFLOW_CODEX_SECRET_GUARD'],
@@ -213,6 +218,15 @@ class RuntimeTests(unittest.TestCase):
             write_registries([dict(entry, gitCommitSha='0'*40)])
             assert_stopped()
             write_registries([entry])
+            other_registry = self.root/'other-home/plugins'
+            other_registry.mkdir(parents=True)
+            for registration_file in (known, installed):
+                external_copy = other_registry/registration_file.name
+                registration_file.rename(external_copy)
+                registration_file.symlink_to(external_copy)
+                assert_stopped()
+                registration_file.unlink()
+                external_copy.rename(registration_file)
         resolver = cache/'scripts/codex-guard-source.py'
         original = resolver.read_bytes()
         resolver.write_bytes(original + b'\nraise RuntimeError("unverified resolver ran")\n')
