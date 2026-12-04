@@ -99,6 +99,8 @@ python3 -B "$loaded_plugin_root/scripts/develop-procedure-freshness.py" check \
 開始時の `check` だけは exit 0 かつ JSON の `status` が `preview` または `same` の場合に完走試験を進める。
 開始時の `continue` では試験を始めない。Draft PR 作成直後など途中の `check` は正本に従い、記録処理を経て exit 0 の `continue` では進む。
 exit 1 の停止、exit 2 の入力修正、記録失敗時の扱いは[版検査の正本](../skills/develop/references/procedure-freshness.md)に従う。
+初回・reply 再起動の `nested` の子がここで止まり、開始を許す結果を得るために操作が必要なら、
+委譲へ進む前に[開始時の版検査で停止する手順](../skills/develop/references/epic-child-stop.md#開始時の版検査で停止する)を使う。
 
 試行ごとに、一時 home、実読込 cache、候補 HEAD、版検査の status、記録先を証跡に残す。
 

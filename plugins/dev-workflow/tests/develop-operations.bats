@@ -360,3 +360,19 @@ PY
     grep -qF "$required" <<<"$wait"
   done
 }
+
+@test "operations: Codex epic watch keeps the original wait through owner updates" {
+  local loop="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
+  local link='develop-providers/codex.md#op-epic-watch'
+  sed -n '/^## 主への報告$/,/^## 起床の入口$/p' "$loop" | grep -qF "$link"
+  sed -n '/^2\. .*launched/p' "$loop" | grep -qF "$link"
+  sed -n '/^\*\*待ちをやめてよい条件\*\*/p' "$loop" | grep -qF "$link"
+  local codex claude
+  codex="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
+  claude="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
+  for required in '途中報告' '同じターン' 'stdout 全行・stderr' '終端の exit' '未回収の ID' '継続中'; do
+    grep -qF "$required" <<<"$codex"
+  done
+  grep -qF '完了通知で復帰' <<<"$claude"
+  grep -qF '元タスクの最終 stdout 全行・stderr・exit' <<<"$claude"
+}

@@ -16,9 +16,15 @@ THREAD_CONFIG = {'bypass_hook_trust': True}
 
 
 def guard_environment():
-    plugin = Path(__file__).resolve().parents[1]
+    script = Path(os.path.abspath(__file__))
+    plugin = script.parents[1].resolve()
+    lexical_root = script.parents[1]
+    if len(lexical_root.parents) > 4 and lexical_root.parents[2].name == 'cache':
+        home = lexical_root.parents[4]
+        if home.resolve()/lexical_root.relative_to(home) != plugin:
+            raise ValueError('hook_runtime_dependency_source_unverified')
     helper = plugin/'scripts/codex-guard-source.py'
-    if not helper.is_file() or not os.access(helper, os.R_OK):
+    if helper.resolve() != helper or not helper.is_file() or not os.access(helper, os.R_OK):
         raise ValueError('hook_runtime_dependency_missing')
     resolve = runpy.run_path(str(helper))['secret_guard']
     return {

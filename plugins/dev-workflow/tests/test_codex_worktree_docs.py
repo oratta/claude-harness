@@ -726,6 +726,22 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertIn(token, provider)
         self.assertIn('epic-child-stop.md', role)
 
+    def test_nested_start_check_links_to_stop_record_and_final_state(self):
+        plugin = ROOT/'plugins/dev-workflow'
+        startup = TRIAL_START.read_text().split('## 開始時の版検査', 1)[1].split('## 委譲', 1)[0]
+        provider = (plugin/'references/develop-providers/codex.md').read_text().split('## op:role-start', 1)[0]
+        link = 'epic-child-stop.md#開始時の版検査で停止する'
+        for guide in (startup, provider):
+            self.assertIn(link, guide)
+        self.assertIn('開始時の `continue` では試験を始めない', startup)
+        self.assertIn('exit 0 の `continue` では進む', startup)
+        stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
+        section = stop.split('## 開始時の版検査で停止する', 1)[1].split('\n## ', 1)[0]
+        for token in ('子 issue', '判定結果', '停止理由', '必要な操作', '確認条件',
+                      '診断投稿', '投稿に失敗', '未記録', '止まった理由:',
+                      '最終非空行', '状態: 主の返事待ち', '承認・委任'):
+            self.assertIn(token, section)
+
     def test_nested_merge_request_checks_first_and_last_lines(self):
         plugin = ROOT/'plugins/dev-workflow'
         refs = plugin/'references'

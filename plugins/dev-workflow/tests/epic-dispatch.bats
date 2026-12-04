@@ -344,7 +344,7 @@ exit 0' ;;
 if [ "$1" = "-C" ]; then
   cpath="$2"
   case "$cpath" in
-    "${EPIC_TEST_COMPARISON-}"|"${EPIC_TEST_NOT_CHECKOUT-}"|"${EPIC_TEST_NO_ORIGIN-}")
+    "${CODEX_TEST_MARKET_SOURCE-}"|"${EPIC_TEST_COMPARISON-}"|"${EPIC_TEST_NOT_CHECKOUT-}"|"${EPIC_TEST_NO_ORIGIN-}")
       exec /usr/bin/git "$@" ;;
   esac
   shift 2
@@ -2574,7 +2574,7 @@ stderr_has() {
     row("session_meta"; {id:$t,cwd:$w}),
     event({type:"task_started"}),
     event({type:"item_completed",item:{type:"UserMessage",id:"input_1",content:[{type:"text",text:"親エピック #1122の判断（主の承認ではない）: 確認"}]}}),
-    event({type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",phase:"final_answer",content:[{type:"Text",text:"状態: 主の返事待ち — 確認してください"}]}}),
+    event({type:"item_completed",item:{type:"AgentMessage",id:"msg_stop",phase:"final_answer",content:[{type:"Text",text:"止まった理由: 開始時の版検査が continue\n状態: 主の返事待ち — 子 issue 用の候補の印を発行してください"}]}}),
     event({type:"task_complete"})' > "$BATS_TEST_TMPDIR/completed-rollout"
   # A final answer fragment is insufficient while the current turn is active.
   sed '$d' "$BATS_TEST_TMPDIR/completed-rollout" > "$rollout"
@@ -2603,6 +2603,28 @@ stderr_has() {
   run dispatch child-log --last 11
   [ "$status" -eq 0 ]
   jq -e '.uuid == "msg_stop" and .stop_uuid == "msg_stop"' <<< "$output"
+
+  # Relaunch input is recorded as startup, and an ordinary work report cannot
+  # revive the previous version-check stop.
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-3"
+    | if .payload.item.id == "input_1" then
+      .payload.item.id = "input_3" | .payload.item.content[0].text = "$develop #11 （エピック #1122 の子。返事を受けて起動し直し）"
+      elif .payload.item.id == "msg_stop" then .payload.item.id = "msg_startup"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+  jq -e '.turn_input.sender == "startup" and .stop_uuid == "msg_startup"' "$(rec_of 1122 11)"
+
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-4"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_4"
+      elif .payload.item.id == "msg_stop" then
+      .payload.item.id = "msg_report" | .payload.item.content[0].text = "状態: 作業報告 — 版検査を確認した"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  jq -e '.turn_state.value == "作業報告" and .turn_state.generation == .turn_input.generation' "$(rec_of 1122 11)"
 }
 
 @test "Codex merge wait: sender controls stop and completed close permits done inference" {
@@ -12144,6 +12166,70 @@ assert_invalid_codex_comparisons() {
   [ "$status" -eq 1 ]
   grep -q 'hook_runtime_dependency_missing' "$BATS_TEST_TMPDIR/stderr"
   [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
+}
+
+@test "Codex local cache: launch and reply use the parent registration before terminal operations" {
+  codex_dispatch_launch_fixture
+  orca_screen "$(codex_wrapped_screen)"
+  local parent cache config saved old=12345678-1234-1234-1234-123456789abc
+  parent="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/parent-home"
+  export CODEX_TEST_MARKET_SOURCE="$parent/source"
+  cache="$parent/plugins/cache/oratta-claude-harness/dev-workflow/local"
+  mkdir -p "$CODEX_TEST_MARKET_SOURCE/plugins" "$CODEX_TEST_MARKET_SOURCE/.claude-plugin" "${cache%/*}"
+  cp -R -L "$CODEX_FIXTURE_PLUGIN" "${CODEX_FIXTURE_PLUGIN%/*}/capability-registry" "$CODEX_TEST_MARKET_SOURCE/plugins/"
+  cp "$PLUGIN_DIR/../../.claude-plugin/marketplace.json" "$CODEX_TEST_MARKET_SOURCE/.claude-plugin/"
+  /usr/bin/git -C "$CODEX_TEST_MARKET_SOURCE" init -q
+  /usr/bin/git -C "$CODEX_TEST_MARKET_SOURCE" add .
+  /usr/bin/git -C "$CODEX_TEST_MARKET_SOURCE" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm fixture
+  cp -R "$CODEX_TEST_MARKET_SOURCE/plugins/dev-workflow" "$cache"
+  SCRIPT="$cache/scripts/epic-dispatch.sh"
+  config="$parent/config.toml"
+  saved="$STUB_CFG/parent-config"
+  cat > "$saved" <<TOML
+[marketplaces.oratta-claude-harness]
+source_type = "local"
+source = "$CODEX_TEST_MARKET_SOURCE"
+[plugins."dev-workflow@oratta-claude-harness"]
+enabled = true
+TOML
+  export CODEX_HOME="$parent"
+  ln -s "$(command -v python3)" "$STUB_BIN/python3"
+  local phase invalid reason
+  local -a command
+  for phase in launch reply; do
+    if [ "$phase" = launch ]; then
+      command=(launch --cli codex 1122 11)
+    else
+      codex_fixture_stop "$old"
+      gh_seq 11 open
+      run dispatch wait --watch-stopped --timeout 0 11
+      [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+      command=(reply --relaunch --as owner 1122 11 返信)
+    fi
+    for invalid in registration content path; do
+      cp "$saved" "$config"
+      reason=source_unverified
+      case "$invalid" in
+        registration) : > "$config" ;;
+        content) touch "$cache/extra"; reason=content_mismatch ;;
+        path) sed 's|source = .*|source = "relative"|' "$saved" > "$config" ;;
+      esac
+      : > "$STUB_LOG"
+      run dispatch "${command[@]}"
+      [ "$status" -eq 1 ]
+      grep -q "hook_runtime_dependency_$reason" "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+      [ "$(calls '^orca (worktree create|terminal (create|close|send))')" -eq 0 ]
+      if [ "$invalid" = content ]; then rm "$cache/extra"; fi
+    done
+    if [ "$phase" = launch ]; then
+      cp "$saved" "$config"
+      run dispatch "${command[@]}"
+      [ "$status" -eq 0 ]; [ "$output" = 'launched 11' ]
+      [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]
+      grep -Fx "$CODEX_TEST_MARKET_SOURCE/plugins/capability-registry/scripts/secret-guard.sh" "$STUB_CFG/codex-guards"
+    fi
+  done
 }
 
 codex_trial_proof() {

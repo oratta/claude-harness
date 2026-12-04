@@ -182,6 +182,17 @@ class RuntimeTests(unittest.TestCase):
             extra.touch()
             assert_stopped()
             extra.unlink()
+            misplaced = cache.with_name('wrong-version')
+            cache.rename(misplaced)
+            try:
+                with self.assertRaisesRegex(ValueError, 'hook_runtime_dependency_source_unverified'):
+                    load(misplaced/'scripts/codex-hook-runtime.py').guard_environment()
+                cache.symlink_to(origin/'plugins/dev-workflow', target_is_directory=True)
+                assert_stopped()
+            finally:
+                if cache.is_symlink():
+                    cache.unlink()
+                misplaced.rename(cache)
         else:
             write_registries([entry])
             known.unlink()
