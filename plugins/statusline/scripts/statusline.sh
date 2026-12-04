@@ -297,7 +297,7 @@ fi
 # B = 会話ログ（transcript_path）の最初の assistant の入力側トークン合計（サイドチェーンを除く）、
 # C = 最後の assistant の同じ合計。続ける 1 往復は C×0.1、再起動は初回 B×2（1 時間キャッシュの書き）+ 以後 B×0.1 なので、
 # N = 20B/(C-B) 往復以上続くなら再起動が得。C <= B・B か C が取れないときは出さない。
-# ファイルの読み直しのコストは入れない。ログが長くても全体は読まない（B は先頭から最初の 1 件、C は末尾から）。
+# ファイルの読み直しのコストは入れない。ログが長くても、まず先頭から最初の 1 件（B）と末尾 400 行（C）だけを読み、C が見つからないときだけ範囲を広げる。
 breakeven_info=""
 if [ "${STATUSLINE_RESTART_BREAKEVEN:-1}" != "0" ]; then
     tp=$(printf '%s' "$input" | jq -r '.transcript_path // empty | select(type == "string")' 2>/dev/null) || tp=""
@@ -306,7 +306,13 @@ if [ "${STATUSLINE_RESTART_BREAKEVEN:-1}" != "0" ]; then
                    and (.message.usage | type) == "object")
                    | .message.usage | ((.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0))'
         be_b=$(jq -Rn "first(inputs | $bc_filter) // empty" "$tp" 2>/dev/null) || be_b=""
-        be_c=$(tail -n 400 "$tp" 2>/dev/null | jq -Rn "[inputs | $bc_filter] | last // empty" 2>/dev/null) || be_c=""
+        # C は末尾 400 行から探し、無ければ 4000 行、最後はファイル全体に広げる
+        be_c=""
+        for be_tail in 400 4000 0; do
+            if [ "$be_tail" = 0 ]; then be_src=$(cat "$tp" 2>/dev/null); else be_src=$(tail -n "$be_tail" "$tp" 2>/dev/null); fi
+            be_c=$(printf '%s\n' "$be_src" | jq -Rn "[inputs | $bc_filter] | last // empty" 2>/dev/null) || be_c=""
+            [ -n "$be_c" ] && break
+        done
         case "$be_b$be_c" in *[!0-9]*) be_b=""; be_c="" ;; esac
         if [ -n "$be_b" ] && [ -n "$be_c" ] && [ "$be_b" -gt 0 ] && [ "$be_c" -gt "$be_b" ]; then
             be_n=$(( (20 * be_b + (be_c - be_b) - 1) / (be_c - be_b) ))

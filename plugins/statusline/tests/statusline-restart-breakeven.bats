@@ -50,13 +50,25 @@ line2() { run_sl "$1" | strip_ansi | sed -n 2p; }
   [[ "$(line2 "$T")" == *" 6往復以上"* ]] || return 1
 }
 
-@test "breakeven: color differs by threshold" {
-  col() { run_sl "$T" | sed -n 2p | grep -o $'\033\\[[0-9;]*m[0-9]*往復' | head -1 | sed 's/[0-9]*往復//'; }
-  { asst false 0 0 20000; asst false 0 0 120000; } > "$T"; a=$(col)   # N=4
-  { asst false 0 0 20000; asst false 0 0 40000; } > "$T"; b=$(col)    # N=20
-  { asst false 0 0 20000; asst false 0 0 30000; } > "$T"; c=$(col)    # N=40
-  [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] || return 1
-  [ "$a" != "$b" ] && [ "$b" != "$c" ] && [ "$a" != "$c" ] || return 1
+# $1=C（B は 20000 固定）→ 区画の直前の色コード（ANSI のまま）と N を "色<TAB>N" で返す
+colorN() {
+  { asst false 0 0 20000; asst false 0 0 "$1"; } > "$T"
+  run_sl "$T" | sed -n 2p | sed -n $'s/.*\\(\033\\[[0-9;]*m\\)\\([0-9]*\\)往復以上.*/\\1\t\\2/p'
+}
+
+@test "breakeven: color codes by N (red <=10, yellow <=30, dim above) and boundaries" {
+  RED=$'\033[31m'; YEL=$'\033[33m'; DIM=$'\033[2m'
+  [ "$(colorN 120000)" = "${RED}"$'\t'4 ] || return 1
+  [ "$(colorN 60000)" = "${RED}"$'\t'10 ] || return 1     # 境目 N=10
+  [ "$(colorN 56364)" = "${YEL}"$'\t'11 ] || return 1     # N=11
+  [ "$(colorN 33334)" = "${YEL}"$'\t'30 ] || return 1     # 境目 N=30
+  [ "$(colorN 33000)" = "${DIM}"$'\t'31 ] || return 1     # N=31
+  [ "$(colorN 30000)" = "${DIM}"$'\t'40 ] || return 1
+}
+
+@test "breakeven: C is found even when 400+ non-assistant lines follow the last assistant" {
+  { asst false 0 0 20000; asst false 0 0 120000; for _ in $(seq 1 5000); do echo '{"type":"data-flow-records"}'; done; } > "$T"
+  [[ "$(line2 "$T")" == *"4往復以上"* ]] || return 1
 }
 
 @test "breakeven: sidechain assistants count for neither B nor C" {
@@ -64,22 +76,33 @@ line2() { run_sl "$1" | strip_ansi | sed -n 2p; }
   [[ "$(line2 "$T")" == *"4往復以上"* ]] || return 1
 }
 
-@test "breakeven: hidden when C <= B" {
-  { asst false 0 0 20000; asst false 0 0 20000; } > "$T"
-  [[ "$(line2 "$T")" != *"再起動"* ]] || return 1
-  [[ "$(line2 "$T")" == "Context 91%"* ]] || return 1
+# 表示しないケースは、transcript_path なしの出力全体（色つき）と cmp で一致する
+same_as_base() {
+  run_sl "" > "$WORK/base.out"
+  run_sl "$1" > "$WORK/got.out"
+  cmp "$WORK/base.out" "$WORK/got.out"
 }
 
-@test "breakeven: hidden without transcript_path, missing file, or no assistant usage" {
-  [[ "$(line2 "")" != *"再起動"* ]] || return 1
-  [[ "$(line2 "$WORK/none.jsonl")" != *"再起動"* ]] || return 1
+@test "breakeven: hidden when C <= B (whole output equals baseline)" {
+  { asst false 0 0 20000; asst false 0 0 20000; } > "$T"
+  same_as_base "$T" || return 1
+  { asst false 0 0 20000; asst false 0 0 10000; } > "$T"
+  same_as_base "$T" || return 1
+}
+
+@test "breakeven: hidden without transcript_path, missing file, or no assistant usage (whole output equals baseline)" {
+  same_as_base "$WORK/none.jsonl" || return 1
   echo '{"type":"user"}' > "$T"
-  [[ "$(line2 "$T")" != *"再起動"* ]] || return 1
+  same_as_base "$T" || return 1
   echo 'not json' > "$T"
-  [[ "$(line2 "$T")" != *"再起動"* ]] || return 1
+  same_as_base "$T" || return 1
+  { asst true 0 0 20000; asst true 0 0 120000; } > "$T"
+  same_as_base "$T" || return 1
 }
 
 @test "breakeven: STATUSLINE_RESTART_BREAKEVEN=0 hides it" {
   { asst false 0 0 20000; asst false 0 0 120000; } > "$T"
-  [[ "$(STATUSLINE_RESTART_BREAKEVEN=0 line2 "$T")" != *"再起動"* ]] || return 1
+  run_sl "" > "$WORK/base.out"
+  STATUSLINE_RESTART_BREAKEVEN=0 run_sl "$T" > "$WORK/got.out"
+  cmp "$WORK/base.out" "$WORK/got.out"
 }
