@@ -1,4 +1,5 @@
 """Resolve the secret guard from the same distribution as dev-workflow."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,8 +7,12 @@ import re
 import subprocess
 
 
+class SourceError(ValueError):
+    pass
+
+
 def fail(reason):
-    raise ValueError('hook_runtime_dependency_' + reason)
+    raise SourceError('hook_runtime_dependency_' + reason)
 
 
 def git(root, *args):
@@ -20,61 +25,122 @@ def git(root, *args):
         fail('source_unavailable')
 
 
-def cache_source(plugin):
-    marketplace, version = plugin.parent.parent.name, plugin.name
-    registry = plugin.parents[3]
+def claude_registration(plugin, registry, marketplace):
+    installed = json.loads((registry/'installed_plugins.json').read_text())
+    known = json.loads((registry/'known_marketplaces.json').read_text())
+    entries = installed['plugins']['dev-workflow@' + marketplace]
+    matches = [entry for entry in entries if Path(entry['installPath']).is_absolute()
+               and Path(entry['installPath']).resolve() == plugin]
+    registration = known[marketplace]
+    if (installed['version'] != 2 or len(matches) != 1
+            or not isinstance(registration['source']['source'], str)):
+        fail('source_unverified')
+    if matches[0]['version'] != plugin.name:
+        fail('version_mismatch')
+    return Path(registration['installLocation']), matches[0]['gitCommitSha']
+
+
+def codex_registration(plugin, registry, marketplace):
+    if plugin.name != 'local':
+        fail('source_unverified')
     try:
-        installed = json.loads((registry/'installed_plugins.json').read_text())
-        known = json.loads((registry/'known_marketplaces.json').read_text())
-        entries = installed['plugins']['dev-workflow@' + marketplace]
-        matches = [entry for entry in entries if Path(entry['installPath']).is_absolute()
-                   and Path(entry['installPath']).resolve() == plugin]
-        registration = known[marketplace]
-        origin = Path(registration['installLocation'])
-        manifest = json.loads((origin/'.claude-plugin/marketplace.json').read_text())
+        import tomllib
+    except ImportError:
+        fail('python_version_unsupported')
+    # The running cache belongs to the enclosing home, even when the caller is
+    # preparing another account. A malformed or duplicate TOML entry is rejected.
+    config_path = registry.parent/'config.toml'
+    if config_path.resolve() != config_path:
+        fail('source_unverified')
+    config = tomllib.loads(config_path.read_text())
+    registration = config['marketplaces'][marketplace]
+    if (registration['source_type'] != 'local'
+            or config['plugins']['dev-workflow@' + marketplace]['enabled'] is not True):
+        fail('source_unverified')
+    return Path(registration['source'])
+
+
+def cache_source(plugin):
+    marketplace = plugin.parent.parent.name
+    registry = plugin.parents[3]
+    claude = any(os.path.lexists(registry/name)
+                 for name in ('installed_plugins.json', 'known_marketplaces.json'))
+    try:
+        if claude:
+            origin, registered_revision = claude_registration(plugin, registry, marketplace)
+        else:
+            origin = codex_registration(plugin, registry, marketplace)
+        if not origin.is_absolute():
+            fail('source_unverified')
+        origin = origin.resolve()
+        if Path(os.fsdecode(git(origin, 'rev-parse', '--show-toplevel').rstrip(b'\n'))).resolve() != origin:
+            fail('source_unverified')
+        revision = git(origin, 'rev-parse', 'HEAD').strip().decode()
+        if (not re.fullmatch(r'[0-9a-f]{40}', revision)
+                or (claude and registered_revision != revision)):
+            fail('version_mismatch')
+        manifest_path = Path('.claude-plugin/marketplace.json')
+        manifest = json.loads((origin/manifest_path).read_text())
         sources = [(item['name'], item['source']) for item in manifest['plugins']
                    if item['name'] in ('dev-workflow', 'capability-registry')]
-        if (installed['version'] != 2 or len(matches) != 1 or not origin.is_absolute()
-                or not isinstance(registration['source']['source'], str)
-                or manifest['name'] != marketplace or sorted(sources) != [
-                    ('capability-registry', './plugins/capability-registry'),
-                    ('dev-workflow', './plugins/dev-workflow')]):
+        if manifest['name'] != marketplace or sorted(sources) != [
+                ('capability-registry', './plugins/capability-registry'),
+                ('dev-workflow', './plugins/dev-workflow')]:
             fail('source_unverified')
-        revision = matches[0]['gitCommitSha']
-        if (matches[0]['version'] != version or not re.fullmatch(r'[0-9a-f]{40}', revision)
-                or git(origin, 'rev-parse', 'HEAD').strip().decode() != revision):
-            fail('version_mismatch')
-    except (OSError, KeyError, TypeError, AttributeError, IndexError, json.JSONDecodeError):
+    except SourceError:
+        raise
+    except (OSError, KeyError, TypeError, AttributeError, IndexError, RuntimeError, ValueError):
         fail('source_unverified')
 
     workflow = Path('plugins/dev-workflow')
     guards = Path('plugins/capability-registry/scripts')
     required = [guards/'secret-guard.sh', guards/'secret-guard.py']
-    paths = [workflow, *required, Path('.claude-plugin/marketplace.json')]
+    paths = [workflow, *required, manifest_path]
     if git(origin, 'status', '--porcelain', '--untracked-files=all', '--', *paths):
         fail('content_mismatch')
-    tracked = {Path(os.fsdecode(name)) for name in
-               git(origin, 'ls-tree', '-rz', '--name-only', revision, '--', *paths).split(b'\0') if name}
-    if not set(required).issubset(tracked):
+    tracked = {}
+    tree = git(origin, 'ls-tree', '-rz', revision, '--', *paths)
+    for entry in filter(None, tree.split(b'\0')):
+        header, name = entry.split(b'\t', 1)
+        mode, kind, oid = header.split()
+        if kind != b'blob' or mode not in (b'100644', b'100755'):
+            fail('content_mismatch')
+        tracked[Path(os.fsdecode(name))] = oid
+    if not {*required, manifest_path}.issubset(tracked):
         fail('missing')
     expected = {path.relative_to(workflow) for path in tracked if path.is_relative_to(workflow)}
     actual = {path.relative_to(plugin) for path in plugin.rglob('*')
-              if (path.is_symlink() or not path.is_dir()) and path != plugin/'.in_use'}
+              if (path.is_symlink() or not path.is_dir())
+              and not (claude and path == plugin/'.in_use' and not path.is_symlink())}
     if not expected or actual != expected:
         fail('content_mismatch')
-    for relative in expected:
-        cached, source = plugin/relative, origin/workflow/relative
-        if (cached.resolve() != cached or source.resolve() != origin.resolve()/workflow/relative
-                or not cached.is_file() or cached.read_bytes() != source.read_bytes()):
+    for relative, oid in tracked.items():
+        source = origin/relative
+        data = regular_bytes(source)
+        # Check against the commit even for index flags that hide working tree edits.
+        header = f'blob {len(data)}\0'.encode()
+        if hashlib.sha1(header + data).hexdigest().encode() != oid:
             fail('content_mismatch')
-    return origin.resolve()/'plugins'
+        if relative.is_relative_to(workflow):
+            if regular_bytes(plugin/relative.relative_to(workflow)) != data:
+                fail('content_mismatch')
+    if git(origin, 'rev-parse', 'HEAD').strip().decode() != revision:
+        fail('version_mismatch')
+    return origin/'plugins'
+
+
+def regular_bytes(path):
+    if path.resolve() != path or not path.is_file():
+        fail('content_mismatch')
+    return path.read_bytes()
 
 
 def secret_guard(plugin):
     plugin = Path(plugin).resolve()
     if plugin.name == 'dev-workflow' and plugin.parent.name == 'plugins':
         source = plugin.parent
-    elif plugin.parent.name == 'dev-workflow' and plugin.parents[2].name == 'cache':
+    elif (len(plugin.parents) > 4 and plugin.parent.name == 'dev-workflow'
+          and plugin.parents[2].name == 'cache' and plugin.parents[3].name == 'plugins'):
         source = cache_source(plugin)
     else:
         fail('source_unverified')

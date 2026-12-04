@@ -114,8 +114,15 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(all(str(moved) in p for p in env.values()))
         self.assert_payloads(env)
 
+    def test_codex_local_cache_uses_its_own_home_registration(self):
+        self.check_registered_cache(codex=True)
+
     def test_cache_uses_only_the_registered_matching_marketplace(self):
-        registry = self.root/'claude/plugins'
+        self.check_registered_cache(codex=False)
+
+    def check_registered_cache(self, codex):
+        home = self.root/('codex' if codex else 'claude')
+        registry = home/'plugins'
         marketplace = 'oratta-claude-harness'
         origin = registry/'marketplaces'/marketplace
         for name in ('dev-workflow', 'capability-registry'):
@@ -134,7 +141,7 @@ class RuntimeTests(unittest.TestCase):
         git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
             '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture')
         revision = git('rev-parse', 'HEAD')
-        version = revision[:12]
+        version = 'local' if codex else revision[:12]
         cache = registry/'cache'/marketplace/'dev-workflow'/version
         shutil.copytree(origin/'plugins/dev-workflow', cache)
         # A separately versioned sibling in the cache must never be selected.
@@ -157,14 +164,33 @@ class RuntimeTests(unittest.TestCase):
                 module.prepare(self.target)
             self.assertEqual(list(self.target.iterdir()), [])
 
-        write_registries([entry])
-        known.unlink()
-        assert_stopped()
-        write_registries([entry, entry])
-        assert_stopped()
-        write_registries([dict(entry, gitCommitSha='0'*40)])
-        assert_stopped()
-        write_registries([entry])
+        if codex:
+            config = home/'config.toml'
+            valid = (f'[marketplaces.{marketplace}]\nsource_type = "local"\n'
+                     f'source = {json.dumps(str(origin))}\n'
+                     f'[plugins."dev-workflow@{marketplace}"]\nenabled = true\n')
+            for bad in ('', valid + f'\n[marketplaces.{marketplace}]\n',
+                        valid.replace('"local"', '"remote"'), valid.replace('true', 'false'),
+                        valid.replace(str(origin), 'relative')):
+                config.write_text(bad)
+                assert_stopped()
+            config.write_text(valid)
+            with patch.dict(os.environ, {'CODEX_HOME': str(self.root/'different-child-home')}):
+                self.assertEqual(module.guard_environment()['DEV_WORKFLOW_CODEX_SECRET_GUARD'],
+                                 str((origin/'plugins/capability-registry/scripts/secret-guard.sh').resolve()))
+            extra = cache/'untracked-file'
+            extra.touch()
+            assert_stopped()
+            extra.unlink()
+        else:
+            write_registries([entry])
+            known.unlink()
+            assert_stopped()
+            write_registries([entry, entry])
+            assert_stopped()
+            write_registries([dict(entry, gitCommitSha='0'*40)])
+            assert_stopped()
+            write_registries([entry])
         changed = cache/'scripts/git-destructive-guard.sh'
         original = changed.read_bytes()
         changed.write_bytes(original+b'\n')
@@ -174,6 +200,8 @@ class RuntimeTests(unittest.TestCase):
         sibling = secret.with_suffix('.py')
         original = sibling.read_bytes()
         sibling.unlink()
+        assert_stopped()
+        sibling.write_bytes(original + b'\n')
         assert_stopped()
         sibling.write_bytes(original)
 
@@ -188,6 +216,14 @@ class RuntimeTests(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'], 'deny')
         self.assert_payloads(env)
+        if codex:
+            config.write_text('')
+            result = subprocess.run([sys.executable, '-I', str(cache/'hooks/codex/pretool-guard.py')],
+                                    input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                                      'tool_input': {'command': 'cat .env'}}),
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('未検査', result.stderr)
 
     def assert_payloads(self, env):
         hook = json.loads((self.target/'hooks.json').read_text())['hooks']['PreToolUse'][0]['hooks'][0]

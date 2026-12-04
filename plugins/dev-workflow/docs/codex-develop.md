@@ -94,7 +94,7 @@ rm -rf -- "$HOME/.local/state/claude-harness-codex"
 
 前提は git、Python 3、ログイン済みアカウント、Codex CLI。以下の CLI 形式は
 `codex-cli 0.163.0` で確認した。[公式の local marketplace 説明](https://developers.openai.com/plugins/build/plugins)
-も参照し、別の版では help と結果を読み直す。`local` という版名だけで同一性を判断しない。
+も参照し、別の版では help と結果を読み直す。Codex 親がこの cache から子を起動するときの guard の照合は [対応配置](../scripts/CODEX-WORKER.md) に従う。`local` という版名だけで同一性を判断しない。
 
 ### 認証・モデル呼出しを含まない準備
 

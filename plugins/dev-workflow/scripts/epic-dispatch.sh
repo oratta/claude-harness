@@ -688,7 +688,8 @@ agent_warn() { [ -z "$agent_notes" ] || printf '%s\n' "$agent_notes" >&2; }
 # agent_setup を済ませてから呼ぶ
 agent_cmd_for() { agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 $agent_rest"; }
 
-# Resolve once for this launch or relaunch, before the launcher can change a terminal.
+# The runtime beside dispatch verifies the parent distribution before terminal changes.
+# The child's selected account home is independent of this source lookup.
 codex_hook_preflight() {
   local runtime="$LAUNCHER_DIR/codex-hook-runtime.py"
   if [ ! -r "$runtime" ] || [ -L "$runtime" ]; then
