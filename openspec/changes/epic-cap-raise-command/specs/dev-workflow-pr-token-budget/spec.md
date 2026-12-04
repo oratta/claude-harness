@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: 親の権限の内で上限を上げて子を再開する操作を 1 コマンドで行う
-`scripts/epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> --decider <文> [--pr <P>] [--stop-url <URL>]` は、新上限を常に天井（エピック E の権限の値）とし、順に SHALL 行う。(1) 子 N に `PR トークン上限: <権限>`・`決めた人:`・`権限:`・`停止の記録:` の 4 行を投稿する。(2) `pr-token-measure.sh --cap <権限>` で再計測する。(3) 再計測が exit 0 のときだけ子 N（`--pr` があれば PR P も）から `needs-approval` を外す。`--decider` は必須で、無ければ何も書かず exit 1 で終わる。値を指定する引数（`--to` など）は持たない。
+`scripts/epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> --decider <文> [--pr <P>] [--stop-url <URL>] [--codex-home <dir>]... [--session-records <file>]` は、新上限を常に天井（エピック E の権限の値）とし、順に SHALL 行う。(1) 子 N に `PR トークン上限: <権限>`・`決めた人:`・`権限:`・`停止の記録:` の 4 行を投稿する。(2) 渡された `--codex-home`・`--session-records` をそのまま付けて `pr-token-measure.sh --cap <権限>` で再計測する。(3) 再計測が exit 0 のときだけ子 N（`--pr` があれば PR P も）から `needs-approval` を外す。`--decider` は必須で、無ければ何も書かず exit 1 で終わる。
 
 #### Scenario: 天井まで上げて再計測しラベルを外す
 - **WHEN** 権限が 60000000、子の最新の上限が 30000000 で実行する
-- **THEN** 子に `PR トークン上限: 60000000` で始まる 4 行のコメントが投稿され、`--cap 60000000` で再計測され、`needs-approval` が外される
+- **THEN** 子に `PR トークン上限: 60000000` で始まる 4 行のコメントが投稿され、`--cap 60000000` と渡された `--codex-home`・`--session-records` で再計測され、`needs-approval` が外される
 
 #### Scenario: 再計測が上限超過または計測不能ならラベルを外さない
 - **WHEN** 再計測が exit 0 以外で終わる
