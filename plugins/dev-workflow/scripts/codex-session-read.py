@@ -204,7 +204,7 @@ def owner_records(session):
         for event in turn["events"]:
             text = event["text"]
             if event["kind"] == "input":
-                if input_kind(text) != "owner" or not any(part.strip() for part in unquoted(text)):
+                if input_kind(text) != "owner":
                     continue
                 kind = "user"
             else:

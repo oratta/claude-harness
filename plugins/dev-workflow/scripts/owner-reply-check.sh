@@ -372,7 +372,7 @@ def pointed_owner_line(records, target_uuid):
     if target is None:
         fail("not-found")
     text = owner_text(target)
-    if text is None:
+    if text is None or (codex is not None and not any(part.strip() for part in codex.unquoted(text))):
         fail("not-owner")
     said_at = parse_time(target.get("timestamp"))
     if said_at is None:
@@ -454,7 +454,8 @@ def delegated_trigger(target_uuid, deleg_at_text, raw_trigger, paths):
     if not said_at < deleg_at:
         fail("not-before-record")
     # 全文の一致（部分一致にすると、主の長い発言の一部の別の件の話をきっかけに切り出せるため）
-    if norm(text) != trigger:
+    if norm(text) != trigger or (codex is not None and not any(
+            norm(part) == trigger for part in codex.unquoted(text))):
         fail("not-same")
     for rec in records:
         when = parse_time(rec.get("timestamp"))

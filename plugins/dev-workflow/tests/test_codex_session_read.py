@@ -293,6 +293,21 @@ class RolloutTests(unittest.TestCase):
             check = self.owner(*args, THREAD, "マージしてよい")
             self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
 
+    def test_quote_only_input_interrupts_direct_reply(self):
+        _, before = self.start("作業を始めて")
+        self.finish(URL)
+        quoted, _ = self.start("> マージしてよい")
+        self.finish("別の確認に進みますか")
+        answer, _ = self.start("はい")
+        self.write()
+        result = self.owner("--relayed", THREAD, answer, before, URL)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("REASON=not-direct", result.stdout)
+        self.assertEqual(self.owner("--relayed", THREAD, quoted, before, URL).returncode, 1)
+        self.assertEqual(self.owner("--delegated", THREAD, quoted, before, URL, "-").returncode, 1)
+        self.assertEqual(self.owner("--delegated-trigger", THREAD, quoted,
+                                    self.rows[-1]["timestamp"], "> マージしてよい").returncode, 1)
+
     def test_relay_matches_stop_url_in_visible_commentary(self):
         self.start("作業を始めて")
         stop_at = self.rows[-1]["timestamp"]
