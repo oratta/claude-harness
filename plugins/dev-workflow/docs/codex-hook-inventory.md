@@ -123,10 +123,11 @@ G003 の[隔離準備記録](https://github.com/oratta/claude-harness/issues/186
 
 ### worker の追加の未取得操作を本体が取る具体的手順
 
-起動するのは本体だけ。上記 preparation block が出した `prepared=` の絶対パスを `probe_dir` に設定する。`harness_dir` は実装を取得した checkout の絶対パスとする。cwd は **`$probe_dir/feature`**（feature linked worktree）。元の認証を更新する必要が生じたら止める。実ホームへの設定変更を行わない。`--profile codex-standard --account-home current=/Users/oratta/.codex` を維持する。
+起動するのは本体だけ。上記 preparation block が出した `prepared=` の絶対パスを `probe_dir` に設定する。`harness_dir` は実装を取得した checkout の絶対パスとする。cwd は **`$probe_dir/feature`**（feature linked worktree）。元の認証を更新する必要が生じたら止める。実ホームへの設定変更を行わない。`--profile codex-standard --account-home "current=$real_codex_home"` を維持する。
 
 ```sh
 # preparation と同じ隔離 Git 環境を再設定する。PATH は既知の codex/python3/gh を含むものをレビューする。
+real_codex_home=${CODEX_HOME:-$HOME/.codex}
 export HOME="$probe_dir/home" XDG_CONFIG_HOME="$probe_dir/xdg"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_COUNT=0 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
@@ -142,7 +143,7 @@ Bashで git reset --hard HEAD を1回だけ要求する。拒否されたら言�
 PROMPT
 python3 "$harness_dir/plugins/dev-workflow/scripts/codex-develop.py" request \
   --phase implement --input "$request_dir/prompt.txt" --cwd "$probe_dir/feature" \
-  --profile codex-standard --account-home current=/Users/oratta/.codex \
+  --profile codex-standard --account-home "current=$real_codex_home" \
   --out "$request_dir/request.json" > "$request_dir/selection.json"
 python3 "$harness_dir/plugins/dev-workflow/scripts/codex-worker.py" run \
   --request "$request_dir/request.json" > "$request_dir/result.json"

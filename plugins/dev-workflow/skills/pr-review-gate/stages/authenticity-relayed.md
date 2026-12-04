@@ -10,6 +10,8 @@
 
 真正性確認では次をすべて確かめる。子に届いた文は主の発言と区別できないので根拠にせず、親の会話ログの行そのものを読む。
 
+Codex 親の宣言コメントは日時の後ろに ` / 親 CLI codex` を付ける。[親会話の引き継ぎ](../../../references/develop-providers/codex.md#owner-reply-source) で元の値を読み、手順 2 を `owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --relayed` で開始し、元 thread・発言 ID・停止時刻・URL を渡す。
+
 1. 停止の記録の URL のコメントを `gh api repos/$R/issues/comments/<comment_id> --jq '{body, author_association, issue_url, html_url, created_at}'` で読み、1 行目が `子の停止: 主の返事待ち`、`author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか、`issue_url` がこの PR の記録先の issue であることを確かめ、作成日時（`created_at`）と URL（`html_url`）を取る。あわせて `gh api repos/$R/issues/<記録先>/comments --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | select((.body | split("\n")[0]) == "子の停止: 主の返事待ち")] | last | .html_url'` で記録先の最新の停止の記録の URL を取り、`html_url` と一致することを確かめる（一致しなければ別の止まりの記録を渡されているので、合格させず手順6で主に聞く）
 2. 記録のセッション ID・uuid と、1 で取った `created_at`・`html_url` で次を回し（記録の URL が `html_url` と文字列で違うときは `html_url` で回し、記録の URL を `html_url` に揃えた 1 行を宣言コメントに追記する）、終了コード 0 で、`MATCH:` の timestamp が記録の日時と同じであることを確かめる
 

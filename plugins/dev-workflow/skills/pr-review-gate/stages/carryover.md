@@ -59,6 +59,8 @@ bash <plugin>/scripts/risk-carryover-check.sh <前 HEAD> <新しい HEAD> <前�
 
 許容を引き継ぐたびに、元の回答の形に応じた真正性確認として `stages/authenticity.md` を読む。
 
+Codex 親の回答は元の `親 CLI codex`・thread・発言 ID を 1 行目に保ち、[親会話の引き継ぎ](../../../references/develop-providers/codex.md#owner-reply-source) のローカル参照先で元の会話を再照合する。
+
 `<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。
 
 出口: 終了コード 4 のときは、判定の記録の有無にかかわらず、`stages/carryover-judge.md` の「記録の選び方」を適用してから、呼び出した宣言・保留の処理へ戻り、本文が指す真正性確認などを続ける。

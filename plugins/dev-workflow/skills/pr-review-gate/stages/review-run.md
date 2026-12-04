@@ -49,6 +49,8 @@ adapter の Codex PR レビューは exit 0 / completed / error_kind=null / revi
 実待ち時間: <タイムアウト時の実測値、完了未確認 | 未実行（adapter 経路） | 未実行（Codex オフ）>
 ```
 
+Codex の adapter 経路では同じコメントに `execution.effective.model` / `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` と追記する。各欄を独立に扱い、null・観測元の `unavailable` は未観測と記録し、他欄・dispatch 値・レビュー本文で補完しない。
+
 **Task サブエージェントのモデルは明示指定する（[op:role-start](../../../references/develop-operations.md#op-role-start)の `model` パラメータ）**:
 
 - **種別は `dev-workflow:reviewer`。** 読み取りと `Bash`（差分・`git grep`・テストの再実行）だけを持つレビュアー用の種別で、編集の道具を持たない（定義は `agents/reviewer.md`）。develop 以外から回すときも、この種別で起こす。

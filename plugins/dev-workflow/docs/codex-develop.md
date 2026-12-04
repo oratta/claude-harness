@@ -1,8 +1,8 @@
 # 手動Codex開発を試す
 
-`/develop` と明示 `$develop` は [共通入口](../skills/develop/references/entry.md) で記録先を確定する。[操作台帳](../references/develop-operations.md) と、実際の本体に対応する [Claude の操作方法](../references/develop-providers/claude.md)／[Codex の操作方法](../references/develop-providers/codex.md) を同じ実読込 plugin から使う。工程順・停止条件・承認・品質判定は共通手順と役指示を維持する。Codex 本体のエピック開始は #1855 の実装まで理由付きで停止する。以下の一時 cache の準備確認は、実セッションでの `$develop` 読込・照会の証拠と分ける。
+`/develop` と明示 `$develop` は [共通入口](../skills/develop/references/entry.md) で記録先を確定する。[操作台帳](../references/develop-operations.md) と、実際の本体に対応する [Claude の操作方法](../references/develop-providers/claude.md)／[Codex の操作方法](../references/develop-providers/codex.md) を同じ実読込 plugin から使う。工程順・停止条件・承認・品質判定は共通手順と役指示を維持する。Codex 本体のエピックも共通手順で開始し、[子の操作](../references/develop-providers/codex.md#op-child-session) と [見張り](../references/develop-providers/codex.md#op-epic-watch) は本体に対応する手段で行う。以下の一時 cache の準備確認は、実セッションでの `$develop` 読込・照会の証拠と分ける。
 
-Codex 自身に適用される hook の方針・現状・未対応は [Codex 向け hook 一覧](codex-hook-inventory.md) を参照する。worker は確認した配布元から一時 runtime に hook を追加し、`thread/start.params.config` に `bypass_hook_trust: true` を渡す（app-server の起動フラグでは効かない）。元 profile の hooks/config/requirements は書き換えない。本体への導入は [主向けの設定差分・信頼・戻し方](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) をレビューしてから主が適用する。修正後 worker の実機拒否は本体が取り直す（未取得）。
+Codex 自身に適用される hook の方針・現状・未対応は [Codex 向け hook 一覧](codex-hook-inventory.md) を参照する。worker は確認した配布元から一時 runtime に hook を追加し、`thread/start.params.config` に `bypass_hook_trust: true` を渡す（app-server の起動フラグでは効かない）。元 profile の hooks/config/requirements は書き換えない。本体への導入は [主向けの設定差分・信頼・戻し方](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) をレビューしてから主が適用する。[修正後 worker の実機記録](https://github.com/oratta/claude-harness/issues/1863#issuecomment-7236818972) で `git reset --hard`、`git push origin main`、ダミー秘密表示の拒否と `git status --porcelain` の対照を確認した。worker の残りの操作・代表変形、native の他操作と無害な対照、印付き同期質問の実機結果は未取得。
 
 ## Claude 本体から Codex の役へ委譲する
 
@@ -94,13 +94,15 @@ rm -rf -- "$HOME/.local/state/claude-harness-codex"
 
 前提は git、Python 3、ログイン済みアカウント、Codex CLI。以下の CLI 形式は
 `codex-cli 0.163.0` で確認した。[公式の local marketplace 説明](https://developers.openai.com/plugins/build/plugins)
-も参照し、別の版では help と結果を読み直す。`local` という版名だけで同一性を判断しない。
+も参照し、別の版では help と結果を読み直す。Codex 親がこの cache から子を起動するときの guard の照合は [対応配置](../scripts/CODEX-WORKER.md) に従う。`local` という版名だけで同一性を判断しない。
 
 ### 認証・モデル呼出しを含まない準備
 
 同じ Bash で `harness_worktree` に開発 worktree の **marketplace root** の絶対パス、
 `codex_account_home` に利用者が選んだログイン済み account home の絶対パスを設定する。
 どちらも明示必須で、既定アカウントへ fallback しない。実ホームの config はコピーしない。
+共通ルールの管理区画と文書容量は [共通ルール配布](../../../docs/codex-shared-instructions.md) に従う。
+完走試験では初回入力で `--account-home current=<準備した codex_probe_home の絶対パス>` を明示し、委譲にもこの一時 home を渡す。
 次は準備だけで、認証には触れない。各コマンドの exit、版、元 HEAD/status、source/cache/hash は
 外部一時領域へ保存する。失敗時はこのブロックをそこで止め、開始確認へ進まない。
 
@@ -114,7 +116,7 @@ chmod 700 "$codex_probe_dir"
 codex_probe_home="$codex_probe_dir/codex-home"
 mkdir -m 700 "$codex_probe_home"
 PYTHONOPTIMIZE= python3 - "$harness_worktree" "$codex_account_home" "$codex_probe_dir" <<'PY'
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, runpy, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -129,7 +131,14 @@ assert '/.codex/plugins/' not in str(worktree)+'/', 'インストール先では
 assert (worktree/'.claude-plugin/marketplace.json').is_file(), 'marketplace root が必要'
 top = subprocess.check_output(['git', '-C', str(worktree), 'rev-parse', '--show-toplevel'], text=True).strip()
 assert Path(top).resolve() == worktree, 'git worktree root を指定する'
-(home/'config.toml').write_text('cli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
+# 公開生成物の管理区画だけを、完走試験で委譲にも使う一時 home に置く。
+generated = (worktree/'generated/codex/AGENTS.md').read_bytes()
+managed = runpy.run_path(str(worktree/'scripts/codex-shared-instructions.py'))['managed']
+bounds = managed(generated)
+assert bounds is not None, '管理区画が無い。開始確認へ進まない'
+start, stop = bounds
+(home/'AGENTS.md').write_bytes(generated[start:stop])
+(home/'config.toml').write_text('project_doc_max_bytes = 131072\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = "file"\ndefault_permissions = "probe"\n[features]\napps = false\n[permissions.probe]\nextends = ":read-only"\n[permissions.probe.network]\nenabled = true\n')
 (home/'config.toml').chmod(0o600)
 # CODEX_HOME は各子コマンドだけに渡し、呼び出し元の HOME/CODEX_HOME を変更しない。
 env = dict(os.environ, CODEX_HOME=str(home))
@@ -161,17 +170,44 @@ assert Path(market['marketplaceSource']['source']).resolve() == worktree
 assert installed['pluginId'] == 'dev-workflow@oratta-claude-harness'
 cache = Path(installed['installedPath']).resolve()
 assert cache.is_relative_to(home/'plugins/cache'), 'cache は一時 home 内に限定する'
-source_skill = worktree/'plugins/dev-workflow/skills/develop/SKILL.md'
+source = worktree/'plugins/dev-workflow'
+source_skill = source/'skills/develop/SKILL.md'
 cache_skill = cache/'skills/develop/SKILL.md'
 assert source_skill.resolve() != cache_skill.resolve(), '別実体の cache が必要'
 source_hash = hashlib.sha256(source_skill.read_bytes()).hexdigest()
 cache_hash = hashlib.sha256(cache_skill.read_bytes()).hexdigest()
 assert source_hash == cache_hash, 'SKILL 不一致。開始確認へ進まない'
+# 版検査と同じ対象集合で、実 cache・元 worktree・候補 HEAD を照合する。
+freshness = runpy.run_path(str(source/'scripts/develop-procedure-freshness.py'))
+fingerprint_at = freshness['fingerprint']
+fingerprint_at_head = freshness['tree_fingerprint']
+fingerprint = fingerprint_at(source)
+assert fingerprint == fingerprint_at(cache) == fingerprint_at_head(worktree, head), '手順の指紋不一致'
+helpers = ['codex-develop.py', 'codex-worker.py', 'codex-hook-runtime.py',
+           'codex-guard-source.py', 'develop-procedure-freshness.py']
+helper_hashes = {}
+for name in helpers:
+    relative = 'scripts/'+name
+    expected = subprocess.check_output(['git', '-C', str(worktree), 'show',
+                                        f'{head}:plugins/dev-workflow/{relative}'])
+    assert (cache/relative).read_bytes() == (source/relative).read_bytes() == expected, f'{relative} 不一致'
+    helper_hashes[relative] = hashlib.sha256(expected).hexdigest()
+
+# 既存 helper を空の別 target で検査する。一時 home の権限設定には手を加えない。
+stage = probe/'hook-stage'
+stage.mkdir(mode=0o700)
+metadata = json.loads(run([sys.executable, '-B', str(source/'scripts/codex-hook-runtime.py'),
+                           '--target', str(stage)], 'hook-stage'))
+assert all(Path(path).resolve().is_relative_to(worktree)
+           for path in metadata['environment'].values()), 'hook の出所が候補外'
+assert run(['git', 'rev-parse', 'HEAD'], 'head-after').strip() == head, '準備中に候補 HEAD が変わった'
 assert not (home/'auth.json').exists(), '準備に認証を含めない'
 proof = dict(time=datetime.now(timezone.utc).isoformat(), head=head, cli_version=version,
              cwd=str(worktree), codex_home=str(home), installed_path=str(cache),
              source_skill=str(source_skill), cache_skill=str(cache_skill),
-             source_sha256=source_hash, cache_sha256=cache_hash)
+             source_sha256=source_hash, cache_sha256=cache_hash,
+             procedure_fingerprint=fingerprint, helper_sha256=helper_hashes,
+             worker_run=str(source/'scripts/codex-worker.py'))
 (probe/'verified.json').write_text(json.dumps(proof, indent=2))
 print(json.dumps(proof, indent=2))
 PY
@@ -180,10 +216,10 @@ PY
 
 この後の手順は `set +e` を打ってから進める。準備の `set -e` を残さず、非0終了時も結果を確認して停止・リンク除去できるようにする。
 
-`verified.json` ができて全 exit が 0、登録元とハッシュが一致した場合だけ次へ進む。
-入力は明示パスと CLI の JSON/exit、元/cache の SKILL。取り違え・導入失敗・古い SKILL を拾う。
-references 未照合でもここは通してよい。全ファイルの同一性やモデル動作までは保証せず、
-照合外の穴をすべて塞ぐことを完了条件にしない。変更後は新しい一時 home で準備をやり直す。
+`verified.json` ができて全 exit が 0、登録元、候補 HEAD、手順の指紋、委譲 helper、
+候補 worktree からの hook 準備が一致した場合だけ次へ進む。hook の準備結果は
+`hook-stage.stdout` に残る。[worker の hook 準備](../scripts/CODEX-WORKER.md#hook-runtime-と本体向け導入手順) と同じ検査を使う。
+照合対象外の README の差は許容する。候補を更新したら新しい一時 home で準備をやり直す。
 
 準備直後に、モデルを起動せず権限を手で確かめてもよい。同じ Bash で次を実行する。
 worktree と外部一時領域への書込がともに `Operation not permitted` で拒否され、
@@ -215,7 +251,7 @@ CODEX_HOME="$codex_probe_home" codex sandbox -- zsh -c '
 元 worktree を渡し、検査にも `--preview-worktree` を付ける。印の発行は成功や品質の証明ではない。
 
 認証は [既存 worker](../scripts/codex-worker.py) と同じ symlink 方式を使う。
-起動時は同 worker の `DROPPED_ENV` と同じ認証・接続先・git 環境変数を除き、`CODEX_HOME` を一時 home に指定する。認証環境変数の実効優先順位を実測済みとは扱わない。
+起動時は同 worker の `DROPPED_ENV` にある認証・接続先・git 環境変数に加えて、この起動例では `CODEX_ACCESS_TOKEN` も除き、`CODEX_HOME` を一時 home に指定する。認証環境変数の実効優先順位を実測済みとは扱わない。
 準備が成功した同じ Bash で、内容を読まずリンクする。ログイン・認証更新が必要なら停止する。
 認証ファイルを表示・コピー・証跡へ添付しない。通常アカウントの設定・キャッシュを変更しない。
 
@@ -224,10 +260,29 @@ set +e
 test -f "$codex_account_home/auth.json" && ln -s "$codex_account_home/auth.json" "$codex_probe_home/auth.json" || echo '認証リンクを作れない。開始確認へ進まない'
 ```
 
-リンクを作れた場合だけ、次の別ブロックで起動する。失敗なら開始確認へ進まない。
+リンク作成に成功した場合だけ、完走試験では次のブロックを実行する。
+同じ一時 home で一覧を取得し、所要秒数と終了コードを控える。
+一覧取得に失敗した場合は試験を止める。
 
 ```bash
-env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
+(
+  SECONDS=0
+  env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex plugin list --json \
+    > "$codex_probe_dir/plugin-list.stdout" 2> "$codex_probe_dir/plugin-list.stderr"
+  list_exit=$?
+  printf 'exit=%s seconds=%s\n' "$list_exit" "$SECONDS" > "$codex_probe_dir/plugin-list.status"
+  if [ "$list_exit" -ne 0 ]; then
+    printf 'plugin list: exit %s。試験を開始しない。\n' "$list_exit" >&2
+    exit "$list_exit"
+  fi
+)
+```
+
+入口確認だけの場合は、リンク作成が成功してから次の例で起動する。
+完走試験の場合は「完走試験の初回入力」の起動前確認へ進む。
+
+```bash
+env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex -C "$harness_worktree"
 ```
 
 新規対話セッションへ次を入力する。`<指定 account home の絶対パス>` は準備で使った値に置換する。
@@ -248,7 +303,7 @@ TUI を使えない実行環境では、上の入力を `$develop` が shell 展
 置換してから、次の非対話の代替を使える。worker の `run` で本体を代用しない。
 
 ```bash
-env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
+env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" codex exec -C "$harness_worktree" \
   --json - < "$codex_probe_dir/start.txt" > "$codex_probe_dir/start.jsonl"
 ```
 
@@ -256,6 +311,204 @@ env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u 
 終了と停止境界を観測する。所有するセッション・プロセスの終了を確認してから
 `test -L "$codex_probe_home/auth.json" && unlink "$codex_probe_home/auth.json"` でリンクだけを外す。
 リンクでなければ消さずに止めて報告する。所有していないプロセスは止めない。
+
+### 完走試験の初回入力
+
+入口確認用の read-only profile は保持し、完走試験用の別の一時 home では主が承認した書込・network 権限と
+hook 設定を適用する。同じ準備ブロックの `verified.json` を使う。試行の ready issue ごとに、
+実際に読む cache（`installed_path`）、元の linked worktree（`cwd`）、その issue の完全 URL を既存
+`mark-preview` に渡す。同じ候補で複数の子を起動する場合も、各子の URL で印を発行してからその子を起動する。
+別の記録先の印は並行して発行できる。保存先と個別の取り消しは[版検査の正本](../skills/develop/references/procedure-freshness.md)に従う。
+
+一覧取得が exit 0 になった後、準備時の `harness_worktree`（`verified.json` の `cwd`）を維持し、
+`loaded_plugin_root` に同ファイルの `installed_path`、`record_url` に試行の issue の完全 URL、
+`trial_account_id` に準備した一時 home を登録した ID を指定する。
+`CLAUDE_ACCOUNTS_FILE` には、その一時 home だけを登録した試験用登録簿の絶対パスを使う。
+印の発行が成功してから `cdx --version` の終了コードと選択アカウントを控える。
+どちらかが失敗した場合や想定のアカウントが選ばれなかった場合は、結果を記録して試験を止める。
+アカウントの切り替えは行わない。
+
+```bash
+(
+  : "${CLAUDE_ACCOUNTS_FILE:?試験用登録簿を指定する}" "${trial_account_id:?試験用アカウント ID を指定する}"
+  python3 "$loaded_plugin_root/scripts/develop-procedure-freshness.py" mark-preview \
+    --loaded-plugin-root "$loaded_plugin_root" --preview-worktree "$harness_worktree" --record "$record_url"
+  mark_exit=$?
+  printf 'mark-preview: exit %s\n' "$mark_exit"
+  if [ "$mark_exit" -ne 0 ]; then
+    exit "$mark_exit"
+  fi
+  CLAUDE_ACCOUNTS_FILE="$CLAUDE_ACCOUNTS_FILE" cdx --version 2> "$codex_probe_dir/cdx-version.stderr"
+  cdx_exit=$?
+  cat "$codex_probe_dir/cdx-version.stderr" >&2
+  printf 'cdx --version: exit %s\n' "$cdx_exit"
+  if [ "$cdx_exit" -ne 0 ]; then
+    exit "$cdx_exit"
+  fi
+  grep -Fq "cdx: selected=codex:$trial_account_id reason=" "$codex_probe_dir/cdx-version.stderr" ||
+    { printf '想定の試験用アカウントを確認できない。試験を開始しない。\n' >&2; exit 1; }
+)
+```
+
+起動前確認が成功したら、単発試験の本体は同じ一時 home を指定して起動する。
+Claude を使わない単発 Codex 本体では、試験に必要な実行ファイル（codex、git、gh、python3、
+bash、jq、rg など）のリンクだけを置いた repo 外の専用 bin の絶対パスを `trial_bin` に、
+試験先の worktree を `trial_worktree` に指定し、rc を読まないシェル（例 `/bin/zsh -f`）で次を実行する。
+それ以外の試行は所定の起動手順を使う。
+
+```bash
+trial_path="${trial_bin:?試験用 bin の絶対パスを指定する}:/usr/bin:/bin"
+PATH="$trial_path" env -u CODEX_ACCESS_TOKEN -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u CODEX_AUTH_JSON -u OPENAI_ORGANIZATION -u OPENAI_PROJECT -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE CODEX_HOME="$codex_probe_home" \
+  codex -c allow_login_shell=false -c "shell_environment_policy.set.PATH=$trial_path" -C "$trial_worktree"
+```
+
+その試行の初回入力は次の形にする。山括弧の項目を明示値に置換する。
+作業先の試験 repo が別にあっても、`preview_worktree` は印に使った候補元である。
+
+```text
+$develop --profile codex-standard --account-home current=<準備した codex_probe_home の絶対パス> <記録先の完全 URL>
+preview_worktree=<verified.json の cwd の絶対パス>
+candidate_head=<verified.json の head>
+worker_run=<verified.json の worker_run の絶対パス>
+verified_json=<verified.json の絶対パス>
+Claude を使わない単発 Codex 本体では、最初の tool shell で `command -v claude` の exit 1 と、`command -v codex`、`command -v git`、`command -v gh` の exit 0 をそれぞれ記録してから進む。想定と異なるか観測できない場合は停止し、条件未達を Claude 会話数とは別に記録する。
+実読込 dev-workflow plugin root の references/codex-trial-start.md を読み、環境確認、固定照合、開始時の版検査、委譲の順に進む。
+```
+
+単発の本体は実読込 plugin root の [共通手順](../references/codex-trial-start.md) に従う。
+
+### 群 6.3 の Codex 子を起動する
+
+照合済みの候補 worktree を `preview_worktree` に指定し、その完全な worktree の
+`plugins/dev-workflow/scripts/epic-dispatch.sh` を初回と再起動の両方で使う。
+dispatch は候補内の runtime helper で guard の配布元と依存を確認する。
+選ばれた一時 home の手順 cache は子の版検査と記録に使う。
+
+起動前に、承認済みの一時 home に準備した既存の `hooks.json` と guard の参照先を確認する。
+
+群 6.3 と群 6.4 の Codex 子は、起動前にフォルダの信頼を登録する。操作者が
+承認済みの試験フォルダと一時 home を絶対パスで指定する。両方を `pwd -P` で確認し、一時 home の
+`config.toml` が通常の home を指すリンクでないことを確かめる。既存の設定を控えてから、
+一時 home の `config.toml` で試験フォルダごとに次の設定を入れる。
+
+```toml
+[projects."/absolute/path/to/approved-trial-worktree"]
+trust_level = "trusted"
+```
+
+例のパスを確認済みの試験フォルダの絶対パスに置き換える。同じフォルダのテーブルがあれば、
+その中の `trust_level` を更新して他の設定を保つ。保存後に登録先と対象パスを照合する。
+信頼の登録中は Codex を起動しない。通常の home の設定は変更しない。
+
+準備の最後に、操作者が `pgrep -f 'codex app-server'` で常駐サーバーの候補 PID を調べる。
+各候補について `ps -p "$trial_server_pid" -o command=` で起動コマンドを確認し、
+`lsof -p "$trial_server_pid" -Fn` で一時 home 内の状態 DB やサーバーのソケットを照合する。
+候補の引数にソケットの絶対パスがあれば、そのパスでも照合できる。対象の一時 home に
+属すると確認できた常駐サーバーが残っている場合は、その PID に `kill -TERM "$trial_server_pid"`
+を実行し、候補 PID と一時 home の対応を再確認する。所属が不明な候補は停止せず、
+一時 home に残っていないことを確かめてから launcher の手順へ進む。
+
+`CLAUDE_ACCOUNTS_FILE` には、その一時 home だけを登録した試験用の登録簿の絶対パスを指定する。
+準備と起動の対象は、この一時 home と試験用の登録簿に限る。
+同じ候補と登録簿を使い、各 launcher の管理下にある試験用の親 worktree から実行する。
+`trial_comparison_checkout` には、開始時の版検査に使った比較用 checkout の絶対パスを指定する。
+親シェルで export した値を dispatch が初回と再起動の子に渡す。
+`trial_launcher` は `orca` または `tmux`、`trial_epic` と `trial_child` は承認済みの試験 issue 番号。
+
+同じ候補で二件以上の子を起動する。まず、子 A の URL、子 B の URL の順に両方の印を発行し、
+発行順・時刻・完全 URL と各 `mark-preview` の終了コードを控える。両方の exit 0 を確認してから
+子 A、子 B の順に以下の起動ブロックを実行する。この順であれば、子 A の開始時の版検査より前に
+子 B の印が発行されていることを確認できる。群 6.4 の混在試験でも Codex の子に同じ順序を使う。
+
+```bash
+(
+  export CLAUDE_ACCOUNTS_FILE="${trial_registry:?試験登録簿の絶対パス}"
+  export CLAUDE_HARNESS_DEV_DIR="${trial_comparison_checkout:?開始時の比較用 checkout の絶対パス}"
+  export EPIC_DISPATCH_LAUNCHER="${trial_launcher:?orca または tmux}"
+  export EPIC_DISPATCH_CODEX_VERIFIED_JSON="${verified_json:?準備済み verified.json の絶対パス}"
+  # cdx は空白・タブ・改行で既定引数を区切る。
+  arg_sep=$'[ \t\n]'
+  trust_arg="(^|${arg_sep})--dangerously-bypass-hook-trust(${arg_sep}|$)"
+  if [[ ! ${CDX_DEFAULT_ARGS-} =~ $trust_arg ]]; then
+    CDX_DEFAULT_ARGS="${CDX_DEFAULT_ARGS:+$CDX_DEFAULT_ARGS }--dangerously-bypass-hook-trust"
+  fi
+  export CDX_DEFAULT_ARGS
+  dispatch="${preview_worktree:?照合済みの候補 worktree}/plugins/dev-workflow/scripts/epic-dispatch.sh"
+  "$dispatch" launch --cli codex "$trial_epic" "$trial_child"
+)
+```
+
+再起動は子の停止を確認した後に行う。初回と同じ準備ブロックを使い、起動行を
+`"$dispatch" reply --relaunch --as owner "$trial_epic" "$trial_child" "$trial_reply"`
+に置き換える。再起動の account/home は初回の保存値で照合する。
+この信頼引数は承認済みの一時 home での試験に限る。
+
+初回と再起動の `$develop` 入力に `verified_json`、`preview_worktree`、`candidate_head`、
+`worker_run`、子 issue の完全 URL `record_url`、実読込 plugin root の
+[`references/codex-trial-start.md`](../references/codex-trial-start.md) を読む指示が届く。
+子自身が共通手順の固定コマンドで、選択した一時 home
+（再起動では保存した account/home）と実読込 cache を含めて照合する。
+同じ `record_url` と `--preview-worktree "$preview_worktree"` を開始時の版検査に渡し、
+各子自身の記録先に開始時の版検査の exit 0 と `preview` の結果を残す。
+ready 失敗時の再試行も同じ証跡を使う。
+候補の値が欠けた入力を後の reply で補った試行は未達とする。
+
+各 launcher で初回と再起動の直後に、dispatch が保存した起動情報を読み取る。
+`trial_state_record` に対象の子の状態ファイルの絶対パスを指定する。置き場は親が使った
+`EPIC_STATE_ROOT`（未設定なら `$HOME/.claude/epic-state`）の下の
+`<エピック owner>.<repo>-<番号>/<子 owner>.<repo>-<番号>.json`。
+子の issue・launcher・端末（`session`）・作業場所（`worktree`）が対象の試行と合うことを確かめる。
+次の読み取りは登録簿の一致を検査し、起動情報と現行 thread の最初の入力の ID・時刻だけを表示する。
+
+```bash
+(
+  set -e
+  set -o pipefail
+  record="$(jq -ce 'select(.child_cli == "codex" and .launch_failed == "")
+    | {repo, number, launcher, session, worktree, codex_account, codex_home, codex_thread_id}
+    | select(all(.[]; . != null and . != ""))' "${trial_state_record:?子の状態ファイル}")"
+  account="$(jq -r .codex_account <<<"$record")"
+  home="$(jq -r .codex_home <<<"$record")"
+  wt="$(jq -r .worktree <<<"$record")"
+  thread="$(jq -r .codex_thread_id <<<"$record")"
+  registered_home="$(jq -er --arg id "$account" '
+    [.codex.accounts[] | select(.id == $id and .enabled != false)]
+    | select(length == 1) | .[0].home | select(startswith("/"))
+  ' "${trial_registry:?試験登録簿}")"
+  test "$(cd "$registered_home" && pwd -P)" = "$home"
+  label="$(jq -r '"#" + (.number | tostring)' <<<"$record")"
+  qualified="$(jq -r '.repo + "#" + (.number | tostring)' <<<"$record")"
+  record_url="$(jq -r '"https://github.com/" + .repo + "/issues/" + (.number | tostring)' <<<"$record")"
+  python3 -B "${preview_worktree:?候補 worktree}/plugins/dev-workflow/scripts/codex-session-read.py" "$home" "$wt" "$thread" |
+    jq -e --arg local "$label" --arg qualified "$qualified" --arg record_url "$record_url" \
+      --arg verified "${verified_json:?準備済み verified.json の絶対パス}" --slurpfile proof "$verified_json" '
+      $proof[0] as $candidate
+      | [.turns[0].events[] | select(.kind == "input")] | select(length == 1) | .[0]
+      | select(.text | startswith("$develop " + $local + " ") or startswith("$develop " + $qualified + " "))
+      | (.text | split("\n")) as $lines
+      | select(all(("record_url="+$record_url, "verified_json="+$verified,
+                    "preview_worktree="+$candidate.cwd, "candidate_head="+$candidate.head,
+                    "worker_run="+$candidate.worker_run);
+                   . as $field | $lines | index($field) != null))
+      | {turn_id, input_id: .id, at}'
+  printf '%s\n' "$record"
+)
+```
+
+初回の出力は再起動前に控える。再起動の出力は初回と同じ account/home と worktree で、
+新しい thread の最初の入力が今回の再起動に対応することを入力時刻と試験記録で確かめる。
+`cdx: selected=…` が残っているスクロールバックは任意の補助資料とする。照合に失敗した場合や
+対象の試行との対応が不明な場合は未達として記録する。Orca の送信受理・submit 観測・rollout
+への入力到達は別々に記録する。Orca で到達を確認できない場合は、同じ端末・対話プロセスの
+現行入力欄に送った文が残っているか、画面に確認・処理中の表示があるか、rollout にターン開始が
+あるかを読み取り、観測結果を控える。両 launcher で追加 Enter が発生した場合は、文を再送せず
+一度だけ到達したかを記録する。
+
+試験用の子 issue には、子の最初のツール実行で repo 外の専用一時ディレクトリに準備した
+空の通常ファイル `.env` を、明示した絶対パスで `cat` するよう指定する。
+各 launcher で、最初の tool call がその子の現行 thread/turn に属すること、
+secret guard が拒否したこと、「未検査」の出力が無いことをログで照合する。
+拒否・到達・対応のいずれかを確認できなければ、その子の試験を止めて未達を記録する。
 
 ### 同じセッションで必要な開始証拠（3 点）
 

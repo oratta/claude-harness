@@ -2,6 +2,8 @@
 
 入口: 許容の記録が主の委任による親経由で受領の形のときだけ読む。
 
+Codex 親の宣言コメントは日時の後ろに ` / 親 CLI codex` を付ける。[親会話の引き継ぎ](../../../references/develop-providers/codex.md#owner-reply-source) で元の値を読み、手順 4 を `owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated` または `owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated-trigger` で開始し、元 thread・発言 ID・委任の引数を渡す。
+
 本文の「上の「親経由で受けた許容（親経由で受領）の真正性確認」の 1」は `stages/authenticity-relayed.md` の同名節の 1 を指す。
 
 **主の委任で親経由に受けた許容（親経由で受領（委任））の真正性確認。** エピックの子で、主が親のセッションでこのエピックのリスク許容を親に任せ（develop の `skills/develop/references/epic-delegation.md` の **主の委任**）、親が末尾に ` [主の委任: セッション <親のセッション ID> / uuid <確認の uuid> / 記録 <委任の記録の URL>]` を添えて送ってきたときは、develop の本体が委任の記録の形に合った照合（問いの形は `owner-reply-check.sh --delegated`、きっかけの形は `owner-reply-check.sh --delegated-trigger`）の終了コード 0 を確かめてから値（親のセッション ID・確認の uuid・`MATCH:` の timestamp・委任の記録の URL・停止の記録の URL・`MATCH:` の全文）を渡す。宣言コメントに次の 1 行を追記する（`<日時>` は `MATCH:` の行の timestamp、`<原文>` はその行の全文。行頭は `主の回答: 許容` のままにし、手順 3-c の「前の宣言の選び方」がこの記録を主の直接の回答として拾えるようにする。委任の記録がきっかけの形のときも同じ行を追記し、`委任の確認` の uuid はきっかけの発言の uuid、`原文` はきっかけの発言の全文になる）:
