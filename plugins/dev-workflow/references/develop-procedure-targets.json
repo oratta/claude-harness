@@ -44,6 +44,10 @@
     "kind": "common"
   },
   {
+    "path": "references/codex-trial-start.md",
+    "kind": "common"
+  },
+  {
     "path": "scripts/agent-model-guard.sh",
     "kind": "output"
   },

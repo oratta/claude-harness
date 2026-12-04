@@ -108,7 +108,7 @@ def discover(root):
     found = set(EXPLICIT)
     for pattern in ('skills/develop/**/*.md', 'skills/pr-review-gate/stages/**/*.md',
                     'skills/pr-review-gate/SKILL.md', 'skills/pr-review-gate/declarations.md',
-                    'references/develop-providers/*.md'):
+                    'references/develop-providers/*.md', 'references/codex-trial-start.md'):
         found.update(str(p.relative_to(root)) for p in root.glob(pattern))
     # Both hook definitions are inputs, including the Codex adapter's indirect path.
     for definition in ('hooks/hooks.json', 'hooks/codex/hooks.json'):

@@ -35,6 +35,27 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "operations: shared Codex trial start is required and checked" {
+  run python3 -B - <<'PY'
+import importlib.util, os, shutil, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+spec = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py')
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+name = 'references/codex-trial-start.md'
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'
+    shutil.copytree(root, copy)
+    start = copy/name
+    start.write_text(start.read_text() + '\nAskUserQuestion\n')
+    assert any(name in error and 'forbidden AskUserQuestion' in error for error in checker.check(copy))
+    start.unlink()
+    assert 'missing target: ' + name in checker.check(copy)
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "operations: shared text rejects direct named context measurement" {
   run python3 -B - <<'PY'
 import importlib.util, os
