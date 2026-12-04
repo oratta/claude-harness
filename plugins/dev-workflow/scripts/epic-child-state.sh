@@ -170,7 +170,7 @@ def codex_sync(r, expected_turn, source):
         return
     sender = reader.input_kind(source_input['text'])
     if sender == 'startup' and not startup(r, source_input['text']):
-        return
+        sender = 'owner'
     same_input = (previous and previous['session_id'] == session['thread_id']
                   and previous.get('codex_turn_id') == current['id']
                   and previous.get('codex_event_id') == event['id'])

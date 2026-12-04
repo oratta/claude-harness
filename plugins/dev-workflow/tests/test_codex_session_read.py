@@ -218,7 +218,7 @@ class RolloutTests(unittest.TestCase):
     def test_late_tool_event_does_not_invalidate_current_conversation(self):
         self.start("進めてください")
         self.finish("作業報告")
-        self.start("続けて")
+        self.start("/develop の手順どおり進めて")
         ident, _ = self.finish("作業完了")
         self.add("event_msg", type="item_completed", turn_id="1", thread_id=THREAD,
                  item=dict(type="McpToolCall", id="call_1", result="許容します"))
@@ -379,14 +379,14 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(second["turn_input"]["sender"], "startup")
         self.assertEqual(second["turn_state"]["generation"], 2)
         self.assertEqual(second, sync("1"))
-        self.start("親を経由せず続けて")
+        self.start("/develop の手順どおり進めて")
         self.finish("状態: 作業報告 — 進行")
         self.start("<task-notification>親の同期前に完了</task-notification>")
         self.finish("状態: 主の返事待ち — 確認")
         self.write()
         missed_owner = sync("4")
         self.assertEqual(missed_owner["turn_input"]["sender"], "owner")
-        self.start("続けて")
+        self.start("/develop の手順どおり進めて")
         self.item("AgentMessage", "状態: 完了 — 確認", phase="final_answer")
         self.write()
         third = sync("5")
@@ -398,7 +398,7 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(completed["turn_state"]["value"], "完了")
         self.assertEqual(completed, sync("5"))
 
-        self.start("続けて")
+        self.start("/develop の手順どおり進めて")
         self.finish("状態: 完了 — 別 worker")
         self.rows[-2]["payload"]["thread_id"] = OTHER
         self.write()
