@@ -1,5 +1,25 @@
 ## MODIFIED Requirements
 
+### Requirement: 親は主に上げた止まりで told を呼び、expired で見張りを終える
+
+`references/epic-loop.md` の手順 7 と `references/epic-stop.md` の手順 8 は、止まった子を主に上げる報告を出したら手順 2 に戻る前に上げた子ごとに `told <子> <止まりの uuid>` を呼ぶことを書かなければならない（MUST）。
+
+別セッション方式の親は、子タブでの返事や GitHub でのマージを求める報告を出した後も、主待ち・マージ待ちの開いた子を close の見張り対象に残さなければならない（MUST）。子が全員この状態でも、報告の書式とターン終了の可否を分け、報告後に `op:epic-watch` で待ちへ戻る（MUST）。未回収の wait があれば元の実行を回収し、終端を処理した後に対象が残り、既存の停止条件に当たらなければ次の wait を起動する。同じ親の手順への自動復帰が確認できる場合だけ背景の見張りを残してターンを終えてよい。復帰経路を確認できなければ同一ターンで待つ。復帰も回収も不能な場合は共通の `op:epic-watch` の記録と中断に従う（MUST）。
+
+`expired` で起こされたらエピックに 60 分以上の再開と同じ項目の再開の記録を残し、主に 1 通だけ「見張りを止めた。子のタブで答えたら `/develop <エピック番号>` で親を再開する」と伝えて `wait` を掛けずに終える（MUST）。「待ちをやめてよい条件」にこの場合を含める（MUST）。
+
+#### Scenario: 手順の文言がある
+- **WHEN** `references/epic-loop.md` を読む
+- **THEN** `told <子> <止まりの uuid>` と、主待ちの子を見張りに残す手順が書かれている。`expired <N>...` の場合は待ちをやめてよい条件に含め、`wait` を掛けず、`/develop <エピック番号>` で親を再開するよう案内する
+
+#### Scenario: 子全員が主待ちになってから主がマージする
+- **WHEN** 別セッション方式の子全員が主の返事待ちかマージ待ちとなり、既存の待機期限内に主が子タブでの返事と GitHub でのマージを行う
+- **THEN** 親は待ちを継続し、`closed` を回収して子 issue の `state_reason` を確認する。`completed` の子には既存の `notify-closed` と片付けを行い、エピックの完了条件確認まで親への追加入力なしに進む
+
+#### Scenario: Claude 親が背景の見張りから復帰する
+- **WHEN** 同じ手順への自動復帰を確認した Claude 親が報告後に背景の見張りを残してターンを終える
+- **THEN** 元タスクの ID を保持し、完了通知から親の手順に戻って元タスクの stdout 全行・stderr・exit を回収し、通常の結果処理に進む。通知復帰が使えない Claude 親は同一ターンで結果を回収する
+
 ### Requirement: 本体は adapter 経路の needs-reviewer で phase review の投げ先を選び直して記録する
 SKILL.md の (4) の Status 表から必読にした `skills/develop/references/gate-result.md` は、adapter 経路で G から `needs-reviewer` を受けた本体の手順として、次の順序を書かなければならない（MUST）: `codex-develop.py request --phase review` で投げ先を選び直す（実行先オプションはその develop の開始時と同じ）→ 返った選択（構成・reason・Claude と最良 Codex の margin・各 `fetched_at`。欠測は `missing`）と解決した executor / model を記録先の dispatch 記録に投稿する → 投稿に成功してから、選ばれた投げ先でレビュアーを起動する → レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。
 
