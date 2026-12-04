@@ -3,6 +3,16 @@
 #
 #   session-proc-reaper.sh --session-end <mark>   持ち主の終了を待ってから、その目印のプロセスを止める
 #   session-proc-reaper.sh --sweep                持ち主がもういない目印のプロセスを全部止める
+#   session-proc-reaper.sh --subagent-stop <mark> <agent_id>
+#                                                 そのサブエージェントが記録し、シェルがもう終わった記録を止める
+#
+# 記録（genetta-inc/flatmate#2385）: PostToolUse（Bash）で、裏に回った呼び出しのシェルの子孫のうち
+# 環境変数が読めないもの（tail 等。目印でたどれない）を session-proc-ledger/<mark> に 1 行ずつ残す
+# （srp_record。session-proc-mark.sh から呼ぶ）。行の形は
+#   <pid> <start_token> <shell_pid> <shell_start_token> <持ち主の欄> <comm>
+# 持ち主の欄はサブエージェントの agent_id、メインは main、どの呼び出しか決まらなければ -。
+# セッション終了・掃除・SubagentStop は、記録のうち同じ PID・同じ開始時刻・同じ comm で生きている
+# ものを止める（kind ledger）。
 #
 # 目印: 環境変数 CLAUDE_SESSION_PROC_MARK=<claude_pid>.<start_token>。SessionStart フック
 # （session-proc-mark.sh）が CLAUDE_ENV_FILE に書き、Bash ツールから起動したプロセスが引き継ぐ。
@@ -22,7 +32,7 @@
 #   SESSION_REAPER_PS_FIXTURE_DIR       ps を実行せずこのディレクトリの固定出力を読む。このときは
 #                                       信号を送らず DRY 行をログに書くだけにする
 #                                       （ps-env.txt: pid ppid command+env / ps-comm.txt: pid stat comm /
-#                                        lstart.txt: pid lstart）
+#                                        lstart.txt: pid lstart / ps-args.txt: pid ppid pgid command）
 #   SESSION_REAPER_LOG_DIR              ログとスタンプファイルの置き場所
 #   SESSION_REAPER_HOOK_PID             持ち主を探し始める PID（既定はフック自身の $$）
 #
@@ -34,6 +44,7 @@ SRP_LOG_NAME=session-devserver-cleanup.log
 # shellcheck disable=SC2034  # session-proc-mark.sh が使う
 SRP_STAMP_NAME=session-devserver-cleanup.sweep-stamp
 SRP_LOG_MAX_BYTES=1048576
+SRP_LEDGER_DIR_NAME=session-proc-ledger
 
 # --- ps の出どころ（固定出力か実際の ps か） ---
 
@@ -75,6 +86,17 @@ srp_proc_comm() { # <pid>
     srp_fixture_field ps-comm.txt "$1" | sed -E 's/^[^[:space:]]+[[:space:]]+//'
   else
     ps -o comm= -p "$1" 2>/dev/null
+  fi
+}
+
+# pid ppid pgid command（環境変数を含まない argv）。今の呼び出しのシェルを探すのに使う。
+# ps は argv の制御文字を \ooo（改行は \012）で、ロケールが C だと非 ASCII を M- の形で表示する。
+# 呼び出しのコマンドと比べるので、UTF-8 のロケールで読む（macOS の en_US.UTF-8）。
+srp_ps_args_list() {
+  if [ -n "${SESSION_REAPER_PS_FIXTURE_DIR:-}" ]; then
+    cat "$SESSION_REAPER_PS_FIXTURE_DIR/ps-args.txt" 2>/dev/null
+  else
+    LC_ALL=en_US.UTF-8 ps -U "$(id -u)" -ww -o pid=,ppid=,pgid=,command= 2>/dev/null
   fi
 }
 
@@ -247,11 +269,165 @@ srp_log() { # <message>
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >>"$f" 2>/dev/null || true
 }
 
+# --- 記録（裏に回した Bash のシェルの子孫） ---
+
+srp_ledger_dir() { printf '%s/%s' "$(srp_log_dir)" "$SRP_LEDGER_DIR_NAME"; }
+
+srp_ledger_file() { # <mark>
+  printf '%s/%s' "$(srp_ledger_dir)" "$1"
+}
+
+# 持ち主 $1 の直接の子でグループのリーダーのシェルのうち、引数の最初の `eval '` と最後の
+# `' < /dev/null` に挟まれた部分が、ファイル $2 のコマンドを引用の形（' -> '"'"'、制御文字 -> \ooo）に
+# したものと完全に一致するものの PID を 1 行ずつ返す。完全一致が無いときに限り、両方から
+# 引用符・空白・\012 等を除いて比べ直す（そのときも完全一致。含むでは一致としない）。
+#
+# 守備範囲: 入力は候補の引数とフックの入力のコマンドだけ。拾いたい誤りは別の呼び出しのシェルを
+# 今の呼び出しのものとして記録すること。同じコマンドの並行起動（2 本以上）・自分のシェルが先に
+# 終わった（0 本）・引数の形が変わった（0 本）は呼び出し側が - と record-miss に倒す。
+# 引数の形が変わるたびに取り出し方を足していくことを完了条件にしない。
+srp_find_tool_shells() { # <owner_pid> <command_file>
+  srp_ps_args_list | perl -e '
+    my ($owner, $cmdf) = @ARGV;
+    open(my $fh, "<", $cmdf) or exit 0;
+    local $/; my $cmd = <$fh>; close $fh;
+    $cmd = "" unless defined $cmd;
+    (my $q = $cmd) =~ s/\x27/\x27"\x27"\x27/g;
+    $q =~ s/([\x00-\x1f\x7f])/sprintf("\\%03o", ord $1)/ge;
+    sub norm { my $x = shift; $x =~ s/\\[0-7]{3}//g; $x =~ s/[\x27"\s]//g; return $x; }
+    $/ = "\n";
+    my (@exact, @loose);
+    my $nq = norm($q);
+    while (my $l = <STDIN>) {
+      chomp $l;
+      next unless $l =~ /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/;
+      my ($pid, $ppid, $pgid, $args) = ($1, $2, $3, $4);
+      next unless $ppid eq $owner && $pid eq $pgid;
+      my $a = index($args, "eval \x27");
+      my $b = rindex($args, "\x27 < /dev/null");
+      next if $a < 0 || $b < 0;
+      $a += 6;
+      next if $b < $a;
+      my $part = substr($args, $a, $b - $a);
+      if ($part eq $q) { push @exact, $pid; }
+      elsif ($nq ne "" && norm($part) eq $nq) { push @loose, $pid; }
+    }
+    print "$_\n" for (@exact ? @exact : @loose);
+  ' "$1" "$2" 2>/dev/null
+}
+
+# シェル（空白区切りの PID）の子孫のうち、環境変数が読めないものだけを経由して届く読めないものを
+# 「pid shell_pid comm」で親を先に出す。シェル自身は含めない。環境変数が読めるもの（目印の有無・値を
+# 問わない）に当たったら、そのプロセスも配下も出さない（目印を持つ dev サーバーは目印の側で止まる）。
+srp_select_shell_descendants() { # <shell_pids>
+  local commf envf
+  commf=$(mktemp "${TMPDIR:-/tmp}/srp-comm.XXXXXX") || return 1
+  envf=$(mktemp "${TMPDIR:-/tmp}/srp-env.XXXXXX") || { rm -f "$commf"; return 1; }
+  srp_ps_comm_list >"$commf"
+  srp_ps_env_list >"$envf"
+  awk -v shells=" $1 " '
+    FILENAME == ARGV[1] {
+      p = $1
+      if ($2 ~ /^Z/) { zombie[p] = 1; next }
+      sub(/^[ \t]*[0-9]+[ \t]+[^ \t]+[ \t]+/, ""); comm[p] = $0; next
+    }
+    {
+      p = $1; pp = $2
+      if (p !~ /^[0-9]+$/ || (p in zombie)) next
+      kids[pp] = kids[pp] " " p
+      readable[p] = 0
+      for (i = 3; i <= NF; i++) if ($i ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { readable[p] = 1; break }
+    }
+    END {
+      ns = split(shells, sh, " ")
+      for (s = 1; s <= ns; s++) {
+        if (sh[s] == "") continue
+        qh = 0; qt = 0; q[qt++] = sh[s]
+        while (qh < qt) {
+          x = q[qh++]
+          m = split(kids[x], ch, " ")
+          for (j = 1; j <= m; j++) {
+            c = ch[j]
+            if (c == "" || (c in done) || readable[c] || !(c in comm)) continue
+            done[c] = 1; q[qt++] = c
+            print c, sh[s], comm[c]
+          }
+        }
+      }
+    }
+  ' "$commf" "$envf"
+  rm -f "$commf" "$envf"
+}
+
+# 今の呼び出しのシェルの子孫を記録に追記する。<agent> はサブエージェントの agent_id か main。
+# 失敗しても呼び出し元を失敗させない（mark.sh は出力を捨てて exit 0 で終わる）。
+srp_record() { # <mark> <owner_pid> <agent> <command_file>
+  local mark=$1 owner=$2 agent=$3 cmdf=$4 shells n who lines="" pid shell comm tok stok f
+  shells=$(srp_find_tool_shells "$owner" "$cmdf" | tr '\n' ' ')
+  shells=${shells% }
+  n=0
+  for pid in $shells; do n=$((n + 1)); done
+  if [ "$n" -eq 0 ]; then
+    srp_log "record-miss mark=$mark agent=$agent trigger=post-tool-use"
+    return 0
+  fi
+  who=$agent
+  [ "$n" -gt 1 ] && who=-
+  while IFS=' ' read -r pid shell comm; do
+    [ -n "$pid" ] || continue
+    tok=$(srp_start_token "$pid")
+    stok=$(srp_start_token "$shell")
+    [ -n "$tok" ] && [ -n "$stok" ] || continue
+    lines="$lines$pid $tok $shell $stok $who $comm
+"
+  done <<EOF
+$(srp_select_shell_descendants "$shells")
+EOF
+  [ -n "$lines" ] || return 0
+  f=$(srp_ledger_file "$mark")
+  mkdir -p "$(srp_ledger_dir)" 2>/dev/null || return 0
+  # 1 回の書き込みで追記する（並行のフックの行と混ざらない）
+  printf '%s' "$lines" >>"$f" 2>/dev/null || true
+}
+
+# 記録の行（ファイル $1）のうち、条件に合い同じ PID・同じ開始時刻・同じ comm で生きているものを
+# 「pid ledger start_token comm」で子を先に（記録の逆順に）出す。$2 は除く PID、$3 が空でなければ
+# 持ち主の欄がそれと一致し、記録したシェルがもういない行だけに絞る（SubagentStop）。
+srp_select_ledger_targets() { # <ledger_file> <exclude_pids> [agent]
+  local f=$1 excl=" $2 " agent=${3:-} pid tok shell stok who comm out=""
+  [ -f "$f" ] || return 0
+  while IFS=' ' read -r pid tok shell stok who comm; do
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    case "$excl" in *" $pid "*) continue ;; esac
+    if [ -n "$agent" ]; then
+      [ "$who" = "$agent" ] || continue
+      [ "$(srp_start_token "$shell")" = "$stok" ] && continue
+    fi
+    [ "$(srp_start_token "$pid")" = "$tok" ] || continue
+    [ "$(srp_proc_comm "$pid")" = "$comm" ] || continue
+    case "$out" in *"
+$pid ledger "*) continue ;; esac
+    out="
+$pid ledger $tok $comm$out"
+  done <"$f"
+  printf '%s\n' "${out#
+}" | sed '/^$/d'
+}
+
+# 記録の行のうち持ち主の欄が $2 のものが 1 件でもあるか
+srp_ledger_has_agent() { # <ledger_file> <agent>
+  [ -f "$1" ] && awk -v a="$2" '$5 == a { f = 1; exit } END { exit(f ? 0 : 1) }' "$1"
+}
+
 # --- 停止 ---
 
-# 信号を送る直前の読み直し（PID の使い回し対策）。目印ありは同じ目印を、子孫は同じ comm・PPID を持つか。
-srp_still_same() { # <pid> <kind> <ppid> <comm> <mark>
-  if [ "$2" = mark ]; then
+# 信号を送る直前の読み直し（PID の使い回し対策）。目印ありは同じ目印を、子孫は同じ comm・PPID を、
+# 記録から加えたもの（ledger。3 列目は開始時刻）は同じ開始時刻・同じ comm を持つか。
+srp_still_same() { # <pid> <kind> <ppid|start_token> <comm> <mark>
+  if [ "$2" = ledger ]; then
+    [ "$(srp_start_token "$1")" = "$3" ] || return 1
+    [ "$(ps -o comm= -p "$1" 2>/dev/null)" = "$4" ]
+  elif [ "$2" = mark ]; then
     ps -ww -E -o command= -p "$1" 2>/dev/null |
       awk -v want="${SRP_MARK_VAR}=$5" '{ for (i = 1; i <= NF; i++) if ($i == want) { f = 1; exit } } END { exit(f ? 0 : 1) }'
   else
@@ -318,7 +494,7 @@ srp_detach() { # <cmd> [args...]
 # --- モード ---
 
 srp_run_session_end() { # <mark>
-  local mark=$1 waited=0 limit targets n
+  local mark=$1 waited=0 limit targets n excl
   limit=${SESSION_REAPER_OWNER_WAIT_SECS:-30}
   while srp_owner_alive "$mark"; do
     if [ "$waited" -ge "$limit" ]; then
@@ -328,30 +504,76 @@ srp_run_session_end() { # <mark>
     sleep 1
     waited=$((waited + 1))
   done
-  targets=$(srp_select_targets "$mark" "$(srp_self_and_ancestors)")
+  excl=$(srp_self_and_ancestors)
+  targets=$(srp_select_targets "$mark" "$excl")
+  targets=$(srp_merge_ledger_targets "$targets" "$(srp_ledger_file "$mark")" "$excl")
   n=$(srp_stop_targets "$targets" "$mark" session-end)
   [ "$n" -gt 0 ] || srp_log "none mark=$mark trigger=session-end"
+  rm -f "$(srp_ledger_file "$mark")" 2>/dev/null
   return 0
+}
+
+# 目印による対象 $1 に、記録 $2 から加えるものを足す（目印の側に既にある PID は足さない）。
+# 記録のものを先に置く（記録したものはシェルの子孫で、目印を持つプロセスの親ではない）。
+srp_merge_ledger_targets() { # <targets> <ledger_file> <exclude_pids>
+  local base=$1 led pid rest out=""
+  led=$(srp_select_ledger_targets "$2" "$3")
+  while IFS=' ' read -r pid rest; do
+    [ -n "$pid" ] || continue
+    case "
+$base
+" in *"
+$pid "*) continue ;; esac
+    out="$out$pid $rest
+"
+  done <<EOF
+$led
+EOF
+  printf '%s%s' "$out" "$base" | sed '/^$/d'
 }
 
 srp_run_sweep() {
   local marks mark excl targets total=0 n
-  marks=$(srp_ps_env_list | awk -v pre="${SRP_MARK_VAR}=" '
-    { for (i = 3; i <= NF; i++) if (index($i, pre) == 1) { v = substr($i, length(pre) + 1); if (v != "") print v } }
-  ' | sort -u)
+  marks=$({
+    srp_ps_env_list | awk -v pre="${SRP_MARK_VAR}=" '
+      { for (i = 3; i <= NF; i++) if (index($i, pre) == 1) { v = substr($i, length(pre) + 1); if (v != "") print v } }
+    '
+    # 目印を持つプロセスが 1 本も残っていなくても、記録のファイルがあれば処理する
+    ls "$(srp_ledger_dir)" 2>/dev/null
+  } | sort -u)
   excl=$(srp_self_and_ancestors)
   while IFS= read -r mark; do
     [ -n "$mark" ] || continue
     srp_valid_mark "$mark" || continue
     srp_owner_alive "$mark" && continue
     targets=$(srp_select_targets "$mark" "$excl")
+    targets=$(srp_merge_ledger_targets "$targets" "$(srp_ledger_file "$mark")" "$excl")
     n=$(srp_stop_targets "$targets" "$mark" sweep)
     total=$((total + n))
+    rm -f "$(srp_ledger_file "$mark")" 2>/dev/null
   done <<EOF
 $marks
 EOF
   [ "$total" -gt 0 ] || srp_log "none mark=- trigger=sweep"
   return 0
+}
+
+# サブエージェントの終了時: そのサブエージェントが記録し、記録したシェルがもういないものだけを止める。
+# 記録のファイルは書き換えない（並行の追記と競合するため）。持ち主の終了は待たない。
+srp_run_subagent_stop() { # <mark> <agent_id>
+  local mark=$1 agent=$2 f targets n
+  f=$(srp_ledger_file "$mark")
+  srp_ledger_has_agent "$f" "$agent" || return 0
+  targets=$(srp_select_ledger_targets "$f" "$(srp_self_and_ancestors)" "$agent")
+  n=$(srp_stop_targets "$targets" "$mark" subagent-stop)
+  [ "$n" -gt 0 ] || srp_log "none mark=$mark agent=$agent trigger=subagent-stop"
+  return 0
+}
+
+# agent_id として受け付ける形（記録の 1 列になるので空白・改行を含めない。main と - は予約）
+srp_valid_agent() { # <agent_id>
+  case "$1" in ''|main|-) return 1 ;; esac
+  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_-]+$'
 }
 
 srp_main() {
@@ -364,8 +586,14 @@ srp_main() {
       srp_run_session_end "$2" ;;
     --sweep)
       srp_run_sweep ;;
+    --subagent-stop)
+      if ! srp_valid_mark "${2:-}" || ! srp_valid_agent "${3:-}"; then
+        echo "session-proc-reaper: invalid mark or agent_id" >&2
+        return 2
+      fi
+      srp_run_subagent_stop "$2" "$3" ;;
     *)
-      echo "usage: session-proc-reaper.sh --session-end <mark> | --sweep" >&2
+      echo "usage: session-proc-reaper.sh --session-end <mark> | --sweep | --subagent-stop <mark> <agent_id>" >&2
       return 2 ;;
   esac
 }
