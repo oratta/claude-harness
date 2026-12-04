@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 TERMINAL = {'completed', 'failed', 'interrupted'}
 # How long a running turn tolerates an unreadable auth.json: a token refresh may be caught
@@ -229,16 +230,12 @@ def reject_project_config(cwd, common):
 
 
 def hook_runtime_module():
-    spec = importlib.util.spec_from_file_location(
-        'codex_hook_runtime', Path(__file__).resolve().with_name('codex-hook-runtime.py'))
-    module = importlib.util.module_from_spec(spec)
-    # The plugin cache is verified byte for byte; writing __pycache__ there fails the next check.
-    previous = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
+    # Compile the verified source directly: bytecode in __pycache__ is not part of the verified
+    # cache, so it must be neither written nor read.
+    path = Path(__file__).resolve().with_name('codex-hook-runtime.py')
+    module = types.ModuleType('codex_hook_runtime')
+    module.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), 'exec'), module.__dict__)
     return module
 
 
