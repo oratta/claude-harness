@@ -1279,6 +1279,18 @@ refute() {
   grep -qF '照合には親のセッション ID を使う' <<<"$item"
 }
 
+@test "Codex owner relay passes the original conversation through the child and gate" {
+  local providers="$PLUGIN_DIR/references/develop-providers/codex.md"
+  local stages="$PLUGIN_DIR/skills/pr-review-gate/stages"
+  grep -qF 'owner-reply-source/<thread>.json' "$providers"
+  grep -qF '親会話の引き継ぎ' "$EPIC"
+  grep -qF '親会話の引き継ぎ' "$EPIC_CHILD_STOP"
+  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --relayed' "$stages/authenticity-relayed.md"
+  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated' "$stages/authenticity-delegated.md"
+  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated-trigger' "$stages/authenticity-delegated.md"
+  grep -qF '親 CLI codex' "$stages/carryover.md"
+}
+
 @test "relayed reply (#1059): the hold line refers to 'reply from the parent' for a child that got the acceptance via the parent" {
   line="$(develop_procedures | grep -F 'リスク許容を会話で受けたら主に PR へのコメントを求めず')"
   grep -qF 'エピックの子が親経由で' <<<"$line"

@@ -102,6 +102,8 @@ wait 引数・元作業 ID・自己通知 ID（あれば）を保持し、元実
 
 停止・委任の URL/時刻と実入力の ID を本人・親経由別に照合。既存モードと MATCH/MATCHES・exit 0/1/2 を維持し、一致した入力だけを承認に使う。
 
+親経由・委任・再照合では元の CLI を使う。Codex の印があれば [親会話の引き継ぎ](develop-providers/codex.md#owner-reply-source) に従い、ローカル参照先と元の thread・発言 ID を子から G にも渡す。
+
 <a id="op-child-log-read"></a>
 ## op:child-log-read
 

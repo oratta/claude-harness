@@ -1,6 +1,6 @@
 # エピックの子が止まるとき（develop）
 
-`scripts/epic-dispatch.sh route`（子番号なし）が `nested` の別セッションの子は毎ターン読む。子のターン終了時は [op:child-state-sync](../../../references/develop-operations.md#op-child-state-sync) に従い、入力と終端を確認する。
+`route` が `nested` の子は毎ターン読み、[op:child-state-sync](../../../references/develop-operations.md#op-child-state-sync) で入力と終端を確認する。元 CLI の選択と親会話の引き継ぎは `op:owner-reply-check` に従う。
 
 ## 毎ターンの入力と状態行
 
