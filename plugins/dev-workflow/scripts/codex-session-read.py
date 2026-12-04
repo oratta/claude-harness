@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Read the Codex item_completed and task lifecycle events of one rollout."""
 import datetime
+from functools import cache
 import json
 from pathlib import Path
 import re
+import runpy
 import sys
 
 THREAD_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -13,7 +15,13 @@ NOTIFICATION = ("<task-notification", "<local-command-", "<bash-input>", "<bash-
                 "<channel")
 PARENT = ("親エピック #", "主の返事（親エピック #")
 STARTUP = ("/develop", "$develop", "<command-name>")
-KEEPALIVE = ("キャッシュ維持のための声かけです。", "作業待ちのキャッシュ維持のための声かけです。")
+
+
+@cache
+def keepalive_prompts():
+    shared = runpy.run_path(str(Path(__file__).with_name("child-log-read.py")))
+    definition = shared["load_keepalive"]()
+    return {shared["keepalive_request"](kind) for kind in shared["keepalive_kinds"](definition)}
 
 
 def timestamp(value):
@@ -24,6 +32,8 @@ def timestamp(value):
 
 
 def input_kind(text):
+    if text in keepalive_prompts():
+        return "keepalive"
     text = text.lstrip()
     if text.startswith(NOTIFICATION):
         return "notification"
@@ -31,8 +41,6 @@ def input_kind(text):
         return "startup"
     if text.startswith(PARENT):
         return "parent"
-    if text.startswith(KEEPALIVE):
-        return "keepalive"
     return "owner"
 
 

@@ -155,7 +155,8 @@ class RolloutTests(unittest.TestCase):
         request_at = self.event("token_count", info={"total_token_usage": {"total_tokens": 100}})
         self.event("token_count", info={"total_token_usage": {"total_tokens": 100}})
         self.finish("作業中")
-        self.start("キャッシュ維持のための声かけです。")
+        prompt = self.command("child-log-read.py", "--keepalive-text").stdout.rstrip("\n")
+        self.start(prompt)
         self.event("token_count", info={"total_token_usage": {"total_tokens": 200}})
         self.finish("待っています")
         self.write()
@@ -165,6 +166,23 @@ class RolloutTests(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), str(1795996800 + int(request_at[17:19])))
+
+    def test_only_full_reserved_prompts_are_excluded_from_owner_input(self):
+        for args in ((), ("background",)):
+            prompt = self.command("child-log-read.py", "--keepalive-text", *args).stdout.rstrip("\n")
+            self.start(prompt)
+            self.finish("待っています")
+            self.write()
+            self.assertEqual(self.owner(THREAD, "声かけです").returncode, 1)
+            ident, _ = self.start(prompt + "追記")
+            self.finish("了解")
+            self.write()
+            matches = self.owner("--locate", THREAD, "追記")
+            self.assertEqual(matches.returncode, 0, matches.stderr)
+            self.assertIn(ident, matches.stdout)
+            self.assertIn("MATCHES=1", matches.stdout)
+            self.rows = self.rows[:1]
+            self.turn = 0
 
     def test_real_interrupt_breaks_keepalive_correspondence(self):
         self.start("作業して")
