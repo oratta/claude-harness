@@ -1,0 +1,13 @@
+## 1. 全員が主待ちになった親の見張り
+
+- [ ] 1.1 別セッションの親の報告と、親の待機・終了の手順を分ける。手順 2・7・8 とマージ待ちの報告後に `op:epic-watch` へ戻し、未回収の元実行 ID の回収、終端の全行処理、開いた主待ちの子を含む再待機を記載する。両 provider の通知復帰と同一ターン回収、報告の書き直し、`expired`、回収不能時の記録と中断を照合する。確認は `python3 -B plugins/dev-workflow/scripts/check-develop-operations.py` と `bats plugins/dev-workflow/tests/develop-operations.bats` が exit 0。継続中の ID がある報告、`stopped` 回収後の報告、停止条件のある終端、通知復帰、回収不能の各経路の次の操作を回帰検査で固定する。触る範囲: plugins/dev-workflow/skills/develop/references/epic-loop.md:27-46,60-93、plugins/dev-workflow/skills/develop/references/epic-stop.md:5-19、plugins/dev-workflow/skills/develop/references/epic-merge-wait.md:1-30、plugins/dev-workflow/references/develop-operations.md:94-98、plugins/dev-workflow/references/develop-providers/codex.md:147-154、plugins/dev-workflow/references/develop-providers/claude.md:170-174、plugins/dev-workflow/tests/develop-operations.bats:385-406
+
+## 2. Claude の版別キャッシュの照合
+
+- [ ] 2.1 Claude の版別キャッシュ直下の実ディレクトリ `.in_use` と配下を既存の内容照合から除く。確認は `python3 -B plugins/dev-workflow/tests/test_codex_hook_runtime.py` が exit 0。登録済みの版と一致する fixture で従来のファイル形式とプロセス番号のファイルを含むディレクトリ形式から同じ依存を解決できること、同じキャッシュに別の余分なファイルを加えると `content_mismatch` になることを検査する。別の階層、ルート直下の同名リンク、追跡ファイルの欠落・改変、Codex local キャッシュに除外が広がらないことも既存と追加の対照で確かめる。触る範囲: plugins/dev-workflow/scripts/codex-guard-source.py:95-151、plugins/dev-workflow/tests/test_codex_hook_runtime.py:117-333
+
+## 3. 実機の受け入れ
+
+- [ ] 3.1 群 6.4 相当を同じ候補版の Orca の Codex 親・Claude 親それぞれで行う。親の依頼の時点で開いた子が全員、主の返事待ちかマージ待ちであることを確認し、主が所定の子タブでの返事と GitHub のマージを行う。依頼から見張りの継続、元実行 ID・終端、各子の `closed` と `state_reason=completed`、`notify-closed`、片付け、完了条件確認までを親のログで照合する。通知による復帰ではその通知と元実行の回収を対応付ける。両方の試行で親への追加入力 0 回、再起動・手動回収なしを記録する。全員主待ちの区間が観測できない試行は未達として理由を残す。触る範囲: plugins/dev-workflow/skills/develop/references/epic-loop.md:60-107（参照）、plugins/dev-workflow/changes/1917.md:41-44（証拠追記）、GitHub #1917 の専用コメント、承認済み試験環境
+- [ ] 3.2 開始時の版検査が exit 0・`continue` を返す負例を別試行で行う。子が開始・委譲を止め、診断投稿と別に子 issue に理由・必要な操作・確認条件を残す。起動入力または親入力から始まる同じ子の現行ターン末尾で、`止まった理由:` と最終非空行の `状態: 主の返事待ち — …` を確認する。親の `wait --watch-stopped` が `stopped <子番号>` を返したことを、子 issue、現行ターン、元の wait と対応付ける。触る範囲: plugins/dev-workflow/references/codex-trial-start.md:97-111（参照）、openspec/specs/manual-codex-develop/spec.md:362-369（参照）、plugins/dev-workflow/changes/1917.md:41-44（証拠追記）、GitHub #1917 の専用コメント、承認済み試験環境
+- [ ] 3.3 主が登録・認証した二つの実 Codex アカウントについて、Codex 親の launch で各アカウントを使う子が実際に起動することを確認する。二つを比較する既存の `cdx` 選択出力を取り、各起動で選択理由と登録 ID、実読込版、保存 account/home と現行 thread の対応、初回入力の到達を秘密なしで記録する。起動成功の表示だけで到達済みと扱わない。指揮役の単発実測を採れた場合は、モデル・推論の指定と消費の証拠も記録する。外部依存による未達は理由を記録する。触る範囲: plugins/dev-workflow/README.md:86-119（参照）、plugins/dev-workflow/references/develop-providers/codex.md:142-145（参照）、plugins/dev-workflow/changes/1917.md:41-44（証拠追記）、GitHub #1917 の専用コメント、承認済みの実アカウント・試験環境
