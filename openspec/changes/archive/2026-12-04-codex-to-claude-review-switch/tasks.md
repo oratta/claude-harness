@@ -5,8 +5,8 @@
 
 ## 2. 手順書
 
-- [x] 2.1 `skills/pr-review-gate/stages/review-run.md` に条件表（(a) 行に exceptions との関係の 1 文）・変更後の指定の作り方・呼び方（`--account-home` の例を含む）・無指定は `--auto` で対象・旧形式は「主に聞く」行・承認依頼に「以後は明示指定になり phase ごとの選び直しが止まる」を足す。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/review-run.md（末尾の「出口」の前に節を足す）
-- [x] 2.2 G の節（`## G として動くとき`）に、切り替えは G が決めず本体へ返す 1 行を足す。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/review-run.md:105-107
+- [x] 2.1 `references/review-switch-claude.md`（新設）に条件表（(a) 行に exceptions との関係の 1 文）・変更後の指定の作り方・呼び方（`--account-home` の例を含む）・無指定は `--auto` で対象・旧形式は「主に聞く」行・承認依頼に「以後は明示指定になり phase ごとの選び直しが止まる」を足す。触る範囲: plugins/dev-workflow/references/review-switch-claude.md（最初は review-run.md の末尾に節として足し、ゲートの読み込み予算の超過で親エピック #1944 の判断により移した）
+- [x] 2.2 G の節（`## G として動くとき`）に、新設ファイルへの 1 行の案内を置く。切り替えは G が決めず本体へ返す旨は新設ファイル側に書く。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/review-run.md:105-107
 - [x] 2.3 `plugins/dev-workflow/changes/1943.md` を書く。触る範囲: plugins/dev-workflow/changes/1943.md（新規）
 
 ## 3. 確認

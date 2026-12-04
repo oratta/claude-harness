@@ -4,9 +4,9 @@ Codex のレビュー役では bats などの関連テストを回せないと�
 
 ## What Changes
 
-- `skills/pr-review-gate/stages/review-run.md` に、Codex から Claude のレビュー役へ切り替える条件の表を足す（切り替える・切り替えない・既存の別経路、の 3 種を分ける）
+- `references/review-switch-claude.md` を新設し、Codex から Claude のレビュー役へ切り替える条件の表を置く（`review-run.md` はゲートの読み込み予算に収まらないため。親エピック #1944 の判断）（切り替える・切り替えない・既存の別経路、の 3 種を分ける）
 - 無指定（自動選択）で始めた develop も切り替えの対象にし（`--auto`・`--codex-account`）、旧形式は対象外として主に聞く
-- `skills/pr-review-gate/stages/review-run.md` の G の節から、その表を指す 1 行を足す
+- `skills/pr-review-gate/stages/review-run.md` の G の節に、そのファイルを指す 1 行の案内だけを置く
 - `scripts/review-switch-claude.sh` を新設し、切り替えの記録（記録先への `profile 変更:` コメント）と準備（短い一時ディレクトリ）を 1 コマンドで行う
 - `tests/review-switch-claude.bats` を新設する
 - `changes/1943.md` に変更の記録を書く
