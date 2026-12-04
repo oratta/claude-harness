@@ -25,7 +25,8 @@
 
 - [x] 6.1 `bats plugins/worktree/tests/session-proc-cleanup.bats plugins/worktree/tests/orphan-proc-guard.bats plugins/worktree/tests/hooks.bats` と shellcheck（`bash scripts/lint.sh`）が通る。テストが止めるのはテスト自身が起動した PID だけで、`pkill -f` / `killall` を使っていないことを `grep -nE 'pkill|killall' plugins/worktree/tests/session-proc-cleanup.bats plugins/worktree/scripts/session-proc-*.sh` が 0 件であることで確かめる。触る範囲: なし（確認のみ）
 - [x] 6.2 聖域の再検査: `git diff --name-only origin/main...HEAD` のうち SACRED（`.github/workflows/auto-merge.yml`）に当たるパスが `plugins/worktree/hooks/hooks.json`・`plugins/worktree/scripts/session-proc-mark.sh`・`plugins/worktree/scripts/session-proc-end.sh` だけで、変更が tail の取り残しを止める記録と停止に限られることを確かめる。外れたら push せず記録先に書いて止まる。触る範囲: なし（確認のみ）
-- [ ] 6.3 受け入れ条件 3 の実機確認は design.md「受け入れ条件 3 の確かめ方」の手順で、主か本体が新しいセッションで行う（W は (3a) の return の `画面確認:` 行で要と伝える）。結果は genetta-inc/flatmate#2385 にコメントする。触る範囲: なし（確認のみ）
+- [x] 6.3 受け入れ条件 3 の実機確認は design.md「受け入れ条件 3 の確かめ方」の手順で、主か本体が新しいセッションで行う（W は (3a) の return の `画面確認:` 行で要と伝える）。結果は genetta-inc/flatmate#2385 にコメントする。触る範囲: なし（確認のみ）
+  - 結果（2026-12-04、V が `claude --plugin-dir` の新しいセッションで確認）: サブエージェントとメインの TaskStop のあと、このセッションの tail は PPID 1 で 0 本、ログに `trigger=subagent-stop` と `trigger=session-end` の行が出た（どちらも止める対象なしの `none`）。言い切れない点: 今回は TaskStop が tail まで止めたので取り残しが起きず、記録から TERM を送る経路は実機では通っていない（bats の実プロセスのテストでだけ確認）。元の不具合（PPID 1 の tail）は今回再現しなかった
 
 ## Workflow follow-up
 
