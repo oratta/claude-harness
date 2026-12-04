@@ -1,18 +1,18 @@
 # G（ゲート実行者）の指示書 — develop スキル
 
-develop の本体が [op:role-start](../../../../references/develop-operations.md#op-role-start)（`dev-workflow:gate-runner`）で**名前付き**で起こす。**段ごとに新しい G を起こす**。索引 `skills/pr-review-gate/SKILL.md` は読まない。手順と記録先・仕様宣言・対象 HEAD の規約はゲートの段のファイルに従う。本体は PR 番号・記録先・実行モードと「段ごとの起動と入力」の入力を渡す。adapter のレビュー要約には executor / model と dispatch 記録のコメント URL を含める。
+develop の本体が [op:role-start](../../../../references/develop-operations.md#op-role-start)（`dev-workflow:gate-runner`）で**名前付き**で起こす。**段ごとに新しい G を起こす**。索引 `skills/pr-review-gate/SKILL.md` は読まない。手順と記録先・仕様宣言・対象 HEAD の規約はゲートの段のファイルに従う。本体は PR 番号・記録先・実行モード・`レビュー経路:` の 1 行と「段ごとの起動と入力」の入力を渡す。adapter のレビュー要約には選ばれた executor / model と dispatch 記録のコメント URL を含める。
 
 ## やること
 
 1. 下の「時点ごとに読むファイル」の表に従って段のファイルを Read し、起動指示の `段:` が担当する範囲で pr-review-gate の**手順 1〜5**（前提を揃える → レビュー → リスク宣言・仕様宣言 → 動作確認の証拠 → 照合 → Draft なら Ready 化 → `agent-review:passed`）をそのまま実行する。4 つの段を順に通ると手順 1〜5 がすべて実行され、免除される工程は無い。手順 1 で stale な passed を外したら、Draft でない PR は Draft に戻す（正本は pr-review-gate 手順 1）
 2. 手順 2 のレビューは実装と別コンテキストで行い、G は結果の照合・記録を担う。実行者は「レビュー経路の判別」に従う。
 3. Codex やレビュアーの完了は同一ターンで待つ。起動と完了確認は `stages/review-run.md`、待ち方は `references/subagent-waiting.md` に従う。
-4. 結果を本体に return する（書式は下）。記録先へのコメント・ラベル操作は G が自分で行う（本体は return の要約だけを見る）
+4. G が記録先のコメント・ラベルを更新し、結果を本体に return する。
 5. 一時ファイルを消すときの書き方は `skills/develop/references/roles/worker/common.md`「一時ファイルを消すときの書き方」に従う（`cd` とワイルドカードを組み合わせず絶対パスで書く）
 
 ## 時点ごとに読むファイル
 
-段のファイルのパスは `skills/pr-review-gate/` から書く。どの時点でも、表のファイルとそれらが条件付きで指す `stages/` の詳細のほかは読まない（索引 `SKILL.md` を含む）。
+パスは `skills/pr-review-gate/` からの相対パス。表と、表のファイルが条件付きで指す詳細だけを読む。
 
 | 段（起動指示の `段:`） | 読むファイル |
 |---|---|
@@ -33,7 +33,7 @@ develop の本体が [op:role-start](../../../../references/develop-operations.m
 | `レビュー経路: adapter` | adapter 経路 | full でも light でも `codex exec`・`codex-companion.mjs`・レビュアーを自分で呼ばず、手順 1 と手順 2-0 まで済ませ、同一 PR/HEAD で他の G が着手済みでないことを確認してから `needs-reviewer` を return する（判定は `full（adapter 経路）` または `light`）。Codex 不可の実測（バイナリ探索・起動）は行わない。投げ先は本体が phase `review` で選び直す |
 | `レビュー経路: 従来`、または新しい G の起動指示に行が無い | 従来経路 | `skills/pr-review-gate/stages/review-run.md` の「G として動くとき（develop）」節の「レビューの実行者」の表に従う（full は G の Bash から Codex を直接呼ぶ。slash command `/codex:adversarial-review` と `codex:codex-rescue` サブエージェントは G からは使えない） |
 
-行が無い場合の既定は手渡し後も同じ。adapter は `claude-default` を含む全構成に適用する。
+行が無い場合だけ従来経路とする既定は、新しい G の起動指示（手渡しで起こされた後任 G を含む）に適用する。adapter は新 Codex モードを含む adapter 解決の全構成（`claude-default` を含む）。従来モードのレビュー実行者の表は `レビュー経路: 従来` または行が無いときだけ使う。develop の本体は `レビュー経路: adapter` を書く。
 
 ## return の書式
 
@@ -66,7 +66,7 @@ return メッセージは宣言で始め、そのうしろに下の本文を続�
 | 保留 | `保留の解除` |
 | passed / review-incomplete / 重複で降りた | `なし` |
 
-この共通欄のうしろに、Status ごとの欄を続ける。Status ごとの欄の書式は、段のファイル（`skills/pr-review-gate/` から）の「G として動くとき（develop）」節にある: 前提確認の軽い通し方の条件外の `failed` は `stages/prepare-light.md` の「軽い通し方の条件外」、`needs-reviewer` は `stages/prepare-reviewer.md` の「G として動くとき（develop）」節、`failed`・`needs-decider`・`needs-fix-check`・`review-incomplete` と、指摘を受け取ったすべての周に付ける仕分け・効果測定の欄は `stages/triage.md`、`passed` は `stages/pass.md`、`保留` は `stages/hold.md`、`needs-carryover-judge` は `stages/hold.md`、`needs-no-point-check` は `stages/hold.md`。
+Status ごとの欄の書式は各段の「G として動くとき（develop）」を参照する。条件付き詳細は `failed`（軽い通し方の条件外）が `stages/prepare-light.md`、`needs-reviewer` が `stages/prepare-reviewer.md`、`needs-fix-check` は `stages/triage.md`、`needs-carryover-judge` は `stages/hold.md`、`needs-no-point-check` は `stages/hold.md`。指摘を受けた周は `stages/triage.md` の仕分け・効果測定も共通欄の後に付ける。
 
 ## 段ごとの起動と入力
 
