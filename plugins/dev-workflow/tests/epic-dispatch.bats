@@ -2706,7 +2706,7 @@ stderr_has() {
   gh_seq 11 open
   run dispatch wait --timeout 0 --watch-stopped 11
   [ "$status" -eq 0 ]
-  [[ "$output" == stopped\ 11* ]]
+  [[ "$output" == stopped\ 11* ]] || return 1
   jq -e '.turn_input.generation == 2 and .stop_uuid == "msg_stop"' "$(rec_of 1122 11)"
   run dispatch child-log --last 11
   [ "$status" -eq 0 ]
@@ -12286,7 +12286,7 @@ codex_dispatch_launch_fixture() {
   assert_codex_child_guards
   assert_codex_comparison
   grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-start"
-  ! grep -Eq -- 'CLD_DEFAULT_ARGS|--settings|--prompt-suggestions' "$STUB_CFG/child-cli-start"
+  ! grep -Eq -- 'CLD_DEFAULT_ARGS|--settings|--prompt-suggestions' "$STUB_CFG/child-cli-start" || return 1
 }
 
 assert_invalid_codex_comparisons() {
@@ -12784,7 +12784,7 @@ SH
   grep -Fq '再開' "$STUB_CFG/sent_term-11"
   [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
   grep -q '^\$develop #11 ' "$STUB_CFG/child-cli-deliver"
-  ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver"
+  ! grep -Fq -- '--settings' "$STUB_CFG/child-cli-deliver" || return 1
   jq -e --arg wt "$CODEX_TEST_WT" --arg home "$CODEX_FIXTURE_HOME" --arg thread "$new" '
     .child_cli == "codex" and .session == "term-11" and .worktree == $wt
     and .codex_home == $home and .codex_thread_id == $thread' "$(rec_of 1122 11)"
@@ -12934,7 +12934,7 @@ SH
     orca_screen "$screen"
     run orca_keepalive keepalive /work/issue-11 reserved
     [ "$status" -eq 0 ]
-    [[ "$output" = skipped\ * ]]
+    [[ "$output" = skipped\ * ]] || return 1
   done
   [ "$(calls '^orca terminal send ')" -eq 2 ]
   run orca_keepalive close /work/issue-11 child

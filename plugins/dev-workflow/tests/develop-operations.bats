@@ -356,8 +356,8 @@ PY
   grep -qF '[op:child-log-read]' "$refs/epic-keepalive.md"
   grep -qF '[op:child-session]' "$refs/epic-merge-wait.md"
   grep -qF '[op:cache-keepalive]' "$refs/reply-after-idle.md"
-  ! grep -qF '#1855' "$refs/entry.md"
-  ! grep -qF '#1855' "$PLUGIN_DIR/docs/codex-develop.md"
+  ! grep -qF '#1855' "$refs/entry.md" || return 1
+  ! grep -qF '#1855' "$PLUGIN_DIR/docs/codex-develop.md" || return 1
 }
 
 @test "operations: idle setting errors and known on stop independently of unknown live state" {
@@ -367,7 +367,7 @@ PY
   grep -qE '検査・適用.*失敗.*対象.*理由.*開始を止める' <<<"$codex"
   grep -qE 'on/off.*不明.*「未確認」.*一度.*続行' <<<"$codex"
   grep -qE 'on と判明.*再確認.*off.*開始を止める' <<<"$codex"
-  ! grep -qF '確認できなければ、その条件を未適用として理由付き停止' <<<"$codex"
+  ! grep -qF '確認できなければ、その条件を未適用として理由付き停止' <<<"$codex" || return 1
   grep -qE 'apply 失敗.*対象パス.*原因.*開始を止める' <<<"$claude"
   grep -qE 'on の証拠も無い.*止まらずに進む.*「未確認」' <<<"$claude"
   grep -qE 'on と判明.*再起動.*off.*開始を止めて報告する' <<<"$claude"

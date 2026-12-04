@@ -923,7 +923,7 @@ codex_pane() {
   [ "$output" = 'failed send %5' ]
   grep -qF 'resend: EPIC_DISPATCH_CHILD_CLI=codex bash ' "$BATS_TEST_TMPDIR/stderr"
   [ "$(calls 'send-keys.*cdx')" -eq 1 ]
-  ! grep -q -- '--prompt-suggestions' "$STUB_LOG"
+  ! grep -q -- '--prompt-suggestions' "$STUB_LOG" || return 1
   [ "$(calls 'send-keys.*fixture')" -eq 1 ]
 }
 
@@ -949,7 +949,7 @@ codex_pane() {
     esac
     run tm keepalive "$WT" reserved
     [ "$status" -eq 0 ]
-    [[ "$output" = skipped\ * ]]
+    [[ "$output" = skipped\ * ]] || return 1
   done
   [ "$(calls '^tmux send-keys')" -eq 0 ]
 }
