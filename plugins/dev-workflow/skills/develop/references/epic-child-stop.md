@@ -1,12 +1,12 @@
 # エピックの子が止まるとき（develop）
 
-`route` が `nested` の子は毎ターン読み、[op:child-state-sync](../../../references/develop-operations.md#op-child-state-sync) で入力と終端を確認する。元 CLI の選択と親会話の引き継ぎは `op:owner-reply-check` に従う。
+`route` が `nested` の別セッションの子は毎ターン読み、[op:child-state-sync](../../../references/develop-operations.md#op-child-state-sync) で入力と終端を確認する。親会話の引き継ぎは `op:owner-reply-check` に従う。
 
 ## 毎ターンの入力と状態行
 
 `turn_input.session_id` と同じ ID の通常入力は送り手・受付時刻を記録し、世代を増やして状態を無効化する。送り手は `owner`（主）、`parent`（先頭が `親エピック #` / `主の返事（親エピック #`）、`startup`（登録・切替）。裏の作業の通知など `<task-notification` 等 5 つの接頭辞で始まる入力は直前の送り手を引き継ぐ。引用は除く。権限の証明ではない。許容・委任は下で確認する。
 
-別 ID の終了・対象外入力・入力なしの終了は通知しない。未登録の非予約入力は通知する。一致する起動指示を本来の子へ再送し、ID・`sender=startup`・世代が一致すれば再開する。旧記録は移行時に確認。起動形は認証に使わず別 ID も切替可。
+別 ID の終了・対象外入力・入力なしの終了は通知しない。未登録の非予約入力は通知する。一致する起動指示を本来の子へ送り直す。ID・`sender=startup`・世代が一致すれば再開する。旧記録は移行時に確認。起動形は認証に使わず別 ID も切替可。
 
 予約文に完全一致すれば応答にかかわらず入力・世代・時刻・状態を保ち、正本の1行を返す。違えば通常入力。
 
