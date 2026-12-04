@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Check known hook dependencies or prepare them in a temporary CODEX_HOME."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
-import runpy
 import shlex
 import shutil
 import tempfile
@@ -13,6 +13,8 @@ MINIMAL_CONFIG = 'cli_auth_credentials_store = "file"\n[features]\napps = false\
 # CLI/exec accept the flag; app-server needs the per-thread boolean override.
 CLI_TRUST_ARGS = ['--dangerously-bypass-hook-trust']
 THREAD_CONFIG = {'bypass_hook_trust': True}
+# Verify the resolver itself before letting it inspect an installed cache.
+RESOLVER_SHA256 = 'abad48dc8a34ea05c0500ebf6fd91236c6185b235ae1928a3fc23c68a3db69ac'
 
 
 def guard_environment():
@@ -26,11 +28,16 @@ def guard_environment():
     helper = plugin/'scripts/codex-guard-source.py'
     if helper.resolve() != helper or not helper.is_file() or not os.access(helper, os.R_OK):
         raise ValueError('hook_runtime_dependency_missing')
-    resolve = runpy.run_path(str(helper))['secret_guard']
+    code = helper.read_bytes()
+    if (len(lexical_root.parents) > 4 and lexical_root.parents[2].name == 'cache'
+            and hashlib.sha256(code).hexdigest() != RESOLVER_SHA256):
+        raise ValueError('hook_runtime_dependency_content_mismatch')
+    namespace = {}
+    exec(compile(code, str(helper), 'exec'), namespace)
     return {
         'DEV_WORKFLOW_CODEX_GUARD_DIR': str(plugin/'hooks/codex'),
         'DEV_WORKFLOW_CODEX_GIT_GUARD': str(plugin/'scripts/git-destructive-guard.sh'),
-        'DEV_WORKFLOW_CODEX_SECRET_GUARD': str(resolve(plugin)),
+        'DEV_WORKFLOW_CODEX_SECRET_GUARD': str(namespace['secret_guard'](plugin)),
         'DEV_WORKFLOW_CODEX_ASK_GUARD': str(plugin/'scripts/unattended-ask-guard.sh'),
     }
 

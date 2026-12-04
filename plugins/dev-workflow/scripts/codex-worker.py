@@ -21,6 +21,8 @@ import threading
 import time
 
 TERMINAL = {'completed', 'failed', 'interrupted'}
+# Verify the cached runtime before it checks the rest of the installed plugin.
+HOOK_RUNTIME_SHA256 = '3a88e0363d51947c23e12eec2f9ffc73d47da264e028d69f4ce833d4371457cc'
 # How long a running turn tolerates an unreadable auth.json: a token refresh may be caught
 # mid-write, while a file that stays unreadable is treated like a switched account.
 AUTH_UNREADABLE_GRACE = 5.0
@@ -229,16 +231,16 @@ def reject_project_config(cwd, common):
 
 
 def hook_runtime_module():
-    spec = importlib.util.spec_from_file_location(
-        'codex_hook_runtime', Path(__file__).resolve().with_name('codex-hook-runtime.py'))
+    runtime = Path(__file__).resolve().with_name('codex-hook-runtime.py')
+    plugin = runtime.parents[1]
+    code = runtime.read_bytes()
+    if (len(plugin.parents) > 4 and plugin.parents[2].name == 'cache'
+            and hashlib.sha256(code).hexdigest() != HOOK_RUNTIME_SHA256):
+        raise ValueError('hook_runtime_dependency_content_mismatch')
+    spec = importlib.util.spec_from_file_location('codex_hook_runtime', runtime)
     module = importlib.util.module_from_spec(spec)
-    # The plugin cache is verified byte for byte; writing __pycache__ there fails the next check.
-    previous = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
+    # Execute the bytes just checked. Python's import loader may read or write .pyc.
+    exec(compile(code, str(runtime), 'exec'), vars(module))
     return module
 
 

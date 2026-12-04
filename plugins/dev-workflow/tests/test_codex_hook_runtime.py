@@ -202,6 +202,31 @@ class RuntimeTests(unittest.TestCase):
             write_registries([dict(entry, gitCommitSha='0'*40)])
             assert_stopped()
             write_registries([entry])
+        resolver = cache/'scripts/codex-guard-source.py'
+        original = resolver.read_bytes()
+        resolver.write_bytes(original + b'\nraise RuntimeError("unverified resolver ran")\n')
+        preflight = subprocess.run([sys.executable, str(cache/'scripts/codex-hook-runtime.py'), '--preflight'],
+                                   capture_output=True, text=True)
+        self.assertEqual(preflight.returncode, 2, preflight.stderr)
+        self.assertIn('hook_runtime_dependency', preflight.stderr)
+        adapter = subprocess.run([sys.executable, '-I', str(cache/'hooks/codex/pretool-guard.py')],
+                                 input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                                   'tool_input': {'command': 'true'}}),
+                                 capture_output=True, text=True)
+        self.assertEqual(adapter.returncode, 0, adapter.stderr)
+        self.assertNotIn('unverified resolver ran', adapter.stderr)
+        resolver.write_bytes(original)
+
+        runtime = cache/'scripts/codex-hook-runtime.py'
+        original = runtime.read_bytes()
+        runtime.write_bytes(original + b'\nraise RuntimeError("unverified runtime ran")\n')
+        worker = load(cache/'scripts/codex-worker.py')
+        try:
+            with self.assertRaisesRegex(worker.Rejected, 'hook_runtime_dependency'):
+                worker.prepare_hooks(self.target)
+        finally:
+            runtime.write_bytes(original)
+        self.assertEqual(worker.hook_runtime_module().guard_environment(), module.guard_environment())
         changed = cache/'scripts/git-destructive-guard.sh'
         original = changed.read_bytes()
         changed.write_bytes(original+b'\n')
