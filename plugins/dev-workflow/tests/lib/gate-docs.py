@@ -71,6 +71,9 @@ text = (plugin / 'skills/develop/references/roles/gate-runner.md').read_text()
 detail = body('gate-triage')
 summary = detail.split('## 段ごとの起動と入力\n', 1)[1]
 text = text.replace('照合と振り分けの G がレビュアーの要約・補足結果を受け取ったときは `stages/gate-triage.md` を読む。', summary)
+condition_answer = next(line for line in body('triage-nonblocking').splitlines()
+                        if line.startswith('**条件の答えを受け取ったとき'))
+text = text.replace('条件の答えを受け取ったときは `stages/triage-nonblocking.md` を読む。', condition_answer)
 index = text.index('## return の書式')
 text = text[:index] + expand(detail.split('## 段ごとの起動と入力')[0], ['gate-triage-partitions']) + '\n' + text[index:]
 (dest / 'GATE.md').write_text(text)
