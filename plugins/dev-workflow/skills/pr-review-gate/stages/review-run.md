@@ -25,7 +25,7 @@ Codex CLI は区画に分けず差分全体を渡す。150,000 トークンの�
 
 Codex を full の既定にする理由: **実装者と別モデル系列で読ませたほうがレビューの独立性が上がる**（同一モデルは同じ盲点を共有する）。加えて**レビューで Claude の 5h/7d 枠を消費しない**ので、枠を実装サイクルに残せる。
 
-2-0 は変更内容で重量を判定し、従来 full のフォールバックは Codex の実測で決める。実行者行は `レビュー実行者: Task サブエージェント（light 判定のため）` / `（full・実測した Codex 不可: <条件>）` / `レビュー実行者: Task サブエージェント（full・Codex オフ）` と書き分ける。adapter では `レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` と書く。Codex の `<model>` は `execution.model_resolution.requested` / `execution.model_resolution.resolved` の `<requested>→<resolved>`。同じコメントに `execution.effective.model` / `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` と書く。各欄を独立に扱い、null・観測元の `unavailable` は未観測と記録し、他欄・dispatch 値・レビュー本文で補完しない。Claude は従来のモデル値を書く。リスク宣言・動作確認・fail-closed の判定順序は共通。
+**2-0 の事前判定と、この障害時フォールバックは役割が違う** — 前者はレビュー開始前に**変更内容**から重量を決める設計上の選択、後者は full と判定した後に **Codex の可用性**が理由で発生する迂回路。どちらの経路で Task サブエージェントになったかを PR コメントで書き分ける（`レビュー実行者: Task サブエージェント（light 判定のため）` / `レビュー実行者: Task サブエージェント（full・実測した Codex 不可: <条件>）` / `レビュー実行者: Task サブエージェント（full・Codex オフ）`）。develop の adapter 経路（G が `needs-reviewer` を返し、本体が phase `review` で投げ先を選び直した場合）では `レビュー実行者: <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）` と書く（手順は develop の `references/roles/gate-runner.md`「レビュー経路の判別」）。executor が codex なら、worker 結果の `execution.model_resolution.requested` と `execution.model_resolution.resolved` を使って `<model>` を `<requested>→<resolved>` と書く。resolved が null なら未観測と明示し、要求値や dispatch 時の model で補完しない。executor が claude なら従来の model 値を使う。**どちらの経路でも手順3のリスク宣言・手順4の動作確認・fail-closed の判定順序は一切変わらない** — 変わるのはレビューを実行する主体だけで、免除される工程は無い。
 
 adapter の Codex PR レビューは exit 0 / completed / error_kind=null / review_integrity.valid=true を本体と G が確認する。欠落・無効な比較、実行失敗、自己再実行不能は合格にしない。比較は対象 HEAD / status の前後差だけを検出し、輸送成功は品質承認ではない。
 
@@ -37,18 +37,19 @@ adapter の Codex PR レビューは exit 0 / completed / error_kind=null / revi
 
 未試行、auth.json の有無、バージョン表示だけでは可否を確定しない。「サブスク切れ」との推測も認証切れの実測に代用しない。引数誤り・権限拒否・通信障害などを三条件に読み替えて Claude へ暗黙にフォールバックしない。該当しないエラーは証拠とともに本体へ返す。
 
-従来モードの full は、成功時も不可時も次の証拠を PR コメントに残す。終了コードは取得できた場合だけ書く。タイムアウトで完了未確認なら実待ち時間を書き、架空の終了コードを書かない。light は事前判定の根拠を記録し、未実行の Codex 証拠を作らない。develop の adapter 経路では同じ雛形の証拠欄を `未実行（adapter 経路）` と書き、レビュー実行者行は adapter 経路の形にする。実効モデル行は adapter 経路の Codex レビューで記録する。Codex オフのときは `選んだ経路`・`終了コード`・`実待ち時間` を `未実行（Codex オフ）` と書き、`実行コマンド` にオフの判定に使ったコマンドとその出力を書く。
+従来モードの full は、成功時も不可時も次の証拠を PR コメントに残す。終了コードは取得できた場合だけ書く。タイムアウトで完了未確認なら実待ち時間を書き、架空の終了コードを書かない。light は事前判定の根拠を記録し、未実行の Codex 証拠を作らない。develop の adapter 経路では同じ雛形の証拠欄を `未実行（adapter 経路）` と書き、レビュー実行者行は adapter 経路の形にする。Codex オフのときは `選んだ経路`・`終了コード`・`実待ち時間` を `未実行（Codex オフ）` と書き、`実行コマンド` にオフの判定に使ったコマンドとその出力を書く。
 
 ```text
 対象 HEAD: <40 桁フル SHA>
 レビュー実行者: <Codex CLI | Task サブエージェント（full・実測した Codex 不可: 条件） | Task サブエージェント（full・Codex オフ） | <executor>/<model>（adapter 経路・<light|full>・dispatch 記録: <URL>）>
-実効モデル: <実効値>（観測元: <観測元>）
 選んだ経路: <exec | companion | バイナリ探索で不在 | 未実行（adapter 経路） | 未実行（Codex オフ）>
 実行コマンド: <実際の探索・起動・待機コマンド | 未実行（adapter 経路） | python3 <plugin>/scripts/usage_view.py --codex-enabled → off>
 終了コード: <取得値 | 未取得 | 未実行（adapter 経路） | 未実行（Codex オフ）>
 出力の要点: <完了結果 | 実測した不可条件と応答 | 未実行（adapter 経路） | Codex オフの設定により Codex を試していない>
 実待ち時間: <タイムアウト時の実測値、完了未確認 | 未実行（adapter 経路） | 未実行（Codex オフ）>
 ```
+
+Codex の adapter 経路では同じコメントに `execution.effective.model` / `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` と追記する。各欄を独立に扱い、null・観測元の `unavailable` は未観測と記録し、他欄・dispatch 値・レビュー本文で補完しない。
 
 **Task サブエージェントのモデルは明示指定する（[op:role-start](../../../references/develop-operations.md#op-role-start)の `model` パラメータ）**:
 
