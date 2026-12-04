@@ -10,7 +10,7 @@
 # 標準出力（展開済みの絶対パス。起動文には $VAR でなくこの値を埋める）:
 #   TMPDIR=<symlink 解決後のパス>   切り替えるときは続けて PROFILE=<名前> と PROFILE_FILE=<パス>
 # 変更後の指定: 変更前の構成のうち review / impl-review だけ executor: claude（account=current）にした profile
-#   <from>-claude-review。Codex の役の account は --codex-account（既定 current）。
+#   <from>-claude-review。--auto のときだけ Codex の役の account を --codex-account（既定 current）にする（明示指定の --from / --base-file では他の役の account を変えない）。
 # --auto: 無指定（自動選択）で始めたとき。記録の変更前を「無指定（直前の構成 <from>）」と書く。
 # 置き場の既定は /tmp（--tmp-base か REVIEW_SWITCH_TMP_BASE で変える）。解決後のパスが 40 文字を超えたら失敗。
 # exit code: 0 = 成功 / 1 = 引数エラー・承認なし・パス超過・投稿失敗（投稿失敗では作ったディレクトリを消す）
@@ -69,13 +69,13 @@ dir="$(cd -P "$dir" && pwd -P)"
 name="${from}-claude-review"
 file="${dir}/profile.json"
 if [ "$prepare_only" -eq 0 ]; then
-  if ! jq --arg from "$from" --arg name "$name" --arg acct "$codex_account" '
+  if ! jq --arg from "$from" --arg name "$name" --arg acct "$codex_account" --argjson auto "$auto" '
       .profiles[$from].roles as $r
       | {version: 2, profiles: {($name): {roles:
           ($r | with_entries(
             if .key == "review" or .key == "impl-review"
               then .value |= (.executor = "claude" | .account = "current")
-            elif .value.executor == "codex" then .value.account = $acct
+            elif $auto == 1 and .value.executor == "codex" then .value.account = $acct
             else . end))}}}' "$src" > "$file"; then
     rm -rf "$dir"; fail "could not build the profile-file"
   fi

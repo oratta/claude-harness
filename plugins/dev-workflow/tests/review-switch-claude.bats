@@ -38,9 +38,9 @@ run_switch() {
 @test "approved switch posts one comment and returns TMPDIR / PROFILE / PROFILE_FILE" {
   run_switch --from codex-standard --approval "主: 切り替えてよい"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"TMPDIR=${BASE}/rv-"* ]]
-  [[ "$output" == *"PROFILE=codex-standard-claude-review"* ]]
-  [[ "$output" == *"PROFILE_FILE=${BASE}/rv-"* ]]
+  [[ "$output" == *"TMPDIR=${BASE}/rv-"* ]] || return 1
+  [[ "$output" == *"PROFILE=codex-standard-claude-review"* ]] || return 1
+  [[ "$output" == *"PROFILE_FILE=${BASE}/rv-"* ]] || return 1
   [ "$(grep -c '^issue comment ' "${WORK}/calls")" -eq 1 ]
   grep -q '^issue comment 7 -R o/r --body profile 変更: codex-standard → codex-standard-claude-review' "${WORK}/calls"
   grep -q '主: 切り替えてよい' "${WORK}/calls"
@@ -62,9 +62,9 @@ run_switch() {
 @test "--prepare-only: no post, no profile-file, only TMPDIR" {
   run_switch --prepare-only
   [ "$status" -eq 0 ]
-  [[ "$output" == TMPDIR=${BASE}/rv-* ]]
+  [[ "$output" == TMPDIR=${BASE}/rv-* ]] || return 1
   [ ! -e "${WORK}/calls" ]
-  [[ "$output" != *PROFILE* ]]
+  [[ "$output" != *PROFILE* ]] || return 1
   d="${output#TMPDIR=}"
   [ -d "$d" ]
   [ -z "$(ls -A "$d")" ]
@@ -83,7 +83,7 @@ run_switch() {
   ln -s "${WORK}/real" "${WORK}/link"
   run "$SCRIPT" --repo o/r --target 7 --kind issue --tmp-base "${WORK}/link" --prepare-only
   [ "$status" -eq 0 ]
-  [[ "$output" == TMPDIR=${WORK}/real/rv-* ]]
+  [[ "$output" == TMPDIR=${WORK}/real/rv-* ]] || return 1
 }
 
 @test "post failure: removes the temp dir, prints nothing on stdout, non-zero" {
@@ -116,8 +116,8 @@ run_switch() {
   grep -q 'profile 変更: 無指定（直前の構成 codex-standard） → codex-standard-claude-review' "${WORK}/calls"
 }
 
-@test "--codex-account becomes the account of Codex roles, Claude roles stay current" {
-  run_switch --from codex-standard --codex-account work --approval "主: ok"
+@test "--auto --codex-account makes the account of Codex roles, Claude roles stay current" {
+  run_switch --auto --from codex-standard --codex-account work --approval "主: ok"
   [ "$status" -eq 0 ]
   f="$(printf '%s\n' "$output" | sed -n 's/^PROFILE_FILE=//p')"
   run jq -r '.profiles["codex-standard-claude-review"].roles | [.implement.account, .decider.account, .review.account] | join(",")' "$f"
@@ -133,4 +133,15 @@ J
   f="$(printf '%s\n' "$output" | sed -n 's/^PROFILE_FILE=//p')"
   run jq -r '.profiles["mine-claude-review"].roles | [.review.executor, .review.effort, .review.tier_cap, .["spec-write"].executor] | join(",")' "$f"
   [ "$output" = "claude,medium,中位,codex" ]
+}
+
+@test "without --auto: --codex-account is ignored and other roles keep their accounts" {
+  cat > "${WORK}/acct.json" <<'J'
+{"version":2,"profiles":{"mine":{"roles":{"implement":{"executor":"codex","account":"alt","effort":"low"},"review":{"executor":"codex","account":"alt","effort":"high"},"impl-review":{"executor":"codex","account":"alt","effort":"high"}}}}}
+J
+  run_switch --from mine --base-file "${WORK}/acct.json" --codex-account work --approval "主: ok"
+  [ "$status" -eq 0 ]
+  f="$(printf '%s\n' "$output" | sed -n 's/^PROFILE_FILE=//p')"
+  run jq -r '.profiles["mine-claude-review"].roles | [.implement.account, .review.account, .review.executor] | join(",")' "$f"
+  [ "$output" = "alt,current,claude" ]
 }
