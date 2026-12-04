@@ -263,6 +263,20 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stderr)
         self.assertIn(f"{ident} 「前の発言」を読みました。 今回の変更を 許容します", check.stdout)
 
+    def test_relay_matches_stop_url_in_visible_commentary(self):
+        self.start("作業を始めて")
+        stop_at = self.rows[-1]["timestamp"]
+        self.item("AgentMessage", URL, phase="commentary")
+        final_id, _ = self.finish("状態: 主の返事待ち — 確認")
+        self.write()
+        child = self.child("1")
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertEqual(json.loads(child.stdout)["uuid"], final_id)
+        ident, _ = self.start("許容します")
+        self.write()
+        result = self.owner("--relayed", THREAD, ident, stop_at, URL)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_located_codex_event_id_can_be_rechecked(self):
         self.start("作業を始めて")
         self.finish(URL)

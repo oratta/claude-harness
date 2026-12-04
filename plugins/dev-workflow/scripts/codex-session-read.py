@@ -84,9 +84,11 @@ def unquoted(text):
 
 def message(item, at, turn_id, offset):
     kind = item.get("type")
-    if kind not in ("UserMessage", "AgentMessage"):
-        return None
-    if kind == "AgentMessage" and item.get("phase") != "final_answer":
+    if kind == "UserMessage":
+        event_kind = "input"
+    elif kind == "AgentMessage" and item.get("phase") in ("commentary", "final_answer"):
+        event_kind = "final" if item["phase"] == "final_answer" else "commentary"
+    else:
         return None
     ident = item["id"]
     if not EVENT_ID.fullmatch(ident):
@@ -96,7 +98,7 @@ def message(item, at, turn_id, offset):
         raise ValueError("invalid rollout message content")
     text = "\n".join(part["text"] for part in parts if part.get("type") in ("Text", "text"))
     # Image-only inputs still start a real user turn.
-    return dict(id=ident, kind="input" if kind == "UserMessage" else "final",
+    return dict(id=ident, kind=event_kind,
                 text=text, at=at, turn_id=turn_id, offset=offset)
 
 

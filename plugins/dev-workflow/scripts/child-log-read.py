@@ -347,6 +347,8 @@ def codex_log(args):
         rows = []
         for turn in session["turns"]:
             for event in turn["events"]:
+                if event["kind"] == "commentary":
+                    continue
                 text = event["text"]
                 kind = "assistant"
                 if event["kind"] == "input":
