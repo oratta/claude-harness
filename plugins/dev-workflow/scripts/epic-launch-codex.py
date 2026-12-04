@@ -20,6 +20,11 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 WARNING = r"⚠\ufe0f? +[0-9]+ warnings? · f2 to view"
 FOOTER = re.compile(rf"← for agents · \? for shortcuts(?: +{WARNING})?")
 STATUS = re.compile(r"\S+(?: +\w+)? · (?:~(?:/|$)|/|…/).*")
+DIALOG = re.compile(r"Choose how you want to use Codex\.?|Trust this folder\?|"
+                    r"(?:press )?enter to (?:select|confirm|continue)(?: · esc to cancel)?|"
+                    r"esc to cancel", re.I)
+BUSY = re.compile(r"(?:[•✶] +)?(?:Working|Thinking)[^()]*\([^)]*esc to interrupt\)|"
+                  r"esc to interrupt(?: · tab to queue message)?|tab to queue message", re.I)
 PLACEHOLDER_TEXT = "› Ask Codex to do anything"
 PLACEHOLDER = "\x1b[2mAsk Codex to do anything\x1b[0m"
 
@@ -45,28 +50,28 @@ def screen_reason(mode, raw, expected=None):
     start = visible[composer_index][0] if composer_index is not None else len(rows)
     while start > 0 and rows[start - 1][1]:
         start -= 1
-    plain = "\n".join(line for _, line in rows[start:])
-    if re.search(r"Choose how you want to use Codex|Trust this folder\?|"
-                 r"enter to (?:select|confirm|continue)|esc to cancel",
-                 plain, re.I):
+    footer = visible[-1][2].strip() if visible else ""
+    footer_ok = bool(FOOTER.fullmatch(footer) or
+                     (expected is not None and re.fullmatch(WARNING, footer)))
+    status_index = next((i for i in range(len(visible) - 2, composer_index or 0, -1)
+                         if STATUS.fullmatch(visible[i][2].strip())), None)
+    if composer_index is not None and status_index is not None and footer_ok:
+        composer_row = visible[composer_index][0]
+        controls = [line for _, line in rows[start:composer_row]]
+        controls.extend(line for _, _, line in visible[status_index + 1:-1])
+    else:
+        controls = [line for _, line in rows[start:]]
+    if any(DIALOG.fullmatch(line.strip()) for line in controls):
         return "skipped dialog"
-    if re.search(r"esc to interrupt|tab to queue message", plain, re.I):
+    if any(BUSY.fullmatch(line.strip()) for line in [*controls, footer]):
         return "skipped busy"
     if draft and draft != expected:
         return "skipped input-not-empty"
-    footer = visible[-1][2].strip() if visible else ""
-    if len(visible) < 3 or not (FOOTER.fullmatch(footer) or
-                                (expected is not None and re.fullmatch(WARNING, footer))):
-        return "skipped unknown-state"
-    if composer_index is None:
+    if not footer_ok or composer_index is None or status_index is None:
         return "skipped unknown-state"
     index = composer_index
     row_index, row, composer = visible[index]
     composer = composer.lstrip()
-    status_index = next((i for i in range(index + 1, len(visible) - 1)
-                         if STATUS.fullmatch(visible[i][2].strip())), None)
-    if status_index is None:
-        return "skipped unknown-state"
     if expected is not None:
         if not composer.startswith("› ") or composer == PLACEHOLDER_TEXT:
             return "skipped unknown-state"

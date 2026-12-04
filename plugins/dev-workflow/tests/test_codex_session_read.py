@@ -69,6 +69,26 @@ class RolloutTests(unittest.TestCase):
     def owner(self, *args):
         return self.command("owner-reply-check.sh", "--codex", self.home, self.cwd, *args)
 
+    def test_screen_operation_words_are_scoped_to_operation_rows(self):
+        spec = importlib.util.spec_from_file_location("launch", SCRIPTS / "epic-launch-codex.py")
+        launch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launch)
+        for mode in ("orca", "tmux"):
+            def reason(rows, expected=None):
+                raw = "\n".join(rows)
+                if mode == "orca":
+                    raw = json.dumps(dict(result=dict(terminal=dict(source="screen", tail=rows))))
+                return launch.screen_reason(mode, raw, expected)
+
+            status = "  GPT-6.2-Sol default · /work · Trust this folder?"
+            footer = "  ← for agents · ? for shortcuts"
+            self.assertEqual(reason(["›", status, footer]), "ready")
+            message = "Explain esc to interrupt and enter to confirm"
+            self.assertEqual(reason(["› " + message, status, footer], message), "retained")
+            self.assertEqual(reason(["Trust this folder?", "›", status, footer]), "skipped dialog")
+            self.assertEqual(reason(["›", status, "  • Working (2s • esc to interrupt)", footer]),
+                             "skipped busy")
+
     def test_delivery_is_bound_to_selected_home_and_saved_thread(self):
         spec = importlib.util.spec_from_file_location("launch", SCRIPTS / "epic-launch-codex.py")
         launch = importlib.util.module_from_spec(spec)
