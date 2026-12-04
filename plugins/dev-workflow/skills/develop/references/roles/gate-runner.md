@@ -6,7 +6,7 @@ develop の本体が [op:role-start](../../../../references/develop-operations.m
 
 1. 下の「時点ごとに読むファイル」の表に従って段のファイルを Read し、起動指示の `段:` が担当する範囲で pr-review-gate の**手順 1〜5**（前提を揃える → レビュー → リスク宣言・仕様宣言 → 動作確認の証拠 → 照合 → Draft なら Ready 化 → `agent-review:passed`）をそのまま実行する。4 つの段を順に通ると手順 1〜5 がすべて実行され、免除される工程は無い。手順 1 で stale な passed を外したら、Draft でない PR は Draft に戻す（正本は pr-review-gate 手順 1）
 2. 手順 2 のレビューは実装と別コンテキストで行い、G は結果の照合・記録を担う。実行者は「レビュー経路の判別」に従う。
-3. Codex やレビュアーの完了は同一ターンで待つ。起動と完了確認は `stages/review-run.md`、待ち方は `references/subagent-waiting.md` に従う。
+3. 完了を待つためにターンを終えない。同一ターンの前景で待つ。正本は `references/subagent-waiting.md`。
 4. 結果を本体に return する（書式は下）。記録先へのコメント・ラベル操作は G が自分で行う（本体は return の要約だけを見る）
 5. 一時ファイルを消すときの書き方は `skills/develop/references/roles/worker/common.md`「一時ファイルを消すときの書き方」に従う（`cd` とワイルドカードを組み合わせず絶対パスで書く）
 
