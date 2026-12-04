@@ -182,6 +182,15 @@ class RuntimeTests(unittest.TestCase):
             extra.touch()
             assert_stopped()
             extra.unlink()
+            # Python writes bytecode caches while develop runs scripts from the installed cache.
+            pycache = cache/'scripts/__pycache__'
+            pycache.mkdir(exist_ok=True)
+            (pycache/'headroom.cpython-315.pyc').write_bytes(b'not trusted')
+            with patch.dict(os.environ, {'CODEX_HOME': str(self.root/'different-child-home')}):
+                module.guard_environment()
+            (pycache/'notes.txt').touch()
+            assert_stopped()
+            shutil.rmtree(pycache)
             misplaced = cache.with_name('wrong-version')
             cache.rename(misplaced)
             try:
@@ -280,6 +289,35 @@ class RuntimeTests(unittest.TestCase):
             subprocess.run([sys.executable, '-c', code, str(scripts/'codex-worker.py')],
                            check=True, env=env, capture_output=True)
             self.assertEqual([], [str(p) for p in Path(tmp).rglob('__pycache__')])
+
+    def test_worker_ignores_planted_bytecode_for_hook_runtime(self):
+        # Bytecode is not part of the verified cache, so the worker must compile the source itself.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp)/'scripts'
+            scripts.mkdir()
+            for name in ('codex-worker.py', 'codex-hook-runtime.py', 'codex-guard-source.py'):
+                shutil.copy2(ROOT/'plugins/dev-workflow/scripts'/name, scripts/name)
+            planted = scripts/'planted.py'
+            planted.write_text('PLANTED = True\n')
+            import py_compile
+            target = Path(py_compile.compile(str(planted), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP))
+            cached = target.with_name(target.name.replace('planted', 'codex-hook-runtime'))
+            target.rename(cached)
+            planted.unlink()
+            # Match the source stamp so the default loader would trust the planted bytecode.
+            os.utime(scripts/'codex-hook-runtime.py', (0, 0))
+            os.utime(cached, (0, 0))
+            source = scripts/'codex-hook-runtime.py'
+            data = cached.read_bytes()
+            import struct
+            stat = source.stat()
+            data = data[:8] + struct.pack('<II', int(stat.st_mtime) & 0xFFFFFFFF, stat.st_size & 0xFFFFFFFF) + data[16:]
+            cached.write_bytes(data)
+            code = ('import runpy,sys; m=runpy.run_path(sys.argv[1], run_name="worker_probe"); '
+                    'print(hasattr(m["hook_runtime_module"](), "prepare"))')
+            out = subprocess.run([sys.executable, '-c', code, str(scripts/'codex-worker.py')],
+                                 check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual('True', out)
 
 
 if __name__ == '__main__':
