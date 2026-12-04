@@ -35,6 +35,27 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "operations: shared Codex trial start is required and checked" {
+  run python3 -B - <<'PY'
+import importlib.util, os, shutil, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+spec = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py')
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+name = 'references/codex-trial-start.md'
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'
+    shutil.copytree(root, copy)
+    start = copy/name
+    start.write_text(start.read_text() + '\nAskUserQuestion\n')
+    assert any(name in error and 'forbidden AskUserQuestion' in error for error in checker.check(copy))
+    start.unlink()
+    assert 'missing target: ' + name in checker.check(copy)
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "operations: shared text rejects direct named context measurement" {
   run python3 -B - <<'PY'
 import importlib.util, os
@@ -278,4 +299,101 @@ with tempfile.TemporaryDirectory() as tmp:
     assert m.check_links(p, '[op:role-start](ledger.md#wrong)')
 PY
   [ "$status" -eq 0 ]
+}
+
+@test "operations: epic targets and both provider mappings share the epic contracts" {
+  run python3 -B - <<'PY'
+import importlib.util, json, os, shutil, tempfile
+from pathlib import Path
+root = Path(os.environ['PLUGIN_DIR'])
+spec = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py')
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+operations = {'child-session', 'epic-watch', 'owner-reply-check', 'child-log-read',
+              'cache-keepalive', 'child-state-sync'}
+assert operations <= set(check.OPERATIONS)
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp)/'plugin'
+    shutil.copytree(root, copy)
+    paths = sorted(copy.glob('skills/develop/references/epic*.md'))
+    inventory = copy/'references/develop-procedure-targets.json'
+    original = inventory.read_text()
+    entries = json.loads(original)
+    baseline = [path.read_text() for path in paths]
+    for path, body in zip(paths, baseline):
+        name = str(path.relative_to(copy))
+        assert {'path': name, 'kind': 'common'} in entries
+        path.write_text(body + '\nTaskStop\n')
+    errors = check.check(copy)
+    for path, body in zip(paths, baseline):
+        name = str(path.relative_to(copy))
+        assert any(name in error and 'forbidden TaskStop' in error for error in errors)
+        path.write_text(body)
+    inventory.write_text(json.dumps([entry for entry in entries if copy/entry['path'] not in paths]))
+    errors = check.check(copy)
+    for path in paths:
+        assert f'unknown target: {path.relative_to(copy)}' in errors
+    inventory.write_text(original)
+    provider = copy/check.PROVIDERS[2]
+    body = provider.read_text()
+    provider.write_text(body.replace('## op:epic-watch', '## removed', 1))
+    assert any('operation set differs' in error for error in check.check(copy))
+    # Correct headings and anchors alone cannot guarantee the mapping's meaning.
+    provider.write_text(body + '\n見張りの実行結果が届く前に成功と扱う。\n')
+    assert not check.check(copy)
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "operations: epic workflow uses the provider contracts at its call sites" {
+  local refs="$PLUGIN_DIR/skills/develop/references"
+  grep -qF '[op:epic-watch]' "$refs/epic-loop.md"
+  grep -qF '[op:child-session]' "$refs/epic-loop.md"
+  grep -qF '[op:child-state-sync]' "$refs/epic-child-stop.md"
+  grep -qF '[op:owner-reply-check]' "$refs/epic-stop.md"
+  grep -qF '[op:owner-reply-check]' "$refs/epic-child-stop.md"
+  grep -qF '[op:cache-keepalive]' "$refs/epic-keepalive-watch.md"
+  grep -qF '[op:child-log-read]' "$refs/epic-keepalive.md"
+  grep -qF '[op:child-session]' "$refs/epic-merge-wait.md"
+  grep -qF '[op:cache-keepalive]' "$refs/reply-after-idle.md"
+  ! grep -qF '#1855' "$refs/entry.md" || return 1
+  ! grep -qF '#1855' "$PLUGIN_DIR/docs/codex-develop.md" || return 1
+}
+
+@test "operations: idle setting errors and known on stop independently of unknown live state" {
+  local codex claude
+  codex="$(sed -n '/^## op:idle-config$/,/^## op:launch-account$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
+  claude="$(sed -n '/^## op:idle-config$/,/^## op:launch-account$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
+  grep -qE '検査・適用.*失敗.*対象.*理由.*開始を止める' <<<"$codex"
+  grep -qE 'on/off.*不明.*「未確認」.*一度.*続行' <<<"$codex"
+  grep -qE 'on と判明.*再確認.*off.*開始を止める' <<<"$codex"
+  ! grep -qF '確認できなければ、その条件を未適用として理由付き停止' <<<"$codex" || return 1
+  grep -qE 'apply 失敗.*対象パス.*原因.*開始を止める' <<<"$claude"
+  grep -qE 'on の証拠も無い.*止まらずに進む.*「未確認」' <<<"$claude"
+  grep -qE 'on と判明.*再起動.*off.*開始を止めて報告する' <<<"$claude"
+}
+
+@test "operations: Codex waits for the original role's formal return within the same turn" {
+  local wait
+  wait="$(sed -n '/^## op:role-wait$/,/^## op:usage-record$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
+  for required in '前景コマンドの session ID' '名前付き役の元の役 ID' '同じターン' '正式な return' \
+    '別の役の終端' '個々の待機のタイムアウト' '総待ち上限' '未回収の役 ID と理由' '工程中断'; do
+    grep -qF "$required" <<<"$wait"
+  done
+}
+
+@test "operations: Codex epic watch keeps the original wait through owner updates" {
+  local loop="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
+  local link='develop-providers/codex.md#op-epic-watch'
+  sed -n '/^## 主への報告$/,/^## 起床の入口$/p' "$loop" | grep -qF "$link"
+  sed -n '/^2\. .*launched/p' "$loop" | grep -qF "$link"
+  sed -n '/^\*\*待ちをやめてよい条件\*\*/p' "$loop" | grep -qF "$link"
+  local codex claude
+  codex="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
+  claude="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
+  for required in '途中報告' '同じターン' 'stdout 全行・stderr' '終端の exit' '未回収の ID' '継続中'; do
+    grep -qF "$required" <<<"$codex"
+  done
+  grep -qF '完了通知で復帰' <<<"$claude"
+  grep -qF '元タスクの最終 stdout 全行・stderr・exit' <<<"$claude"
 }

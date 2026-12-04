@@ -52,7 +52,8 @@ check() {
 preview() {
   git -C "$REPO" worktree add -q --detach "$BATS_TEST_TMPDIR/preview" "$OLD"
   PREVIEW="$BATS_TEST_TMPDIR/preview"
-  MARK=$(git -C "$PREVIEW" rev-parse --absolute-git-dir)/develop-procedure-preview.json
+  GITDIR=$(git -C "$PREVIEW" rev-parse --absolute-git-dir)
+  MARK="$GITDIR/develop-procedure-previews/$(printf %s "$RECORD" | shasum -a 256 | cut -d " " -f 1).json"
 }
 mark() {
   run python3 "$SCRIPT" mark-preview --loaded-plugin-root "$CACHE" --preview-worktree "$PREVIEW" --record "$RECORD"
@@ -277,8 +278,10 @@ PY
   CACHE="$PREVIEW/plugins/dev-workflow"
   mark; [ "$status" -eq 0 ]
   check --preview-worktree "$PREVIEW"; [ "$status" -eq 0 ]
+  cp "$MARK" "$BATS_TEST_TMPDIR/saved-mark"
   printf 'dirty' >> "$CACHE/skills/develop/SKILL.md"
   mark; [ "$status" -eq 2 ]
+  cmp "$MARK" "$BATS_TEST_TMPDIR/saved-mark"
 }
 
 @test "each invalid mark field, unreadable or missing mark warns and falls back to old" {
@@ -360,4 +363,32 @@ loop=skill.split('## 1 ループ')[1].split('(2)')[0]
 assert any(all(term in line for term in ['Draft PR', '起動指示', '読込元plugin-root:', 'SKILL.md', '1 行']) for line in loop.splitlines())
 PYCODE
   [ "$status" -eq 0 ]
+}
+
+@test "concurrent issuance preserves each record and legacy fallback is per record" {
+  preview
+  first="$RECORD"
+  second="${RECORD%/*}/43"
+  python3 "$SCRIPT" mark-preview --loaded-plugin-root "$CACHE" --preview-worktree "$PREVIEW" --record "$first" &
+  first_pid=$!
+  python3 "$SCRIPT" mark-preview --loaded-plugin-root "$CACHE" --preview-worktree "$PREVIEW" --record "$second" &
+  second_pid=$!
+  wait "$first_pid"
+  wait "$second_pid"
+  for RECORD in "$first" "$second"; do
+    check --preview-worktree "$PREVIEW"
+    [ "$status" -eq 0 ]; [[ "$output" == *'"status": "preview"'* ]]
+  done
+
+  RECORD="$first"
+  legacy="$GITDIR/develop-procedure-preview.json"
+  cp "$MARK" "$legacy"
+  printf '{broken' > "$MARK"
+  check --preview-worktree "$PREVIEW"; [ "$status" -eq 1 ]
+  rm "$MARK"
+  check --preview-worktree "$PREVIEW"; [ "$status" -eq 0 ]
+  rm "$legacy"
+  check --preview-worktree "$PREVIEW"; [ "$status" -eq 1 ]
+  RECORD="$second"
+  check --preview-worktree "$PREVIEW"; [ "$status" -eq 0 ]
 }

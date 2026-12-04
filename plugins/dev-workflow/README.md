@@ -95,7 +95,7 @@ Codex を使わない期間は、`accounts.json` のトップレベル（`accoun
 "$CLAUDE_HARNESS_SCRIPTS/accounts.sh" codex on personal
 ```
 
-add は home の中身を変更せず、`CODEX_HOME=<引用済み home> codex` という手動ログイン用コマンドを表示するだけ。各 home の認証と dev-workflow / hook の導入・更新・信頼を利用者が個別に確認する。登録は導入保証ではなく、古い / 未導入 home も選ばれ得る暫定運用である。未確認 home は個別 off、または上記の `codex.enabled: false` で全体を止める。全体オフが個別オンより優先する。登録操作は未知キーを保ち、変更前を .bak に保存する。
+add は home の中身を変更せず、`CODEX_HOME=<引用済み home> codex` という手動ログイン用コマンドを表示するだけ。各 home の認証と dev-workflow / hook の導入・更新・信頼を利用者が個別に確認する。登録後も、起動候補にするには dev-workflow の版検査を通る必要がある。未確認 home は個別 off、または上記の `codex.enabled: false` で全体を止める。全体オフが個別オンより優先する。登録操作は未知キーを保ち、変更前を .bak に保存する。
 
 登録と導入確認を先に済ませてから、`.zshrc` に PATH と任意の既定引数を置く。
 
@@ -110,13 +110,23 @@ export CDX_DEFAULT_ARGS=""  # 任意の空白区切り引数。モデル等は C
 
 両コマンドはリセット権を含めない `surplus_pct`（週次リセットまでの予測消費を引いた余裕）で比較する。margin やアカウント間の絶対容量補正ではない。天井と通常ペースは既存 HEADROOM 設定を使い、同点は Claude 優先、provider 内は宣言順。既存 cld の選び方は変わらない。Codex は今回の更新失敗で旧キャッシュがあっても除外し、Claude は既存の実効値（有効な旧観測値も含む）を使う。5 時間枠 90% 以上も除外するが、未知の短期使用率や余裕 0 の適格行は選べる。
 
-起動前の stderr 一行に `selected=provider:id reason=max-surplus` と各アカウントの余裕（小数点以下2桁）または `off` / `missing` / `stale` / `refresh-failed` / `five-hour-limit` / `unattended` を示す。全件除外なら `no-candidate` と理由を出して exit 1、CLI は起動しない。設定エラーは exit 2。更新失敗時は、確認済み home で次のように直接起動できる。この直接起動には CDX_DEFAULT_ARGS は適用されないので、必要な引数は直接渡す。
+`cdx` と `sbscllm` は登録 home の CLI 導入一覧から実キャッシュを特定し、`CLAUDE_HARNESS_DEV_DIR` の比較用 checkout で取得した `origin/main` と [develop の手順書と同じ範囲](skills/develop/references/procedure-freshness.md) を照合する。内容が同じ版と、有効な既存の `mark-preview` の印がある明示 local 登録版を候補にする。古い版、未導入、比較用 checkout の未設定や取得失敗を含む判定不能の home は除外する。
+
+Claude の設定を読み込まない端末でも、`cdx`・`sbscllm` や Orca・tmux の Codex 子を起動する親シェルで、用意した比較用 Git checkout の絶対パスを export する。
+
+```bash
+export CLAUDE_HARNESS_DEV_DIR="<比較用 Git checkout の絶対パス>"
+```
+
+`procedure-comparison-unavailable` が出たら、起動元のシェルで export したパスが読み取り可能な Git checkout を指し、`origin` が設定され、その `main` を取得できることを確認する。
+
+起動前の stderr 一行に `selected=provider:id reason=max-surplus` と各アカウントの余裕（小数点以下2桁）または `off` / `missing` / `stale` / `refresh-failed` / `five-hour-limit` / `unattended` や、版の除外理由 `procedure-*` を示す。全件除外なら `no-candidate` と理由を出して exit 1、CLI は起動しない。設定エラーは exit 2。更新失敗時は、確認済み home で次のように直接起動できる。この直接起動には CDX_DEFAULT_ARGS は適用されないので、必要な引数は直接渡す。
 
 ```bash
 CODEX_HOME="<確認済みホームの絶対パス>" codex
 ```
 
-無人印 `DEV_WORKFLOW_UNATTENDED` が trim 後に空でも `0` でもなければ、sbscllm は Codex の取得・選択を止め、適格な Claude だけを使う。無人の Codex 制限を外すのは歯止め整備後。モデル既定と根拠は #1850、版検知と古い home の自動除外は #1860 / #1864 を待つ。実アカウント2つの出力は配布後に主が issue #1851 に残す作業であり、この PR のスタブ試験では達成済みにしない。
+無人印 `DEV_WORKFLOW_UNATTENDED` が trim 後に空でも `0` でもなければ、sbscllm は Codex の取得・選択を止め、適格な Claude だけを使う。無人の Codex 制限を外すのは歯止め整備後。指揮役のモデル・推論の推奨設定は Orca で計測した消費を根拠に決める。二つの実アカウントでの選択結果とともに、実機で確認後に #1917 に記録する。
 
 ## references/（他プラグインと共有する契約）
 

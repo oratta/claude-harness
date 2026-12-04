@@ -120,7 +120,7 @@ def extension(r):
 def startup(r, prompt):
     if not isinstance(prompt, str):
         return False
-    start = re.match(r'^/develop (?:([^\s#]+)#|#)([0-9]+) （エピック #([0-9]+) の子。([^）]*)）', prompt)
+    start = re.match(r'^(?:/|\$)develop (?:([^\s#]+)#|#)([0-9]+) （エピック #([0-9]+) の子。([^）]*)）', prompt)
     if (not start or (start[1] is not None and start[1].lower() != r['repo'].lower())
             or start[2] != str(r['number']) or start[3] != r['epic'].rsplit('#', 1)[1]):
         return False
@@ -139,9 +139,72 @@ def target(r, p, is_input):
         raise ValueError('turn_input / turn_state の型が不正です')
     return i['session_id'] == sid or (is_input and startup(r, p.get('prompt')))
 
+def record_time(value):
+    when = datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return when.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+def codex_sync(r, expected_turn, source):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('codex_session_read', source)
+    reader = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(reader)
+    session = reader.read_session(r['codex_home'], r['worktree'], r['codex_thread_id'])
+    current = session['turns'][-1]
+    if expected_turn and current['id'] != expected_turn:
+        return
+    extension(r)
+    previous = r.get('turn_input')
+    new_input = previous
+    state = r.get('turn_state')
+    inputs = [event for event in current['events'] if event['kind'] == 'input']
+    if not inputs or reader.input_kind(inputs[-1]['text']) == 'keepalive':
+        return
+    event = inputs[-1]
+    # Resolve notification ownership from the rollout even if polling skipped a turn.
+    preceding = (item for turn in reversed(session['turns']) for item in reversed(turn['events'])
+                 if item['kind'] == 'input'
+                 and reader.input_kind(item['text']) not in ('notification', 'keepalive'))
+    source_input = next(preceding, None)
+    if source_input is None:
+        return
+    sender = reader.input_kind(source_input['text'])
+    if sender == 'startup' and not startup(r, source_input['text']):
+        sender = 'owner'
+    same_input = (previous and previous['session_id'] == session['thread_id']
+                  and previous.get('codex_turn_id') == current['id']
+                  and previous.get('codex_event_id') == event['id'])
+    if not same_input:
+        new_input = dict(generation=(previous['generation'] if previous else 0) + 1,
+                         session_id=session['thread_id'], sender=sender,
+                         received_at=record_time(event['at']), transcript_path=session['path'],
+                         transcript_offset=event['offset'], codex_turn_id=current['id'],
+                         codex_event_id=event['id'])
+        state = None
+    finals = [item for item in current['events'] if item['kind'] == 'final'
+              and item['offset'] > event['offset']]
+    if current['status'] == 'completed' and finals:
+        text = finals[-1]['text']
+        parsed = status(text)
+        wait = background_tail(text) if parsed else None
+        if parsed and wait != 'bad':
+            state = dict(generation=new_input['generation'], session_id=session['thread_id'],
+                         value=parsed[0], summary=parsed[1], recorded_at=record_time(current['ended_at']))
+            if parsed[0] == '作業報告' and dependency_tail(text):
+                state['dependency_wait'] = True
+            if wait:
+                state['background_wait'] = wait
+    if new_input != previous or state != r.get('turn_state'):
+        r.update(turn_input=new_input, turn_state=state)
+        print(json.dumps(r, ensure_ascii=False))
+
+
 mode = sys.argv[1]
 try:
     data = json.load(sys.stdin)
+    if mode == 'sync-codex':
+        codex_sync(data, *sys.argv[2:])
+        raise SystemExit(0)
     if mode == 'dependency':
         raise SystemExit(0 if dependency_tail(data.get('text') or '') else 1)
     r, p, reserved = data['record'], data['payload'], data['reserved']
@@ -237,6 +300,27 @@ except (ValueError, OSError, TypeError, KeyError) as e:
     print(json.dumps({'action': 'error', 'reason': str(e)}, ensure_ascii=False))
     raise SystemExit(2)
 PY
+# Sync from either the child at completion or the parent before a state decision.
+# The saved tuple is read under the same lock as the generation update.
+if [ "${1-}" = --sync-codex ]; then
+  [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ -n "$3" ]; } || exit 2
+  RECORD="$2"
+  es_check_env || exit 2
+  CUR="$(es_read "$RECORD")" || exit 2
+  [ "$(jq -r '.child_cli // "claude"' <<< "$CUR")" = codex ] || exit 0
+  es_lock "$RECORD" || exit 2
+  trap 'es_unlock "$RECORD"' EXIT
+  CUR="$(es_read "$RECORD")" || exit 2
+  [ "$(jq -r '.child_cli // "claude"' <<< "$CUR")" = codex ] || exit 0
+  NEW="$(python3 -I -c "$PY_SRC" sync-codex "${3-}" "$DIR/codex-session-read.py" <<< "$CUR")" || {
+    echo "epic-child-state: could not verify Codex rollout" >&2
+    exit 2
+  }
+  [ -n "$NEW" ] || exit 0
+  NEW="$(jq -c --arg now "$(es_now)" '.updated_at=$now' <<< "$NEW")" || exit 2
+  es_write "$RECORD" "$NEW" || exit 2
+  exit 0
+fi
 if [ "${1-}" = --dependency-wait ]; then
   python3 -I -c "$PY_SRC" dependency
   exit $?
@@ -288,6 +372,7 @@ prepare() {
     '{record:$record,payload:$payload,reserved:$reserved}' | python3 -I -c "$PY_SRC" "$2"
 }
 CUR="$(es_read "$RECORD")" || fail '対象判定で記録を読めません'
+[ "$(jq -r '.child_cli // "claude"' <<< "$CUR")" = claude ] || pass_owner
 SCOPE=scope-stop
 [ "$EVENT" != UserPromptSubmit ] || SCOPE=scope-input
 if [ "$EVENT" = UserPromptSubmit ]; then

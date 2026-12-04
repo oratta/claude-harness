@@ -3,15 +3,20 @@
 
 The secret guard must come from the verified distribution.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
-import runpy
 import shutil
 import subprocess
 import sys
 
-PLUGIN = Path(__file__).resolve().parents[2]
+SCRIPT = Path(os.path.abspath(__file__))
+LEXICAL_PLUGIN = SCRIPT.parents[2]
+PLUGIN = SCRIPT.resolve().parents[2]
+CACHED = len(LEXICAL_PLUGIN.parents) > 4 and LEXICAL_PLUGIN.parents[2].name == 'cache'
+# Match the resolver pinned by codex-hook-runtime.py before executing cache code.
+RESOLVER_SHA256 = '5cf4b976f72d6aaad0938559c45d39cf9ea556b7fbe80476a52c18c27751a045'
 DEPENDENCIES = {
     'git': ('DEV_WORKFLOW_CODEX_GIT_GUARD', PLUGIN / 'scripts/git-destructive-guard.sh'),
     'ask': ('DEV_WORKFLOW_CODEX_ASK_GUARD', PLUGIN / 'scripts/unattended-ask-guard.sh'),
@@ -28,8 +33,15 @@ def unchecked(kind, reason):
 def inspect(kind, data):
     if kind == 'secret':
         try:
-            resolve = runpy.run_path(str(PLUGIN/'scripts/codex-guard-source.py'))['secret_guard']
-            path = resolve(PLUGIN)
+            helper = PLUGIN/'scripts/codex-guard-source.py'
+            if CACHED and helper.resolve() != helper:
+                raise ValueError('resolver path unverified')
+            code = helper.read_bytes()
+            if CACHED and hashlib.sha256(code).hexdigest() != RESOLVER_SHA256:
+                raise ValueError('resolver content mismatch')
+            namespace = {}
+            exec(compile(code, str(helper), 'exec'), namespace)
+            path = namespace['secret_guard'](PLUGIN)
         except (OSError, ValueError):
             unchecked(kind, 'distribution dependency unavailable')
             return None
@@ -82,6 +94,11 @@ def main():
     tool, inp = data.get('tool_name'), data.get('tool_input')
     if not isinstance(tool, str) or not isinstance(inp, dict):
         return
+    if CACHED:
+        home = LEXICAL_PLUGIN.parents[4]
+        if home.resolve()/SCRIPT.relative_to(home) != SCRIPT.resolve():
+            unchecked('source', 'distribution path unverified')
+            return
     reasons = []
     if tool == 'Bash' and isinstance(inp.get('command'), str):
         normalized = {'tool_name': 'Bash', 'tool_input': {'command': inp['command']}}

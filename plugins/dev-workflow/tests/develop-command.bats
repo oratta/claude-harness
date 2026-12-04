@@ -195,7 +195,8 @@ fixtures = {
 }
 for fixture, expected in fixtures.items():
     for value in expected: assert value in text, (fixture, value)
-assert '#1855' in text and 'エピックだけ' in text and '親を持つ子' in text
+assert 'エピックは `epic.md` に進み' in text and '親を持つ子' in text
+assert '[op:child-session]' in text and '[op:epic-watch]' in text
 PY
   [ "$status" -eq 0 ]
 }

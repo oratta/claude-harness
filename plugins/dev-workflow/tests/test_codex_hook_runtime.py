@@ -174,6 +174,11 @@ class RuntimeTests(unittest.TestCase):
                         valid.replace(str(origin), 'relative')):
                 config.write_text(bad)
                 assert_stopped()
+            config.write_text(valid.replace('true', 'false'))
+            write_registries([entry])
+            assert_stopped()
+            known.unlink()
+            installed.unlink()
             config.write_text(valid)
             with patch.dict(os.environ, {'CODEX_HOME': str(self.root/'different-child-home')}):
                 self.assertEqual(module.guard_environment()['DEV_WORKFLOW_CODEX_SECRET_GUARD'],
@@ -198,6 +203,17 @@ class RuntimeTests(unittest.TestCase):
                     load(misplaced/'scripts/codex-hook-runtime.py').guard_environment()
                 cache.symlink_to(origin/'plugins/dev-workflow', target_is_directory=True)
                 assert_stopped()
+                linked_worker = load(cache/'scripts/codex-worker.py')
+                with self.assertRaisesRegex(linked_worker.Rejected, 'hook_runtime_dependency_source_unverified'):
+                    linked_worker.prepare_hooks(self.target)
+                self.assertEqual(list(self.target.iterdir()), [])
+                linked_adapter = subprocess.run(
+                    [sys.executable, '-I', str(cache/'hooks/codex/pretool-guard.py')],
+                    input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                      'tool_input': {'command': 'true'}}),
+                    capture_output=True, text=True)
+                self.assertEqual(linked_adapter.returncode, 0, linked_adapter.stderr)
+                self.assertIn('未検査', linked_adapter.stderr)
             finally:
                 if cache.is_symlink():
                     cache.unlink()
@@ -211,6 +227,40 @@ class RuntimeTests(unittest.TestCase):
             write_registries([dict(entry, gitCommitSha='0'*40)])
             assert_stopped()
             write_registries([entry])
+            other_registry = self.root/'other-home/plugins'
+            other_registry.mkdir(parents=True)
+            for registration_file in (known, installed):
+                external_copy = other_registry/registration_file.name
+                registration_file.rename(external_copy)
+                registration_file.symlink_to(external_copy)
+                assert_stopped()
+                registration_file.unlink()
+                external_copy.rename(registration_file)
+        resolver = cache/'scripts/codex-guard-source.py'
+        original = resolver.read_bytes()
+        resolver.write_bytes(original + b'\nraise RuntimeError("unverified resolver ran")\n')
+        preflight = subprocess.run([sys.executable, str(cache/'scripts/codex-hook-runtime.py'), '--preflight'],
+                                   capture_output=True, text=True)
+        self.assertEqual(preflight.returncode, 2, preflight.stderr)
+        self.assertIn('hook_runtime_dependency', preflight.stderr)
+        adapter = subprocess.run([sys.executable, '-I', str(cache/'hooks/codex/pretool-guard.py')],
+                                 input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                                   'tool_input': {'command': 'true'}}),
+                                 capture_output=True, text=True)
+        self.assertEqual(adapter.returncode, 0, adapter.stderr)
+        self.assertNotIn('unverified resolver ran', adapter.stderr)
+        resolver.write_bytes(original)
+
+        runtime = cache/'scripts/codex-hook-runtime.py'
+        original = runtime.read_bytes()
+        runtime.write_bytes(original + b'\nraise RuntimeError("unverified runtime ran")\n')
+        worker = load(cache/'scripts/codex-worker.py')
+        try:
+            with self.assertRaisesRegex(worker.Rejected, 'hook_runtime_dependency'):
+                worker.prepare_hooks(self.target)
+        finally:
+            runtime.write_bytes(original)
+        self.assertEqual(worker.hook_runtime_module().guard_environment(), module.guard_environment())
         changed = cache/'scripts/git-destructive-guard.sh'
         original = changed.read_bytes()
         changed.write_bytes(original+b'\n')
@@ -244,6 +294,16 @@ class RuntimeTests(unittest.TestCase):
                                     capture_output=True, text=True, check=True)
             self.assertEqual(result.stdout, '')
             self.assertIn('未検査', result.stderr)
+            config.write_text(valid)
+            secret.write_bytes(secret.read_bytes() + b'\n')
+            git('add', str(secret))
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+                'commit', '-m', 'guard-only change after installation')
+            self.assertEqual(git('diff', '--name-only', revision, 'HEAD'),
+                             'plugins/capability-registry/scripts/secret-guard.sh')
+            with self.assertRaisesRegex(ValueError, 'hook_runtime_dependency'):
+                module.guard_environment()
 
     def assert_payloads(self, env):
         hook = json.loads((self.target/'hooks.json').read_text())['hooks']['PreToolUse'][0]['hooks'][0]
@@ -270,6 +330,25 @@ class RuntimeTests(unittest.TestCase):
                     self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'], 'deny')
                 else:
                     self.assertEqual(result.stdout, '')
+
+    def test_coordinator_thread_id_documented_command_passes_hook(self):
+        guide = (ROOT/'plugins/dev-workflow/references/claude-role-launch.md').read_text()
+        command = 'echo "$CODEX_THREAD_ID"'
+        self.assertIn(command, guide)
+        self.assertIn('その値を `THREAD`', guide)
+        env = dict(os.environ, **self.module.prepare(self.target), CODEX_THREAD_ID='fixture-thread')
+        hook = json.loads((self.target/'hooks.json').read_text())['hooks']['PreToolUse'][0]['hooks'][0]
+        for shell_command in (command, 'printenv CODEX_THREAD_ID'):
+            payload = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                       'tool_input': {'command': shell_command}}
+            result = subprocess.run(hook['command'], shell=True, env=env, cwd=self.root,
+                                    input=json.dumps(payload), capture_output=True, text=True, check=True)
+            if shell_command == command:
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(subprocess.check_output(['bash', '-c', command], env=env, text=True),
+                                 'fixture-thread\n')
+            else:
+                self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'], 'deny')
 
     def test_deployed_command_denies_and_allows_without_executing_payloads(self):
         self.assert_payloads(self.module.prepare(self.target))
