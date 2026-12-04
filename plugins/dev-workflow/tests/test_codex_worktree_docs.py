@@ -701,6 +701,37 @@ class WorktreeDocsTests(unittest.TestCase):
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
         self.assertIn('procedure-comparison-unavailable', readme)
 
+    def test_terminal_trial_preserves_existing_trust_argument(self):
+        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
+        launch = '"$dispatch" launch --cli codex "$trial_epic" "$trial_child"'
+        reply = '"$dispatch" reply --relaunch --as owner "$trial_epic" "$trial_child" "$trial_reply"'
+        block = next(block for block in guide.split('```bash\n') if launch in block).split('```', 1)[0]
+        flag = '--dangerously-bypass-hook-trust'
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = Path(tmp)/'plugins/dev-workflow/scripts/epic-dispatch.sh'
+            dispatch.parent.mkdir(parents=True)
+            dispatch.write_text('#!/bin/bash\nprintf "%s\\n" "$CDX_DEFAULT_ARGS" "$@"\n')
+            dispatch.chmod(0o700)
+            env = dict(os.environ, preview_worktree=tmp, trial_registry=f'{tmp}/accounts.json',
+                       trial_comparison_checkout=tmp, trial_launcher='orca',
+                       verified_json=f'{tmp}/verified.json', trial_epic='400', trial_child='11',
+                       trial_reply='fixture reply')
+            env.pop('CDX_DEFAULT_ARGS', None)
+            for command, args in (
+                (launch, ['launch', '--cli', 'codex', '400', '11']),
+                (reply, ['reply', '--relaunch', '--as', 'owner', '400', '11', 'fixture reply']),
+            ):
+                for defaults, expected in (
+                    (None, flag),
+                    (f'--model test {flag}=false', f'--model test {flag}=false {flag}'),
+                    (f'--model test\t{flag}\n--no-alt-screen', f'--model test\t{flag}\n--no-alt-screen'),
+                ):
+                    with self.subTest(command=args[0], defaults=defaults):
+                        trial_env = env if defaults is None else dict(env, CDX_DEFAULT_ARGS=defaults)
+                        output = subprocess.check_output(
+                            ['bash', '-c', block.replace(launch, command)], env=trial_env, text=True)
+                        self.assertEqual(output, '\n'.join([expected, *args, '']))
+
     def test_trial_claude_role_requires_candidate_probe_and_observed_source(self):
         provider = (ROOT/'plugins/dev-workflow/references/develop-providers/codex.md').read_text()
         launcher = (ROOT/'plugins/dev-workflow/references/claude-role-launch.md').read_text()

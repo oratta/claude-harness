@@ -421,14 +421,19 @@ trust_level = "trusted"
   export CLAUDE_HARNESS_DEV_DIR="${trial_comparison_checkout:?開始時の比較用 checkout の絶対パス}"
   export EPIC_DISPATCH_LAUNCHER="${trial_launcher:?orca または tmux}"
   export EPIC_DISPATCH_CODEX_VERIFIED_JSON="${verified_json:?準備済み verified.json の絶対パス}"
-  export CDX_DEFAULT_ARGS="${CDX_DEFAULT_ARGS:+$CDX_DEFAULT_ARGS }--dangerously-bypass-hook-trust"
+  # cdx は空白・タブ・改行で既定引数を区切る。
+  arg_sep=$'[ \t\n]'
+  trust_arg="(^|${arg_sep})--dangerously-bypass-hook-trust(${arg_sep}|$)"
+  if [[ ! ${CDX_DEFAULT_ARGS-} =~ $trust_arg ]]; then
+    CDX_DEFAULT_ARGS="${CDX_DEFAULT_ARGS:+$CDX_DEFAULT_ARGS }--dangerously-bypass-hook-trust"
+  fi
+  export CDX_DEFAULT_ARGS
   dispatch="${preview_worktree:?照合済みの候補 worktree}/plugins/dev-workflow/scripts/epic-dispatch.sh"
   "$dispatch" launch --cli codex "$trial_epic" "$trial_child"
 )
 ```
 
-再起動は子の停止を確認した後に行う。初回と同じ候補・比較用 checkout・登録簿・既定引数に明示の
-`--dangerously-bypass-hook-trust` を付け、起動行を
+再起動は子の停止を確認した後に行う。初回と同じ準備ブロックを使い、起動行を
 `"$dispatch" reply --relaunch --as owner "$trial_epic" "$trial_child" "$trial_reply"`
 に置き換える。再起動の account/home は初回の保存値で照合する。
 この信頼引数は承認済みの一時 home での試験に限る。
