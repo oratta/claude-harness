@@ -247,6 +247,28 @@ class RolloutTests(unittest.TestCase):
             handle.write("{broken\n")
         self.assertEqual(self.owner(THREAD, "許容します").returncode, 2)
 
+    def test_located_codex_event_id_can_be_rechecked(self):
+        self.start("作業を始めて")
+        self.finish(URL)
+        self.start("許容します")
+        ident = "msg_actual_input-01"
+        self.rows[-1]["payload"]["item"]["id"] = ident
+        self.finish("了解")
+        self.write()
+        located = self.owner("--locate", THREAD, "許容します")
+        self.assertEqual(located.returncode, 0, located.stderr)
+        located_id = located.stdout.split()[2]
+        self.assertEqual(located_id, ident)
+        before = self.rows[1]["timestamp"]
+        for mode, args in (
+                ("--relayed", (before, URL)),
+                ("--delegated", (before, URL, "-")),
+                ("--delegated-trigger", (self.rows[-1]["timestamp"], "許容します"))):
+            with self.subTest(mode=mode):
+                rechecked = self.owner(mode, THREAD, located_id, *args)
+                self.assertEqual(rechecked.returncode, 0, rechecked.stderr + rechecked.stdout)
+                self.assertEqual(self.owner(mode, THREAD, "invalid/id", *args).returncode, 2)
+
     def test_unsupported_conversation_events_are_unreadable(self):
         self.turn = 1
         self.event("task_started")

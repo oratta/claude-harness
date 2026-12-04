@@ -70,7 +70,7 @@
 #              手順 5）が確かめる。
 # 終了コード: 0 = 一致（--relayed / --delegated / --delegated-trigger は通った）/
 #   1 = 一致なし（--relayed / --delegated / --delegated-trigger は REASON の付く落ち）/
-#   2 = 引数の不備・UUID でない ID・空の原文・日時を読めない・--delegated の停止の記録の引数が - でも日時でもない・
+#   2 = 引数の不備・不正なセッション ID または発言 ID・空の原文・日時を読めない・--delegated の停止の記録の引数が - でも日時でもない・
 #       https で始まらない URL・会話ログなし・python3 なし・空白をまとめると空になる原文かきっかけの全文・会話ログを読めない・
 #       --relayed / --delegated / --delegated-trigger で指した行の timestamp を読めない・
 #       OWNER_REPLY_CHANNEL_SENDERS に <server>=<ID> の形でない項目がある（空の項目は数えない）
@@ -135,7 +135,7 @@ if ! [[ "$session_id" =~ $UUID_RE ]]; then
 fi
 
 if [ "$mode" = "relayed" ] || [ "$mode" = "delegated" ] || [ "$mode" = "trigger" ]; then
-  if ! [[ "$target_uuid" =~ $UUID_RE ]]; then
+  if [ "$provider" = claude ] && ! [[ "$target_uuid" =~ $UUID_RE ]]; then
     echo "owner-reply-check: uuid is not a UUID: $target_uuid" >&2
     exit 2
   fi
@@ -473,6 +473,9 @@ if provider == "codex":
     sys.dont_write_bytecode = True
     try:
         spec.loader.exec_module(codex)
+        if mode in ("relayed", "delegated", "trigger") and not codex.EVENT_ID.fullmatch(target_uuid):
+            sys.stderr.write("owner-reply-check: invalid Codex event ID\n")
+            sys.exit(2)
         session = codex.read_session(home, cwd, thread)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         sys.stderr.write("owner-reply-check: unreadable Codex rollout\n")
