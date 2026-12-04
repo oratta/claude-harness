@@ -45,7 +45,8 @@ SH
 
 teardown() { rm -rf "$WORK"; }
 
-epic_cap() { printf '{"a":"%s","u":"%s","b":"%s"}\n' "${3:-OWNER}" "https://x/epic-$1" "子の PR トークン権限: $2" >> "$EPIC_JSON"; }
+# epic_cap <URL の番号> <値> [投稿者] [2 行目]
+epic_cap() { printf '{"a":"%s","u":"%s","b":"%s%s"}\n' "${3:-OWNER}" "https://x/epic-$1" "子の PR トークン権限: $2" "${4:+\\n$4}" >> "$EPIC_JSON"; }
 child_cap() { printf '{"a":"OWNER","u":"https://x/c","b":"PR トークン上限: %s\\n決めた人: x"}\n' "$1" >> "$CHILD_JSON"; }
 run_raise() { run --separate-stderr "$SCRIPT" --repo o/r --epic 9 --child 5 --decider "親エピック #9 の判断" "$@"; }
 no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit|measure)' "$CALLS"; }
@@ -61,7 +62,7 @@ no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit|measure)' 
   [ "$(sed -n 4p "${CALLS}.body")" = "停止の記録: https://x/stop" ]
   grep -q -- "measure --repo o/r --cap 60000000 --codex-home /h1 --session-records /s.jsonl 5" "$CALLS"
   grep -q "gh issue edit 5 -R o/r --remove-label needs-approval" "$CALLS"
-  [[ "$output" == *'"total_tokens":1'* ]]
+  [[ "$output" == *'"total_tokens":1'* ]] || return 1
 }
 
 @test "without --stop-url writes none; with --pr removes the PR label and measures it too" {
@@ -76,7 +77,7 @@ no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit|measure)' 
 @test "reads the latest ceiling by OWNER/MEMBER/COLLABORATOR only" {
   epic_cap 1 60000000
   epic_cap 2 999999999 NONE
-  epic_cap 3 100000000 MEMBER
+  epic_cap 3 100000000 MEMBER "主の発言: 1 億まで"
   run_raise
   [ "$status" -eq 0 ]
   [ "$(sed -n 1p "${CALLS}.body")" = "PR トークン上限: 100000000" ]
@@ -88,7 +89,7 @@ no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit|measure)' 
   PM_EXIT=2 run_raise
   [ "$status" -eq 2 ]
   [ -f "${CALLS}.body" ]
-  ! grep -q "remove-label" "$CALLS"
+  ! grep -q "remove-label" "$CALLS" || return 1
 }
 
 @test "without --decider writes nothing and exits 1" {
@@ -101,7 +102,7 @@ no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit|measure)' 
 @test "without a ceiling comment writes nothing, exits 3 and asks to post one first" {
   run_raise
   [ "$status" -eq 3 ]
-  [[ "$stderr" == *"権限コメント"* ]]
+  [[ "$stderr" == *"権限コメント"* ]] || return 1
   no_writes
 }
 
@@ -132,18 +133,35 @@ no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit|measure)' 
 
 @test "after the ceiling is widened it raises to the new value" {
   epic_cap 1 60000000
-  epic_cap 2 100000000
+  epic_cap 2 100000000 OWNER "主の発言: 1 億までは増やしていい"
   child_cap 60000000
   run_raise
   [ "$status" -eq 0 ]
   [ "$(sed -n 1p "${CALLS}.body")" = "PR トークン上限: 100000000" ]
 }
 
+@test "a ceiling wider than the default without the owner line writes nothing and exits 3" {
+  epic_cap 1 60000000
+  epic_cap 2 100000000 MEMBER "親の判断で広げた"
+  child_cap 60000000
+  run_raise
+  [ "$status" -eq 3 ]
+  [[ "$stderr" == *"主の発言:"* ]] || return 1
+  no_writes
+}
+
+@test "a ceiling at or below the default needs no owner line" {
+  epic_cap 1 50000000
+  run_raise
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p "${CALLS}.body")" = "PR トークン上限: 50000000" ]
+}
+
 @test "a failing label removal does not fail the whole run" {
   epic_cap 1 60000000
   GH_EDIT_EXIT=1 run_raise
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"needs-approval"* ]]
+  [[ "$stderr" == *"needs-approval"* ]] || return 1
 }
 
 @test "rejects --to" {
@@ -155,7 +173,8 @@ no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit|measure)' 
 
 @test "pr-token-budget.md explains the ceiling and the advance permission" {
   f="${PLUGIN_DIR}/skills/develop/references/pr-token-budget.md"
-  grep -q "epic-cap-raise.sh" "$f"
-  grep -q "天井" "$f"
-  grep -q "主の発言:" "$f"
+  l="$(grep -F "主に聞かずに上げてよい天井" "$f")"
+  grep -qF "超えたら主に聞く" <<<"$l"
+  grep -qF '親が `主の発言:` の行つきで権限コメントを投稿し直す' <<<"$l"
+  grep -qF "scripts/epic-cap-raise.sh" <<<"$l"
 }
