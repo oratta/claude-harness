@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 #
 # statusline-restart-breakeven:
-#   2 行目のコンテキスト残量の隣に出す「引き継いで再起動した方が安くなる損益分岐」の区画の契約。
-#   N = 20B / (C - B) の切り上げ。B は最初の、C は最後の assistant の usage の入力側合計（サイドチェーンを除く）。
+#   2 行目の `Context N%` の隣に出す再起動ライン（`（再起動 M%）`）の契約。
+#   M = 100 - (100 - R) × L / C。R=context_window.remaining_percentage、C=会話ログの最後の assistant の入力側トークン合計、
+#   L=線のトークン数（キャッシュが続いていれば 20 万、最後の応答から 1 時間以上あいていれば 10 万）。
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -14,7 +15,8 @@ setup() {
   export CLAUDE_CONFIG_DIR="$WORK"
   export STATUSLINE_API_PACE=0
   export STATUSLINE_CODEX=0
-  unset CLAUDE_ACCOUNTS_FILE CLAUDE_SECURESTORAGE_CONFIG_DIR STATUSLINE_RESTART_BREAKEVEN
+  unset CLAUDE_ACCOUNTS_FILE CLAUDE_SECURESTORAGE_CONFIG_DIR STATUSLINE_RESTART_BREAKEVEN \
+        STATUSLINE_RESTART_LINE_TOKENS STATUSLINE_RESTART_LINE_EXPIRED_TOKENS
   T="$WORK/t.jsonl"
 }
 
@@ -26,83 +28,119 @@ strip_ansi() {
   sed $'s/\033\\[[0-9;]*m//g'
 }
 
-# $1=sidechain(true/false) $2=input $3=cache_read $4=cache_creation → assistant 1 行
+# $1=sidechain(true/false) $2=input $3=cache_read $4=cache_creation $5=何秒前か（省略可。省略すると timestamp なし）
 asst() {
-  printf '{"type":"assistant","isSidechain":%s,"message":{"usage":{"input_tokens":%s,"cache_read_input_tokens":%s,"cache_creation_input_tokens":%s,"output_tokens":5}}}\n' "$1" "$2" "$3" "$4"
+  local ts=""
+  if [ -n "${5:-}" ]; then ts=",\"timestamp\":\"$(jq -nr "(now - $5) | todate" | sed 's/Z$/.123Z/')\""; fi
+  printf '{"type":"assistant","isSidechain":%s%s,"message":{"usage":{"input_tokens":%s,"cache_read_input_tokens":%s,"cache_creation_input_tokens":%s,"output_tokens":5}}}\n' "$1" "$ts" "$2" "$3" "$4"
 }
 
-# $1=transcript_path（空なら入れない）
+# $1=transcript_path（空なら入れない） $2=残量 %（既定 91。"none" なら入れない）
 run_sl() {
-  local j="{\"workspace\":{\"current_dir\":\"$WORK\"},\"model\":{\"display_name\":\"Opus 5\"},\"context_window\":{\"remaining_percentage\":91}"
+  local rem="${2:-91}" j
+  j="{\"workspace\":{\"current_dir\":\"$WORK\"},\"model\":{\"display_name\":\"Opus 5\"}"
+  [ "$rem" != none ] && j="$j,\"context_window\":{\"remaining_percentage\":$rem}"
   [ -n "$1" ] && j="$j,\"transcript_path\":\"$1\""
   printf '%s}' "$j" | bash "$SL"
 }
 
-line2() { run_sl "$1" | strip_ansi | sed -n 2p; }
+line2() { run_sl "$@" | strip_ansi | sed -n 2p; }
 
-@test "breakeven: B=20000 C=120000 shows N=4 next to Context" {
-  { asst false 100 0 19900; echo '{"type":"user"}'; asst false 10 100000 19990; } > "$T"
-  [[ "$(line2 "$T")" == "Context 91%  4往復以上続くなら再起動が得"* ]] || return 1
+@test "line: C=400000 R=50 cache alive -> 200k line is 100-50*200000/400000=75 (shown next to Context)" {
+  { asst false 0 0 400000 60; } > "$T"
+  [[ "$(line2 "$T" 50)" == "Context 50%（再起動 75%）"* ]] || return 1
+  [[ "$(line2 "$T" 50)" != *往復* ]] || return 1
 }
 
-@test "breakeven: N rounds up" {
-  { asst false 0 0 20000; asst false 0 0 90000; } > "$T"   # 400000/70000=5.71 -> 6
-  [[ "$(line2 "$T")" == *" 6往復以上"* ]] || return 1
+@test "line: C=250000 R=20 -> 100-80*200000/250000=36" {
+  { asst false 0 0 250000 60; } > "$T"
+  [[ "$(line2 "$T" 20)" == "Context 20%（再起動 36%）"* ]] || return 1
 }
 
-# $1=C（B は 20000 固定）→ 区画の直前の色コード（ANSI のまま）と N を "色<TAB>N" で返す
-colorN() {
-  { asst false 0 0 20000; asst false 0 0 "$1"; } > "$T"
-  run_sl "$T" | sed -n 2p | sed -n $'s/.*\\(\033\\[[0-9;]*m\\)\\([0-9]*\\)往復以上.*/\\1\t\\2/p'
+@test "line: percent is computed, not fixed (same tokens, different auto-compact position)" {
+  { asst false 0 0 250000 60; } > "$T"
+  a=$(line2 "$T" 20); b=$(line2 "$T" 60)
+  [[ "$a" == *"（再起動 36%）"* ]] || return 1
+  [[ "$b" == *"（再起動 68%）"* ]] || return 1   # 100-40*200000/250000
 }
 
-@test "breakeven: color codes by N (red <=10, yellow <=30, dim above) and boundaries" {
-  RED=$'\033[31m'; YEL=$'\033[33m'; DIM=$'\033[2m'
-  [ "$(colorN 120000)" = "${RED}"$'\t'4 ] || return 1
-  [ "$(colorN 60000)" = "${RED}"$'\t'10 ] || return 1     # 境目 N=10
-  [ "$(colorN 56364)" = "${YEL}"$'\t'11 ] || return 1     # N=11
-  [ "$(colorN 33334)" = "${YEL}"$'\t'30 ] || return 1     # 境目 N=30
-  [ "$(colorN 33000)" = "${DIM}"$'\t'31 ] || return 1     # N=31
-  [ "$(colorN 30000)" = "${DIM}"$'\t'40 ] || return 1
+@test "line: cache expired (last assistant 2h ago) uses the 100k line" {
+  { asst false 0 0 250000 7200; } > "$T"
+  [[ "$(line2 "$T" 20)" == *"（再起動 68%）"* ]] || return 1   # 100-80*100000/250000
 }
 
-@test "breakeven: C is found even when 400+ non-assistant lines follow the last assistant" {
-  { asst false 0 0 20000; asst false 0 0 120000; for _ in $(seq 1 5000); do echo '{"type":"data-flow-records"}'; done; } > "$T"
-  [[ "$(line2 "$T")" == *"4往復以上"* ]] || return 1
+@test "line: exactly under 1h still uses 200k, over 1h uses 100k" {
+  { asst false 0 0 250000 3500; } > "$T"
+  [[ "$(line2 "$T" 20)" == *"（再起動 36%）"* ]] || return 1
+  { asst false 0 0 250000 3700; } > "$T"
+  [[ "$(line2 "$T" 20)" == *"（再起動 68%）"* ]] || return 1
 }
 
-@test "breakeven: sidechain assistants count for neither B nor C" {
-  { asst true 0 0 999999; asst false 0 0 20000; asst false 0 0 120000; asst true 0 0 5; } > "$T"
-  [[ "$(line2 "$T")" == *"4往復以上"* ]] || return 1
+@test "line: no timestamp is treated as cache alive" {
+  { asst false 0 0 250000; } > "$T"
+  [[ "$(line2 "$T" 20)" == *"（再起動 36%）"* ]] || return 1
 }
 
-# 表示しないケースは、transcript_path なしの出力全体（色つき）と cmp で一致する
+@test "line: yellow when remaining is below the line" {
+  YEL=$'\033[33m'
+  { asst false 0 0 250000 60; } > "$T"
+  run_sl "$T" 20 | sed -n 2p | grep -qF "${YEL}（再起動 36%）" || return 1   # 20 < 36
+  run_sl "$T" 60 | sed -n 2p | grep -qF "${YEL}（再起動 68%）" || return 1   # 60 < 68
+}
+
+@test "line: not yellow (dim) when remaining is at or above the line; line is clamped at 0" {
+  DIM=$'\033[2m'
+  { asst false 0 0 150000 60; } > "$T"
+  run_sl "$T" 40 | sed -n 2p | grep -qF "${DIM}（再起動 20%）" || return 1   # 100-60*200000/150000=20, 40 >= 20
+  run_sl "$T" 20 | sed -n 2p | grep -qF "${DIM}（再起動 0%）" || return 1    # 100-80*4/3<0 -> 0, 20 >= 0
+}
+
+@test "line: sidechain assistants are ignored for C" {
+  { asst false 0 0 250000 60; asst true 0 0 999999 5; } > "$T"
+  [[ "$(line2 "$T" 20)" == *"（再起動 36%）"* ]] || return 1
+}
+
+@test "line: C is found even when 400+ non-assistant lines follow the last assistant" {
+  { asst false 0 0 250000 60; for _ in $(seq 1 5000); do echo '{"type":"data-flow-records"}'; done; } > "$T"
+  [[ "$(line2 "$T" 20)" == *"（再起動 36%）"* ]] || return 1
+}
+
+# 出さないケースは、transcript_path なしの出力全体（色つき）と cmp で一致する
 same_as_base() {
-  run_sl "" > "$WORK/base.out"
-  run_sl "$1" > "$WORK/got.out"
+  run_sl "" "${2:-91}" > "$WORK/base.out"
+  run_sl "$1" "${2:-91}" > "$WORK/got.out"
   cmp "$WORK/base.out" "$WORK/got.out"
 }
 
-@test "breakeven: hidden when C <= B (whole output equals baseline)" {
-  { asst false 0 0 20000; asst false 0 0 20000; } > "$T"
-  same_as_base "$T" || return 1
-  { asst false 0 0 20000; asst false 0 0 10000; } > "$T"
-  same_as_base "$T" || return 1
-}
-
-@test "breakeven: hidden without transcript_path, missing file, or no assistant usage (whole output equals baseline)" {
+@test "line: hidden when transcript is missing, unreadable, or has no assistant usage (Context N% still shown)" {
   same_as_base "$WORK/none.jsonl" || return 1
   echo '{"type":"user"}' > "$T"
   same_as_base "$T" || return 1
   echo 'not json' > "$T"
   same_as_base "$T" || return 1
-  { asst true 0 0 20000; asst true 0 0 120000; } > "$T"
+  { asst true 0 0 250000; } > "$T"
+  same_as_base "$T" || return 1
+  [[ "$(line2 "$T")" == "Context 91%"* ]] || return 1
+}
+
+@test "line: hidden when remaining percentage is not passed" {
+  { asst false 0 0 250000 60; } > "$T"
+  same_as_base "$T" none || return 1
+}
+
+@test "line: hidden when usage totals are zero" {
+  { asst false 0 0 0 60; } > "$T"
   same_as_base "$T" || return 1
 }
 
-@test "breakeven: STATUSLINE_RESTART_BREAKEVEN=0 hides it" {
-  { asst false 0 0 20000; asst false 0 0 120000; } > "$T"
-  run_sl "" > "$WORK/base.out"
-  STATUSLINE_RESTART_BREAKEVEN=0 run_sl "$T" > "$WORK/got.out"
+@test "line: STATUSLINE_RESTART_BREAKEVEN=0 hides it" {
+  { asst false 0 0 250000 60; } > "$T"
+  run_sl "" 20 > "$WORK/base.out"
+  STATUSLINE_RESTART_BREAKEVEN=0 run_sl "$T" 20 > "$WORK/got.out"
   cmp "$WORK/base.out" "$WORK/got.out"
+}
+
+@test "line: token counts can be overridden by env" {
+  { asst false 0 0 250000 60; } > "$T"
+  [[ "$(STATUSLINE_RESTART_LINE_TOKENS=100000 line2 "$T" 20)" == *"（再起動 68%）"* ]] || return 1
 }

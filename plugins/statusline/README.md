@@ -18,7 +18,15 @@ Context 91%  │  Cache 82%  │  API ¥1,446,038/mo  │  Session ¥1,240
 
 `Cache` は、メイン会話のセッション累計のプロンプトキャッシュのヒット率（Claude Code が渡す `prompt_cache.hit_ratio` を四捨五入した百分率。サブエージェントの分は含まない）。値によって色は変えない。直近にキャッシュのミスがあれば、そのうしろに `miss:<原因>` が付く。これは直近のミスの原因で、次のミスが起きるまで出続ける。短い名前は `tools`（`tools_changed`）・`system`（`system_prompt_changed`）・`ttl5m`（`ttl_expired_5m`）・`server`（`likely_server_side`）で、これ以外の原因名は 16 文字までそのまま出し、原因が複数あれば先頭だけを出して `+1` のように残りの件数を添える。`prompt_cache` を渡さない版と、最初の API 応答の前は区画を出さない。原因は Claude Code 2.1.260 以降でだけ出る。`caching_observed` は見ないので、キャッシュのトークン数を報告しないプロバイダやゲートウェイでは `Cache 0%` と出る。消したいときは `STATUSLINE_PROMPT_CACHE=0`。
 
-`<N>往復以上続くなら再起動が得` は、コンテキスト残量の隣に出るコストの線で、「引き継いで新しいセッションを立ち上げ直す方が、今のセッションを続けるより安くなる往復数」を表す。残量 0%（自動圧縮が走る位置）は賢さが落ちやすい線、この N はコストの線で、2 本は別のものとして読む。stdin の `transcript_path` が指す会話ログから、B（最初の assistant の入力側トークン合計＝新しいセッション直後の大きさ）と C（最後の assistant の同じ合計＝今の大きさ）を実測する。合計は `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`、サイドチェーン（`isSidechain: true`）の assistant は数えない。続ける 1 往復は C × キャッシュ読み単価（入力の 0.1 倍）、再起動すると初回に B × キャッシュ書き単価（1 時間キャッシュで入力の 2 倍）がかかり、以後 1 往復は B × 0.1 なので、N = 20B / (C − B)（小数は切り上げ）。N が 10 以下は赤、30 以下は黄、それより大きいと暗い色で、小さいほど強調する。C が B 以下のとき、会話ログが無い・読めない・assistant の usage が無いときは出さない。**再起動後にファイルを読み直すコストは計算に入れていないので、実際の損益分岐は表示の N より大きくなる。** 消したいときは `STATUSLINE_RESTART_BREAKEVEN=0`。
+`Context N%` の隣の `（再起動 M%）` は、「引き継いで新しいセッションを立ち上げ直す方が安くなる」文脈の大きさを、`Context` と同じ残量 % で示す線。残量が M% を下回ったら黄色になり、それまでは暗い色で出る。往復数は数えにくいので % にしている。
+
+- **M の出し方**: 線をトークン数 L で決め、毎回 M = 100 − (100 − R) × L / C で % に直す。R は Claude Code が渡す `context_window.remaining_percentage`（自動圧縮の位置までの残量）、C は stdin の `transcript_path` が指す会話ログの最後の assistant（サイドチェーン `isSidechain: true` は除く）の入力側トークン合計（`input_tokens + cache_read_input_tokens + cache_creation_input_tokens`＝今の文脈）。自動圧縮の位置が環境で違うので、% は固定値にせず今の文脈と残量から計算する。M は 0〜100 に丸める
+- **2 本の線**: キャッシュが続いているときは L = 20 万トークン、最後の assistant の `timestamp` から 1 時間以上あいた（キャッシュが切れた直後）ときは L = 10 万トークン。`timestamp` が読めないときは続いている扱い。判定は会話ログの時刻と現在時刻の差で行い、`prompt_cache` は見ない（`prompt_cache` は有効期限を渡さないため）
+- **20 万トークンの根拠（実測）**: 作業者の手渡し 17 組（Opus 5.5、[#1799 のコメント](https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012)）で、手渡しが元を取れる残り往復数は、前任の文脈 10 万で 55、15 万で 25、22 万で 14。この 3 点は「損益分岐の往復数 = 230 万 ÷（今の文脈 − 5.8 万）」にほぼ乗る（5.8 万は後任が作業に戻れた文脈の中央値）。残りを「次の依頼 1 回分 = 約 16 往復」に決め打ちすると、線は約 20 万トークンになる
+- **10 万トークンの根拠（見積もり）**: 実測ではない。キャッシュが切れると今の文脈を全部、入力の 2 倍の単価で書き直すので、後任の大きさ 5.8 万をはっきり上回れば再起動が安い、という考えで余裕を持たせて置いた値
+- **限界**: 16 往復は依頼の重さでぶれる。実測は Opus 5.5 のサブエージェントのもので、Fable のメイン会話では未測定。引き継ぎの取りこぼしの費用は入っていない。キャッシュが続いているときの得は小さい（手渡し全部で総費用の約 1%）ので、黄色になっても急いで再起動する必要はない。残量 0%（自動圧縮が走る位置）は賢さが落ちやすい線で、この線はコストの線。2 本は別のものとして読む
+- **出ないとき**: 会話ログが無い・読めない・assistant の usage が無い、`remaining_percentage` が渡されないときは線だけを出さず、`Context N%` はこれまでどおり出る。旧表示の「N往復以上続くなら再起動が得」（式 N = 20B / (C − B)）は、再起動後の読み直し（実測で中央値 11 往復・0.46 ドル）を数えておらず、実測より 3〜4 倍早く出すぎるので廃止した
+- **設定**: 消したいときは `STATUSLINE_RESTART_BREAKEVEN=0`。線のトークン数は `STATUSLINE_RESTART_LINE_TOKENS`（既定 200000）と `STATUSLINE_RESTART_LINE_EXPIRED_TOKENS`（既定 100000）で上書きできる
 
 `Session` は、このセッションのメイン会話と、このセッションが立ち上げたサブエージェントを合算した API 換算コスト。Claude Code がステータスラインに渡す `cost.total_cost_usd`（セッション内のすべての API 呼び出しを定価で見積もった値）をそのまま円に換算している。`/clear` で 0 に戻る。30日の数字は ccusage がログから計算したものなので、料金表の違いで両者は多少ずれることがある。為替は30日コストの背景更新が保存したレートを読むだけで、まだ無ければ USD（`Session $1.23`）で出す。
 
@@ -206,6 +214,9 @@ SCRIPTS=~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflo
 | `STATUSLINE_BAR_WIDTH` | `16` | バーのセル数 |
 | `STATUSLINE_BAR_GLYPH` | `▂` | 日程線の太さ。細い順に `▁` `▂` `▃` `▄` |
 | `STATUSLINE_PROMPT_CACHE` | `1` | `0` でプロンプトキャッシュのヒット率表示を止める |
+| `STATUSLINE_RESTART_BREAKEVEN` | `1` | `0` で `Context N%` の隣の `（再起動 M%）` の線を止める |
+| `STATUSLINE_RESTART_LINE_TOKENS` | `200000` | キャッシュが続いているときの線のトークン数 |
+| `STATUSLINE_RESTART_LINE_EXPIRED_TOKENS` | `100000` | キャッシュが切れた直後（最後の応答から 1 時間以上）の線のトークン数 |
 | `STATUSLINE_API_PACE` | `1` | `0` で API 換算コスト表示を止める |
 | `STATUSLINE_SESSION_COST` | `1` | `0` でセッションコスト表示を止める |
 | `STATUSLINE_CURRENCY` | `JPY` | API 換算コスト（30日・セッションとも）の通貨。`USD` なら為替変換なし |
