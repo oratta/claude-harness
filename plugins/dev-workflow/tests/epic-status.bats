@@ -1,0 +1,226 @@
+#!/usr/bin/env bats
+# epic-status.sh: gh をスタブで差し替え、実在の GitHub・ホームの状態には触れない。
+bats_require_minimum_version 1.5.0
+setup() {
+  PLUGIN_DIR="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  SCRIPT="$PLUGIN_DIR/scripts/epic-status.sh"
+  export HOME="$BATS_TEST_TMPDIR/home" EPIC_STATE_ROOT="$BATS_TEST_TMPDIR/state" EPIC_STATE_LOCK_TIMEOUT=0
+  FIX="$BATS_TEST_TMPDIR/fix"; export FIX
+  mkdir -p "$HOME" "$EPIC_STATE_ROOT/o.r-1" "$FIX" "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/work"
+  git init -q "$BATS_TEST_TMPDIR/work"
+  git -C "$BATS_TEST_TMPDIR/work" remote add origin git@github.com:o/r.git
+  cat > "$BATS_TEST_TMPDIR/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$FIX/calls"
+if [ "$1" = pr ] && [ "$2" = list ]; then cat "$FIX/prs.json" 2>/dev/null || exit 1; exit 0; fi
+if [ "$1" = api ]; then
+  case "$2" in
+    */dependencies/blocked_by) n="${2%/dependencies/blocked_by}"; n="${n##*/}"; f="$FIX/blocked-$n.json"; [ -f "$f" ] || { echo '[]'; exit 0; } ;;
+    *) n="${2##*/}"; f="$FIX/issue-$n.json" ;;
+  esac
+  cat "$f" 2>/dev/null || exit 1; exit 0
+fi
+exit 1
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"; cd "$BATS_TEST_TMPDIR/work" || return 1
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  source "$PLUGIN_DIR/scripts/epic-state.sh"
+  echo '[]' > "$FIX/prs.json"
+  issue 1 open '- [ ] 子 #7 #8 #9'
+}
+issue() { jq -cn --arg s "$2" --arg b "${3:-}" --arg l "${4:-}" \
+  '{state:$s, body:$b, labels:([$l | select(. != "") | split(",")[] | {name:.}])}' > "$FIX/issue-$1.json"; }
+record() { # <n> <stop> [stop_uuid] [told_uuid]
+  es_new_record o/r 1 o/r "$1" orca /parent /w/"$1" b main running "$2" \
+    | jq -c --arg u "${3:-}" --arg t "${4:-}" '.stop_uuid=$u | if $t != "" then .told_uuid=$t else . end' \
+    > "$EPIC_STATE_ROOT/o.r-1/o.r-$1.json"; }
+# <n> <STATE> <labels> <checks-json> [body]
+pr() {
+  jq -c --argjson n "$1" --arg s "$2" --arg l "$3" --argjson c "$4" --arg b "${5:-Closes #$1}" --arg u "${6:-2026-01-01T00:00:00Z}" \
+    '. + [{number:($n+100), state:$s, body:$b, updatedAt:$u, url:"u", labels:([$l | select(. != "") | split(",")[] | {name:.}]), statusCheckRollup:$c}]' \
+    "$FIX/prs.json" > "$FIX/p.tmp" && mv "$FIX/p.tmp" "$FIX/prs.json"; }
+OK='[{"status":"COMPLETED","conclusion":"SUCCESS"}]'
+row() { grep -E "^#$1 " <<<"$output"; }
+
+@test "owner list: needs-approval open PR waits on owner" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 OPEN "agent-review:pending,needs-approval" "$OK"
+  pr 8 MERGED "agent-review:passed" "$OK"; pr 9 MERGED "" "$OK"
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$(row 7)" == *主* ]]
+  [[ "$output" == *"主が次にすること:"* ]]
+  [[ "$output" == *"- #7 "* ]]
+}
+
+@test "nothing for the owner when all merged" {
+  issue 7 closed; issue 8 closed; issue 9 closed
+  pr 7 MERGED "" "$OK"; pr 8 MERGED "" "$OK"; pr 9 MERGED "" "$OK"
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"主が次にすること: なし"* ]]
+  [[ "$(row 7)" == *なし* ]]
+}
+
+@test "children are the union of records and epic body" {
+  issue 1 open $'| 1 | #8 | x |\n- [x] #9 完了\n- 関係ない行 #99'
+  issue 7 open; issue 8 open; issue 9 open
+  record 7 ""
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [ "$(grep -cE '^#(7|8|9) ' <<<"$output")" -eq 3 ]
+  [[ "$output" != *"#99"* ]]
+}
+
+@test "open PR is chosen over closed PR for the same child" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 CLOSED "" "$OK" "Closes #7" "2026-03-01T00:00:00Z"
+  jq '.[0].number = 555' "$FIX/prs.json" > "$FIX/p.tmp" && mv "$FIX/p.tmp" "$FIX/prs.json"
+  pr 7 OPEN "agent-review:pending" "$OK" "Closes #7" "2026-01-01T00:00:00Z"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"#107 open"* ]]
+}
+
+@test "PR without issue reference links to no child" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 OPEN "" "$OK" "関係なし"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"作業中"* ]]
+  [[ "$output" != *"#107"* ]]
+}
+
+@test "gate result and CI split the waiting party" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 OPEN "agent-review:passed" "$OK"
+  pr 8 OPEN "agent-review:pending" '[{"status":"COMPLETED","conclusion":"FAILURE"}]'
+  pr 9 OPEN "agent-review:pending" "$OK"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"親"*"マージ判断"* ]]
+  [[ "$(row 8)" == *CI* ]]
+  [[ "$(row 9)" == *"子"*"ゲート中"* ]]
+}
+
+@test "passed plus parent-merge-approved is waiting for auto-merge" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 OPEN "agent-review:passed,parent-merge-approved" "$OK"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"自動マージの処理待ち"* ]]
+}
+
+@test "gate failed stays with the child" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 OPEN "agent-review:failed" "$OK"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"ゲート不合格・修正中"* ]]
+  [[ "$(row 7)" == *"子"* ]]
+}
+
+@test "not-yet-started child waits on dependency" {
+  issue 7 open; issue 8 open; issue 9 open
+  echo '[{"number":8,"state":"open"}]' > "$FIX/blocked-7.json"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"依存先 #8"* ]]
+  [[ "$(row 7)" == *"子"* ]]
+}
+
+@test "stop seen by parent is not shown to owner" {
+  issue 7 open; issue 8 open; issue 9 open
+  record 7 stopped-seen u1 ""
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"親"* ]]
+  [[ "$output" == *"主が次にすること: なし"* ]]
+}
+
+@test "stop told to owner is shown to owner" {
+  issue 7 open; issue 8 open; issue 9 open
+  record 7 stopped-seen u1 u1
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"主"* ]]
+  [[ "$output" == *"- #7 "* ]]
+}
+
+@test "dependency stop is the child" {
+  issue 7 open; issue 8 open; issue 9 open
+  record 7 stopped-seen u1 ""
+  echo '[{"number":9,"state":"open"}]' > "$FIX/blocked-7.json"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"依存先 #9"* ]]
+  [[ "$output" == *"主が次にすること: なし"* ]]
+}
+
+@test "earlier rule wins: merged beats stopped" {
+  issue 7 open; issue 8 open; issue 9 open
+  record 7 stopped
+  pr 7 MERGED "" "$OK"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"なし"* ]]
+}
+
+@test "child without mark resumed shows the recorded value" {
+  issue 7 open; issue 8 open; issue 9 open
+  record 7 stopped
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"親"* ]]
+}
+
+@test "one issue fetch failure continues with exit 2" {
+  issue 8 open; issue 9 open
+  run "$SCRIPT" 1
+  [ "$status" -eq 2 ]
+  [[ "$(row 7)" == *不明* ]]
+  [[ "$(row 8)" == *"作業中"* ]]
+  [[ "$output" == *"#7"* ]]
+}
+
+@test "PR list failure: PR and gate unknown, record-based waits kept, exit 2" {
+  issue 7 open; issue 8 closed; issue 9 open
+  record 9 stopped
+  rm "$FIX/prs.json"
+  run "$SCRIPT" 1
+  [ "$status" -eq 2 ]
+  [[ "$(row 7)" == *不明* ]]
+  [[ "$(row 8)" == *"なし"* ]]
+  [[ "$(row 9)" == *"親"* ]]
+  [[ "$(row 7)" != *"作業中"* ]]
+}
+
+@test "PR list at the limit warns on stderr and stays exit 0" {
+  issue 7 open; issue 8 open; issue 9 open
+  jq -n '[range(0;200) | {number:(1000+.), state:"CLOSED", body:"", updatedAt:"2026-01-01T00:00:00Z", url:"u", labels:[], statusCheckRollup:[]}]' > "$FIX/prs.json"
+  run --separate-stderr "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"truncated"* ]]
+}
+
+@test "epic body failure uses records only with exit 2" {
+  rm "$FIX/issue-1.json"
+  issue 7 open
+  record 7 ""
+  run "$SCRIPT" 1
+  [ "$status" -eq 2 ]
+  [[ "$(row 7)" == *"作業中"* ]]
+}
+
+@test "unreadable record is unknown with exit 2" {
+  issue 7 open; issue 8 open; issue 9 open
+  echo '{broken' > "$EPIC_STATE_ROOT/o.r-1/o.r-7.json"
+  run "$SCRIPT" 1
+  [ "$status" -eq 2 ]
+  [[ "$(row 7)" == *不明* ]]
+}
+
+@test "bad arguments exit 1" {
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  run "$SCRIPT" abc
+  [ "$status" -eq 1 ]
+}
+
+@test "does not write state or touch the home" {
+  issue 7 open; issue 8 open; issue 9 open
+  before="$(find "$EPIC_STATE_ROOT" -type f | sort | xargs cat | shasum)"
+  run "$SCRIPT" 1
+  after="$(find "$EPIC_STATE_ROOT" -type f | sort | xargs cat | shasum)"
+  [ "$before" = "$after" ]
+  [ ! -e "$HOME/.claude/epic-state" ]
+}
