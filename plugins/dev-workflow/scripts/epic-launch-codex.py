@@ -71,6 +71,13 @@ def screen_reason(mode, raw, expected=None):
         if not composer.startswith("› ") or composer == PLACEHOLDER_TEXT:
             return "skipped unknown-state"
         wrapped = visible[index + 1:status_index]
+        first = ANSI.sub("", row).lstrip()[2:]
+        if not wrapped:
+            return "retained" if first == expected else "skipped input-not-empty"
+        # tmux joins terminal wraps on capture. Remaining row boundaries are
+        # ambiguous in the composer; Orca can resolve them with an exact draft.
+        if not draft:
+            return "skipped unknown-state"
         # Continuation rows belong to the composer only when contiguous and
         # indented, with a blank line before the status block.
         if wrapped and (
@@ -79,7 +86,7 @@ def screen_reason(mode, raw, expected=None):
             or visible[status_index][0] <= wrapped[-1][0] + 1
         ):
             return "skipped unknown-state"
-        parts = [composer[2:], *(line[2:] for _, _, line in wrapped)]
+        parts = [first, *(ANSI.sub("", raw_row)[2:] for _, raw_row, _ in wrapped)]
         pattern = r"[ \n]?".join(re.escape(part) for part in parts)
         return "retained" if expected and re.fullmatch(pattern, expected) else "skipped input-not-empty"
     if status_index != index + 1:

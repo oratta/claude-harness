@@ -10,7 +10,7 @@ codex_send_time() {
 
 codex_recovery_screen() {
   case "$1" in
-    tmux) tmux capture-pane -p -e -t "$2" ;;
+    tmux) tmux capture-pane -p -e -J -t "$2" ;;
     orca) orca terminal read --terminal "$2" --screen --json ;;
   esac
 }

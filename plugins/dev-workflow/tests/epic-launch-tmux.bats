@@ -1045,12 +1045,24 @@ stuck_codex_screen() {
 
 @test "Codex pane: adds only Enter to retained startup, including wrapped input" {
   codex_pane
-  stuck_codex_screen $'fixture\n  prompt'
+  stuck_codex_screen 'fixture prompt' # The recovery capture joins soft-wrapped rows.
   run tm start "$WT" cdx 'fixture prompt' child
   [ "$status" -eq 0 ]; [ "$output" = 'started %5' ]
   [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
   [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+  [ "$(calls '^tmux capture-pane -p -e -J ')" -ge 1 ]
   jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: refuses extra Enter for different trailing whitespace or line breaks" {
+  codex_pane
+  for current in 'reply continued ' $'reply\n  continued'; do
+    stuck_codex_screen "$current"
+    run tm deliver "$WT" 0 'reply continued' cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    mv "$STUB_CFG/first_enter" "$STUB_CFG/previous_enter"
+  done
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
 }
 
 @test "Codex pane: unstyled placeholder and warning-only idle screen do not authorize a send" {
@@ -1065,7 +1077,7 @@ stuck_codex_screen() {
 
 @test "Codex pane: delayed retained reply has a warning-only footer" {
   codex_pane
-  stuck_codex_screen $'reply\n  continued'
+  stuck_codex_screen 'reply continued'
   sed '$d' "$STUB_CFG/screen2" > "$STUB_CFG/retained"
   printf '  ⚠ 2 warnings · f2 to view\n' >> "$STUB_CFG/retained"
   mv "$STUB_CFG/retained" "$STUB_CFG/screen2"
