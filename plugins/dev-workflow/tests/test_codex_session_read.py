@@ -88,6 +88,7 @@ class RolloutTests(unittest.TestCase):
             message = "Explain esc to interrupt and enter to confirm"
             self.assertEqual(reason(["› " + message, status, footer], message), "retained")
             self.assertEqual(reason(["Trust this folder?", "›", status, footer]), "skipped dialog")
+            self.assertEqual(reason(["›", status, "", "Trust this folder?", footer]), "skipped dialog")
             self.assertEqual(reason(["›", status, "  • Working (2s • esc to interrupt)", footer]),
                              "skipped busy")
 

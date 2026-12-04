@@ -59,7 +59,13 @@ def screen_reason(mode, raw, expected=None):
     if composer_index is not None and status_index is not None and footer_ok:
         composer_row = visible[composer_index][0]
         controls = [line for _, line in rows[start:composer_row]]
-        status_tail = [line for _, _, line in visible[status_index + 1:-1]]
+        continuation_row = visible[status_index][0] + 1
+        for row_index, _, line in visible[status_index + 1:-1]:
+            if row_index == continuation_row and line.startswith(" "):
+                status_tail.append(line)
+                continuation_row += 1
+            else:
+                controls.append(line)
     else:
         controls = [line for _, line in rows[start:]]
     if any(DIALOG.fullmatch(line.strip()) for line in controls):
