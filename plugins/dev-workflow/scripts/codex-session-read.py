@@ -223,6 +223,7 @@ def keepalive(record, mode, now, owner_wait, force, prompt):
             return "expired"
         if not 0 <= now - started < min(43200, owner_wait):
             return "expired"
+        wait_deadline = int(started) + min(43200, owner_wait)
     thread = record["codex_thread_id"]
     inp = record["turn_input"]
     if inp["session_id"] != thread:
@@ -261,10 +262,10 @@ def keepalive(record, mode, now, owner_wait, force, prompt):
     if sent:
         return "out-of-window"
     try:
-        age = now - last_request_epoch(session)
+        request_epoch = last_request_epoch(session)
     except ValueError:
         return "out-of-window"
-    if not 1500 <= age < 1800:
+    if not 1500 <= now - request_epoch < 1800:
         return "out-of-window"
     if not background:
         size = next((turn["request_input_tokens"] for turn in reversed(turns[:index + 1])
@@ -273,7 +274,10 @@ def keepalive(record, mode, now, owner_wait, force, prompt):
             return "no-transcript"
         if size >= force:
             return "too-large"
-    return "ok " + session["turn_id"]
+    result = "ok " + session["turn_id"]
+    if background:
+        result += f" {min(request_epoch + 1800, wait_deadline)}"
+    return result
 
 
 if __name__ == "__main__":

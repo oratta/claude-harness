@@ -12722,6 +12722,37 @@ SH
       bgw_sends 0
     done
   done
+
+  # The last fixture has a 1,800-second-old background request. Begin at 1,799
+  # and advance the clock during either resync or terminal screen observation.
+  export KEEPALIVE_TEST_NOW=$((KEEPALIVE_TEST_NOW - 1))
+  export REAL_PYTHON_FOR_WINDOW="$(command -v python3)" KEEPALIVE_EXPIRE_AT
+  cat > "$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "${2-}" == */codex-session-read.py && "${3-}" == --keepalive ]]; then
+  touch "$STUB_CFG/read-$KEEPALIVE_EXPIRE_AT"
+elif [[ "$KEEPALIVE_EXPIRE_AT" == sync && "${4-}" == sync-codex && -e "$STUB_CFG/read-sync" ]] \
+  || [[ "$KEEPALIVE_EXPIRE_AT" == screen && "${2-}" == */epic-launch-codex.py && "${3-}" == orca ]]; then
+  touch "$STUB_CFG/expired-$KEEPALIVE_EXPIRE_AT"
+fi
+exec "$REAL_PYTHON_FOR_WINDOW" "$@"
+SH
+  cat > "$STUB_BIN/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = '+%s' ]; then
+  now="$KEEPALIVE_TEST_NOW"
+  [ ! -e "$STUB_CFG/expired-$KEEPALIVE_EXPIRE_AT" ] || now=$((now + 1))
+  echo "$now"
+else
+  /bin/date "$@"
+fi
+SH
+  chmod +x "$STUB_BIN/python3" "$STUB_BIN/date"
+  for KEEPALIVE_EXPIRE_AT in sync screen; do
+    keepalive_wait_run
+    [ -f "$STUB_CFG/expired-$KEEPALIVE_EXPIRE_AT" ]
+    bgw_sends 0
+  done
 }
 
 @test "child CLI: reply and relaunch use the saved Codex CLI" {

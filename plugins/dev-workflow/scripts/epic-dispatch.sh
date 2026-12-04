@@ -485,7 +485,7 @@ launcher_run() {
     EPIC_DISPATCH_CHILD_CLI="${child_cli:-claude}" \
     EPIC_CODEX_RETRY="${codex_retry-}" EPIC_CODEX_ATTEMPT="${codex_attempt-}" EPIC_CODEX_HOME="${codex_home-}" \
     EPIC_CODEX_THREAD="${codex_thread-}" EPIC_CODEX_HANDLE="${codex_handle-}" \
-    EPIC_CODEX_TURN="${codex_turn-}" \
+    EPIC_CODEX_TURN="${codex_turn-}" EPIC_CODEX_KEEPALIVE_DEADLINE="${codex_keepalive_deadline-}" \
     EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT="${KEEPALIVE_BG_ALLOW-}" bash "$LAUNCHER_DIR/epic-launch-$name.sh" "$@"
 }
 
@@ -2238,7 +2238,7 @@ keepalive_child() {
 }
 
 codex_keepalive_send() {
-  local codex_home codex_thread codex_handle codex_turn="$5"
+  local codex_home codex_thread codex_handle codex_turn="$5" codex_keepalive_deadline="${6-}"
   codex_home="$(es_get "$1" codex_home)"
   codex_thread="$(es_get "$1" codex_thread_id)"
   codex_handle="$(es_get "$1" session)"
@@ -2254,7 +2254,7 @@ codex_keepalive_send() {
 # 150k の除外は使わない。部品を呼ぶ直前に記録と会話を読み直し、どちらかが変わっていれば記録を書かずに見送る
 # （同じポーリングで取り直して送らない）。Orca の画面の背景待機の許可はこの一呼び出しだけに渡す
 keepalive_background() {
-  local n="$1" f="$2" key key2 wt text now why why2 out
+  local n="$1" f="$2" key key2 wt text now why why2 out eligible
   key="$(es_read "$f" 2>/dev/null | jq -ce "$WAIT_TURN_DEFS"'select(bg_turn) | bg_key' 2>/dev/null)" \
     || { keepalive_note "$f" "skipped not-stopped"; return 0; }
   [ -z "$(es_get "$f" launch_failed)" ] || { keepalive_note "$f" "skipped launch-failed"; return 0; }
@@ -2264,16 +2264,18 @@ keepalive_background() {
   text="$(keepalive_text background)" || return 0
   now="$(date +%s)"
   why="$(keepalive_background_log "$f" "$now" "$text")" || { keepalive_note "$f" "skipped ${why:-no-transcript}"; return 0; }
-  now="$(date +%s)"
+  if [ "$child_cli" != codex ]; then now="$(date +%s)"; fi
   child_record "$PARENT_TOP" "$n" || return 0
   [ "$ES_HIT" = "$f" ] || return 0
   sync_child "$f" || { keepalive_note "$f" "skipped no-transcript"; return 0; }
   key2="$(es_read "$f" 2>/dev/null | jq -ce "$WAIT_TURN_DEFS"'select(bg_turn) | bg_key' 2>/dev/null)" || return 0
   [ "$key2" = "$key" ] || return 0
+  if [ "$child_cli" = codex ]; then now="$(date +%s)"; fi
   why2="$(keepalive_background_log "$f" "$now" "$text")" || return 0
   [ "$why2" = "$why" ] || return 0
   if [ "$child_cli" = codex ]; then
-    out="$(codex_keepalive_send "$f" orca "$wt" "$text" "${why2#ok }")"
+    eligible="${why2#ok }"
+    out="$(codex_keepalive_send "$f" orca "$wt" "$text" "${eligible% *}" "${eligible##* }")"
   else
     out="$(KEEPALIVE_BG_ALLOW=1 launcher_run orca keepalive "$wt" "$text")"
   fi
