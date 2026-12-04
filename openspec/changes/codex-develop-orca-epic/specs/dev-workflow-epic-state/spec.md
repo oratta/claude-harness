@@ -321,7 +321,9 @@ dispatch は Codex 子の初回起動と reply による再起動で、起動コ
 
 ### Requirement: Codex 子の home は対話プロセスが開いているファイルから一意に特定する
 
-Orca と tmux の Codex 子への初回入力・reply（完了通知を含む）・keepalive では、選んだ端末配下の対話プロセスが開いているファイルから home を特定しなければならない（MUST）。`<home>/sessions/…/rollout-*.jsonl` と `<home>/*_N.sqlite` のパスから得た home の候補を正規化し、一意に決まった home を起動時に選んだ home または保存済み home と照合する（MUST）。`state_N.sqlite` の有無にかかわらず同じ条件で判定し、候補なし・複数・不一致なら送信前に失敗する（MUST）。Enter 追加前と到達確認にも同じ home の判定と既存の端末・プロセス・会話の照合を適用する（MUST）。
+Orca と tmux の Codex 子への初回入力・reply（完了通知を含む）・keepalive では、選んだ端末配下の対話プロセスが開いている `<home>/sessions/…/rollout-*.jsonl` または `<home>/*_N.sqlite` に該当する各パスから home の候補を得て正規化する（MUST）。一意の候補を起動時に選んだ home または保存済み home と照合し、候補なし・複数・不一致なら送信前に失敗する（MUST）。追加 Enter の直前と到達確認にも同じ home 判定と既存の端末・プロセス・会話の照合を適用する（MUST）。
+
+守備範囲は、対象 PID が判定時に開いているファイルのパスを使い、別 home への誤送信と `state_N.sqlite` を閉じた正しい子の誤拒否を防ぐこと。会話ログ（rollout）のパスだけで同じ home を特定できる場合も通す。観測後のファイルの開閉の追跡と将来の全ファイル形式への対応は完了条件に含めない。
 
 #### Scenario: 長く入力待ちの子が state DB を閉じている
 - **WHEN** 選んだ端末の Codex 子が入力待ちで、`state_N.sqlite` を開いておらず、開いている rollout または別のバージョン付き DB が保存済み home だけを指し、保存 thread と既存の送信条件が一致する
@@ -331,9 +333,13 @@ Orca と tmux の Codex 子への初回入力・reply（完了通知を含む）
 - **WHEN** 選んだ端末の Codex 子がまだ rollout を開いておらず、開いているバージョン付き DB が選択済み home だけを指し、既存の送信条件を満たす
 - **THEN** 初回入力を送り、同じ端末・プロセスの新しい rollout で到達を確認する
 
-#### Scenario: 開いているファイルから対象の home を確定できない
-- **WHEN** home の候補が無い、DB 同士または DB と rollout が異なる home を指す、あるいは唯一の候補が選択済みまたは保存済み home と異なる
+#### Scenario: 送信前に開いているファイルから対象の home を確定できない
+- **WHEN** 文を送る前の照合で、home の候補が無い、DB 同士または DB と rollout が異なる home を指す、あるいは唯一の候補が選択済みまたは保存済み home と異なる
 - **THEN** 文も Enter も送らず既存の送信失敗を返し、到達を記録しない
+
+#### Scenario: 文の送信後の再照合で対象の home を確定できない
+- **WHEN** 文を送った後、追加 Enter の直前または到達確認で再照合し、home の候補が無い、複数ある、あるいは唯一の候補が選択済みまたは保存済み home と異なる
+- **THEN** 追加 Enter を送らず、到達を記録しない
 
 ### Requirement: Codex 子に残った入力は条件を確認して Enter を追加する
 
