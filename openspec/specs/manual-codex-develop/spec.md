@@ -263,10 +263,10 @@ provider 互換性更新文書は、既存の Codex role の確認とは別に�
 - **THEN** 本体はレビュー待ちの解消を記録し、残る理由のラベルと手順を維持して G の既存合格条件を確認する
 
 ### Requirement: Codex から Claude のレビュー役への切り替えの条件を表で書く
-`skills/pr-review-gate/stages/review-run.md` は、Codex のレビュー役から Claude のレビュー役へ切り替える条件の表を持たなければならない（MUST）。表は、(a) 関連テストが Codex のレビュー役で自己再実行できず理由つきの未完了で返り、主が切り替えを承認した場合は切り替える、(b) 一時パスが長いだけで落ちた場合は切り替えず短い一時パスで同じ Codex に再実行させる、(c) Codex が使えない場合と Codex オフの場合はこの手順でなく既存の `needs-reviewer` と `claude-default` に従う、を区別する。(a) は主の承認による `profile 変更:` であり、`request` による Claude への強制切替（要件「一時書き込みレビューと例外 3 種も共通 resolver を通す」の MUST NOT）とは別で、`codex-develop-exceptions.md` の未完了の返却のあとに限る（MUST）。
+`references/review-switch-claude.md` は、Codex のレビュー役から Claude のレビュー役へ切り替える条件の表を持ち、`skills/pr-review-gate/stages/review-run.md` はそのファイルへの 1 行の案内を持たなければならない（MUST）。表は、(a) 関連テストが Codex のレビュー役で自己再実行できず理由つきの未完了で返り、主が切り替えを承認した場合は切り替える、(b) 一時パスが長いだけで落ちた場合は切り替えず短い一時パスで同じ Codex に再実行させる、(c) Codex が使えない場合と Codex オフの場合はこの手順でなく既存の `needs-reviewer` と `claude-default` に従う、を区別する。(a) は主の承認による `profile 変更:` であり、`request` による Claude への強制切替（要件「一時書き込みレビューと例外 3 種も共通 resolver を通す」の MUST NOT）とは別で、`codex-develop-exceptions.md` の未完了の返却のあとに限る（MUST）。
 
 #### Scenario: 条件表が文書にある
-- **WHEN** `skills/pr-review-gate/stages/review-run.md` を読む
+- **WHEN** `skills/pr-review-gate/stages/review-run.md` の案内から `references/review-switch-claude.md` を読む
 - **THEN** (a) (b) (c) を区別した表、(a) と `codex-develop-exceptions.md` の関係の 1 文、変更後の指定の作り方、スクリプトの呼び方が書かれている
 
 ### Requirement: 切り替え後の指定は review と impl-review だけを Claude にした profile-file にする
