@@ -1,7 +1,7 @@
 # dev-workflow-epic-status Specification
 
 ## Purpose
-TBD - created by archiving change dev-workflow-epic-status. Update Purpose after archive.
+エピックの親が、マージの知らせや主の状況の質問を受けたときに、子ごとの PR・ゲート・待っている相手と主が次にすることを 1 回の読み取りで出すスクリプト `epic-status.sh` の振る舞いを定める。
 
 ## Requirements
 
@@ -9,7 +9,7 @@ TBD - created by archiving change dev-workflow-epic-status. Update Purpose after
 
 `scripts/epic-status.sh <エピック番号>` は、そのエピックの子ごとに、PR・ゲート結果・待っている相手（主・親・子・CI・なし）・その理由を表で出し、末尾に `主が次にすること:` の行を出さなければならない（MUST）。待っている相手が主の子が無ければ `主が次にすること: なし` とする。何も書き込まず、LLM を呼ばない（MUST）。単一リポジトリのエピックだけを扱い、別リポジトリの子は拾わない。
 
-子の一覧は、エピックの状態の記録の置き場にある記録と、エピック本文の表の行・チェックリスト行の `#<N>` の和集合とする（MUST）。
+子の一覧は、エピックの状態の記録の置き場にある記録と、エピックの sub-issue（`gh api --paginate repos/<repo>/issues/<E>/sub_issues` のうち、エピックと同じリポジトリのもの）の和集合とする（MUST）。sub-issue が 1 件も無いか取得に失敗したときだけ、エピック本文の表の行・チェックリスト行の `#<N>` を足す（MUST）。本文の `<owner>/<repo>#<N>` の形の参照は別リポジトリの子なので拾わない（MUST）。
 
 #### Scenario: 主が次にすることがある
 - **WHEN** 子の 1 つが `needs-approval` の付いた open の PR を持ち、ほかの子はマージ済みである
@@ -19,9 +19,17 @@ TBD - created by archiving change dev-workflow-epic-status. Update Purpose after
 - **WHEN** すべての子の PR がマージ済みである
 - **THEN** 全ての子の待ちは「なし」で、末尾は `主が次にすること: なし` である
 
-#### Scenario: 子の一覧は記録と本文の和集合である
-- **WHEN** 記録が子 A だけにあり、本文の表の行に子 B の `#<N>`、チェックリスト行に子 C の `#<N>` がある
+#### Scenario: sub-issue が無ければ子の一覧は記録と本文の和集合である
+- **WHEN** sub-issue が無く、記録が子 A だけにあり、本文の表の行に子 B の `#<N>`、チェックリスト行に子 C の `#<N>` がある
 - **THEN** A・B・C の 3 件が出る
+
+#### Scenario: sub-issue があれば本文の番号は使わない
+- **WHEN** 記録が子 A にあり、sub-issue に同じリポジトリの子 B と別リポジトリの子 C があり、本文の表の行に子でない元 issue D の `#<N>` がある
+- **THEN** A・B の 2 件が出て、C と D は出ない
+
+#### Scenario: 本文の別リポジトリの参照は拾わない
+- **WHEN** sub-issue が無く、本文の表の行かチェックリスト行に `<owner>/<repo>#<N>` の形の別リポジトリの子がある
+- **THEN** その番号は子として出ない
 
 ### Requirement: 子と PR は本文の issue 参照で結び付ける
 
@@ -45,7 +53,7 @@ PR は `--state all` で上限 200 件を 1 回で取り、PR 本文で最初に
 
 ### Requirement: PR と依存から待ち先を決める
 
-上の 5 つのどれにも当たらなかったときは、次の順で最初に当たったものとする（MUST）。6 PR が open でチェックが実行中か失敗なら「CI」（`agent-review:passed` が付いていても。CI が通るまで親はマージを判断できないため）。7 PR が open で `agent-review:passed` があり未マージ（チェックは通っている）なら「親」（`parent-merge-approved` もあれば理由は「自動マージの処理待ち」、無ければ「マージ判断」）。8 PR が open で `agent-review:failed` があれば「子」（ゲート不合格・修正中）。9 PR が open でそれ以外なら「子」（ゲート中）。10 PR が無く `blocked_by` に open の issue があれば「子」（依存先の番号を理由に書く）。11 それ以外は「子」（作業中）。
+上の 5 つのどれにも当たらなかったときは、次の順で最初に当たったものとする（MUST）。6 PR が open で、チェックに実行中のもの、または結論が SUCCESS・NEUTRAL・SKIPPED 以外のもの（CANCELLED などを含む）があれば「CI」（`agent-review:passed` が付いていても。分類は `scripts/pr-state.sh` の verdict と同じ）。7 PR が open で `agent-review:passed` があり未マージ（6 に当たらない。チェックが無いときを含む）なら「親」（`parent-merge-approved` もあれば理由は「自動マージの処理待ち」、無ければ「マージ判断」）。8 PR が open で `agent-review:failed` があれば「子」（ゲート不合格・修正中）。9 PR が open でそれ以外なら「子」（ゲート中）。10 PR が無く `blocked_by` に open の issue があれば「子」（依存先の番号を理由に書く）。11 それ以外は「子」（作業中）。
 
 #### Scenario: PR のゲート結果と CI で待ち先が分かれる
 - **WHEN** 3 つの子がそれぞれ、`agent-review:passed` が付きチェックが通っている open の PR、`agent-review:passed` が無くチェックが失敗中の open の PR、`agent-review:passed` が無くチェックが通っている open の PR を持つ
@@ -54,6 +62,14 @@ PR は `--state all` で上限 200 件を 1 回で取り、PR 本文で最初に
 #### Scenario: passed が付いていてもチェックが赤か実行中なら CI
 - **WHEN** 子の PR が open で `agent-review:passed` が付き、チェックが失敗中か実行中である
 - **THEN** 待ちは「CI」で、「親」ではない
+
+#### Scenario: 取り消されたチェックと待ちの状態のチェックも CI
+- **WHEN** 子の PR が open で `agent-review:passed` が付き、チェックの結論が CANCELLED か、状態の形（StatusContext）のチェックが PENDING である
+- **THEN** 待ちは「CI」で、「親」ではない
+
+#### Scenario: チェックが無い passed の PR は親
+- **WHEN** 子の PR が open で `agent-review:passed` が付き、チェックが 1 件も無い
+- **THEN** 待ちは「親」で、理由は「マージ判断」である
 
 #### Scenario: 起動前の子の依存待ち
 - **WHEN** 子の記録が無く、`blocked_by` に open の issue があり PR も無い
@@ -72,12 +88,12 @@ PR は `--state all` で上限 200 件を 1 回で取り、PR 本文で最初に
 - **THEN** その子の待ちは「子」で、理由に依存先の番号が出る
 
 #### Scenario: ゲート不合格は子のまま
-- **WHEN** 子の PR が open で `agent-review:failed` が付いている
+- **WHEN** 子の PR が open で `agent-review:failed` が付き、チェックが通っている
 - **THEN** 待ちは「子」で、理由は「ゲート不合格・修正中」である
 
 ### Requirement: 子の一覧と主が次にすることの守備範囲
 
-この要件の守備範囲で入力として扱うのは、状態の記録、PR のラベルとチェック、issue の state と `blocked_by`、エピック本文である。拾いたい誤りは、主がすることの取りこぼしと、主がしなくてよいことを主に載せることである。次は通してよく、この要件では止めない: 完了条件の行に書かれた子でない issue の番号が子として出ること、子が `mark resumed` を書かずに会話ログだけで進んだ子が記録の値のまま出ること、子の画面の中でだけ進んだ状態が出ないこと、pr-review-gate のラベル名が変わったときに判定がずれること。穴を塞ぎ切ることを完了条件にしてはならない（MUST NOT）。
+この要件の守備範囲で入力として扱うのは、状態の記録、エピックの sub-issue、PR のラベルとチェック、issue の state と `blocked_by`、エピック本文である。拾いたい誤りは、主がすることの取りこぼしと、主がしなくてよいことを主に載せることである。次は通してよく、この要件では止めない: 完了条件の行に書かれた子でない issue の番号が子として出ること、子が `mark resumed` を書かずに会話ログだけで進んだ子が記録の値のまま出ること、子の画面の中でだけ進んだ状態が出ないこと、pr-review-gate のラベル名が変わったときに判定がずれること。穴を塞ぎ切ることを完了条件にしてはならない（MUST NOT）。
 
 #### Scenario: 子でない番号は通してよい
 - **WHEN** 完了条件のチェックリスト行に子でない issue の番号が書かれている
@@ -93,11 +109,15 @@ PR は `--state all` で上限 200 件を 1 回で取り、PR 本文で最初に
 
 ### Requirement: 取得の失敗と前提の欠けの扱い
 
-1 件の子の issue の取得に失敗したときは、その子の待ちを `不明` と出して残りを続け、失敗した子を stderr に出して exit 2 で終わらなければならない（MUST）。PR 一覧の取得に失敗したときは、全ての子の PR とゲートを `不明` と出して、exit 2 で終わる（MUST）。エピック本文の取得に失敗したときは、記録だけを子の一覧として続け、stderr にその旨を出して exit 2 で終わる（MUST）。読めない記録（`es_read` が失敗）の子は、待ちを `不明` と出し、stderr にパスを出して exit 2 で終わる（MUST）。エピック番号が数字でない・無い、エピックのリポジトリを読めない、`gh` か `jq` が無いときは、使い方か理由を出して exit 1 とする（MUST）。
+1 件の子の issue の取得に失敗したときは、その子の待ちを `不明` と出して残りを続け、失敗した子を stderr に出して exit 2 で終わらなければならない（MUST）。PR 一覧の取得に失敗したときは、全ての子の PR とゲートを `不明` と出して、exit 2 で終わる（MUST）。sub-issue の取得に失敗したときは、本文から子を拾って続け、stderr にその旨を出して exit 2 で終わる（MUST）。本文を読む必要があるときにエピック本文の取得に失敗したら、記録と sub-issue だけを子の一覧として続け、stderr にその旨を出して exit 2 で終わる（MUST）。読めない記録（`es_read` が失敗）の子は、待ちを `不明` と出し、stderr にパスを出して exit 2 で終わる（MUST）。エピック番号が数字でない・無い、エピックのリポジトリを読めない、`gh` か `jq` が無いときは、使い方か理由を出して exit 1 とする（MUST）。
 
 #### Scenario: 取得に失敗した子があっても続ける
 - **WHEN** 1 つの子の issue の取得が失敗する
 - **THEN** その子の待ちは `不明` で、ほかの子は通常どおり出て、stderr に失敗した子の番号が出て、exit 2 である
+
+#### Scenario: sub-issue の取得が失敗すると本文から拾う
+- **WHEN** sub-issue の取得が失敗し、本文のチェックリスト行に子の `#<N>` がある
+- **THEN** 本文の子が出て、stderr に sub-issue を読めなかった旨が出て、exit 2 である
 
 #### Scenario: PR 一覧の取得が失敗する
 - **WHEN** PR 一覧の取得が失敗する

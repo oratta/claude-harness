@@ -2,7 +2,8 @@
 # エピック全体の状態を 1 画面で出す（読み取り専用。何も書かず、LLM も呼ばない）。
 #   epic-status.sh <エピック番号>
 # 子ごとに PR・ゲート・待っている相手（主・親・子・CI・なし）・理由を表で出し、末尾に `主が次にすること:` を出す。
-# 子の一覧 = 状態の記録（epic-state.sh の置き場）と、エピック本文の表の行・チェックリスト行の #N の和集合。
+# 子の一覧 = 状態の記録（epic-state.sh の置き場）と sub-issue（同じリポジトリのもの）の和集合。sub-issue が 0 件か
+#   読めないときだけ、エピック本文の表の行・チェックリスト行の #N（owner/repo#N の別リポジトリの参照は除く）を足す。
 # PR は本文で最初に現れる Closes|Fixes|Refs #N で子に結び付ける（open 優先、無ければ最新のマージ済み、無ければ最新の closed）。
 # 単一リポジトリのエピックだけを扱う（エピックのリポジトリは親のワークツリーの origin から読む）。
 # exit: 0 = 全員読めた / 1 = 引数の誤り・前提の欠け / 2 = 一部が不明
@@ -42,12 +43,25 @@ for f in "$dir"/*.json; do
     fi
   fi
 done
-if body_json="$(gh api "repos/$repo/issues/$epic" 2>/dev/null)" && [ -n "$body_json" ]; then
-  body_nums="$(printf '%s' "$body_json" | jq -r '.body // ""' \
-    | grep -E '^[[:space:]]*(\||- \[[ xX]\])' | grep -oE '#[0-9]+' | tr -d '#')"
-  nums="$nums $body_nums"
+use_body=1
+if sub_json="$(gh api "repos/$repo/issues/$epic/sub_issues" --paginate 2>/dev/null)" \
+  && sub_total="$(printf '%s' "$sub_json" | jq -s '[.[][]?] | length' 2>/dev/null)" && [ -n "$sub_total" ]; then
+  if [ "$sub_total" -gt 0 ]; then
+    use_body=0
+    nums="$nums $(printf '%s' "$sub_json" | jq -r --arg r "/repos/$(es_lower "$repo")" \
+      '.[]? | select((.repository_url // "") | ascii_downcase | endswith($r)) | .number')"
+  fi
 else
-  echo "could not read the epic body: #$epic (children from state records only)" >&2; rc=2
+  echo "could not read the sub-issues of #$epic (falling back to the epic body)" >&2; rc=2
+fi
+if [ "$use_body" = 1 ]; then
+  if body_json="$(gh api "repos/$repo/issues/$epic" 2>/dev/null)" && [ -n "$body_json" ]; then
+    body_nums="$(printf '%s' "$body_json" | jq -r '.body // ""' \
+      | grep -E '^[[:space:]]*(\||- \[[ xX]\])' | grep -oE '(^|[^A-Za-z0-9._/-])#[0-9]+' | grep -oE '[0-9]+$')"
+    nums="$nums $body_nums"
+  else
+    echo "could not read the epic body: #$epic (children from state records and sub-issues only)" >&2; rc=2
+  fi
 fi
 children="$(for n in $nums; do [ "$n" = "$epic" ] || echo "$n"; done | sort -n | uniq)"
 [ -n "$children" ] || { echo "no children found for #$epic"; echo '主が次にすること: なし'; exit "$rc"; }
@@ -119,12 +133,14 @@ for n in $children; do
     else who="親"; why="止まりを親が受けて捌いている"; fi
   elif [ "$pr_ok" = 0 ]; then who="不明"; why="PR 一覧を取得できない"
   elif [ "$pstate" = OPEN ]; then
+    # チェックの分類は pr-state.sh の verdict と同じ（SUCCESS・NEUTRAL・SKIPPED だけが通過。CANCELLED などは失敗）
     ci="$(printf '%s' "$pr" | jq -r '
       [.statusCheckRollup[]? |
-        if (.status // "") != "" and .status != "COMPLETED" then "run"
-        elif (.state // "") == "PENDING" or (.state // "") == "EXPECTED" then "run"
-        elif ((.conclusion // "") | IN("FAILURE","TIMED_OUT","STARTUP_FAILURE")) or ((.state // "") | IN("FAILURE","ERROR")) then "fail"
-        else "ok" end] | if index("fail") then "fail" elif index("run") then "run" else "ok" end')"
+        ((.conclusion // "") | tostring) as $c
+        | (if $c != "" then $c else ((.state // .status // "") | tostring) end) | ascii_upcase
+        | if IN("SUCCESS","NEUTRAL","SKIPPED") then "ok"
+          elif IN("PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED","") then "run"
+          else "fail" end] | if index("fail") then "fail" elif index("run") then "run" else "ok" end')"
     case ",$plabels," in
       *,agent-review:passed,*)
         if [ "$ci" = ok ]; then
