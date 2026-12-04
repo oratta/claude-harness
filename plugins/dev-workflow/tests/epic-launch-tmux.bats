@@ -954,6 +954,18 @@ codex_pane() {
   [ "$(calls '^tmux send-keys')" -eq 0 ]
 }
 
+@test "Codex pane: historical dialog and busy words do not block a ready composer" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  {
+    printf 'Earlier: Trust this folder?\nEarlier: esc to interrupt\n\n'
+    codex_wrapped_screen
+  } > "$STUB_CFG/screen"
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+}
+
 @test "Codex pane: confirms launch, reply and keepalive from new rollout inputs and closes the pane" {
   codex_pane
   codex_wrapped_screen > "$STUB_CFG/screen"

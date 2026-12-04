@@ -38,7 +38,14 @@ def screen_reason(mode, raw, expected=None):
         unstyled_orca = "draft" not in term and not ANSI.search(raw)
     rows = [(row, ANSI.sub("", row).rstrip()) for row in raw.splitlines()]
     visible = [(index, row, plain) for index, (row, plain) in enumerate(rows) if plain]
-    plain = "\n".join(line for _, _, line in visible)
+    # Find the current composer before interpreting status words. A foreground
+    # panel can also occupy the rows directly above the composer (or replace it).
+    composer_index = next((i for i in range(len(visible) - 1, -1, -1)
+                           if re.match(r"^›(?: |$)", visible[i][2].lstrip())), None)
+    start = visible[composer_index][0] if composer_index is not None else len(rows)
+    while start > 0 and rows[start - 1][1]:
+        start -= 1
+    plain = "\n".join(line for _, line in rows[start:])
     if re.search(r"Choose how you want to use Codex|Trust this folder\?|"
                  r"enter to (?:select|confirm|continue)|esc to cancel",
                  plain, re.I):
@@ -51,13 +58,11 @@ def screen_reason(mode, raw, expected=None):
     if len(visible) < 3 or not (FOOTER.fullmatch(footer) or
                                 (expected is not None and re.fullmatch(WARNING, footer))):
         return "skipped unknown-state"
-    for index in range(len(visible) - 2, -1, -1):
-        row_index, row, composer = visible[index]
-        composer = composer.lstrip()
-        if composer == "›" or composer.startswith("› "):
-            break
-    else:
+    if composer_index is None:
         return "skipped unknown-state"
+    index = composer_index
+    row_index, row, composer = visible[index]
+    composer = composer.lstrip()
     status_index = next((i for i in range(index + 1, len(visible) - 1)
                          if STATUS.fullmatch(visible[i][2].strip())), None)
     if status_index is None:
