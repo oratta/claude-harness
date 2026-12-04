@@ -31,7 +31,7 @@
 #   STATUSLINE_PROMPT_CACHE 0 でプロンプトキャッシュのヒット率表示を無効化（既定 1）
 #   STATUSLINE_API_PACE    0 で API 換算コスト表示を無効化（既定 1）
 #   STATUSLINE_SESSION_COST 0 でセッションコスト表示を無効化（既定 1）
-#   STATUSLINE_RESTART_BREAKEVEN 0 で `Context N%` の隣の「再起動 N%」の線を無効化（既定 1）
+#   STATUSLINE_RESTART_BREAKEVEN 0 で `Context N%` の隣の「cost limit N%」の線を無効化（既定 1）
 #   STATUSLINE_RESTART_LINE_TOKENS 線のトークン数（キャッシュが続いているとき。既定 200000）
 #   STATUSLINE_RESTART_LINE_EXPIRED_TOKENS 線のトークン数（キャッシュが切れた直後。既定 100000）
 #   STATUSLINE_CURRENCY    API 換算コストの通貨。USD なら為替変換なし（既定 JPY）
@@ -295,7 +295,7 @@ if [ -n "$remaining_pct" ]; then
     context_info="${context_color}Context ${remaining_int}%${RESET}"
 fi
 
-# 引き継いで再起動した方が得になる線を、残量 % で `Context N%` の隣に出す（例: Context 85%（再起動 60%））。
+# 引き継いで再起動した方が得になる線を、残量 % で `Context N%` の隣に出す（例: Context 85%（cost limit 60%））。
 # 線はトークン数で決める: キャッシュが続いているとき L=20 万、切れた直後（最後の応答から 1 時間以上）は L=10 万。
 # C = 会話ログ（transcript_path）の最後の assistant（サイドチェーンを除く）の入力側トークン合計＝今の文脈。
 # R = context_window.remaining_percentage（自動圧縮の位置までの残量）。自動圧縮の位置までの全体 W = C / (1 - R/100) なので、
@@ -338,7 +338,7 @@ if [ "${STATUSLINE_RESTART_BREAKEVEN:-1}" != "0" ] && [ -n "$context_info" ]; th
             }')
             if [ -n "$rl_line" ]; then
                 if [ "${rl_line#* }" = 1 ]; then rl_color="$YELLOW"; else rl_color="$DIM"; fi
-                restart_line_info="${rl_color}（再起動 ${rl_line%% *}%）${RESET}"
+                restart_line_info="${rl_color}（cost limit ${rl_line%% *}%）${RESET}"
             fi
         fi
     fi

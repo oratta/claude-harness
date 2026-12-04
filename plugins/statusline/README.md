@@ -12,13 +12,13 @@ Context 91%  │  Cache 82%  │  API ¥1,446,038/mo  │  Session ¥1,240
 | 行 | 内容 |
 |---|---|
 | 1 | カレントディレクトリ / モデル / git ブランチ（未コミット変更は `✱`） |
-| 2 | コンテキスト残量 / 引き継いで再起動した方が安くなる損益分岐 / プロンプトキャッシュのヒット率 / 直近30日の使用量を API 従量課金に換算した月額ペース / このセッションの API 換算コスト |
+| 2 | コンテキスト残量 / cost limit（新しいセッションに切り替えた方が安くなる残量の線） / プロンプトキャッシュのヒット率 / 直近30日の使用量を API 従量課金に換算した月額ペース / このセッションの API 換算コスト |
 | 3 | 5時間ウィンドウのレートリミット消化率（サーバーが5時間枠を返さないときは行が出ない） |
 | 4 | 7日ウィンドウのレートリミット消化率（全体 + Fable） |
 
 `Cache` は、メイン会話のセッション累計のプロンプトキャッシュのヒット率（Claude Code が渡す `prompt_cache.hit_ratio` を四捨五入した百分率。サブエージェントの分は含まない）。値によって色は変えない。直近にキャッシュのミスがあれば、そのうしろに `miss:<原因>` が付く。これは直近のミスの原因で、次のミスが起きるまで出続ける。短い名前は `tools`（`tools_changed`）・`system`（`system_prompt_changed`）・`ttl5m`（`ttl_expired_5m`）・`server`（`likely_server_side`）で、これ以外の原因名は 16 文字までそのまま出し、原因が複数あれば先頭だけを出して `+1` のように残りの件数を添える。`prompt_cache` を渡さない版と、最初の API 応答の前は区画を出さない。原因は Claude Code 2.1.260 以降でだけ出る。`caching_observed` は見ないので、キャッシュのトークン数を報告しないプロバイダやゲートウェイでは `Cache 0%` と出る。消したいときは `STATUSLINE_PROMPT_CACHE=0`。
 
-`Context N%` の隣の `（再起動 M%）` は、「引き継いで新しいセッションを立ち上げ直す方が安くなる」文脈の大きさを、`Context` と同じ残量 % で示す線。残量が M% を下回ったら黄色になり、それまでは暗い色で出る。往復数は数えにくいので % にしている。
+`Context N%` の隣の `（cost limit M%）` は、「引き継いで新しいセッションを立ち上げ直す方が安くなる」文脈の大きさを、`Context` と同じ残量 % で示す線。残量が M% を下回ったら黄色になり、それまでは暗い色で出る。往復数は数えにくいので % にしている。 cost limit は、残量がここを下回ったら区切りのよいところで新しいセッションに切り替えた方が安い、という目安。
 
 - **M の出し方**: 線をトークン数 L で決め、毎回 M = 100 − (100 − R) × L / C で % に直す。R は Claude Code が渡す `context_window.remaining_percentage`（自動圧縮の位置までの残量）、C は stdin の `transcript_path` が指す会話ログの最後の assistant（サイドチェーン `isSidechain: true` は除く）の入力側トークン合計（`input_tokens + cache_read_input_tokens + cache_creation_input_tokens`＝今の文脈）。自動圧縮の位置が環境で違うので、% は固定値にせず今の文脈と残量から計算する。M は 0〜100 に丸める。R は Claude Code 側で整数に丸められていて（使用分 = round(C / 自動圧縮の窓 × 100)）、渡される `context_window` には、丸めの影響を受けない自動圧縮の窓の大きさが無い（`total_input_tokens` は C と同じ値、`context_window_size` は自動圧縮の窓とは限らない）。使用分の丸め誤差 ±0.5 は線に ±0.5 × L / C ポイント出るので、L / C が 10 を超える間（C が L の 10 分の 1 未満。誤差が ±5 ポイントを超える）と R = 100 のときは線を出さない
 - **2 本の線**: キャッシュが続いているときは L = 20 万トークン、最後の assistant の `timestamp` から 1 時間以上あいた（キャッシュが切れた直後）ときは L = 10 万トークン。`timestamp` が読めないときは続いている扱い。判定は会話ログの時刻と現在時刻の差で行い、`prompt_cache` は見ない（`prompt_cache` は有効期限を渡さないため）
@@ -214,7 +214,7 @@ SCRIPTS=~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflo
 | `STATUSLINE_BAR_WIDTH` | `16` | バーのセル数 |
 | `STATUSLINE_BAR_GLYPH` | `▂` | 日程線の太さ。細い順に `▁` `▂` `▃` `▄` |
 | `STATUSLINE_PROMPT_CACHE` | `1` | `0` でプロンプトキャッシュのヒット率表示を止める |
-| `STATUSLINE_RESTART_BREAKEVEN` | `1` | `0` で `Context N%` の隣の `（再起動 M%）` の線を止める |
+| `STATUSLINE_RESTART_BREAKEVEN` | `1` | `0` で `Context N%` の隣の `（cost limit M%）` の線を止める |
 | `STATUSLINE_RESTART_LINE_TOKENS` | `200000` | キャッシュが続いているときの線のトークン数 |
 | `STATUSLINE_RESTART_LINE_EXPIRED_TOKENS` | `100000` | キャッシュが切れた直後（最後の応答から 1 時間以上）の線のトークン数 |
 | `STATUSLINE_API_PACE` | `1` | `0` で API 換算コスト表示を止める |
