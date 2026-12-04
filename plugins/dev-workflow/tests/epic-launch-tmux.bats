@@ -966,6 +966,25 @@ codex_pane() {
   [ "$output" = sent ]
 }
 
+@test "Codex composer: Orca draft and retained screen must both match" {
+  local draft expected output_reason
+  for draft in 'fixture prompt' 'different prompt'; do
+    output_reason='skipped input-not-empty'
+    if [ "$draft" = 'fixture prompt' ]; then output_reason=retained; fi
+    jq -cn --arg draft "$draft" '{result:{terminal:{source:"screen",draft:$draft,
+      tail:["› fixture prompt","  GPT-6.2-Sol default · /work","  ← for agents · ? for shortcuts"]}}}' \
+      > "$BATS_TEST_TMPDIR/orca-screen"
+    expected='fixture prompt'
+    run python3 -B -c 'import runpy, sys
+screen = runpy.run_path(sys.argv[1])["screen_reason"]
+print(screen("orca", sys.stdin.read(), sys.argv[2]))' \
+      "$PLUGIN_DIR/scripts/epic-launch-codex.py" "$expected" < "$BATS_TEST_TMPDIR/orca-screen"
+    [ "$status" -eq 0 ]; [ "$output" = "$output_reason" ]
+    run python3 -B "$PLUGIN_DIR/scripts/epic-launch-codex.py" orca < "$BATS_TEST_TMPDIR/orca-screen"
+    [ "$status" -eq 0 ]; [ "$output" = 'skipped input-not-empty' ]
+  done
+}
+
 @test "Codex pane: confirms launch, reply and keepalive from new rollout inputs and closes the pane" {
   codex_pane
   codex_wrapped_screen > "$STUB_CFG/screen"

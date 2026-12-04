@@ -52,7 +52,7 @@ def screen_reason(mode, raw, expected=None):
         return "skipped dialog"
     if re.search(r"esc to interrupt|tab to queue message", plain, re.I):
         return "skipped busy"
-    if draft:
+    if draft and draft != expected:
         return "skipped input-not-empty"
     footer = visible[-1][2].strip() if visible else ""
     if len(visible) < 3 or not (FOOTER.fullmatch(footer) or
