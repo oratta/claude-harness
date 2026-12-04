@@ -31,6 +31,7 @@
 #   STATUSLINE_PROMPT_CACHE 0 でプロンプトキャッシュのヒット率表示を無効化（既定 1）
 #   STATUSLINE_API_PACE    0 で API 換算コスト表示を無効化（既定 1）
 #   STATUSLINE_SESSION_COST 0 でセッションコスト表示を無効化（既定 1）
+#   STATUSLINE_RESTART_BREAKEVEN 0 で「引き継いで再起動した方が安くなる損益分岐」の表示を無効化（既定 1）
 #   STATUSLINE_CURRENCY    API 換算コストの通貨。USD なら為替変換なし（既定 JPY）
 #   CLAUDE_CONFIG_DIR      Claude Code の設定ディレクトリ（既定 ~/.claude）
 
@@ -290,6 +291,31 @@ if [ -n "$remaining_pct" ]; then
         context_color="$GREEN"
     fi
     context_info="${context_color}Context ${remaining_int}%${RESET}"
+fi
+
+# 引き継いで再起動した方が安くなる損益分岐（コンテキスト残量の隣）。
+# B = 会話ログ（transcript_path）の最初の assistant の入力側トークン合計（サイドチェーンを除く）、
+# C = 最後の assistant の同じ合計。続ける 1 往復は C×0.1、再起動は初回 B×2（1 時間キャッシュの書き）+ 以後 B×0.1 なので、
+# N = 20B/(C-B) 往復以上続くなら再起動が得。C <= B・B か C が取れないときは出さない。
+# ファイルの読み直しのコストは入れない。ログが長くても全体は読まない（B は先頭から最初の 1 件、C は末尾から）。
+breakeven_info=""
+if [ "${STATUSLINE_RESTART_BREAKEVEN:-1}" != "0" ]; then
+    tp=$(printf '%s' "$input" | jq -r '.transcript_path // empty | select(type == "string")' 2>/dev/null) || tp=""
+    if [ -n "$tp" ] && [ -r "$tp" ]; then
+        bc_filter='fromjson? | select(type == "object" and .type == "assistant" and (.isSidechain != true)
+                   and (.message.usage | type) == "object")
+                   | .message.usage | ((.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0))'
+        be_b=$(jq -Rn "first(inputs | $bc_filter) // empty" "$tp" 2>/dev/null) || be_b=""
+        be_c=$(tail -n 400 "$tp" 2>/dev/null | jq -Rn "[inputs | $bc_filter] | last // empty" 2>/dev/null) || be_c=""
+        case "$be_b$be_c" in *[!0-9]*) be_b=""; be_c="" ;; esac
+        if [ -n "$be_b" ] && [ -n "$be_c" ] && [ "$be_b" -gt 0 ] && [ "$be_c" -gt "$be_b" ]; then
+            be_n=$(( (20 * be_b + (be_c - be_b) - 1) / (be_c - be_b) ))
+            if [ "$be_n" -le 10 ]; then be_color="$RED"
+            elif [ "$be_n" -le 30 ]; then be_color="$YELLOW"
+            else be_color="$DIM"; fi
+            breakeven_info="${be_color}${be_n}往復以上続くなら再起動が得${RESET}"
+        fi
+    fi
 fi
 
 # プロンプトキャッシュのヒット率（stdin の prompt_cache だけを見る。ファイル・ネットワークには触らない）。
@@ -1321,6 +1347,9 @@ printf "${BLUE}%s${RESET} ${CYAN}%s${RESET}%s%s\n" \
 line2=""
 if [ -n "$context_info" ]; then
     line2="$context_info"
+fi
+if [ -n "$breakeven_info" ]; then
+    if [ -n "$line2" ]; then line2="${line2}  ${breakeven_info}"; else line2="$breakeven_info"; fi
 fi
 for seg in "$cache_info" "$api_pace_info" "$session_cost_info"; do
     [ -n "$seg" ] || continue
