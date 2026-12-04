@@ -157,21 +157,20 @@ def codex_sync(r, expected_turn, source):
     previous = r.get('turn_input')
     new_input = previous
     state = r.get('turn_state')
-    # Continue a notification in the observed thread using its preceding sender.
-    sender = previous['sender'] if previous and previous['session_id'] == session['thread_id'] else None
     inputs = [event for event in current['events'] if event['kind'] == 'input']
     if not inputs or reader.input_kind(inputs[-1]['text']) == 'keepalive':
         return
-    for event in inputs:
-        kind = reader.input_kind(event['text'])
-        if kind in ('notification', 'keepalive'):
-            continue
-        if kind == 'startup' and not startup(r, event['text']):
-            return
-        sender = kind
-    if sender is None:
-        return
     event = inputs[-1]
+    # Resolve notification ownership from the rollout even if polling skipped a turn.
+    preceding = (item for turn in reversed(session['turns']) for item in reversed(turn['events'])
+                 if item['kind'] == 'input'
+                 and reader.input_kind(item['text']) not in ('notification', 'keepalive'))
+    source_input = next(preceding, None)
+    if source_input is None:
+        return
+    sender = reader.input_kind(source_input['text'])
+    if sender == 'startup' and not startup(r, source_input['text']):
+        return
     same_input = (previous and previous['session_id'] == session['thread_id']
                   and previous.get('codex_turn_id') == current['id']
                   and previous.get('codex_event_id') == event['id'])
