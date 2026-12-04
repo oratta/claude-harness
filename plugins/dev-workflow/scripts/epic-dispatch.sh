@@ -2408,16 +2408,31 @@ sync_child() {
 }
 
 record_log_json() {
-  local w
-  w="$(es_get "$1" worktree)"
+  local f="$1" w
+  shift
+  w="$(es_get "$f" worktree)"
   [ -n "$w" ] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
-  if [ "$(es_child_cli "$1")" = codex ]; then
-    python3 "$LAUNCHER_DIR/child-log-read.py" --codex "$(es_get "$1" codex_home)" "$w" \
-      "$(es_get "$1" codex_thread_id)" 2>/dev/null
+  if [ "$(es_child_cli "$f")" = codex ]; then
+    python3 "$LAUNCHER_DIR/child-log-read.py" --codex "$(es_get "$f" codex_home)" "$w" \
+      "$(es_get "$f" codex_thread_id)" "$@" 2>/dev/null
     return $?
   fi
   child_log_json "$(transcript_dir "$w")"
+}
+
+# Bind a stop to the final event of its saved Codex turn.
+record_stop_log() {
+  local turn sid
+  if [ "$(es_child_cli "$1")" != codex ]; then
+    record_log_json "$1"
+    return $?
+  fi
+  turn="$(jq -er '.turn_input.codex_turn_id | select(type == "string" and length > 0)' <<< "$2")" || return 1
+  sid="$(jq -r .turn_input.session_id <<< "$2")"
+  record_log_json "$1" "$turn" | jq -ce --arg sid "$sid" --arg turn "$turn" '
+    select(.session == $sid and .turn_id == $turn and .turn_ended
+      and .uuid != "" and .uuid == .current_final_id)'
 }
 
 # 受けた止まり（stopped-seen で stop_uuid がある）を再開に書き換え、Orca の印へ写す（<記録>）。stop_uuid・stop_at は変えない。
@@ -2546,7 +2561,7 @@ detect_stopped() {
     select(target and .stop == "stopped-seen" and turn_key == .stop_turn and (.stop_uuid // "") == "")
     | {turn_input,turn_state}')" || snapshot=""
   if [ -n "$snapshot" ]; then
-    json="$(record_log_json "$f")" || json=""
+    json="$(record_stop_log "$f" "$snapshot")" || json=""
     uuid="$(printf '%s' "$json" | jq -r --arg sid "$(printf '%s' "$snapshot" | jq -r .turn_input.session_id)" '
       select(.session == $sid) | .uuid // empty')"
     if [ -n "$uuid" ]; then
@@ -2562,7 +2577,13 @@ detect_stopped() {
   snapshot="$(es_read "$f" | jq -ce "$WAIT_TURN_DEFS"'
     select(target and turn_key != .stop_turn) | {turn_input,turn_state}')" || return 1
   [ "$(es_get "$f" stop)" != stopped ] || marked=true
-  json="$(record_log_json "$f")" || json=""
+  if ! json="$(record_stop_log "$f" "$snapshot")"; then
+    if [ "$(es_child_cli "$f")" = codex ]; then
+      sync_child "$f" 2>>"$errf" || return 3
+      return 1
+    fi
+    json=""
+  fi
   [ -z "$json" ] || uuid="$(printf '%s' "$json" | jq -r .uuid)"
   es_modify "$f" "$WAIT_TURN_DEFS"'
     if target and turn_key != .stop_turn
@@ -2689,7 +2710,7 @@ rj_changed() {
 # 長い待ちの以後のポーリングで、材料の変わった子（エピックが変われば全員）を 1 回ずつ判断にかける（<epic の番号> <子>...）。
 # 判断のあとの基準と処理済みの版は判断の直前に読んだ値にする。通して記録できなかった子を「 11 12」の形で出す
 rejudge_changed() {
-  local epic="$1" n snap esnap="" judge="" rec json out="" pend=""
+  local epic="$1" n snap esnap="" judge="" rec stop_snapshot json out="" pend=""
   shift
   [ -n "$RJ_DIR" ] || return 0
   # 判断の直前に読んだ子の値は「<子> <updated_at> <版>」の行で pend に溜め、判断のあとに控える
@@ -2708,7 +2729,9 @@ rejudge_changed() {
       wait_received "$rec" >/dev/null || continue
       # 判断し直すのは主の返事待ちだけ。依存待ちの停止は判断に渡さない。
       ! received_dependency_stop "$rec" || continue
-      json="$(record_log_json "$rec")" && [ -n "$json" ] && write_stop_json "$n" "$json" false
+      stop_snapshot="$(es_read "$rec" | jq -ce "$WAIT_TURN_DEFS"'
+        select(owner_question and .stop == "stopped-seen" and turn_key == .stop_turn)')" || continue
+      json="$(record_stop_log "$rec" "$stop_snapshot")" && [ -n "$json" ] && write_stop_json "$n" "$json" false
     fi
     resolve_stopped "$epic" "$n" >/dev/null
     [ "$?" -ne 2 ] || out="$out $n"

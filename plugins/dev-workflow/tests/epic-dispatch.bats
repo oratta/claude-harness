@@ -2733,6 +2733,31 @@ stderr_has() {
   run dispatch wait --timeout 0 --watch-stopped 11
   [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
   jq -e '.turn_state.value == "作業報告" and .turn_state.generation == .turn_input.generation' "$(rec_of 1122 11)"
+
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-5"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_5"
+      elif .payload.item.id == "msg_stop" then .payload.item.id = "msg_race_stop"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" >> "$rollout"
+  jq -c 'select(.type != "session_meta") | .payload.turn_id = "turn-6"
+    | if .payload.item.id == "input_1" then .payload.item.id = "input_6"
+      elif .payload.item.id == "msg_stop" then
+        .payload.item.id = "msg_after_race" | .payload.item.content[0].text = "状態: 作業報告 — 再開"
+      else . end' "$BATS_TEST_TMPDIR/completed-rollout" > "$BATS_TEST_TMPDIR/next-turn"
+  export REAL_PYTHON_FOR_RACE="$(command -v python3)" CODEX_RACE_ROLLOUT="$rollout"
+  cat > "$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1" == */child-log-read.py && "$2" == --codex && -e "$BATS_TEST_TMPDIR/next-turn" ]]; then
+  cat "$BATS_TEST_TMPDIR/next-turn" >> "$CODEX_RACE_ROLLOUT"
+  mv "$BATS_TEST_TMPDIR/next-turn" "$BATS_TEST_TMPDIR/appended-turn"
+fi
+exec "$REAL_PYTHON_FOR_RACE" "$@"
+SH
+  chmod +x "$STUB_BIN/python3"
+  gh_seq 11 open
+  run dispatch wait --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  [ -f "$BATS_TEST_TMPDIR/appended-turn" ]
+  jq -e '.turn_input.codex_turn_id == "turn-6" and .stop_uuid != "msg_after_race"' "$(rec_of 1122 11)"
 }
 
 @test "Codex merge wait: sender controls stop and completed close permits done inference" {

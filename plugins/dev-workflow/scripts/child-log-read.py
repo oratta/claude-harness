@@ -365,6 +365,7 @@ def codex_log(args):
                 }))
         out = walk(rows, load_keepalive())
         current = session["turns"][-1]
+        final = next((event for event in reversed(current["events"]) if event["kind"] == "final"), None)
         if len(args) == 5:
             if out["uuid"] != args[4] or not args[4] or current["status"] != "completed":
                 return 1
@@ -372,6 +373,7 @@ def codex_log(args):
             return 0
         out.update(session=session["thread_id"], turn_id=current["id"],
                    turn_ended=current["status"] == "completed",
+                   current_final_id=final["id"] if final else "",
                    last_activity_at=session["last_activity_at"],
                    last_activity_epoch=int(reader.timestamp(session["last_activity_at"]).timestamp()))
         print(json.dumps(out))
