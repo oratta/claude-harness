@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# session-proc-end.sh — SessionEnd hook（issue #470）と SubagentStop hook（genetta-inc/flatmate#2385）
+# session-proc-end.sh — SessionEnd hook（issue #470）と SubagentStop hook
 #
 # SubagentStop: 入力の agent_id を取り出し、そのサブエージェントが記録したもの（裏に回した Bash の
 # シェルの子孫で環境変数が読めないもの）のうち、記録したシェルがもう終わったものを止める後始末

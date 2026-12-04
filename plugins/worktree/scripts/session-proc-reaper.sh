@@ -6,7 +6,7 @@
 #   session-proc-reaper.sh --subagent-stop <mark> <agent_id>
 #                                                 そのサブエージェントが記録し、シェルがもう終わった記録を止める
 #
-# 記録（genetta-inc/flatmate#2385）: PostToolUse（Bash）で、裏に回った呼び出しのシェルの子孫のうち
+# 記録: PostToolUse（Bash）で、裏に回った呼び出しのシェルの子孫のうち
 # 環境変数が読めないもの（tail 等。目印でたどれない）を session-proc-ledger/<mark> に 1 行ずつ残す
 # （srp_record。session-proc-mark.sh から呼ぶ）。行の形は
 #   <pid> <start_token> <shell_pid> <shell_start_token> <持ち主の欄> <comm>

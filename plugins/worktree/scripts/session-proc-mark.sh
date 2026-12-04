@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# session-proc-mark.sh — SessionStart hook（issue #470）と PostToolUse（Bash）hook（genetta-inc/flatmate#2385）
+# session-proc-mark.sh — SessionStart hook（issue #470）と PostToolUse（Bash）hook
 #
 # SessionStart:
 # 1. セッションの持ち主の Claude Code プロセスを親をたどって見つけ、目印

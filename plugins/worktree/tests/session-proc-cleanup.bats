@@ -5,7 +5,7 @@
 #
 #   SessionStart -> scripts/session-proc-mark.sh   (目印を CLAUDE_ENV_FILE に追記し、掃除を切り離して起動)
 #   SessionEnd   -> scripts/session-proc-end.sh    (目印を計算し、後始末を切り離して起動)
-#   PostToolUse  -> scripts/session-proc-mark.sh   (Bash。裏に回った呼び出しのシェルの子孫を記録。flatmate#2385)
+#   PostToolUse  -> scripts/session-proc-mark.sh   (Bash。裏に回った呼び出しのシェルの子孫を記録)
 #   SubagentStop -> scripts/session-proc-end.sh    (そのサブエージェントの記録のうちシェルが終わったものを止める)
 #   本体         -> scripts/session-proc-reaper.sh (--session-end <mark> / --sweep)
 #
@@ -661,7 +661,7 @@ alive() { kill -0 "$1" 2>/dev/null; }
 }
 
 # ---------------------------------------------------------------------------
-# 2 記録（genetta-inc/flatmate#2385。PostToolUse で裏に回った Bash のシェルの子孫を記録する）
+# 2 記録（PostToolUse で裏に回った Bash のシェルの子孫を記録する）
 # ---------------------------------------------------------------------------
 
 # 持ち主がもういない目印（555 は lstart.txt に無い）
