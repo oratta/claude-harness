@@ -7,6 +7,14 @@ import re
 import subprocess
 
 
+# The unversioned Codex local install contains this resolver. Bind its installed
+# bytes to the guard pair so a guard-only commit cannot change its dependencies.
+LOCAL_GUARD_SHA256 = {
+    'secret-guard.sh': 'c3701c9036811c08217a40804bffc4b72857a718544aa517a625581525a54f3c',
+    'secret-guard.py': 'de7d64e181cf472fdf1013c062895fcc319dc7e231fd497ac41c3bfa78aa4d09',
+}
+
+
 class SourceError(ValueError):
     pass
 
@@ -123,6 +131,9 @@ def cache_source(plugin):
         header = f'blob {len(data)}\0'.encode()
         if hashlib.sha1(header + data).hexdigest().encode() != oid:
             fail('content_mismatch')
+        if not claude and relative in required:
+            if hashlib.sha256(data).hexdigest() != LOCAL_GUARD_SHA256[relative.name]:
+                fail('version_mismatch')
         if relative.is_relative_to(workflow):
             if regular_bytes(plugin/relative.relative_to(workflow)) != data:
                 fail('content_mismatch')

@@ -285,6 +285,16 @@ class RuntimeTests(unittest.TestCase):
                                     capture_output=True, text=True, check=True)
             self.assertEqual(result.stdout, '')
             self.assertIn('未検査', result.stderr)
+            config.write_text(valid)
+            secret.write_bytes(secret.read_bytes() + b'\n')
+            git('add', str(secret))
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+                'commit', '-m', 'guard-only change after installation')
+            self.assertEqual(git('diff', '--name-only', revision, 'HEAD'),
+                             'plugins/capability-registry/scripts/secret-guard.sh')
+            with self.assertRaisesRegex(ValueError, 'hook_runtime_dependency'):
+                module.guard_environment()
 
     def assert_payloads(self, env):
         hook = json.loads((self.target/'hooks.json').read_text())['hooks']['PreToolUse'][0]['hooks'][0]
