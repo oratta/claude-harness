@@ -4,7 +4,6 @@ import argparse
 import base64
 import datetime
 import hashlib
-import importlib.util
 import json
 import math
 import os
@@ -19,10 +18,11 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 TERMINAL = {'completed', 'failed', 'interrupted'}
 # Verify the cached runtime before it checks the rest of the installed plugin.
-HOOK_RUNTIME_SHA256 = 'a7858e230f077c340eba31d1bf9f8f6927563e7ec06e40265e2f8b8bb8b5d21a'
+HOOK_RUNTIME_SHA256 = '58f75eac622e4bf9657c906d4e7eae05d669f7261ca020ef48786020911623c9'
 # How long a running turn tolerates an unreadable auth.json: a token refresh may be caught
 # mid-write, while a file that stays unreadable is treated like a switched account.
 AUTH_UNREADABLE_GRACE = 5.0
@@ -244,10 +244,10 @@ def hook_runtime_module():
     code = runtime.read_bytes()
     if cached and hashlib.sha256(code).hexdigest() != HOOK_RUNTIME_SHA256:
         raise ValueError('hook_runtime_dependency_content_mismatch')
-    spec = importlib.util.spec_from_file_location('codex_hook_runtime', runtime)
-    module = importlib.util.module_from_spec(spec)
-    # Execute the bytes just checked. Python's import loader may read or write .pyc.
-    exec(compile(code, str(runtime), 'exec'), vars(module))
+    # Compile the same source bytes we checked without reading or writing bytecode.
+    module = types.ModuleType('codex_hook_runtime')
+    module.__file__ = str(runtime)
+    exec(compile(code, str(runtime), 'exec'), module.__dict__)
     return module
 
 

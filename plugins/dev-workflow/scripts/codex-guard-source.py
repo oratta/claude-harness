@@ -19,6 +19,13 @@ class SourceError(ValueError):
     pass
 
 
+def bytecode_cache(path):
+    # Python writes these while scripts run from the installed cache. Verified code is always
+    # compiled from source (runpy, python3 -I, or the worker's own loader), so they are never read.
+    return (path.parent.name == '__pycache__' and path.suffix == '.pyc'
+            and not path.is_symlink() and path.is_file())
+
+
 def fail(reason):
     raise SourceError('hook_runtime_dependency_' + reason)
 
@@ -121,7 +128,8 @@ def cache_source(plugin):
     expected = {path.relative_to(workflow) for path in tracked if path.is_relative_to(workflow)}
     actual = {path.relative_to(plugin) for path in plugin.rglob('*')
               if (path.is_symlink() or not path.is_dir())
-              and not (claude and path == plugin/'.in_use' and not path.is_symlink())}
+              and not (claude and path == plugin/'.in_use' and not path.is_symlink())
+              and not bytecode_cache(path)}
     if not expected or actual != expected:
         fail('content_mismatch')
     for relative, oid in tracked.items():
