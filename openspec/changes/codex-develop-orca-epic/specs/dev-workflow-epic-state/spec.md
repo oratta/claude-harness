@@ -319,6 +319,22 @@ dispatch は Codex 子の初回起動と reply による再起動で、起動コ
 - **WHEN** 作業フォルダから見える Codex が一つでも選んだ端末の配下であることを確認できない、またはその端末に複数の対話 Codex 候補がある
 - **THEN** 文も Enter も送らず、既存の送信失敗とし、到達を記録しない
 
+### Requirement: Codex 子の home は対話プロセスが開いているファイルから一意に特定する
+
+Orca と tmux の Codex 子への初回入力・reply（完了通知を含む）・keepalive では、選んだ端末配下の対話プロセスが開いているファイルから home を特定しなければならない（MUST）。`<home>/sessions/…/rollout-*.jsonl` と `<home>/*_N.sqlite` のパスから得た home の候補を正規化し、一意に決まった home を起動時に選んだ home または保存済み home と照合する（MUST）。`state_N.sqlite` の有無にかかわらず同じ条件で判定し、候補なし・複数・不一致なら送信前に失敗する（MUST）。Enter 追加前と到達確認にも同じ home の判定と既存の端末・プロセス・会話の照合を適用する（MUST）。
+
+#### Scenario: 長く入力待ちの子が state DB を閉じている
+- **WHEN** 選んだ端末の Codex 子が入力待ちで、`state_N.sqlite` を開いておらず、開いている rollout または別のバージョン付き DB が保存済み home だけを指し、保存 thread と既存の送信条件が一致する
+- **THEN** 初回の通知をその端末に送り、同じ thread の送信後の入力イベントを確認して到達と扱う
+
+#### Scenario: 初回入力前の子が rollout をまだ開いていない
+- **WHEN** 選んだ端末の Codex 子がまだ rollout を開いておらず、開いているバージョン付き DB が選択済み home だけを指し、既存の送信条件を満たす
+- **THEN** 初回入力を送り、同じ端末・プロセスの新しい rollout で到達を確認する
+
+#### Scenario: 開いているファイルから対象の home を確定できない
+- **WHEN** home の候補が無い、DB 同士または DB と rollout が異なる home を指す、あるいは唯一の候補が選択済みまたは保存済み home と異なる
+- **THEN** 文も Enter も送らず既存の送信失敗を返し、到達を記録しない
+
 ### Requirement: Codex 子に残った入力は条件を確認して Enter を追加する
 
 Orca と tmux の初回・reply・再起動では文を一度だけ送る。期限内に、同じ端末・対話プロセスの現行入力欄に直前の文全体が残り、確認画面・処理中・送信後のターン開始が無いと直前に確認できる場合だけ Enter を単独で一度追加する（MUST）。到達は現行 thread の入力で照合する（MUST）。keepalive は一回送信とする（MUST）。

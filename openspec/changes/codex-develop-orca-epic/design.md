@@ -65,7 +65,7 @@ cdx は親の CODEX_HOME を継承するだけではなく、登録簿から選�
 
 実装の接続点は `epic-dispatch.sh` の `agent_setup` と launch/relaunch の成功分岐。子の起動試行ごとに repo 外の専用一時領域を用意し、選択結果の出力先と実際の `CLAUDE_ACCOUNTS_FILE` をクォートして Orca/tmux の対話シェルの cdx に渡す。`subscription-launch.py` の `procedure_statuses` が適格判定に使った cache root/指紋を保持し、`main` が選択済み ID・正規化 home・root/指紋を `execvpe` の直前に原子的に書く。書けなければ起動を止める。
 
-`epic-launch-codex.py` の `foreground`・`delivered` と `epic-launch-codex.sh` の `codex_confirm` で、送信前の一意な PID・cwd・DB の home を選択結果と照合し、初回入力後に同じ PID/home/cwd の rollout 一本で送信後の同一本文を確認して実 thread ID を試行へ返す。通常の reply/keepalive は送信前から保存 thread に限定する。端末部品の stdout 契約を保ち、launch/relaunch の成功分岐で試行と worktree を照合してから `es_modify` 一回で端末・worktree・account/home・root/指紋・thread を保存する。turn・入力世代は既存の `epic-child-state.sh` に任せる。観測欠落・複数・不一致・保存失敗では、分かった端末と失敗段階を残して失敗を返す。入力済みの可能性があるため自動再送しない。
+`epic-launch-codex.py` の `foreground`・`delivered` と `epic-launch-codex.sh` の `codex_confirm` で、送信前の一意な PID・cwd・開いているファイルから特定した home を選択結果と照合し、初回入力後に同じ PID/home/cwd の rollout 一本で送信後の同一本文を確認して実 thread ID を試行へ返す。通常の reply/keepalive は送信前から保存 thread に限定する。端末部品の stdout 契約を保ち、launch/relaunch の成功分岐で試行と worktree を照合してから `es_modify` 一回で端末・worktree・account/home・root/指紋・thread を保存する。turn・入力世代は既存の `epic-child-state.sh` に任せる。観測欠落・複数・不一致・保存失敗では、分かった端末と失敗段階を残して失敗を返す。入力済みの可能性があるため自動再送しない。
 
 reply で再起動し得る `deliver` には、現登録簿の保存 ID/home に一致する一件だけを含み、オフ設定を保持した一時登録簿を渡す。再起動前は同じ cdx の適格判定を通して保存先を利用できることを確認してから既存端末を閉じる。登録消失・home 変更・不適格は理由付き失敗とし、再起動成功時に新しい端末と実 thread をまとめて保存する。
 
@@ -226,6 +226,14 @@ Codex local cache 経路では、読込 cache を所有する home の Codex 導
 見張り開始時と、子の途中結果や主への依頼を報告する直前に、共有ループから Codex の `op:epic-watch` の復帰条件へ直接つなぐ。試行した Codex ホストでは実行 ID が返るだけでは通知復帰が成立しない。主への子タブの依頼はターンを閉じない途中報告で届け、元の ID の stdout 全行・stderr・exit を同じターンで回収し、通常の結果処理へ進む。回収と通知復帰がともに不能な場合は、見張り対象・未回収 ID・理由を親の記録先に残して中断する。ハンドルのポーリングが継続中を返すことは、回収不能の根拠にしない。既存の待機上限・純粋な timeout の扱いと、復帰を確認できる Claude の通知待ちは維持する。
 
 候補試験の共通開始手順で、`nested` の子が開始時の `check` で進めず再開に操作が要る分岐から、停止記録と最終状態の手順を直接参照する。子の issue に判定結果・停止理由・再開に要る操作と確認条件を残し、最終発言の末尾に `止まった理由:`、最終非空行に `状態: 主の返事待ち — <開始時に必要な操作>` を書く。版検査の診断投稿はこの停止記録を兼ねず、許容や委任の対象となる停止の印も使わない。投稿に失敗した場合は失敗と未記録の理由を明示して停止を伝える。親は現行ターンの既存の停止同期を使い、起動入力または親入力なら `stopped`、主の直接入力なら既存の `owner-away` 条件を適用する。開始許可が確認できるまで開始・委譲しない。単発や途中の `continue` の判定には既存の規則を使う。
+
+### 試験起動の信頼引数と入力待ちの Codex 子への通知（群 21）
+
+[群 6.4 の実機結果](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7402624253) と [原因の調査結果](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7403333319) を対象とする。試験シェルで `--dangerously-bypass-hook-trust` を含む `CDX_DEFAULT_ARGS` に手順書が同じ引数を足し、子の CLI が多重指定として起動を拒んだ。試験文書の初回と reply 再起動で共通の準備を使い、`cdx` が区切る引数単位で同じフラグがあるときは既定引数をそのまま引き継ぐ。無いときだけ末尾に足す。この準備は承認済みの一時 home に限り、配布文書には利用者が指定するパスを使う。
+
+子 #43 は 05:12:53Z にマージ待ちのターンを終え、05:37:38Z の `notify-closed` は `failed 43 send` を返した。子の rollout に通知が入ったのは手動再送後の 05:37:51Z だった。同じ一時 home で待機中の試験親には、開いている rollout と `logs_2.sqlite`・`queue_1.sqlite` があり、`state_N.sqlite` は無かった。観測した PID を端末配下の対象とした読み取り専用の再現で、現行の `foreground` は `expected exactly one Codex state directory` で失敗した。Orca の Codex 向け送信はこの確認に失敗すると本文も Enter も送らないため、実機結果を説明できる。
+
+端末配下から選んだ対話プロセスの `lsof` にあるパスを正規化し、開いている `<home>/sessions/…/rollout-*.jsonl` からは `sessions` の親、`<home>/*_N.sqlite` からは DB の親を home 候補にする。両方の根拠を合わせ、同じ home は 1 件として数える。候補が無い、複数の home を指す、または起動時に選んだ home や保存済み home と異なる場合は既存の失敗を返す。保存値は観測結果との照合に使う。Orca と tmux で送信前・Enter 追加前・到達確認に同じ判定を使い、端末と対話プロセスの所属、cwd、保存 thread/turn、画面と入力イベントの既存条件を適用する。
 
 ## 実機手順
 

@@ -47,6 +47,8 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 
 完走試験の文書は、同じ候補を別作業フォルダの子へ届ける初回と reply 再起動の手順を示さなければならない（MUST）。候補、試験 home、比較用 checkout、各子の記録先と実際の読込元の対応を確認できるようにする。
 
+承認済みの一時 home で使う初回と reply 再起動の手順は、`CDX_DEFAULT_ARGS` に `--dangerously-bypass-hook-trust` が引数として無いときだけ追加しなければならない（MUST）。既に含まれる場合は既定引数をそのまま渡す（MUST）。
+
 単発の初回入力とエピックの Codex 子の初回・reply 再起動の入力は、実読込 dev-workflow plugin root の `references/codex-trial-start.md` にある共通手順を参照しなければならない（MUST）。共通の開始指示と固定照合コマンドはそこに置く。入力は、その手順を読み、環境確認から候補照合、開始時の版検査、委譲へ順に進むよう指示する。単発は明示の記録先と account-home を使い、子は自身の issue URL と選択された一時 home を使う。Claude なしの単発用の PATH 検査は単発のその試行に限る。
 
 準備ブロックが作る一時 CODEX_HOME の config.toml は、トップレベルに `check_for_update_on_startup = false` を含まなければならない（MUST）。
@@ -63,6 +65,10 @@ Codex 向け文書は、明示指定した worktree とログイン済み accoun
 #### Scenario: 認証を使うモデル実測を行う
 - **WHEN** 本体が指定 account の認証を一時 home から使う
 - **THEN** 既存 worker と同様のリンクを使い、内容をコピー/表示せず、更新が必要なら停止する。終了後は所有する実行の終了を確認してリンクを外す
+
+#### Scenario: 一時 home の試験起動で信頼フラグを準備する
+- **WHEN** 試験用の初回または reply 再起動の手順を、信頼フラグが一つ入った既定引数、フラグを含まない既定引数、または未設定の既定引数で実行する
+- **THEN** 子の起動コマンドに信頼フラグが一つ届き、ほかの既定引数も元の順序で届く
 
 #### Scenario: 環境のトークンを持ち込まない
 - **WHEN** CODEX_ACCESS_TOKEN をダミー値として持つシェルから文書の TUI/exec の起動例を評価する
