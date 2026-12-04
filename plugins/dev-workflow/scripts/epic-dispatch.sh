@@ -78,8 +78,11 @@
 #   欄のパスを、重なりの相手（全エピックを横断して parent_worktree が今のワークツリーで、done でなく、worktree が空でなく、
 #   issue が closed でない同じリポジトリの記録の子。止まった子を含む。この回にワークツリーを作れた子と、記録の worktree を埋めた子も加える）の欄と
 #   `git -C <worktree> diff --name-only origin/<base>...HEAD` に突き合わせ、重なれば理由の付いた deferred にして枠も記録も
-#   使わない。欄の無い候補は files-unreadable、欄か差分を読めない相手は `<相手>=(unreadable)`（どちらを
-#   読めないかは stderr の `could not read the touched files of <子>` / `could not diff the worktree of <子>: <worktree> (...)`）。相手の open の
+#   使わない。欄の無い候補は files-unreadable、差分を読めない相手と、この回に作った欄の無い子は `<相手>=(unreadable)`
+#   （stderr の `could not diff the worktree of <子>: <worktree> (...)` / `could not read the touched files of <子>`）。
+#   欄の無い記録の相手は差分だけで比べる（stderr の `could not read the touched files of <子>; comparing its committed changes only`）。
+#   記録の worktree のディレクトリが無い子は比べず（枠には数える）、stderr に `the worktree of <子> is gone: <worktree>; ...
+#   (remove the record with: epic-dispatch.sh reap <記録の child>)` を出す（記録は消さない）。相手の open の
 #   dependencies/blocked_by に候補が直接あれば、その相手とは比べない。相手どうしの差分が他方の欄か差分と重なれば
 #   stderr に `overlap between running children: <相手> and <相手>: <パス>,...`（止めない）
 #   上限の値が誤っていれば引数の検査のあと orca も git も呼ばずに使い方を出して exit 1
@@ -322,7 +325,8 @@ launch [--note <text>] [--base <branch>] <epic> <child>...
   failed <N> [<理由>]  起動できなかった（ワークツリーを作ったあとなら記録に段を残し、stderr に作り直しのコマンドが出る）
   deferred <N>         同時上限に達して起動しなかった後回しの子
   deferred <N> overlap <相手>=<パス>,...  まだ閉じていない相手の子と触るファイルが重なる後回しの子（枠を使わない。
-                       相手の触るファイルを読めないときは <相手>=(unreadable)）
+                       相手の触るファイルを読めないときは <相手>=(unreadable)。欄の無い相手は差分だけで比べる。
+                       worktree のディレクトリが無い相手は比べず、stderr に reap <owner>/<repo>#<番号> のコマンドを出す）
   deferred <N> files-unreadable <相手>...  触るファイルの欄を読めず、ほかの子と同時に動かせない後回しの子
   同時上限: 環境変数 EPIC_DISPATCH_MAX_PARALLEL（1 以上の整数）。無ければ物理メモリの GiB を 4 で割って切り捨てた値
   （最小 1。メモリ量を読めなければ 2）。実際の値は max-parallel が出す。
@@ -859,24 +863,34 @@ ov_add() {
   OV_COUNT=$(( OV_COUNT + 1 ))
 }
 
-# 子 issue（gh api のパス、stderr に書く名前）の触る予定のパス。1 つも取れなければ stderr に出して 1
+# 子 issue（gh api のパス、stderr に書く名前[、stderr の行の末尾に足す語]）の触る予定のパス。
+# 1 つも取れなければ stderr に出して 1
 ov_plan() {
   local body plan=""
   body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths)"
-  [ -n "$plan" ] || { echo "could not read the touched files of $2" >&2; return 1; }
+  [ -n "$plan" ] || { echo "could not read the touched files of $2${3-}" >&2; return 1; }
   printf '%s\n' "$plan"
 }
 
 # 状態の記録 <rec> の子（gh api のパスは <api>）を、予定と commit 済みの差分を読んで重なりの相手に加える。
-# 読めなければ、どちらを読めないかを stderr に出す（差分は欄の書き足しでは直らない）。<エピックのリポジトリ> <rec> <api>
+# worktree のディレクトリが無ければ、子は作業を続けられないので相手にせず（欄も差分も読まない）、記録を消す
+# reap のコマンドを stderr に出す（記録は消さない。枠の数えは呼び出し側のまま）。差分を読めなければ読めない子に
+# して stderr に出す（差分は欄の書き足しでは直らない）。予定だけを読めなければ差分だけで比べる。
+# <エピックのリポジトリ> <rec> <api>
 ov_add_record() {
-  local rec="$2" api="$3" repo num label wt range plan diff unread=0
+  local rec="$2" api="$3" repo num label wt range plan="" diff unread=0
   repo="$(es_lower "$(es_get "$rec" repo)")"; num="$(es_get "$rec" number)"
   label="$(ov_label "$1" "$repo" "$num")"
   wt="$(es_get "$rec" worktree)"; range="origin/$(es_get "$rec" base)...HEAD"
-  plan="$(ov_plan "$api" "$label")" || unread=1
-  if ! diff="$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames "$range" 2>/dev/null)"; then
+  if [ ! -d "$wt" ]; then
+    echo "the worktree of $label is gone: $wt; not compared for overlap (remove the record with: epic-dispatch.sh reap $(es_get "$rec" child))" >&2
+    return 0
+  fi
+  if diff="$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames "$range" 2>/dev/null)"; then
+    plan="$(ov_plan "$api" "$label" "; comparing its committed changes only")" || plan=""
+  else
     unread=1
+    plan="$(ov_plan "$api" "$label")" || plan=""
     echo "could not diff the worktree of $label: $wt ($range)" >&2
   fi
   ov_add "$repo" "$num" "$api" "$plan" "$diff" "$unread"

@@ -2324,7 +2324,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 # --- 触るファイルの欄と重なりの後回し（#1877） ---
 
-@test "epic docs: child issues must carry the touched-files field with real paths, and the loop defines the overlap deferral (#1877)" {
+@test "epic docs: child issues must carry the touched-files field with real paths, and the loop defines the overlap deferral (#1877, #1925)" {
   R="${SKILL_DIR}/references"
   make="$(awk '/^### 作り方/{f=1; next} /^### /{f=0} f' "$R/epic.md")"
   printf '%s\n' "$make" | grep -F '`## 触るファイル`' | grep -F '必須' | grep -qF 'repo 相対の実パス'
@@ -2333,6 +2333,8 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   printf '%s\n' "$step1" | grep -qF '欄を書き足してから `launch` に渡す'
   printf '%s\n' "$step1" | grep -qF '直接の依存を張ってから渡し直す'
   printf '%s\n' "$step1" | grep -F 'could not diff the worktree of' | grep -qF '欄では解けないので、パスを添えて主に報告する'
+  printf '%s\n' "$step1" | grep -F 'the worktree of <相手> is gone' | grep -F 'reap <owner>/<repo>#<番号>' | grep -qF '欄の書き足しも主への報告もせず'
+  printf '%s\n' "$step1" | grep -qF '欄の無い相手は差分だけで比べられるので、予定のファイルまで比べたいときに書き足す'
   printf '%s\n' "$step1" | grep -F 'overlap between running children' | grep -qF '子を止めない'
   grep -qF '`未起動（#N と <ファイル> が重なる）`' "$R/epic-loop.md"
   grep -qF '主の返事待ちのときだけ括弧の中の末尾に `。#N は主の返事待ち`' "$R/epic-loop.md"
