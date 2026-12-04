@@ -285,5 +285,21 @@ class RuntimeTests(unittest.TestCase):
         self.assert_payloads(self.module.prepare(self.target))
 
 
+    def test_worker_loads_hook_runtime_without_writing_bytecode(self):
+        # The verified cache must stay byte-identical; a __pycache__ entry fails the next source check.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp)/'scripts'
+            scripts.mkdir()
+            for name in ('codex-worker.py', 'codex-hook-runtime.py', 'codex-guard-source.py'):
+                shutil.copy2(ROOT/'plugins/dev-workflow/scripts'/name, scripts/name)
+            code = ('import runpy,sys; m=runpy.run_path(sys.argv[1], run_name="worker_probe"); '
+                    'm["hook_runtime_module"]()')
+            env = dict(os.environ)
+            env.pop('PYTHONDONTWRITEBYTECODE', None)
+            subprocess.run([sys.executable, '-c', code, str(scripts/'codex-worker.py')],
+                           check=True, env=env, capture_output=True)
+            self.assertEqual([], [str(p) for p in Path(tmp).rglob('__pycache__')])
+
+
 if __name__ == '__main__':
     unittest.main()

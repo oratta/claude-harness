@@ -15,6 +15,7 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -231,7 +232,13 @@ def hook_runtime_module():
     spec = importlib.util.spec_from_file_location(
         'codex_hook_runtime', Path(__file__).resolve().with_name('codex-hook-runtime.py'))
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # The plugin cache is verified byte for byte; writing __pycache__ there fails the next check.
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
     return module
 
 
