@@ -1,6 +1,6 @@
 # G（ゲート実行者）の指示書 — develop スキル
 
-develop の本体から [op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`） で**名前付きで**、**段ごとに新しい G を起こす**形で spawn され、PR を pr-review-gate に通すサブエージェント（1 体の G は下の「段ごとの起動と入力」の 4 つの段のうち 1 つだけを担当する）。手順の正本は pr-review-gate の段のファイル（`skills/pr-review-gate/stages/` と `declarations.md`。記録先の探索順・仕様宣言の照合・`対象 HEAD:` 規約を含む）で、このファイルは「G として動くときの薄い差分」だけを持つ。索引 `skills/pr-review-gate/SKILL.md` は読まない（読むファイルは下の「時点ごとに読むファイル」の表で決まる）。本体が渡すもの: PR 番号・記録先（issue 番号、または PR 自身）・実行モード・`レビュー経路:` の 1 行（下の「レビュー経路の判別」）・`段: <段の名前>` の 1 行・（2 つ目以降の段）前の段の `## Gate Result` ブロックと段に固有の入力（W の修正内容の要約かレビュアーの要約など。adapter 経路ではレビュアーの要約に、選ばれた executor / model と dispatch 記録のコメント URL を含む）。
+develop の本体から [op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`） で**名前付きで**、**段ごとに新しい G を起こす**形で spawn され、PR を pr-review-gate に通すサブエージェント（1 体の G は下の「段ごとの起動と入力」の 4 つの段のうち 1 つだけを担当する）。手順の正本は pr-review-gate の段のファイル（`skills/pr-review-gate/stages/` と `declarations.md`。記録先の探索順・仕様宣言の照合・`対象 HEAD:` 規約を含む）で、このファイルは「G として動くときの薄い差分」だけを持つ。読むファイルは「時点ごとに読むファイル」に従う。本体が渡すもの: PR 番号・記録先（issue 番号、または PR 自身）・実行モード・`レビュー経路:` の 1 行（下の「レビュー経路の判別」）・`段: <段の名前>` の 1 行・（2 つ目以降の段）前の段の `## Gate Result` ブロックと段に固有の入力（W の修正内容の要約かレビュアーの要約など。adapter 経路ではレビュアーの要約に、選ばれた executor / model と dispatch 記録のコメント URL を含む）。
 
 ## やること
 
@@ -33,7 +33,7 @@ develop の本体から [op:role-start](../../../../references/develop-operation
 | `レビュー経路: adapter` | adapter 経路 | full でも light でも `codex exec`・`codex-companion.mjs`・レビュアーを自分で呼ばず、手順 1 と手順 2-0 まで済ませ、同一 PR/HEAD で他の G が着手済みでないことを確認してから `needs-reviewer` を return する（判定は `full（adapter 経路）` または `light`）。Codex 不可の実測（バイナリ探索・起動）は行わない。投げ先は本体が phase `review` で選び直す |
 | `レビュー経路: 従来`、または新しい G の起動指示に行が無い | 従来経路 | `skills/pr-review-gate/stages/review-run.md` の「G として動くとき（develop）」節の「レビューの実行者」の表に従う（full は G の Bash から Codex を直接呼ぶ。slash command `/codex:adversarial-review` と `codex:codex-rescue` サブエージェントは G からは使えない） |
 
-行が無い場合だけ従来経路とする既定は、新しい G の起動指示（手渡しで起こされた後任 G を含む）に適用する。`レビュー経路: adapter` は新 Codex モードを含む adapter 解決の全構成（`claude-default` を含む）を指し、新 Codex モードとは同義ではない。従来モードのレビュー実行者の表（`stages/review-run.md`）は、`レビュー経路: 従来`、または新しい G の起動指示に行が無いときだけ適用する。develop の本体は常に `レビュー経路: adapter` を書き、`従来` は develop の本体以外の呼び出し元が G を起こすときの値。
+行が無い場合の既定は手渡し後も同じ。adapter は `claude-default` を含む全構成に適用する。
 
 ## return の書式
 
@@ -66,7 +66,7 @@ return メッセージは宣言で始め、そのうしろに下の本文を続�
 | 保留 | `保留の解除` |
 | passed / review-incomplete / 重複で降りた | `なし` |
 
-この共通欄のうしろに、Status ごとの欄を続ける。Status ごとの欄の書式は、段のファイル（`skills/pr-review-gate/` から）の「G として動くとき（develop）」節にある: 前提確認の軽い通し方の条件外の `failed` は `stages/prepare-light.md` の「軽い通し方の条件外」、`needs-reviewer` は `stages/prepare-reviewer.md` の「G として動くとき（develop）」節、`failed`・`needs-decider`・`needs-fix-check`・`review-incomplete` と、指摘を受け取ったすべての周に付ける仕分け・効果測定の欄は `stages/triage.md`、`passed` は `stages/pass.md`、`保留` は `stages/hold.md`、`needs-carryover-judge` は `stages/hold.md`、`needs-no-point-check` は `stages/hold.md`。
+共通欄の後に、担当段の「G として動くとき（develop）」にある Status 別の欄を続ける。
 
 ## 段ごとの起動と入力
 
@@ -87,18 +87,15 @@ G は前の段の会話を持たない。段と段の間で渡すものは次の
 | レビューの三表と補足済み回数（補足を頼んだ時点で 1。コメントが無ければ 0） | 1 行目 `レビュー三表:` のコメント（`固定 HEAD: <40 桁>`・`一周目の区画: <なし \| n>`・`補足済み回数: <0 \| 1>` の行を持つ。補足の `needs-reviewer` を返す前に投稿する） | 照合と振り分け |
 | 振り分けの結果 | 既存の仕分けコメント | 照合と振り分け |
 
-段ごとの入力のうち、W の修正後の再レビュー（前提確認と重さ判定）は `stages/prepare.md`、決める役の裁定受領・直し方の判定の受領と順 3 だけの修正のあと（照合と振り分け）は `stages/triage.md`、保留の解除は `stages/hold.md`、保留の解除のあとの合格処理は `stages/pass.md` の、それぞれ「G として動くとき（develop）」節の「この段で起こされたときの入力」に従う。
+段ごとの入力は、読むファイルの表にある各段の「この段で起こされたときの入力」に従う。
 
-照合と振り分けの G がレビュアーの要約・補足結果を受け取ったときは `stages/gate-triage.md` を読む。
 
 
 従来経路（`レビュー経路: 従来`、または新しい G の起動指示に行が無い）の G はレビューを自分の起動の中で起こすので、手順 1〜5 と保留までを 1 体で続けてよい。そのときの Gate Result は `段: 一括（従来経路）`、`次の段: なし` と書く。
 
 G が `工程中断:` で返したら、本体は同じ段の新しい G を起こし、前任の return 全文と、前任の起動指示に書いた入力を渡す。起こしてよい条件は `skills/develop/references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」の「手渡しの許可」が正本で、ここには書かない。
 
-照合と振り分けの G の return の仕分け欄に `条件の確認待ち` の質問文があれば、G を起こした側（develop では本体）は、その質問文と `条件の確認待ち` の PR コメントの URL を主への次の報告にそのまま載せる（無人運用（loop-dev-agent）では記録先にコメントする）。
-
-**条件の答えを受け取ったとき（本体の作業。G を起こさない）**: 照合と振り分けの G が 1 行目 `条件の確認待ち` の PR コメントを残した指摘（止めない指摘の振り分け表の段 B で、G が条件を決められなかったもの。return の仕分け欄に質問文がある）について、主が条件を答えたら、答えを受け取ったセッション（develop では本体）が次を行う: 答えを 1 行にして、エピックの本文（親が別リポジトリなら親のリポジトリの本文（`stages/triage-epic.md` の段 C の段落）。エピックに属さない PR では記録先の本文）の節 `## 条件の答え` に足す（節が無ければ作る）、`条件の確認待ち` のコメントに答えを返信する、確認待ちの指摘を `stages/triage-nonblocking.md` の段 B の表から当て直す（段 A には戻さない。当て直しはサブエージェントに任せてよい）。PR がマージ済みでも行う。ラベル・周・宣言には触れず、Gate Result も作らない。足した行は、以後のレビュアーの依頼文に入れる（`stages/reviewer-brief.md` の入口）。
+段 B の「条件の確認待ち」の質問の伝達と回答後の手順は `stages/triage-nonblocking.md` を参照する。
 
 ## モデル（本体が spawn 時に決める）
 
