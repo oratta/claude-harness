@@ -1,14 +1,8 @@
 ## ADDED Requirements
 
-### Requirement: 裏に回した Bash のシェルの子孫を記録する
+### Requirement: 裏に回った Bash の呼び出しだけを記録の対象にする
 
-worktree プラグインは PostToolUse（Bash）のフックで、裏に回った Bash の呼び出し（入力に `backgroundTaskId` があるか、`tool_input.run_in_background` が真）のときだけ、その呼び出しのシェルの子孫を記録するものとする（SHALL）。裏に回っていない呼び出しでは、何も記録せず、会話に何も出力せず exit 0 で終わるものとする（SHALL）。記録するのは、シェルから PPID をたどった子孫（シェル自身は含めない）の PID・開始時刻（目印の `start_token` と同じ計算）・コマンド名と、シェルの PID・開始時刻・持ち主の欄とする（SHALL）。環境変数が読めて対象の目印を持たないプロセス（無い・空・別の値）とその配下は記録してはならない（SHALL NOT）。記録はログと同じディレクトリの `session-proc-ledger/<目印の値>` に追記し、記録の失敗でフックを失敗させてはならない（SHALL NOT）。
-
-#### Scenario: 裏で起動した tail と grep が記録される
-
-- **GIVEN** サブエージェント（`agent_id` が `a1`）が Bash ツールの `run_in_background` で `tail -n +1 -f <ログ> | grep -m1 DONE` を起動した
-- **WHEN** PostToolUse のフックが走る
-- **THEN** 記録に `tail` と `grep` の PID・開始時刻・コマンド名が、シェルの PID・開始時刻と持ち主の欄 `a1` とともに追記される
+worktree プラグインは PostToolUse（Bash）のフックで、裏に回った呼び出し（入力に `backgroundTaskId` があるか、`tool_input.run_in_background` が真。`run_in_background` で起動したものと時間切れで裏に回ったものの両方）のときだけ記録するものとする（SHALL）。入力の JSON の空白の有無（`"run_in_background": true` と `"run_in_background":true`）で判定を変えてはならない（SHALL NOT）。裏に回った呼び出しでも回っていない呼び出しでも、会話に何も出力せず exit 0 で終わるものとし（SHALL）、記録の失敗でフックを失敗させてはならない（SHALL NOT）。
 
 #### Scenario: 前景の呼び出しは記録しない
 
@@ -16,31 +10,71 @@ worktree プラグインは PostToolUse（Bash）のフックで、裏に回っ�
 - **WHEN** PostToolUse のフックが走る
 - **THEN** 記録のファイルは変わらず、標準出力に何も出さず exit 0 で終わる
 
+#### Scenario: 空白の無い JSON でも裏の呼び出しとして記録する
+
+- **GIVEN** PostToolUse の入力の JSON が空白を詰めた形で、`"run_in_background":true` を含む
+- **WHEN** PostToolUse のフックが走る
+- **THEN** その呼び出しのシェルの子孫が記録され、標準出力に何も出さず exit 0 で終わる
+
+### Requirement: 裏に回した Bash のシェルの子孫を記録する
+
+記録するのは、その呼び出しのシェルから PPID をたどった子孫（シェル自身は含めない）のうち、環境変数が読めないプロセスだけを経由して届く、環境変数が読めないプロセスとする（SHALL。「読めない」の定義は「目印を持たないプロセスと環境変数を読めないプロセスは止めない」の要件と同じ）。環境変数が読めるプロセス（目印の有無・値を問わない）とその配下は記録してはならない（SHALL NOT。目印を持つ dev サーバー等は今までどおり目印でセッション終了時と掃除に止まり、SubagentStop では止まらない）。各行にはそのプロセスの PID・開始時刻（`start_token` と同じ計算）・コマンド名と、シェルの PID・開始時刻・持ち主の欄を書き、ログと同じディレクトリの `session-proc-ledger/<目印の値>` に追記するものとする（SHALL）。
+
+#### Scenario: 裏で起動した tail と grep が記録される
+
+- **GIVEN** サブエージェント（`agent_id` が `a1`）が Bash ツールの `run_in_background` で `tail -n +1 -f <ログ> | grep -m1 DONE` を起動した
+- **WHEN** PostToolUse のフックが走る
+- **THEN** 記録に `tail` と `grep` の PID・開始時刻・コマンド名が、シェルの PID・開始時刻と持ち主の欄 `a1` とともに追記される
+
 #### Scenario: 目印を外した子は記録しない
 
 - **GIVEN** 裏で起動したシェルの子として、目印を空にして起動した python3 がいて、その子として `/bin/sleep` がいる
 - **WHEN** PostToolUse のフックが走る
 - **THEN** python3 と `/bin/sleep` は記録されない
 
+#### Scenario: 目印を持つ dev サーバーは記録しない
+
+- **GIVEN** サブエージェント `a1` が裏で `nohup node server.js &` を起動し、目印を持つ node の子として `/bin/sh`（環境変数が読めない）がいる
+- **WHEN** PostToolUse のフックが走る
+- **THEN** node と `/bin/sh` はどちらも記録されない（`a1` の SubagentStop では止まらず、セッション終了時に目印によって止まる）
+
 ### Requirement: 記録するシェルを呼び出しと突き合わせて決める
 
-その呼び出しのシェルは、フックの PID から親をたどって見つけた持ち主の Claude Code プロセスの直接の子のうち、自分のプロセスグループのリーダーで、引数が `tool_input.command` を含むものとする（SHALL）。ちょうど 1 本に決まれば持ち主の欄に入力の `agent_id`（無ければ `main`）を書き、2 本以上なら全部の子孫を持ち主の欄 `-` で記録するものとする（SHALL）。1 本も見つからなければ記録せず、ログに `record-miss` を含む 1 行を残すものとする（SHALL）。
+候補（持ち主の Claude Code の直接の子でグループのリーダーのシェル）の引数から最初の `eval '` と最後の `' < /dev/null` に挟まれた部分を取り出し（無ければ候補にしない）、`tool_input.command` の `'` を `'"'"'` に置き換えたものと完全に一致するシェルを今の呼び出しのものとする（SHALL）。一致が無いときに限り、両方から引用符・空白・`\012` を除いて比べ直してよい（MAY）。一方が他方を含むことで一致としてはならない（SHALL NOT）。
+
+守備範囲: 入力は候補の引数と、入力の `tool_input.command`・`agent_id`。拾いたい誤りは、別の呼び出しのシェルを今の呼び出しのものとして記録すること。通す例は、同じコマンドの並行起動（`-`）、自分のシェルが先に終わった（`record-miss`）、同じコマンドで別の呼び出しのシェルだけが残ったときの取り違え（同じ待ち合わせなので許す）、引数の形が変わった（`record-miss`）。形が変わるたびに取り出し方を足すことを完了条件にしない。
+
+#### Scenario: 自分のシェルが先に終わり、別のシェルがコマンドを一部に含む
+
+- **GIVEN** サブエージェント `a1` が裏で起動した `make` のシェルが PostToolUse の前に終わっていて、持ち主の子にメインの前景の `make test` のシェル（取り出した部分が `make test`）だけが生きている
+- **WHEN** `a1` の呼び出しの PostToolUse のフックが走る
+- **THEN** `make test` のシェルの子孫は記録されず、ログに `record-miss` を含む 1 行が追記され、exit 0 で終わる
+
+#### Scenario: 引用符と改行を含むコマンドが一致する
+
+- **GIVEN** 裏で起動したコマンドが `'` と改行を含み、そのシェルが生きている
+- **WHEN** PostToolUse のフックが走る
+- **THEN** そのシェルがちょうど 1 本に決まり、その子孫が入力の `agent_id` の持ち主の欄で記録される
+
+### Requirement: 突き合わせたシェルの本数で持ち主の欄を決める
+
+今の呼び出しのシェルがちょうど 1 本に決まれば、持ち主の欄に入力の `agent_id`（無ければ `main`）を書くものとする（SHALL）。2 本以上なら全部の子孫を持ち主の欄 `-` で記録するものとする（SHALL）。1 本も見つからなければ記録せず、ログに `record-miss` を含む 1 行を残すものとする（SHALL）。
 
 #### Scenario: 同じコマンドを並行に裏で起動した
 
-- **GIVEN** サブエージェント `a1` と `a2` が同じコマンドを同時に裏で起動し、持ち主の子に引数が一致するシェルが 2 本ある
+- **GIVEN** サブエージェント `a1` と `a2` が同じコマンドを同時に裏で起動し、持ち主の子に取り出した部分が一致するシェルが 2 本ある
 - **WHEN** `a1` の呼び出しの PostToolUse のフックが走る
 - **THEN** 2 本のシェルの子孫が持ち主の欄 `-` で記録される
 
 #### Scenario: シェルが見つからない
 
-- **GIVEN** 持ち主の Claude Code の子に、引数が `tool_input.command` を含むシェルが無い
+- **GIVEN** 持ち主の Claude Code の子に、取り出した部分が `tool_input.command` と一致するシェルが無い
 - **WHEN** PostToolUse のフックが走る
 - **THEN** 何も記録せず、ログに `record-miss` を含む 1 行が追記され、exit 0 で終わる
 
 ### Requirement: サブエージェント終了時に、そのサブエージェントが記録した終わったシェルの子孫を止める
 
-worktree プラグインは SubagentStop のフックで、持ち主の欄が入力の `agent_id` と同じ記録のうち、記録したシェル（PID と開始時刻の組）がもう存在せず、記録したプロセスが同じ PID・同じ開始時刻・同じコマンド名で生きているものを止めるものとする（SHALL）。止める処理は新しいセッションとして切り離して起動し、フックはすぐ exit 0 で戻るものとする（SHALL）。記録したシェルがまだ生きている記録、持ち主の欄が `main` か `-` か別の `agent_id` の記録は止めてはならない（SHALL NOT）。SubagentStop は記録のファイルを書き換えないものとする（SHALL）。
+worktree プラグインは SubagentStop のフックで、持ち主の欄が入力の `agent_id` と同じ記録のうち、記録したシェル（PID と開始時刻の組）がもう存在せず、記録したプロセスが同じ PID・同じ開始時刻・同じコマンド名で生きているものを止めるものとする（SHALL）。止める処理は新しいセッションとして切り離して起動し、フックはすぐ exit 0 で戻るものとする（SHALL）。記録したシェルがまだ生きている記録、持ち主の欄が `main` か `-` か別の `agent_id` の記録は止めてはならない（SHALL NOT）。SubagentStop は記録のファイルを書き換えないものとする（SHALL）。入力に `agent_id` が無いか空のときは、何も止めず、ログにも書かずに exit 0 で戻るものとする（SHALL。そのサブエージェントの記録はセッション終了時に止まる）。SubagentStop で止まるのは、記録の対象（環境変数が読めないプロセス）だけであり、目印を持つプロセスは止まらない。
 
 #### Scenario: TaskStop で止めたシェルの tail がサブエージェント終了時に止まる
 
