@@ -2117,7 +2117,7 @@ try:
     if codex_reader:
         os.execv(sys.executable, [sys.executable, "-B", codex_reader, "--keepalive",
                 os.environ["REC"], "stopped", str(now), os.environ["OWNER_WAIT"], force,
-                os.environ["KEEPALIVE_TEXT"]])
+                os.environ["KEEPALIVE_TEXT"], str(math.ceil(stopped_at + int(os.environ["OWNER_WAIT"])))])
     # The main conversation's log was chosen by the caller (main_transcript); only that file is read.
     files = [os.environ["MAIN_LOG"]]
     last_request = None
@@ -2224,7 +2224,8 @@ keepalive_child() {
   ! received_dependency_stop "$f" || { keepalive_note "$f" "skipped not-stopped"; return 0; }
   if [ "$child_cli" = codex ]; then
     [ "$uuid" = "$(es_get "$f" stop_uuid)" ] || { keepalive_note "$f" "skipped no-transcript"; return 0; }
-    out="$(codex_keepalive_send "$f" "$name" "$wt" "$text" "${why#ok }")"
+    local eligible="${why#ok }"
+    out="$(codex_keepalive_send "$f" "$name" "$wt" "$text" "${eligible% *}" "${eligible##* }")"
   else
     out="$(launcher_run "$name" keepalive "$wt" "$text")"
   fi

@@ -213,7 +213,7 @@ def owner_records(session):
                        message=dict(content=text))
 
 
-def keepalive(record, mode, now, owner_wait, force, prompt):
+def keepalive(record, mode, now, owner_wait, force, prompt, stop_deadline=None):
     background = mode == "background"
     state = record["turn_state"]
     if background:
@@ -275,10 +275,10 @@ def keepalive(record, mode, now, owner_wait, force, prompt):
             return "no-transcript"
         if size >= force:
             return "too-large"
-    result = "ok " + session["turn_id"]
-    if background:
-        result += f" {min(request_epoch + 1800, wait_deadline)}"
-    return result
+    deadline = wait_deadline if background else stop_deadline
+    if deadline is None or now >= deadline:
+        return "expired"
+    return f"ok {session['turn_id']} {min(request_epoch + 1800, deadline)}"
 
 
 if __name__ == "__main__":
@@ -286,8 +286,9 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["--last-request"]:
             print(last_request_epoch(read_session(*sys.argv[2:])))
         elif sys.argv[1:2] == ["--keepalive"]:
-            path, mode, now, limit, force, prompt = sys.argv[2:]
-            result = keepalive(json.loads(Path(path).read_text()), mode, int(now), int(limit), int(force), prompt)
+            path, mode, now, limit, force, prompt, *deadline = sys.argv[2:]
+            result = keepalive(json.loads(Path(path).read_text()), mode, int(now), int(limit), int(force), prompt,
+                               int(deadline[0]) if deadline else None)
             print(result)
             sys.exit(0 if result.startswith("ok ") else 1)
         else:

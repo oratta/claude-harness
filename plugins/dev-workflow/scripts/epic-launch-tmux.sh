@@ -312,10 +312,18 @@ EOF_PANES
     *) echo 'failed observe'; return 1 ;;
   esac
   if [ "$child_cli" = codex ]; then
-    local identity
-    if { [ -z "${EPIC_CODEX_HANDLE:-}" ] || [ "$pane" = "$EPIC_CODEX_HANDLE" ]; } \
-      && identity="$(codex_check foreground "$1" tmux "$pane")" && pane_ready "$pane" && since="$(codex_send_time)" \
-      && type_line "$pane" "$2" && codex_confirm none "$1" tmux "$pane" "$since" "$2" "$identity"; then
+    local identity now
+    if ! { [ -z "${EPIC_CODEX_HANDLE:-}" ] || [ "$pane" = "$EPIC_CODEX_HANDLE" ]; } \
+      || ! identity="$(codex_check foreground "$1" tmux "$pane")" || ! pane_ready "$pane" || ! since="$(codex_send_time)"; then
+      echo 'failed send'; return 1
+    fi
+    if [ -n "${EPIC_CODEX_KEEPALIVE_DEADLINE:-}" ]; then
+      now="$(date +%s)" || { echo 'failed observe'; return 1; }
+      if ! [ "$now" -lt "$EPIC_CODEX_KEEPALIVE_DEADLINE" ]; then
+        echo 'skipped out-of-window'; return 0
+      fi
+    fi
+    if type_line "$pane" "$2" && codex_confirm none "$1" tmux "$pane" "$since" "$2" "$identity"; then
       echo sent; return 0
     fi
     echo 'failed send'; return 1

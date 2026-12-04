@@ -1158,3 +1158,13 @@ stuck_codex_screen() {
   [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
   [ "$(calls '^tmux send-keys')" -eq 8 ]
 }
+
+@test "Codex pane: expired keepalive deadline after terminal observation prevents typing" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  export EPIC_CODEX_KEEPALIVE_DEADLINE=1
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped out-of-window' ]
+  [ "$(calls '^tmux capture-pane ')" -ge 1 ]
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+}

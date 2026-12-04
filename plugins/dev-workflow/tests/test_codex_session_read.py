@@ -147,16 +147,19 @@ class RolloutTests(unittest.TestCase):
                 self.write()
                 args = ("background",) if background else ()
                 prompt = self.command("child-log-read.py", "--keepalive-text", *args).stdout.rstrip("\n")
-                def check(age):
+                def check(age, stop_deadline=1796001123):
                     return subprocess.run(
                         [sys.executable, "-B", str(SCRIPTS / "codex-session-read.py"),
                          "--keepalive", str(record), "background" if background else "stopped",
-                         str(1795996800 + int(at[17:19]) + age), "43200", "150000", prompt],
+                         str(1795996800 + int(at[17:19]) + age), "43200", "150000", prompt,
+                         *([] if background else [str(stop_deadline)])],
                         text=True, capture_output=True)
                 for age, status in ((1499, 1), (1500, 0), (1799, 0), (1800, 1)):
                     result = check(age)
                     self.assertEqual(result.returncode, status, (age, result.stdout, result.stderr))
+                self.assertEqual(check(1500).stdout.strip(), f"ok 1 {1795996800 + int(at[17:19]) + 1800}")
                 if not background:
+                    self.assertEqual(check(1500, 1795998400).stdout.strip(), "ok 1 1795998400")
                     record.write_text(json.dumps(dict(data, stop_uuid="wrong")))
                     self.assertEqual(check(1500).stdout.strip(), "no-transcript")
                     record.write_text(json.dumps(data))
