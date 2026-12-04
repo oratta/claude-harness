@@ -23,8 +23,8 @@ STATUS = re.compile(r"\S+(?: +\w+)? · (?:~(?:/|$)|/|…/).*")
 DIALOG = re.compile(r"Choose how you want to use Codex\.?|Trust this folder\?|"
                     r"(?:press )?enter to (?:select|confirm|continue)(?: · esc to cancel)?|"
                     r"esc to cancel", re.I)
-BUSY = re.compile(r"(?:[•✶] +)?(?:Working|Thinking)[^()]*\([^)]*esc to interrupt\)|"
-                  r"esc to interrupt(?: · tab to queue message)?|tab to queue message", re.I)
+BUSY_PROGRESS = re.compile(r"(?:[•✶] +)?(?:Working|Thinking)[^()]*\([^)]*esc to interrupt\)", re.I)
+BUSY_HINT = re.compile(r"esc to interrupt(?: · tab to queue message)?|tab to queue message", re.I)
 PLACEHOLDER_TEXT = "› Ask Codex to do anything"
 PLACEHOLDER = "\x1b[2mAsk Codex to do anything\x1b[0m"
 
@@ -55,15 +55,17 @@ def screen_reason(mode, raw, expected=None):
                      (expected is not None and re.fullmatch(WARNING, footer)))
     status_index = next((i for i in range(len(visible) - 2, composer_index or 0, -1)
                          if STATUS.fullmatch(visible[i][2].strip())), None)
+    status_tail = []
     if composer_index is not None and status_index is not None and footer_ok:
         composer_row = visible[composer_index][0]
         controls = [line for _, line in rows[start:composer_row]]
-        controls.extend(line for _, _, line in visible[status_index + 1:-1])
+        status_tail = [line for _, _, line in visible[status_index + 1:-1]]
     else:
         controls = [line for _, line in rows[start:]]
     if any(DIALOG.fullmatch(line.strip()) for line in controls):
         return "skipped dialog"
-    if any(BUSY.fullmatch(line.strip()) for line in [*controls, footer]):
+    if (any(BUSY_PROGRESS.fullmatch(line.strip()) for line in [*controls, *status_tail, footer])
+            or any(BUSY_HINT.fullmatch(line.strip()) for line in [*controls, footer])):
         return "skipped busy"
     if draft and draft != expected:
         return "skipped input-not-empty"

@@ -83,6 +83,8 @@ class RolloutTests(unittest.TestCase):
             status = "  GPT-6.2-Sol default · /work · Trust this folder?"
             footer = "  ← for agents · ? for shortcuts"
             self.assertEqual(reason(["›", status, footer]), "ready")
+            for title in ("Trust this folder?", "esc to interrupt"):
+                self.assertEqual(reason(["›", status, "  " + title, footer]), "ready")
             message = "Explain esc to interrupt and enter to confirm"
             self.assertEqual(reason(["› " + message, status, footer], message), "retained")
             self.assertEqual(reason(["Trust this folder?", "›", status, footer]), "skipped dialog")
