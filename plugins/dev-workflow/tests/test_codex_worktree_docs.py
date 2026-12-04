@@ -730,13 +730,14 @@ class WorktreeDocsTests(unittest.TestCase):
         plugin = ROOT/'plugins/dev-workflow'
         startup = TRIAL_START.read_text().split('## 開始時の版検査', 1)[1].split('## 委譲', 1)[0]
         provider = (plugin/'references/develop-providers/codex.md').read_text().split('## op:role-start', 1)[0]
-        link = 'epic-child-stop.md#開始時の版検査で停止する'
-        for guide in (startup, provider):
-            self.assertIn(link, guide)
+        anchor = '#開始時の版検査で停止する'
+        self.assertIn('](' + anchor + ')', startup)
+        self.assertIn('codex-trial-start.md' + anchor, provider)
         self.assertIn('開始時の `continue` では試験を始めない', startup)
         self.assertIn('exit 0 の `continue` では進む', startup)
         stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
-        section = stop.split('## 開始時の版検査で停止する', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('codex-trial-start.md' + anchor, stop)
+        section = startup.split('### 開始時の版検査で停止する', 1)[1]
         for token in ('子 issue', '判定結果', '停止理由', '必要な操作', '確認条件',
                       '診断投稿', '投稿に失敗', '未記録', '止まった理由:',
                       '最終非空行', '状態: 主の返事待ち', '承認・委任'):
@@ -756,7 +757,7 @@ class WorktreeDocsTests(unittest.TestCase):
             self.assertIn(token, turn)
         stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
         state = stop.split('## 毎ターンの入力と状態行', 1)[1].split('\n## ', 1)[0]
-        for token in ('../SKILL.md#ループの終わり', 'マージ依頼を書く直前',
+        for token in ('../SKILL.md#ループの終わり', 'マージ依頼の直前',
                       '先頭行と定型の止まり', '引用・コード外の最終非空行'):
             self.assertIn(token, state)
         merge_wait = next(line for line in stop.splitlines() if line.startswith('  - マージ待ち:'))
