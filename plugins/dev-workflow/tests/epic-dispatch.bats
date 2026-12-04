@@ -2044,8 +2044,8 @@ plan_case() {
   [ "$status" -eq 0 ]
   [ "$output" = "launched 12" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   line="$(grep '^the worktree of 11 is gone' "$BATS_TEST_TMPDIR/stderr")"
-  [[ "$line" == *"$BATS_TEST_TMPDIR/work/issue-11"* ]]
-  [[ "$line" == *"epic-dispatch.sh reap oratta/claude-harness#11"* ]]
+  [[ "$line" == *"$BATS_TEST_TMPDIR/work/issue-11"* ]] || return 1
+  [[ "$line" == *"epic-dispatch.sh reap oratta/claude-harness#11"* ]] || return 1
   [ -e "$(rec_of 1122 11)" ]
   [ "$(calls "^git -C $BATS_TEST_TMPDIR/work/issue-11 ")" -eq 0 ]
   [ "$(calls 'issues/11 --jq .body')" -eq 0 ]
@@ -2070,7 +2070,7 @@ plan_case() {
   EPIC_DISPATCH_CLONES="o/r=$c" run dispatch launch 400 o/r#12
   [ "$output" = "launched o/r#12" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   line="$(grep '^the worktree of o/r#11 is gone' "$BATS_TEST_TMPDIR/stderr")"
-  [[ "$line" == *"epic-dispatch.sh reap o/r#11"* ]]
+  [[ "$line" == *"epic-dispatch.sh reap o/r#11"* ]] || return 1
 }
 
 @test "launch overlap: a child without the field starts when only gone children remain (#1925)" {
@@ -2100,7 +2100,7 @@ plan_case() {
   rm -rf "$BATS_TEST_TMPDIR/work/issue-11"
   run dispatch launch 400 13
   [ "$output" = "launched 13" ]
-  ! grep -q 'overlap between running children' "$BATS_TEST_TMPDIR/stderr"
+  ! grep -q 'overlap between running children' "$BATS_TEST_TMPDIR/stderr" || return 1
 }
 
 @test "launch overlap: an own record with an empty worktree stays, unchanged, when the child is deferred" {
