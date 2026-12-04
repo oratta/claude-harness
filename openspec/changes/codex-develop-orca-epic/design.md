@@ -213,6 +213,20 @@ PR #1886 で達成した条件の対応表・証拠 URL を代表 issue に残�
 
 親は `wait --watch-stopped` の現世代・送り手の条件でこの状態を拾う。親または起動時の入力から始まったターンは停止として拾い、停止理由から既存のマージ待ちの手順に従う。主が子タブで直接入力したターンは既存の時間条件を満たしたときの `owner-away` の対象になる。停止を拾う段階と子の完了は別の判定で、親は記録先の close を引き続き見張る。親が close を見た場合は `epic-loop.md` の既存の `closed` の手順に従う。完了印が無い場合の `--watch-done` の推定は、記録先が `completed` で閉じて既存の時間条件を満たし、Codex の現行ターンが終了して最後の活動からも既存の時間が経った `running` の子が対象。受領済みの `stopped-seen` は対象に含み、未受領の `stopped` は含まない。発言の先頭行やゲートのラベルで完了にせず、既存の停止検知・マージ権限・完了推定を使う。
 
+### Codex 親の起動元と見張り、子の開始停止（群 20）
+
+[候補 `b05db021` の群 6.4 実機結果](https://github.com/oratta/claude-harness/issues/1917#issuecomment-7398550845) の介入 2・3 と介入 4 の後半を扱う。
+
+- **Codex 親の cache からの子の起動**。試験の親 #36 は 00:49:29Z に実読込 cache の `epic-dispatch.sh launch --cli codex 36 33` を実行し、exit 1・`hook_runtime_dependency_source_unverified` を得た。dispatch の `codex_hook_preflight` が自分と同じ plugin の runtime を呼び、resolver の `cache_source` は最初に Claude の `installed_plugins.json` を要求する。一方、試験準備が登録・検証するのは一時 `CODEX_HOME` の Codex local marketplace とその `dev-workflow/local` cache である。親の実読込 cache、子の選択 home、手順書の比較用 checkout はそれぞれ別の値になり得る。
+- **Codex 親の見張り**。親 #36 は起動前に Codex 対応の `op:epic-watch` 本文を読んだ。00:56:25Z に見張りが実行 ID `45914` と `wait limit 1495 (parent cache codex)` を返し、01:06:44Z の回収でも同じ ID が実行中だった。親は子タブでの回答依頼と結果未回収の報告を最終発言にして 01:07:02Z にターンを閉じた。通知による復帰は観測されず、操作者が再確認を促した後、01:53:33Z に同じ ID の timeout・exit 2 を回収した。実行 ID を待つ機能も同一ターンの規則も既にあった。共有ループの報告箇所には背景通知を前提にターンを終える案内があり、その時点で Codex 対応を直接適用する案内が弱かった。原因は、起動前の読取欠落や wait 自体の停止で説明できず、子タブへの依頼を出す段で通知復帰の条件を確かめずに最終発言へ進んだことにある。
+- **Codex 子の開始時の版検査**。Claude 親 #37 の下の子 [#35](https://github.com/oratta/codex-develop-trial/issues/35) は、00:53:54Z に印の tuple 不一致と exit 0・`continue` を観測した。[版検査の診断](https://github.com/oratta/codex-develop-trial/issues/35#issuecomment-7397273356) は投稿済みだったが、停止と再開に要る操作の記録は無かった。rollout の 00:54:07Z の最終発言には実際には状態行があり、値は `状態: 作業報告` だった。既存の `wait --watch-stopped` はその値を検証済みの依存待ち以外では停止として拾わない。共通開始手順は `continue` で試験を始めないと定めているが、その分岐から停止記録と最終状態の具体的な手順に接続していない。同じ記録先の印が上書きされたのは操作者の誤りであり、群 18 の印の発行・照合規則は維持する。
+
+Codex local cache 経路では、読込 cache を所有する home の Codex 導入情報で、実 cache、plugin ID、唯一の local marketplace 登録元を対応させる。登録された checkout の marketplace 名と双方の plugin の相対 source、現在の commit、対象の追跡ファイル集合と内容を照合する。`local` というディレクトリ名自体には版の意味を持たせず、cache のファイル集合・内容と secret guard のシェル・Python の両方を同じ commit に結び付ける。欠落・曖昧・版や内容の違い・範囲外の実体は既存形式で停止する。親の実 cache からの準備と、その root を使う adapter は共通 resolver で同じ guard を解決する。候補の試験証跡だけによる許可、子の home や比較 checkout からの推測、dispatch の起動元変更は許可しない。既存の Claude 登録 cache、marketplace/checkout の判定は維持する。[#1880](https://github.com/oratta/claude-harness/issues/1880) は Claude の cache 配置での依存解決全体を追う。群 20 の対象は Codex local marketplace の出所照合と親からの子起動であり、Claude 子のレビューで #1880 が再現した結果は別に記録する。
+
+見張り開始時と、子の途中結果や主への依頼を報告する直前に、共有ループから Codex の `op:epic-watch` の復帰条件へ直接つなぐ。試行した Codex ホストでは実行 ID が返るだけでは通知復帰が成立しない。主への子タブの依頼はターンを閉じない途中報告で届け、元の ID の stdout 全行・stderr・exit を同じターンで回収し、通常の結果処理へ進む。回収と通知復帰がともに不能な場合は、見張り対象・未回収 ID・理由を親の記録先に残して中断する。ハンドルのポーリングが継続中を返すことは、回収不能の根拠にしない。既存の待機上限・純粋な timeout の扱いと、復帰を確認できる Claude の通知待ちは維持する。
+
+候補試験の共通開始手順で、`nested` の子が開始時の `check` で進めず再開に操作が要る分岐から、停止記録と最終状態の手順を直接参照する。子の issue に判定結果・停止理由・再開に要る操作と確認条件を残し、最終発言の末尾に `止まった理由:`、最終非空行に `状態: 主の返事待ち — <開始時に必要な操作>` を書く。版検査の診断投稿はこの停止記録を兼ねず、許容や委任の対象となる停止の印も使わない。投稿に失敗した場合は失敗と未記録の理由を明示して停止を伝える。親は現行ターンの既存の停止同期を使い、起動入力または親入力なら `stopped`、主の直接入力なら既存の `owner-away` 条件を適用する。開始許可が確認できるまで開始・委譲しない。単発や途中の `continue` の判定には既存の規則を使う。
+
 ## 実機手順
 
 ### 題材・承認・準備
@@ -269,6 +283,8 @@ claude 無し試験は repo 外の専用 bin に codex/git/gh/python3/bash/jq/rg
 ### 証拠と数え方
 
 群 6.4 の Codex 親・Claude 親それぞれの下で、ゲート合格後に主へマージを頼んだ Codex 子の現行 thread の最終発言を同じ PR/HEAD と照合する。先頭のマージ依頼と最終非空行の `状態: 主の返事待ち — …`、親が拾った状態の扱い、主の操作で記録先が `completed` で閉じて親の完了条件に進んだことを時系列で記録する。記録先が開いている間の待ちと close 後の結果を観測し、先頭行か状態行が欠ける場合はゲートが通っていても報告書式の確認は未達とする。
+
+群 20 の機械検査後、群 6.4 の Codex 親を一時 home の実読込 cache で取り直す。同じ cache の dispatch で Codex 子を起動し、親の各見張りの実行 ID・終端と親ターンを照合する。主の所定の子タブでの返事とマージを待ち、親への追加の起こし直しや起動元の切替を挟まず、子の close から親の完了条件確認まで進むことを記録する。修正確認用の開始時 `continue` の負例は正常完走と別に取り、停止コメント、現行子ターン末尾、親の `stopped` を対応付ける。外部の手順や部品に阻まれた場合は、その試行を未達として理由を残す。
 
 群 6.3 の tmux・Orca と群 6.4 の両親の下で、Codex 子の初回入力と reply が各現行 thread に操作者の Enter なしで到達したことを、端末観測・状態記録・入力イベントで照合する。reply 再起動では新しい thread と保存 account/home の対応も見る。初回と再起動の入力に候補の四項目、子 issue URL、共通手順への指示が届き、追加の親 reply なしで、子自身が固定照合を経て、その URL と `--preview-worktree` 付きの開始時検査で exit 0・`preview` を得ることを採取する。群 6.3・6.4 のこの確認には main と手順の指紋が異なる候補を使う。main と同じ指紋での `same` は開始できる条件として記録する。Orca は ready、送信受理、実入力をそれぞれ確認する。Claude の役を使った試行は役の実読込元を記録する。採取した試験用パスは配布文書に固定しない。
 
