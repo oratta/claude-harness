@@ -144,3 +144,23 @@ same_as_base() {
   { asst false 0 0 250000 60; } > "$T"
   [[ "$(STATUSLINE_RESTART_LINE_TOKENS=100000 line2 "$T" 20)" == *"（再起動 68%）"* ]] || return 1
 }
+
+# R は整数に丸められているので、使用分が小さく文脈も小さいときは線の誤差が大きい。誤った線を出さない
+@test "line: R=100 (used rounds to 0) hides the line" {
+  { asst false 0 0 250000 60; } > "$T"
+  same_as_base "$T" 100 || return 1
+}
+
+@test "line: hidden when C is below L/10 (rounding error of R above 5 points), shown at the boundary" {
+  { asst false 0 0 19000 60; } > "$T"        # L/C = 10.5 -> 誤差 ±5.3
+  same_as_base "$T" 99 || return 1
+  { asst false 0 0 20000 60; } > "$T"        # L/C = 10 -> 境目は出す
+  [[ "$(line2 "$T" 99)" == *"（再起動 90%）"* ]] || return 1   # 100-1*200000/20000
+}
+
+@test "line: the 100k line tolerates a smaller C than the 200k line" {
+  { asst false 0 0 10000 7200; } > "$T"      # キャッシュ切れ: L=10万, L/C=10
+  [[ "$(line2 "$T" 99)" == *"（再起動 90%）"* ]] || return 1
+  { asst false 0 0 10000 60; } > "$T"        # キャッシュ継続: L=20万, L/C=20 -> 出さない
+  same_as_base "$T" 99 || return 1
+}
