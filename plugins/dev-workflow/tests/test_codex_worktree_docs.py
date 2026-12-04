@@ -701,6 +701,11 @@ class WorktreeDocsTests(unittest.TestCase):
         self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
         self.assertIn('procedure-comparison-unavailable', readme)
 
+    def test_terminal_trial_issues_both_marks_before_the_first_start_check(self):
+        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
+        self.assertRegex(guide, r"子 A の URL.*子 B の URL.*両方の印を発行[\s\S]+子 A の開始時の版検査")
+        self.assertIn('各子自身の記録先に開始時の版検査の exit 0 と `preview`', guide)
+
     def test_terminal_trial_preserves_existing_trust_argument(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
         launch = '"$dispatch" launch --cli codex "$trial_epic" "$trial_child"'

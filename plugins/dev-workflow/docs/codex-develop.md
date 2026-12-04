@@ -415,6 +415,11 @@ trust_level = "trusted"
 親シェルで export した値を dispatch が初回と再起動の子に渡す。
 `trial_launcher` は `orca` または `tmux`、`trial_epic` と `trial_child` は承認済みの試験 issue 番号。
 
+同じ候補で二件以上の子を起動する。まず、子 A の URL、子 B の URL の順に両方の印を発行し、
+発行順・時刻・完全 URL と各 `mark-preview` の終了コードを控える。両方の exit 0 を確認してから
+子 A、子 B の順に以下の起動ブロックを実行する。この順であれば、子 A の開始時の版検査より前に
+子 B の印が発行されていることを確認できる。群 6.4 の混在試験でも Codex の子に同じ順序を使う。
+
 ```bash
 (
   export CLAUDE_ACCOUNTS_FILE="${trial_registry:?試験登録簿の絶対パス}"
@@ -444,8 +449,8 @@ trust_level = "trusted"
 子自身が共通手順の固定コマンドで、選択した一時 home
 （再起動では保存した account/home）と実読込 cache を含めて照合する。
 同じ `record_url` と `--preview-worktree "$preview_worktree"` を開始時の版検査に渡し、
-`preview` または `same` をその子の記録に残す。別の子は先の子の開始時の判定を確認してから、
-次の子の URL で印を発行して起動する。ready 失敗時の再試行も同じ証跡を使う。
+各子自身の記録先に開始時の版検査の exit 0 と `preview` の結果を残す。
+ready 失敗時の再試行も同じ証跡を使う。
 候補の値が欠けた入力を後の reply で補った試行は未達とする。
 
 各 launcher で初回と再起動の直後に、dispatch が保存した起動情報を読み取る。
