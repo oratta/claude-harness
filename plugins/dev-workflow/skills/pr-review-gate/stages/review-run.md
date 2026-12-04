@@ -108,7 +108,7 @@ G はサブエージェントなので [op:role-start](../../../references/devel
 
 **Codex を呼んだら、その Codex thread の thread_id を return に書く**（`codex exec` は出力ヘッダの `session id:` の値、companion は結果の `threadId`。取れなかったらそう書く）。本体はこれを記録先の `Codex 消費: <thread_id> -` として残し、PR トークン上限の計測に入れる（G の Claude トランスクリプトには Codex の消費が入らないため。手順の正本は `skills/develop/references/pr-token-budget.md`）。
 
-Codex の出力全文を本体に流さない。`変更点の一覧`・`照合表`・`ハンク被覆` と構造化された指摘一覧だけを G が読み、本体には要約だけ返す。
+切替: `references/review-switch-claude.md`。Codex の出力全文を本体に流さない。`変更点の一覧`・`照合表`・`ハンク被覆` と構造化された指摘一覧だけを G が読み、本体には要約だけ返す。
 
 ### Codex の起動と完了確認（待ちでターンを終えない）
 
