@@ -48,14 +48,15 @@ def unquoted_blocks(text):
     lines = []
     fence = None
     for line in text.splitlines(keepends=True):
-        marker = re.match(r"[ \t]*(`{3,}|~{3,})", line)
+        marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
         if marker:
             run = marker[1]
             if fence is None:
                 fence = run
-            elif run[0] == fence[0] and len(run) >= len(fence):
+            elif run[0] == fence[0] and len(run) >= len(fence) and not marker[2].strip():
                 fence = None
-        elif fence is None and not line.lstrip().startswith(">"):
+        elif (fence is None and not line.lstrip().startswith(">")
+              and len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(" ")) < 4):
             lines.append(line)
             continue
         if lines:

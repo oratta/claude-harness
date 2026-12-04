@@ -282,6 +282,17 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stderr)
         self.assertIn(f"{ident} 「前の発言」を読みました。 今回の変更を 許容します", check.stdout)
 
+    def test_code_blocks_do_not_authorize_approval(self):
+        for text in ("例:\n\n    マージしてよい",
+                     "例:\n\n\tマージしてよい",
+                     "```text\n```python\nマージしてよい\n````` "):
+            self.start(text)
+            self.finish("了解")
+        self.write()
+        for args in ((), ("--locate",)):
+            check = self.owner(*args, THREAD, "マージしてよい")
+            self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+
     def test_relay_matches_stop_url_in_visible_commentary(self):
         self.start("作業を始めて")
         stop_at = self.rows[-1]["timestamp"]
