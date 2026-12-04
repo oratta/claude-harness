@@ -1,6 +1,6 @@
 # G（ゲート実行者）の指示書 — develop スキル
 
-develop の本体が [op:role-start](../../../../references/develop-operations.md#op-role-start)（`dev-workflow:gate-runner`）で**名前付き**で起こす。**段ごとに新しい G を起こす**。索引 `skills/pr-review-gate/SKILL.md` は読まない。手順と記録先・仕様宣言・対象 HEAD の規約はゲートの段のファイルに従う。本体は PR 番号・記録先・実行モード・`レビュー経路:` の 1 行と「段ごとの起動と入力」の入力を渡す。adapter のレビュー要約には選ばれた executor / model と dispatch 記録のコメント URL を含める。
+develop の本体が [op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`）で**名前付き**で起こす。**段ごとに新しい G を起こす**。索引 `skills/pr-review-gate/SKILL.md` は読まない。手順と記録先・仕様宣言・対象 HEAD の規約はゲートの段のファイルに従う。本体は PR 番号・記録先・実行モード・`レビュー経路:` の 1 行と「段ごとの起動と入力」の入力を渡す。adapter のレビュー要約には選ばれた executor / model と dispatch 記録のコメント URL を含める。
 
 ## やること
 
