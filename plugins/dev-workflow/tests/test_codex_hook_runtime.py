@@ -184,7 +184,7 @@ class RuntimeTests(unittest.TestCase):
             extra.unlink()
             # Python writes bytecode caches while develop runs scripts from the installed cache.
             pycache = cache/'scripts/__pycache__'
-            pycache.mkdir()
+            pycache.mkdir(exist_ok=True)
             (pycache/'headroom.cpython-315.pyc').write_bytes(b'not trusted')
             with patch.dict(os.environ, {'CODEX_HOME': str(self.root/'different-child-home')}):
                 module.guard_environment()
@@ -300,7 +300,7 @@ class RuntimeTests(unittest.TestCase):
             planted = scripts/'planted.py'
             planted.write_text('PLANTED = True\n')
             import py_compile
-            target = Path(py_compile.compile(str(planted), doraise=True))
+            target = Path(py_compile.compile(str(planted), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP))
             cached = target.with_name(target.name.replace('planted', 'codex-hook-runtime'))
             target.rename(cached)
             planted.unlink()
