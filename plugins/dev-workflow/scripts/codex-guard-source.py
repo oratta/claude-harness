@@ -126,10 +126,19 @@ def cache_source(plugin):
     if not {*required, manifest_path}.issubset(tracked):
         fail('missing')
     expected = {path.relative_to(workflow) for path in tracked if path.is_relative_to(workflow)}
-    actual = {path.relative_to(plugin) for path in plugin.rglob('*')
-              if (path.is_symlink() or not path.is_dir())
-              and not (claude and path == plugin/'.in_use' and not path.is_symlink())
-              and not bytecode_cache(path)}
+    actual = set()
+    for directory, dirs, files in os.walk(plugin):
+        directory = Path(directory)
+        # Claude owns this marker at the version root. A symlink is still compared.
+        if claude and directory == plugin and not (plugin/'.in_use').is_symlink():
+            if '.in_use' in dirs:
+                dirs.remove('.in_use')
+            if '.in_use' in files:
+                files.remove('.in_use')
+        actual.update((directory/name).relative_to(plugin) for name in dirs
+                      if (directory/name).is_symlink())
+        actual.update((directory/name).relative_to(plugin) for name in files
+                      if not bytecode_cache(directory/name))
     if not expected or actual != expected:
         fail('content_mismatch')
     for relative, oid in tracked.items():

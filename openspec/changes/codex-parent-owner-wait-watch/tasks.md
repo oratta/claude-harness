@@ -4,7 +4,7 @@
 
 ## 2. Claude の版別キャッシュの照合
 
-- [ ] 2.1 Claude の版別キャッシュ直下の実ディレクトリ `.in_use` と配下を既存の内容照合から除く。確認は `python3 -B plugins/dev-workflow/tests/test_codex_hook_runtime.py` が exit 0。登録済みの版と一致する fixture で従来のファイル形式とプロセス番号のファイルを含むディレクトリ形式から同じ依存を解決できること、同じキャッシュに別の余分なファイルを加えると `content_mismatch` になることを検査する。別の階層、ルート直下の同名リンク、追跡ファイルの欠落・改変、Codex local キャッシュに除外が広がらないことも既存と追加の対照で確かめる。触る範囲: plugins/dev-workflow/scripts/codex-guard-source.py:95-151、plugins/dev-workflow/tests/test_codex_hook_runtime.py:117-333
+- [x] 2.1 Claude の版別キャッシュ直下の実ディレクトリ `.in_use` と配下を既存の内容照合から除く。確認は `python3 -B plugins/dev-workflow/tests/test_codex_hook_runtime.py` が exit 0。登録済みの版と一致する fixture で従来のファイル形式とプロセス番号のファイルを含むディレクトリ形式から同じ依存を解決できること、同じキャッシュに別の余分なファイルを加えると `content_mismatch` になることを検査する。別の階層、ルート直下の同名リンク、追跡ファイルの欠落・改変、Codex local キャッシュに除外が広がらないことも既存と追加の対照で確かめる。触る範囲: plugins/dev-workflow/scripts/codex-guard-source.py:95-151、plugins/dev-workflow/tests/test_codex_hook_runtime.py:117-333
 
 ## 3. 実機の受け入れ
 
