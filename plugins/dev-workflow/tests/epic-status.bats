@@ -100,6 +100,16 @@ row() { grep -E "^#$1 " <<<"$output"; }
   [[ "$(row 9)" == *"子"*"ゲート中"* ]]
 }
 
+@test "passed with failing or running checks waits on CI, not the parent" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 OPEN "agent-review:passed" '[{"status":"COMPLETED","conclusion":"FAILURE"}]'
+  pr 8 OPEN "agent-review:passed" '[{"status":"IN_PROGRESS"}]'
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *CI* ]]
+  [[ "$(row 8)" == *CI* ]]
+  [[ "$(row 7)" != *"マージ判断"* ]]
+}
+
 @test "passed plus parent-merge-approved is waiting for auto-merge" {
   issue 7 open; issue 8 open; issue 9 open
   pr 7 OPEN "agent-review:passed,parent-merge-approved" "$OK"

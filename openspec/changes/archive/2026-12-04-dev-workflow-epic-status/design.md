@@ -31,8 +31,8 @@
    - 記録の stop が `stopped-seen` で `told_uuid` が空でなく `stop_uuid` と同じ（親が主に伝え済み）→ 主
    - 記録の stop が `stopped` / `stopped-seen`（伝え済みでない）で、`blocked_by` に open の issue がある → 子（依存先 #X の完了待ち）
    - 記録の stop が `stopped` / `stopped-seen`（上のどれでもない）→ 親（止まりを親が受けて捌いている）
-   - PR が open で `agent-review:passed` があり未マージ → 親（`parent-merge-approved` もあれば理由を「自動マージの処理待ち」、無ければ「マージ判断」）
-   - PR が open でチェックが実行中か失敗 → CI
+   - PR が open でチェックが実行中か失敗 → CI（`agent-review:passed` が付いていても。CI が通るまで親は判断できない）
+   - PR が open で `agent-review:passed` があり未マージ（チェックは通っている）→ 親（`parent-merge-approved` もあれば理由を「自動マージの処理待ち」、無ければ「マージ判断」）
    - PR が open で `agent-review:failed` → 子（ゲート不合格・修正中）
    - PR が open でそれ以外（`passed` が無い）→ 子（ゲート中）
    - PR が無く `blocked_by` に open の issue がある → 子（依存先 #X の完了待ち）

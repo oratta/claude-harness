@@ -40,11 +40,15 @@ PR は `--state all` で上限 200 件を 1 回で取り、PR 本文で最初に
 
 ### Requirement: PR と依存から待ち先を決める
 
-上の 5 つのどれにも当たらなかったときは、次の順で最初に当たったものとする（MUST）。6 PR が open で `agent-review:passed` があり未マージなら「親」（`parent-merge-approved` もあれば理由は「自動マージの処理待ち」、無ければ「マージ判断」）。7 PR が open でチェックが実行中か失敗なら「CI」。8 PR が open で `agent-review:failed` があれば「子」（ゲート不合格・修正中）。9 PR が open でそれ以外なら「子」（ゲート中）。10 PR が無く `blocked_by` に open の issue があれば「子」（依存先の番号を理由に書く）。11 それ以外は「子」（作業中）。
+上の 5 つのどれにも当たらなかったときは、次の順で最初に当たったものとする（MUST）。6 PR が open でチェックが実行中か失敗なら「CI」（`agent-review:passed` が付いていても。CI が通るまで親はマージを判断できないため）。7 PR が open で `agent-review:passed` があり未マージ（チェックは通っている）なら「親」（`parent-merge-approved` もあれば理由は「自動マージの処理待ち」、無ければ「マージ判断」）。8 PR が open で `agent-review:failed` があれば「子」（ゲート不合格・修正中）。9 PR が open でそれ以外なら「子」（ゲート中）。10 PR が無く `blocked_by` に open の issue があれば「子」（依存先の番号を理由に書く）。11 それ以外は「子」（作業中）。
 
 #### Scenario: PR のゲート結果と CI で待ち先が分かれる
-- **WHEN** 3 つの子がそれぞれ、`agent-review:passed` の付いた open の PR、チェックが失敗中の open の PR、`agent-review:passed` が無い open の PR を持つ
+- **WHEN** 3 つの子がそれぞれ、`agent-review:passed` が付きチェックが通っている open の PR、`agent-review:passed` が無くチェックが失敗中の open の PR、`agent-review:passed` が無くチェックが通っている open の PR を持つ
 - **THEN** 待ちはそれぞれ「親」「CI」「子」である
+
+#### Scenario: passed が付いていてもチェックが赤か実行中なら CI
+- **WHEN** 子の PR が open で `agent-review:passed` が付き、チェックが失敗中か実行中である
+- **THEN** 待ちは「CI」で、「親」ではない
 
 #### Scenario: 起動前の子の依存待ち
 - **WHEN** 子の記録が無く、`blocked_by` に open の issue があり PR も無い
