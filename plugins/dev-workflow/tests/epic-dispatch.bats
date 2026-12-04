@@ -1932,14 +1932,52 @@ plan_case() {
   [ "$(grep -c 'could not .* of 12' "$BATS_TEST_TMPDIR/stderr")" -eq 0 ]
 }
 
-@test "launch overlap: a running child without the field is named on stderr as unreadable" {
+@test "launch overlap: a running child without the field is compared by its committed changes only (#1925)" {
   make_stub orca
   put_peer 11
   echo '本文だけ' > "$STUB_CFG/body_11"
+  echo a/x.sh > "$STUB_CFG/diff_11"
+  set_files 12 a/x.sh
   run dispatch launch 400 12
-  [ "$output" = "deferred 12 overlap 11=(unreadable)" ]
-  grep -qxF 'could not read the touched files of 11' "$BATS_TEST_TMPDIR/stderr"
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  grep -q '^could not read the touched files of 11.*comparing its committed changes only' "$BATS_TEST_TMPDIR/stderr"
   [ "$(grep -c 'could not diff the worktree of' "$BATS_TEST_TMPDIR/stderr")" -eq 0 ]
+  # 差分と重ならない候補は起動する
+  set_files 12 b/y.sh
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ] || { echo "$output"; false; }
+  grep -q '^could not read the touched files of 11.*comparing its committed changes only' "$BATS_TEST_TMPDIR/stderr"
+  # 差分が空なら、どの候補も起動する
+  rm -f "$(rec_of 400 12)" "$STUB_CFG/diff_11"
+  set_files 12 a/x.sh
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ] || { echo "$output"; false; }
+  grep -q '^could not read the touched files of 11.*comparing its committed changes only' "$BATS_TEST_TMPDIR/stderr"
+  # 本文を取れない相手も、欄の無い相手と同じく差分だけで比べる
+  rm -f "$(rec_of 400 12)" "$STUB_CFG/body_11"
+  touch "$STUB_CFG/body_fail_11"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ] || { echo "$output"; false; }
+  grep -q '^could not read the touched files of 11.*comparing its committed changes only' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "launch overlap: a running child whose field and diff both cannot be read is unreadable (#1925)" {
+  make_stub orca
+  put_peer 11
+  echo '本文だけ' > "$STUB_CFG/body_11"
+  touch "$STUB_CFG/diff_fail_11"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=(unreadable)" ] || { echo "$output"; false; }
+  grep -q 'could not diff the worktree of 11' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "launch overlap: a child without the field also waits for a running child without the field (#1925)" {
+  make_stub orca
+  put_peer 11
+  echo '本文だけ' > "$STUB_CFG/body_11"
+  echo '本文だけ' > "$STUB_CFG/body_12"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 files-unreadable 11" ] || { echo "$output"; false; }
 }
 
 @test "launch overlap: a child that waits for the candidate does not defer it" {
@@ -1993,6 +2031,76 @@ plan_case() {
   echo b/y.sh > "$STUB_CFG/diff_12"
   run dispatch launch 400 13
   grep -q '^overlap between running children: 11 and 12: b/y.sh$' "$BATS_TEST_TMPDIR/stderr"
+}
+
+# --- launch: worktree が消えた子は重なりの相手にしない（#1925） ---
+
+@test "launch overlap: a child whose worktree is gone is not compared, and the reap command is on stderr (#1925)" {
+  make_stub orca
+  put_peer 11
+  echo '本文だけ' > "$STUB_CFG/body_11"
+  rm -rf "$BATS_TEST_TMPDIR/work/issue-11"
+  run dispatch launch 400 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "launched 12" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  line="$(grep '^the worktree of 11 is gone' "$BATS_TEST_TMPDIR/stderr")"
+  [[ "$line" == *"$BATS_TEST_TMPDIR/work/issue-11"* ]] || return 1
+  [[ "$line" == *"epic-dispatch.sh reap oratta/claude-harness#11"* ]] || return 1
+  [ -e "$(rec_of 1122 11)" ]
+  [ "$(calls "^git -C $BATS_TEST_TMPDIR/work/issue-11 ")" -eq 0 ]
+  [ "$(calls 'issues/11 --jq .body')" -eq 0 ]
+  [ "$(grep -c 'could not read the touched files of 11' "$BATS_TEST_TMPDIR/stderr")" -eq 0 ]
+  # 予定が重なっていても比べない
+  rm -f "$(rec_of 400 12)" "$STUB_CFG/body_11"
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ] || { echo "$output"; false; }
+  grep -q '^the worktree of 11 is gone' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "launch overlap: the reap command for a gone child of another repository has its owner and repo (#1925)" {
+  make_stub orca
+  c="$(xclone flat git@github.com:o/r.git)"
+  set_repos "repo-b=$c"
+  put_peer 11 epic=oratta/claude-harness#400 child=o/r#11 repo=o/r
+  set_files 11 a/x.sh
+  set_files 12 a/x.sh
+  rm -rf "$BATS_TEST_TMPDIR/work/issue-11"
+  EPIC_DISPATCH_CLONES="o/r=$c" run dispatch launch 400 o/r#12
+  [ "$output" = "launched o/r#12" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  line="$(grep '^the worktree of o/r#11 is gone' "$BATS_TEST_TMPDIR/stderr")"
+  [[ "$line" == *"epic-dispatch.sh reap o/r#11"* ]] || return 1
+}
+
+@test "launch overlap: a child without the field starts when only gone children remain (#1925)" {
+  make_stub orca
+  put_peer 11
+  rm -rf "$BATS_TEST_TMPDIR/work/issue-11"
+  echo '本文だけ' > "$STUB_CFG/body_12"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+}
+
+@test "launch overlap: a child whose worktree is gone still uses a slot (#1925)" {
+  make_stub orca
+  put_peer 11
+  rm -rf "$BATS_TEST_TMPDIR/work/issue-11"
+  EPIC_DISPATCH_MAX_PARALLEL=1 run dispatch launch 400 12
+  [ "$output" = "deferred 12" ] || { echo "$output"; false; }
+  grep -q 'in use 1' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "launch overlap: a child whose worktree is gone is not in the report of running children (#1925)" {
+  make_stub orca
+  put_peer 11
+  put_peer 12
+  echo a/x.sh > "$STUB_CFG/diff_11"
+  echo a/x.sh > "$STUB_CFG/diff_12"
+  rm -rf "$BATS_TEST_TMPDIR/work/issue-11"
+  run dispatch launch 400 13
+  [ "$output" = "launched 13" ]
+  ! grep -q 'overlap between running children' "$BATS_TEST_TMPDIR/stderr" || return 1
 }
 
 @test "launch overlap: an own record with an empty worktree stays, unchanged, when the child is deferred" {
