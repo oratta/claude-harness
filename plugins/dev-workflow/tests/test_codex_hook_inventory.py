@@ -99,6 +99,13 @@ class InventoryTests(unittest.TestCase):
                              (probe / 'after.txt').read_bytes())
             self.assertIn('refs/heads/probe-feature', (probe / 'before.txt').read_text())
 
+    def test_worker_instructions_capture_home_before_isolation(self):
+        section = (ROOT / DOC).read_text().split('### worker の追加の未取得操作', 1)[1]
+        self.assertNotIn('/Users/', section)
+        self.assertLess(section.index('real_codex_home=${CODEX_HOME:-$HOME/.codex}'),
+                        section.index('export HOME='))
+        self.assertIn('--account-home "current=$real_codex_home"', section)
+
     def test_counterexamples_and_semantic_limit(self):
         # Each input is a fresh repository-external copy, without auth or execution.
         cases = ('row_removed', 'registration_added', 'registration_removed', 'event',

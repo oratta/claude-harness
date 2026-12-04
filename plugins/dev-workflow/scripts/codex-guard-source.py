@@ -7,9 +7,16 @@ import re
 import subprocess
 
 
+# The unversioned Codex local install contains this resolver. Bind its installed
+# bytes to the guard pair so a guard-only commit cannot change its dependencies.
+LOCAL_GUARD_SHA256 = {
+    'secret-guard.sh': 'c3701c9036811c08217a40804bffc4b72857a718544aa517a625581525a54f3c',
+    'secret-guard.py': 'de7d64e181cf472fdf1013c062895fcc319dc7e231fd497ac41c3bfa78aa4d09',
+}
+
+
 class SourceError(ValueError):
     pass
-
 
 
 def bytecode_cache(path):
@@ -17,6 +24,7 @@ def bytecode_cache(path):
     # compiled from source (runpy, python3 -I, or the worker's own loader), so they are never read.
     return (path.parent.name == '__pycache__' and path.suffix == '.pyc'
             and not path.is_symlink() and path.is_file())
+
 
 def fail(reason):
     raise SourceError('hook_runtime_dependency_' + reason)
@@ -33,8 +41,8 @@ def git(root, *args):
 
 
 def claude_registration(plugin, registry, marketplace):
-    installed = json.loads((registry/'installed_plugins.json').read_text())
-    known = json.loads((registry/'known_marketplaces.json').read_text())
+    installed = json.loads(regular_bytes(registry/'installed_plugins.json'))
+    known = json.loads(regular_bytes(registry/'known_marketplaces.json'))
     entries = installed['plugins']['dev-workflow@' + marketplace]
     matches = [entry for entry in entries if Path(entry['installPath']).is_absolute()
                and Path(entry['installPath']).resolve() == plugin]
@@ -72,6 +80,8 @@ def cache_source(plugin):
     registry = plugin.parents[3]
     claude = any(os.path.lexists(registry/name)
                  for name in ('installed_plugins.json', 'known_marketplaces.json'))
+    if claude and os.path.lexists(registry.parent/'config.toml'):
+        fail('source_unverified')
     try:
         if claude:
             origin, registered_revision = claude_registration(plugin, registry, marketplace)
@@ -129,6 +139,9 @@ def cache_source(plugin):
         header = f'blob {len(data)}\0'.encode()
         if hashlib.sha1(header + data).hexdigest().encode() != oid:
             fail('content_mismatch')
+        if not claude and relative in required:
+            if hashlib.sha256(data).hexdigest() != LOCAL_GUARD_SHA256[relative.name]:
+                fail('version_mismatch')
         if relative.is_relative_to(workflow):
             if regular_bytes(plugin/relative.relative_to(workflow)) != data:
                 fail('content_mismatch')

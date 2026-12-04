@@ -16,9 +16,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ('role-start', 'role-resume', 'owner-ask', 'workspace-prepare',
               'role-stop', 'role-wait', 'usage-record', 'plugin-root',
-              'context-refresh', 'idle-config', 'launch-account', 'record-result')
+              'context-refresh', 'idle-config', 'launch-account', 'record-result',
+              'child-session', 'epic-watch', 'owner-reply-check', 'child-log-read',
+              'cache-keepalive', 'child-state-sync')
 FORBIDDEN = re.compile(r'\bAgent\b|subagent_type|SendMessage|AskUserQuestion|isolation\s*:|'
-                       r'TaskStop|run_in_background|~/\.claude/projects|/wt-setup|'
+                       r'TaskStop|TaskOutput|run_in_background|~/\.claude/projects|/wt-setup|'
                        r'CLAUDE_PLUGIN_ROOT|\bMonitor\b|WorktreeCreate|SessionStart|'
                        r'subagent-context\.sh[ \t]+<[^>\n]+>|'
                        r'UserPromptSubmit|\.claude/settings\.local\.json|The Claude coordinator')
@@ -29,6 +31,7 @@ EXPLICIT = (
     'docs/codex-hook-inventory.md', 'references/claude-role-launch.md',
     'references/codex-develop-exceptions.md', 'references/codex-develop-explicit.md',
     'templates/escalation-tripwires.md', 'scripts/codex-develop.py',
+    'scripts/check-develop-operations.py',
     'scripts/codex-hook-runtime.py', 'hooks/hooks.json', 'hooks/codex/hooks.json',
     'hooks/codex/pretool-guard.py',
 )
@@ -47,8 +50,11 @@ def check_text(name, text):
     # Only slash-command source is expanded by Claude Code; Read bodies are not.
     if name == 'commands/develop.md':
         text = text.replace('${CLAUDE_PLUGIN_ROOT}', '<command-plugin-root>')
+    forbidden = FORBIDDEN
+    if name.startswith('skills/develop/references/epic'):
+        forbidden = re.compile(FORBIDDEN.pattern + r'|CLAUDE_CODE_SESSION_ID|\bterminal_id\b')
     return [f'{name}:{i}: forbidden {m.group()}' for i, line in enumerate(body(text).splitlines(), 1)
-            if (m := FORBIDDEN.search(line))]
+            if (m := forbidden.search(line))]
 
 
 def check_operation_references(name, text):
@@ -102,7 +108,7 @@ def discover(root):
     found = set(EXPLICIT)
     for pattern in ('skills/develop/**/*.md', 'skills/pr-review-gate/stages/**/*.md',
                     'skills/pr-review-gate/SKILL.md', 'skills/pr-review-gate/declarations.md',
-                    'references/develop-providers/*.md'):
+                    'references/develop-providers/*.md', 'references/codex-trial-start.md'):
         found.update(str(p.relative_to(root)) for p in root.glob(pattern))
     # Both hook definitions are inputs, including the Codex adapter's indirect path.
     for definition in ('hooks/hooks.json', 'hooks/codex/hooks.json'):

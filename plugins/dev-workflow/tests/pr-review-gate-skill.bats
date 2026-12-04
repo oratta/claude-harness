@@ -861,10 +861,10 @@ $(nonblocking_para '段 C（')"
       '親の `sub_issues` の一覧が取れず、合流できる子があっても新しい子 issue ができること' || return 1
   done
   if printf '%s\n' "$c" | grep -qF '候補探しの前に済ませる'; then echo "stale: 候補探しの前"; return 1; fi
-  # 条件の答えを読み書きする文の 1 句は、spec・gate-runner.md・reviewer-brief.md で同じ
+  # 条件の答えを読み書きする文の 1 句は、spec・triage-nonblocking.md・reviewer-brief.md で同じ
   phrase='親が別リポジトリなら親のリポジトリの本文（`stages/triage-epic.md` の段 C の段落）'
   has_all "$(awk '/^### Requirement: 条件を主に聞くときは条件だけを聞き/{f=1;next} /^### Requirement: /{f=0} f' "$main_spec")" "$phrase" || return 1
-  has_all "$(cat "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md")" "$phrase" || return 1
+  has_all "$(cat "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-nonblocking.md")" "$phrase" || return 1
   has_all "$(cat "$REVIEWER_BRIEF")" "$phrase" || return 1
   grep -q '^\*\*段 C（' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md"
   parent_line="$(grep -nF 'issues/<記録先 issue の番号>/parent' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-nonblocking.md" | cut -d: -f1)"
@@ -2383,9 +2383,9 @@ $(nonblocking_para '段 C（')"
   has_all "$(cat "$arc/design.md")" '作業中の子の PR のマージ後に着手' '作業中の子には新しい子の番号をコメントで書く'
 }
 
-@test "condition question delivery (#1013): the same sentence is in gate-runner.md, triage.md and the spec; develop SKILL.md points to it" {
+@test "condition question delivery (#1013): triage and the spec retain the delivery instruction and gate-runner points to it" {
   s='照合と振り分けの G の return の仕分け欄に `条件の確認待ち` の質問文があれば、G を起こした側（develop では本体）は、その質問文と `条件の確認待ち` の PR コメントの URL を主への次の報告にそのまま載せる（無人運用（loop-dev-agent）では記録先にコメントする）。'
-  grep -qF -- "$s" "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
+  grep -qF "条件の答えを受け取ったときは \`stages/triage-nonblocking.md\` を読む。" "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
   grep -qF -- "$s" "$TRIAGE"
   # archive 前は change の delta spec、archive 後は main spec を読む
   spec="${PLUGIN_ROOT}/openspec/changes/condition-question-delivery/specs/dev-workflow-pr-review-gate/spec.md"

@@ -223,7 +223,7 @@ refute() {
 @test "epic: channel does not call route and does not start another session" {
   local s; s="$(cat "$EPIC")"
   printf '%s\n' "$s" | grep -qF '`回し方: サブエージェント（channel モード）`'
-  printf '%s\n' "$s" | grep -qF '別の Claude Code セッション'
+  printf '%s\n' "$s" | grep -qF '別の CLI セッション'
   printf '%s\n' "$s" | grep -qF 'channel も `route` を呼ばず'
 }
 

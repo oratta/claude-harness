@@ -38,13 +38,45 @@ case "$1" in
   new-window)
     cat "$STUB_CFG/new_window_out" 2>/dev/null || echo %5
     exit "$(cat "$STUB_CFG/new_window_exit" 2>/dev/null || echo 0)" ;;
-  send-keys) exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
+  send-keys)
+    if [ -e "$STUB_CFG/stuck_codex_input" ]; then
+      case "${4-}" in
+        -l) if [ "${6-}" != cdx ]; then
+              printf "%s" "$6" > "$STUB_CFG/pending"
+              if [ "${CODEX_PROCESS_CASE:-}" = changed ]; then touch "$STUB_CFG/identity-changed"; fi
+            fi ;;
+        C-m) if [ -e "$STUB_CFG/pending" ]; then
+               if [ -e "$STUB_CFG/first_enter" ]; then
+                 bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/pending")"
+               else
+                 touch "$STUB_CFG/first_enter"
+               fi
+             fi ;;
+      esac
+    fi
+    if [ "${4-}" = "-l" ] && [ -e "$STUB_CFG/record_codex_input" ] && [ "${6-}" != cdx ]; then
+      bash "$STUB_CFG/codex-input" "${CODEX_RECORDED_INPUT:-$6}"
+      if [ "${CODEX_PROCESS_CASE:-}" = changed ]; then touch "$STUB_CFG/identity-changed"; fi
+    fi
+    exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
   capture-pane)
     [ ! -e "$STUB_CFG/capture_exit" ] || exit "$(cat "$STUB_CFG/capture_exit")"
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
-    if [ -e "$STUB_CFG/screen2" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
+    if [ -e "$STUB_CFG/first_enter" ]; then
+      if [ -e "$STUB_CFG/delay_retained" ]; then mv "$STUB_CFG/delay_retained" "$STUB_CFG/delayed"; cat "$STUB_CFG/screen";
+      else cat "$STUB_CFG/screen2"; fi
+    elif [ -e "$STUB_CFG/switch_at" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
     elif [ -e "$STUB_CFG/screen" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
-  display-message) cat "$STUB_CFG/pane_cmd" 2>/dev/null || echo node ;;
+  display-message)
+    if [[ "${*: -1}" == *pane_pid* ]]; then
+      case "${CODEX_PROCESS_CASE:-}" in
+        unknown) exit 1 ;;
+        changed) if [ -e "$STUB_CFG/identity-changed" ]; then echo "4600 /dev/ttys002"; exit 0; fi ;;
+      esac
+      echo "4000 /dev/ttys001"
+    else
+      cat "$STUB_CFG/pane_cmd" 2>/dev/null || echo node
+    fi ;;
   list-panes)
     cat "$STUB_CFG/panes" 2>/dev/null
     exit "$(cat "$STUB_CFG/list_exit" 2>/dev/null || echo 0)" ;;
@@ -809,4 +841,330 @@ PYCODE
   put_pane %5 bash
   put_log 2999-01-01T00:00:00Z reserved
   keepalive_matrix_tmux connection
+}
+
+codex_pane() {
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture "$(cd "$WT" && pwd -P)"
+  put_pane %5 codex
+  echo codex > "$STUB_CFG/pane_cmd"
+  printf '› \033[2mAsk Codex to do anything\033[0m\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen"
+}
+
+@test "Codex home: versioned logs DB alone identifies the fresh pane and agrees with its new rollout" {
+  codex_pane
+  export CODEX_FIXTURE_DB=logs_2.sqlite EPIC_CODEX_HOME="$CODEX_FIXTURE_HOME"
+  touch "$STUB_CFG/record_codex_input"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 0 ]; [ "$output" = 'started %5' ]
+  [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+}
+
+@test "Codex home: missing, conflicting, or mismatched observations prevent text and Enter" {
+  codex_pane
+  local other="$BATS_TEST_TMPDIR/other-home"
+  local -a rollout
+  local attempt="$BATS_TEST_TMPDIR/attempt"
+  mkdir -p "$attempt"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{home:$home}' > "$attempt/selection.json"
+  : > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s/logs_2.sqlite\n' "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s/state_5.sqlite\nn%s/logs_2.sqlite\n' "$CODEX_FIXTURE_HOME" "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  bash "$STUB_CFG/codex-input" startup
+  rollout=("$CODEX_FIXTURE_HOME"/sessions/rollout-*.jsonl)
+  printf 'n%s\nn%s/logs_2.sqlite\n' "${rollout[0]}" "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_HOME="$CODEX_FIXTURE_HOME" EPIC_CODEX_THREAD=12345678-1234-1234-1234-123456789abc \
+    run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s\n' "${rollout[0]}" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_HOME="$other" EPIC_CODEX_THREAD=12345678-1234-1234-1234-123456789abc \
+    run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+  [ ! -e "$attempt/delivery.json" ]
+}
+
+@test "Codex home: a conflicting DB after send prevents recovery Enter and delivery" {
+  codex_pane
+  stuck_codex_screen reply
+  local attempt="$BATS_TEST_TMPDIR/attempt"
+  mkdir -p "$attempt"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{home:$home}' > "$attempt/selection.json"
+  touch "$STUB_CFG/record_codex_input"
+  printf 'n%s/other-home/logs_2.sqlite\n' "$BATS_TEST_TMPDIR" > "$STUB_CFG/home-paths-after-send"
+  for outcome in retained submitted; do
+    : > "$STUB_LOG"
+    if [ "$outcome" = retained ]; then
+      mv "$STUB_CFG/record_codex_input" "$STUB_CFG/disabled"
+    else
+      mv "$STUB_CFG/disabled" "$STUB_CFG/record_codex_input"
+      mv "$STUB_CFG/first_enter" "$STUB_CFG/previous_enter"
+    fi
+    EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    [ "$(calls '^tmux send-keys.*C-m$')" -eq 1 ]
+    [ ! -e "$attempt/delivery.json" ]
+  done
+}
+
+@test "Codex pane: starts without Claude flags but requires a rollout input" {
+  codex_pane
+  put_log "2099-01-01T00:00:00Z" 'fixture prompt'
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  grep -qF 'resend: EPIC_DISPATCH_CHILD_CLI=codex bash ' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls 'send-keys.*cdx')" -eq 1 ]
+  ! grep -q -- '--prompt-suggestions' "$STUB_LOG" || return 1
+  [ "$(calls 'send-keys.*fixture')" -eq 1 ]
+}
+
+@test "Codex pane: readiness failure names Codex and preserves its CLI in the retry command" {
+  codex_pane
+  echo 'unrecognized prompt' > "$STUB_CFG/screen"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  grep -qF 'Codex did not reach an input prompt in pane %5 within ' "$BATS_TEST_TMPDIR/stderr"
+  grep -qF 'create: EPIC_DISPATCH_CHILD_CLI=codex bash ' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "Codex pane: keepalive declines unknown, shell, selection and draft screens" {
+  codex_pane
+  for screen in shell unknown selection draft busy; do
+    case "$screen" in
+      shell) printf '%%5\t%s\tzsh\n' "$WT" > "$STUB_CFG/panes" ;;
+      unknown) put_pane %5 codex; echo 'unrecognized prompt' > "$STUB_CFG/screen" ;;
+      selection) printf 'Choose how you want to use Codex.\n  Press enter to continue\n' > "$STUB_CFG/screen" ;;
+      draft) printf '› my unfinished input\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen" ;;
+      busy) printf '• Working (2s • esc to interrupt)\n›\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen" ;;
+    esac
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]
+    [[ "$output" = skipped\ * ]] || return 1
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+}
+
+@test "Codex pane: historical dialog and busy words do not block a ready composer" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  {
+    printf 'Earlier: Trust this folder?\nEarlier: esc to interrupt\n\n'
+    codex_wrapped_screen
+  } > "$STUB_CFG/screen"
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+}
+
+@test "Codex composer: Orca draft and retained screen must both match" {
+  local draft expected output_reason
+  for draft in 'fixture prompt' 'different prompt'; do
+    output_reason='skipped input-not-empty'
+    if [ "$draft" = 'fixture prompt' ]; then output_reason=retained; fi
+    jq -cn --arg draft "$draft" '{result:{terminal:{source:"screen",draft:$draft,
+      tail:["› fixture prompt","  GPT-6.2-Sol default · /work","  ← for agents · ? for shortcuts"]}}}' \
+      > "$BATS_TEST_TMPDIR/orca-screen"
+    expected='fixture prompt'
+    run python3 -B -c 'import runpy, sys
+screen = runpy.run_path(sys.argv[1])["screen_reason"]
+print(screen("orca", sys.stdin.read(), sys.argv[2]))' \
+      "$PLUGIN_DIR/scripts/epic-launch-codex.py" "$expected" < "$BATS_TEST_TMPDIR/orca-screen"
+    [ "$status" -eq 0 ]; [ "$output" = "$output_reason" ]
+    run python3 -B "$PLUGIN_DIR/scripts/epic-launch-codex.py" orca < "$BATS_TEST_TMPDIR/orca-screen"
+    [ "$status" -eq 0 ]; [ "$output" = 'skipped input-not-empty' ]
+  done
+}
+
+@test "Codex pane: confirms launch, reply and keepalive from new rollout inputs and closes the pane" {
+  codex_pane
+  codex_wrapped_screen > "$STUB_CFG/screen"
+  touch "$STUB_CFG/record_codex_input"
+  export CODEX_PROCESS_CASE=coexist
+  run tm start "$WT" cdx '$develop #5' child
+  [ "$status" -eq 0 ]
+  [ "$output" = 'started %5' ]
+  codex_wrapped_screen titled > "$STUB_CFG/screen"
+  run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+  run tm close "$WT" child
+  [ "$status" -eq 0 ]
+  [ "$(calls '^tmux kill-pane')" -eq 1 ]
+}
+
+@test "Codex pane: wrapped status refuses non-ready screens and rechecks before startup send" {
+  codex_pane
+  local entry screen reason
+  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'missing-footer unknown-state'; do
+    read -r screen reason <<< "$entry"
+    codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]
+    [ "$output" = "skipped $reason" ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+  codex_wrapped_screen > "$STUB_CFG/screen"
+  codex_wrapped_screen typed > "$STUB_CFG/screen2"
+  echo 0 > "$STUB_CFG/captures"
+  echo 3 > "$STUB_CFG/switch_at"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls '^tmux send-keys')" -eq 2 ]
+}
+
+@test "Codex pane: failed send for an attempt only offers an existing-pane resend" {
+  codex_pane
+  local script="$BATS_TEST_TMPDIR/attempt/launch.sh" diagnostic="$BATS_TEST_TMPDIR/stderr"
+  EPIC_CODEX_ATTEMPT="${script%/*}" run tm start "$WT" "bash '$script'" 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  awk '/tmux capture-pane -p -t/ {check=NR}
+       /^resend: .* deliver .* 0 / {resend=NR; if (/launch[.]sh/) exit 1}
+       END {if (!(check && check < resend)) exit 1}' "$diagnostic"
+}
+
+stuck_codex_screen() {
+  codex_wrapped_screen titled | sed '1d' > "$STUB_CFG/status_rows"
+  { printf '› %s\n' "$1"; cat "$STUB_CFG/status_rows"; } > "$STUB_CFG/screen2"
+  touch "$STUB_CFG/stuck_codex_input"
+}
+
+@test "Codex pane: adds only Enter to retained startup, including wrapped input" {
+  codex_pane
+  stuck_codex_screen 'fixture prompt' # The recovery capture joins soft-wrapped rows.
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 0 ]; [ "$output" = 'started %5' ]
+  [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+  [ "$(calls '^tmux capture-pane -p -e -J ')" -ge 1 ]
+  jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: refuses extra Enter for different trailing whitespace or line breaks" {
+  codex_pane
+  for current in 'reply continued ' $'reply\n  continued'; do
+    stuck_codex_screen "$current"
+    run tm deliver "$WT" 0 'reply continued' cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    mv "$STUB_CFG/first_enter" "$STUB_CFG/previous_enter"
+  done
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+}
+
+@test "Codex pane: unstyled placeholder and warning-only idle screen do not authorize a send" {
+  codex_pane
+  for footer in '← for agents · ? for shortcuts' '⚠ 2 warnings · f2 to view'; do
+    printf '› Ask Codex to do anything\n  GPT-6.2-Sol default · /work\n  %s\n' "$footer" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]; [[ "$output" = skipped\ * ]]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+}
+
+@test "Codex pane: delayed retained reply has a warning-only footer" {
+  codex_pane
+  stuck_codex_screen 'reply continued'
+  sed '$d' "$STUB_CFG/screen2" > "$STUB_CFG/retained"
+  printf '  ⚠ 2 warnings · f2 to view\n' >> "$STUB_CFG/retained"
+  mv "$STUB_CFG/retained" "$STUB_CFG/screen2"
+  touch "$STUB_CFG/delay_retained"
+  run tm deliver "$WT" 0 'reply continued' cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls 'send-keys.*reply.*continued')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+}
+
+@test "Codex pane: retained reply is submitted but keepalive never adds Enter" {
+  codex_pane
+  stuck_codex_screen reply
+  run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls 'send-keys.*reply')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+  mv "$STUB_CFG/first_enter" "$STUB_CFG/reply_enter"
+  echo 0 > "$STUB_CFG/captures"
+  stuck_codex_screen reserved
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+}
+
+@test "Codex pane: relaunch submits retained input in the new pane once" {
+  codex_pane
+  : > "$STUB_CFG/panes"
+  stuck_codex_screen launch
+  run tm deliver "$WT" 1 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched %5' ]
+  [ "$(calls 'send-keys.*launch')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+  jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: refuses additional Enter after screen, process, or turn changes" {
+  codex_pane
+  local variant
+  for variant in changed-input history dialog busy unknown changed-process other-turn started; do
+    : > "$STUB_LOG"
+    echo 0 > "$STUB_CFG/captures"
+    stuck_codex_screen reply
+    case "$variant" in
+      changed-input) stuck_codex_screen 'reply edited' ;;
+      history) stuck_codex_screen $'reply\n\n• previous response\n\n›' ;;
+      dialog) printf 'Press enter to confirm\n' >> "$STUB_CFG/screen2" ;;
+      busy) printf '• Working (esc to interrupt)\n' >> "$STUB_CFG/screen2" ;;
+      unknown) echo '› reply' > "$STUB_CFG/screen2" ;;
+      changed-process) export CODEX_PROCESS_CASE=changed ;;
+      other-turn) touch "$STUB_CFG/record_codex_input"; export CODEX_RECORDED_INPUT='other input' ;;
+      started) touch "$STUB_CFG/record_codex_input" ;;
+    esac
+    run tm deliver "$WT" 0 reply cdx launch
+    if [ "$variant" = started ]; then [ "$status" -eq 0 ]; else [ "$status" -eq 1 ]; fi
+    [ "$(calls '^tmux send-keys.*C-m$')" -eq 1 ]
+    if [ -e "$STUB_CFG/first_enter" ]; then mv "$STUB_CFG/first_enter" "$STUB_CFG/enter-$variant"; fi
+    unset CODEX_PROCESS_CASE CODEX_RECORDED_INPUT
+  done
+}
+
+@test "Codex pane: titled screens and terminal-owned processes authorize input" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  export CODEX_PROCESS_CASE=coexist
+  for screen in titled-single titled titled-long; do
+    codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]; [ "$output" = sent ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  for CODEX_PROCESS_CASE in unknown multiple; do
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  CODEX_PROCESS_CASE=changed run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys')" -eq 8 ]
+}
+
+@test "Codex pane: expired keepalive deadline after terminal observation prevents typing" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  export EPIC_CODEX_KEEPALIVE_DEADLINE=1
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped out-of-window' ]
+  [ "$(calls '^tmux capture-pane ')" -ge 1 ]
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
 }

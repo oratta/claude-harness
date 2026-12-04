@@ -1,10 +1,13 @@
 """Subscription launch tests: all state belongs to temporary homes; CLIs are stubs."""
 import contextlib
 import io
+from hashlib import sha256
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -74,7 +77,6 @@ class Registry(unittest.TestCase):
 
 class Launch(unittest.TestCase):
     def setUp(self):
-        import subprocess
         import time
         self.subprocess = subprocess
         self.now = int(time.time())
@@ -102,16 +104,32 @@ class Launch(unittest.TestCase):
                     'CODEX_HOME': str(self.root / 'unregistered'),
                     'CLAUDE_SECURESTORAGE_CONFIG_DIR': '/parent/secure',
                     'CDX_DEFAULT_ARGS': '--codex-default', 'CLD_DEFAULT_ARGS': '--claude-default'}
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
+                        GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
+        self.repo = self.root / 'comparison'
+        self.git('init', '-q', '-b', 'main', str(self.repo), cwd=self.root)
+        self.git('remote', 'add', 'origin', str(self.repo))
+        self.procedures = self.repo / 'plugins/dev-workflow'
+        self.skill = Path('skills/develop/SKILL.md')
+        (self.procedures / self.skill).parent.mkdir(parents=True)
+        (self.procedures / self.skill).write_text('old procedure')
+        self.commit_procedures()
+        (self.procedures / self.skill).write_text('main procedure')
+        self.commit_procedures()
+        self.env['CLAUDE_HARNESS_DEV_DIR'] = str(self.repo)
         stub = '''import json, os, sys
 from pathlib import Path
 cli = Path(sys.argv[0]).name
 args = sys.argv[1:]
-kind = 'quota' if args[:1] == ['app-server'] else ('version' if args == ['--version'] else 'launch')
+kind = ('quota' if args[:1] == ['app-server'] else 'version' if args == ['--version']
+        else 'inventory' if args == ['plugin', 'list', '--json'] else 'launch')
 with open(os.environ['CALLS'], 'a') as out:
     out.write(json.dumps({'kind': kind, 'cli': cli, 'argv': args,
         'home': os.environ.get('CODEX_HOME'), 'secure': os.environ.get('CLAUDE_SECURESTORAGE_CONFIG_DIR'),
         'config': os.environ.get('CLAUDE_CONFIG_DIR')}) + '\\n')
-if kind == 'quota':
+if kind == 'inventory':
+    print((Path(os.environ['CODEX_HOME']) / 'plugin-list.json').read_text())
+elif kind == 'quota':
     value = json.loads((Path(os.environ['CODEX_HOME']) / 'quota.json').read_text())
     for line in sys.stdin:
         request = json.loads(line)
@@ -138,6 +156,43 @@ else:
             path.write_text('#!' + sys.executable + '\n' + stub)
             path.chmod(0o755)
 
+    def git(self, *args, cwd=None):
+        return subprocess.check_output(['git', *args], cwd=cwd or self.repo, env=self.env,
+                                       text=True, stderr=subprocess.PIPE).strip()
+
+    def commit_procedures(self, cwd=None):
+        self.git('add', 'plugins', cwd=cwd)
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                 'commit', '-qm', 'fixture', cwd=cwd)
+
+    def cache(self, home):
+        return home / 'plugins/cache/oratta-claude-harness/dev-workflow/local'
+
+    def install(self, home, source):
+        cache = self.cache(home)
+        shutil.copytree(source / 'plugins/dev-workflow', cache, dirs_exist_ok=True)
+        (home / 'plugin-list.json').write_text(json.dumps({'installed': [{
+            'pluginId': 'dev-workflow@oratta-claude-harness', 'version': 'local',
+            'installed': True, 'enabled': True,
+            'marketplaceSource': {'sourceType': 'local', 'source': str(source)},
+        }]}))
+        return cache
+
+    def preview(self, home):
+        worktree = self.root / 'preview-worktree'
+        self.git('worktree', 'add', '-q', '--detach', str(worktree))
+        (worktree / 'plugins/dev-workflow' / self.skill).write_text('preview procedure')
+        self.commit_procedures(worktree)
+        cache = self.install(home, worktree)
+        subprocess.run([sys.executable, '-B', str(SCRIPTS / 'develop-procedure-freshness.py'),
+                        'mark-preview', '--loaded-plugin-root', str(cache),
+                        '--preview-worktree', str(worktree),
+                        '--record', 'https://github.com/example/harness/issues/1'],
+                       env=self.env, capture_output=True, check=True)
+        directory = Path(self.git('rev-parse', '--absolute-git-dir', cwd=worktree))
+        key = sha256(b'https://github.com/example/harness/issues/1').hexdigest()
+        return worktree, directory / 'develop-procedure-previews' / f'{key}.json'
+
     def codex(self, sid='work', used=40, five=10, enabled=True, **extra):
         import base64
         home = self.root / (sid + ' home')
@@ -146,6 +201,7 @@ else:
         (home / 'auth.json').write_text(json.dumps({'tokens': {'id_token': 'x.' + token + '.x', 'account_id': 'fake'}}))
         (home / 'quota.json').write_text(json.dumps({'used': used, 'five': five, 'reset': self.now + 86400, **extra}))
         self.doc['codex']['accounts'].append({'id': sid, 'home': str(home), 'enabled': enabled})
+        self.install(home, self.repo)
         return home
 
     def claude(self, used=40, secure=None, five=10, grants=None):
@@ -169,6 +225,149 @@ else:
 
     def reset_calls(self):
         self.calls.unlink(missing_ok=True)
+
+    def test_epic_selection_records_the_checked_cache_before_exec(self):
+        home = self.codex()
+        output = self.root / 'selection.json'
+        self.env['EPIC_CODEX_SELECTION'] = str(output)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        selected = json.loads(output.read_text())
+        self.assertEqual(selected['account'], 'work')
+        self.assertEqual(selected['home'], str(home))
+        self.assertEqual(selected['plugin_root'], str(self.cache(home)))
+        self.assertRegex(selected['fingerprint'], r'^sha256:[0-9a-f]{64}$')
+        self.assertEqual(self.recorded('launch')[0]['home'], str(home))
+
+    def test_epic_selection_write_failure_stops_launch(self):
+        self.codex()
+        self.env['EPIC_CODEX_SELECTION'] = str(self.root / 'absent' / 'selection.json')
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.recorded('launch'), [])
+
+    def test_epic_relaunch_registry_pins_home_and_preserves_off(self):
+        saved = self.codex('saved', used=70)
+        better = self.codex('better', used=1)
+        restricted = self.root / 'registered-child.json'
+        for enabled in (True, False):
+            self.doc['codex']['enabled'] = enabled
+            self.registry.write_text(json.dumps(self.doc))
+            create = subprocess.run(
+                [sys.executable, '-B', str(SCRIPTS / 'subscription-launch.py'),
+                 'epic-registry', 'saved', str(saved), str(restricted)],
+                env=self.env, text=True, capture_output=True)
+            self.assertEqual(create.returncode, 0, create.stderr)
+            self.reset_calls()
+            env = dict(self.env, CLAUDE_ACCOUNTS_FILE=str(restricted), EPIC_CODEX_PREFLIGHT='1')
+            verify = subprocess.run([str(PLUGIN / 'bin/cdx')], env=env, capture_output=True)
+            self.assertEqual(verify.returncode, 0 if enabled else 1, verify.stderr)
+            self.assertEqual(self.recorded('launch'), [])
+            result = subprocess.run([str(PLUGIN / 'bin/cdx')], env=dict(env, EPIC_CODEX_PREFLIGHT=''),
+                                    capture_output=True)
+            self.assertEqual(result.returncode, 0 if enabled else 1, result.stderr)
+            self.assertEqual([entry['home'] for entry in self.recorded('launch')],
+                             [str(saved)] if enabled else [])
+            self.assertNotIn(str(better), [entry['home'] for entry in self.recorded('quota')])
+
+    def test_old_or_unknown_maximum_is_excluded_for_both_modes(self):
+        old = self.codex('old', used=1)
+        unknown = self.codex('unknown', used=2)
+        main = self.codex('main', used=50)
+        (self.cache(old) / self.skill).write_text('old procedure')
+        (self.cache(unknown) / self.skill).write_text('unknown procedure')
+        for mode in ('cdx', 'sbscllm'):
+            with self.subTest(mode=mode):
+                self.reset_calls()
+                result = self.run_cli(mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('codex:old=procedure-old', result.stderr)
+                self.assertIn('codex:unknown=procedure-unknown', result.stderr)
+                self.assertEqual(self.recorded('launch')[0]['home'], str(main))
+
+    def assert_no_candidate(self, reason):
+        self.reset_calls()
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertEqual(self.recorded('launch'), [])
+
+    def test_valid_preview_selects_only_the_registered_temporary_home(self):
+        ordinary = self.codex('ordinary', used=0)
+        preview = self.codex('preview', used=25)
+        self.env['CODEX_HOME'] = str(ordinary)
+        self.doc['codex']['accounts'].pop(0)
+        self.preview(preview)
+        for mode in ('cdx', 'sbscllm'):
+            with self.subTest(mode=mode):
+                self.reset_calls()
+                result = self.run_cli(mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.recorded('launch')[0]['home'], str(preview))
+                self.assertEqual([r['home'] for r in self.recorded('inventory')], [str(preview)])
+
+    def test_preview_discovery_isolates_broken_marks_and_checks_key(self):
+        home = self.codex()
+        _, mark = self.preview(home)
+        legacy = mark.parent.parent / 'develop-procedure-preview.json'
+        original = mark.read_text()
+        legacy.write_text(original)
+        mark.write_text('{broken')
+        wrong_key = mark.with_name('0' * 64 + '.json')
+        wrong_key.write_text(original)
+        self.assert_no_candidate('procedure-unknown')
+        mark.unlink()
+        self.assertEqual(self.run_cli().returncode, 0)
+        legacy.unlink()
+        valid = json.loads(original)
+        valid['record_url'] = 'https://github.com/example/harness/issues/2'
+        second = mark.with_name(sha256(valid['record_url'].encode()).hexdigest() + '.json')
+        second.write_text(json.dumps(valid))
+        mark.write_text('{broken')
+        self.assertEqual(self.run_cli().returncode, 0)
+
+    def test_broken_preview_rejected_but_fetched_main_still_passes(self):
+        home = self.codex()
+        worktree, mark = self.preview(home)
+        original = json.loads(mark.read_text())
+        for field in original:
+            with self.subTest(field=field):
+                mark.write_text(json.dumps({**original, field: 'broken'}))
+                self.assert_no_candidate('procedure-unknown')
+        mark.write_text(json.dumps(original))
+        (self.cache(home) / self.skill).write_text('changed cache')
+        self.assert_no_candidate('procedure-unknown')
+        self.install(home, worktree)
+        other = self.codex('other')
+        self.doc['codex']['accounts'].pop(0)
+        self.install(other, worktree)
+        self.assert_no_candidate('procedure-unknown')
+        self.doc['codex']['accounts'][0]['home'] = str(home)
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                 'commit', '-qm', 'new HEAD', '--allow-empty', cwd=worktree)
+        self.assert_no_candidate('procedure-unknown')
+        shutil.copyfile(self.procedures / self.skill, self.cache(home) / self.skill)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fetch_failure_and_shallow_history_do_not_launch(self):
+        home = self.codex()
+        self.preview(home)
+        self.git('remote', 'set-url', 'origin', str(self.root / 'missing'))
+        self.assert_no_candidate('procedure-comparison-unavailable')
+        shallow = self.root / 'shallow'
+        self.git('clone', '-q', '--depth', '1', self.repo.as_uri(), str(shallow))
+        self.env['CLAUDE_HARNESS_DEV_DIR'] = str(shallow)
+        (self.cache(home) / self.skill).write_text('old procedure')
+        self.assert_no_candidate('procedure-history-incomplete')
+
+    def test_uninstalled_and_unusable_cache_are_excluded(self):
+        home = self.codex()
+        (home / 'plugin-list.json').write_text('{"installed":[]}')
+        self.assert_no_candidate('procedure-unavailable')
+        self.install(home, self.repo)
+        (self.cache(home) / self.skill).unlink()
+        self.assert_no_candidate('procedure-unavailable')
 
     def test_cdx_maximum_argv_env_diagnostics_and_exit_status(self):
         self.codex('work', used=60)
@@ -390,3 +589,7 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.recorded('launch')[0]['cli'], 'claude')
         self.assertIsNone(self.recorded('launch')[0]['secure'])
+
+
+if __name__ == '__main__':
+    unittest.main()
