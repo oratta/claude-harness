@@ -1221,6 +1221,20 @@ class ForegroundTest(unittest.TestCase):
         self.assertEqual(result['thread_id'], 'thread')
         self.assertEqual(result['turn_id'], 'turn')
 
+    def test_thread_start_observes_stop_with_pending_notifications(self):
+        rpc = worker_module.Rpc.__new__(worker_module.Rpc)
+        rpc.tick = lambda: None
+        rpc.next_id = 0
+        rpc.send = lambda message: None
+        rpc.budget = lambda: None
+        rpc.poll_wait = None
+        rpc.buffer = []
+        notifications = iter([{'method': 'notice'}, {'id': 1, 'result': {}}])
+        rpc.receive = lambda timeout: next(notifications)
+        rpc.aborted = lambda: bool(rpc.buffer)
+        with self.assertRaisesRegex(worker_module.Rejected, 'stop_requested'):
+            rpc.request('thread/start', {})
+
     def test_thread_start_timeout_reaps_server_without_retry(self):
         self.config(no_response='thread/start')
         started = time.monotonic()

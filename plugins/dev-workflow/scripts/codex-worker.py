@@ -498,13 +498,15 @@ class Rpc:
         self.send({'id': rid, 'method': method, 'params': params})
         deadline = self.deadline(THREAD_START_TIMEOUT if method == 'thread/start' else None)
         while time.monotonic() < deadline:
+            if self.aborted():
+                raise Rejected('stop_requested')
             wait = max(.001, deadline-time.monotonic())
             try:
                 msg = self.receive(min(wait, self.poll_wait) if self.poll_wait else wait)
             except queue.Empty:
-                if self.aborted():
-                    raise Rejected('stop_requested')
                 continue
+            if self.aborted():
+                raise Rejected('stop_requested')
             if msg.get('id') == rid and 'method' not in msg:
                 if msg.get('error'):
                     raise ServerRejected(msg['error'].get('code'))
