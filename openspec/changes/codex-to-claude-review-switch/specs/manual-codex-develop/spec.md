@@ -14,6 +14,20 @@
 - **WHEN** 変更前が `codex-standard` で切り替える
 - **THEN** 作る profile `codex-standard-claude-review` は `review` と `impl-review` だけが `executor: claude` で、実装役など他の role は変更前と同じである
 
+### Requirement: 無指定で始めた develop も切り替えの対象にする
+develop を profile 無指定（自動選択）で始めた場合も、(a) の切り替えの対象にしなければならない（MUST）。変更前の名前は、未完了を返した Codex レビューの `request` 結果の `execution_config.profile` とし、`--auto` を付けて記録の変更前を `無指定（直前の構成 <名前>）` と書く。Codex の役の account は `--codex-account`（既定 `current`）の値にした profile を作る。以後の `request` には `--profile` と `--profile-file` に加え、`--account-home <account>=<その request 結果の codex_home>` を渡す（開始時に対応表を明示していたときはその表を渡し続ける）。表と主への承認依頼に「以後は明示指定になり、phase ごとの構成の選び直しが止まる」と書く（MUST）。
+
+#### Scenario: 無指定で始めて切り替える
+- **WHEN** 無指定で始め、直前の Codex レビューが未完了を返し、主が承認する
+- **THEN** `--auto --from <execution_config.profile>` で呼び、記録の変更前は `無指定（直前の構成 <名前>）` になる。`--codex-account` の値が Codex の役の account になり、以後の `request` に `--account-home` の対応も渡す
+
+### Requirement: 旧形式で始めた develop はスクリプトの対象にしない
+旧形式（`--account` / `--model`）で始めた場合は `execution_config` が無いので、スクリプトを呼ばず、表の「主に聞く」行に従わなければならない（MUST）。
+
+#### Scenario: 旧形式で始めた
+- **WHEN** 旧形式で始め、(a) に当たる
+- **THEN** スクリプトを呼ばず、主に聞く
+
 ### Requirement: 切り替えの記録と準備は 1 コマンドで行う
 `scripts/review-switch-claude.sh` は、一時ディレクトリの作成、その中への profile-file の作成、記録先への `profile 変更: <変更前の指定> → <変更後の指定>` と主の承認の引用を持つコメントの投稿を、この順に 1 回の呼び出しで行わなければならない（MUST）。投稿が失敗したら一時ディレクトリを消し、標準出力に何も返さず非ゼロで終了する（MUST）。承認の引用が空の切り替えは何も作らず投稿せず非ゼロで終了する（MUST）。`--prepare-only` は一時ディレクトリだけを作り、投稿も profile-file の作成もしない（MUST）。`--kind issue|pr` で `gh issue comment` と `gh pr comment` を呼び分ける。前提は `gh`（記録先へのコメント権限）・`mktemp`・`jq`。
 
