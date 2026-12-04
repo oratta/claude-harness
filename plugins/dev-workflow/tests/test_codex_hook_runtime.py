@@ -30,6 +30,13 @@ class RuntimeTests(unittest.TestCase):
         self.target.mkdir()
         self.module = load(SCRIPT)
 
+    def test_preflight_resolves_without_preparing_a_home(self):
+        result = subprocess.run([sys.executable, '-B', str(SCRIPT), '--preflight'],
+                                cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), self.module.guard_environment())
+        self.assertEqual(list(self.root.iterdir()), [self.target])
+
     def test_cli_reports_transport_specific_trust_settings(self):
         result = subprocess.run([sys.executable, str(SCRIPT), '--target', str(self.target)],
                                 text=True, capture_output=True, check=True)
@@ -86,6 +93,7 @@ class RuntimeTests(unittest.TestCase):
     def test_relocated_source_missing_each_dependency_and_definition(self):
         moved = self.root/'moved'
         paths = ['plugins/dev-workflow/scripts/codex-hook-runtime.py',
+                 'plugins/dev-workflow/scripts/codex-guard-source.py',
                  'plugins/dev-workflow/hooks/codex/hooks.json',
                  'plugins/dev-workflow/hooks/codex/pretool-guard.py',
                  'plugins/dev-workflow/scripts/git-destructive-guard.sh',
@@ -105,6 +113,128 @@ class RuntimeTests(unittest.TestCase):
         env = module.prepare(self.target)
         self.assertTrue(all(str(moved) in p for p in env.values()))
         self.assert_payloads(env)
+
+    def test_codex_local_cache_uses_its_own_home_registration(self):
+        self.check_registered_cache(codex=True)
+
+    def test_cache_uses_only_the_registered_matching_marketplace(self):
+        self.check_registered_cache(codex=False)
+
+    def check_registered_cache(self, codex):
+        home = self.root/('codex' if codex else 'claude')
+        registry = home/'plugins'
+        marketplace = 'oratta-claude-harness'
+        origin = registry/'marketplaces'/marketplace
+        for name in ('dev-workflow', 'capability-registry'):
+            shutil.copytree(ROOT/'plugins'/name, origin/'plugins'/name,
+                            ignore=shutil.ignore_patterns('__pycache__'))
+        manifests = origin/'.claude-plugin'
+        manifests.mkdir()
+        shutil.copy2(ROOT/'.claude-plugin/marketplace.json', manifests)
+
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(origin), *args],
+                                           text=True, stderr=subprocess.PIPE).strip()
+
+        git('init')
+        git('add', '.')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture')
+        revision = git('rev-parse', 'HEAD')
+        version = 'local' if codex else revision[:12]
+        cache = registry/'cache'/marketplace/'dev-workflow'/version
+        shutil.copytree(origin/'plugins/dev-workflow', cache)
+        # A separately versioned sibling in the cache must never be selected.
+        shutil.copytree(origin/'plugins/capability-registry',
+                        registry/'cache'/marketplace/'capability-registry'/'other-version')
+        known = registry/'known_marketplaces.json'
+        installed = registry/'installed_plugins.json'
+        registration = {'source': {'source': 'github', 'repo': 'oratta/claude-harness'},
+                        'installLocation': str(origin)}
+        entry = {'installPath': str(cache), 'version': version, 'gitCommitSha': revision}
+        module = load(cache/'scripts/codex-hook-runtime.py')
+
+        def write_registries(entries):
+            known.write_text(json.dumps({marketplace: registration}))
+            installed.write_text(json.dumps({'version': 2, 'plugins': {
+                'dev-workflow@'+marketplace: entries}}))
+
+        def assert_stopped():
+            with self.assertRaisesRegex(ValueError, 'hook_runtime_dependency'):
+                module.prepare(self.target)
+            self.assertEqual(list(self.target.iterdir()), [])
+
+        if codex:
+            config = home/'config.toml'
+            valid = (f'[marketplaces.{marketplace}]\nsource_type = "local"\n'
+                     f'source = {json.dumps(str(origin))}\n'
+                     f'[plugins."dev-workflow@{marketplace}"]\nenabled = true\n')
+            for bad in ('', valid + f'\n[marketplaces.{marketplace}]\n',
+                        valid.replace('"local"', '"remote"'), valid.replace('true', 'false'),
+                        valid.replace(str(origin), 'relative')):
+                config.write_text(bad)
+                assert_stopped()
+            config.write_text(valid)
+            with patch.dict(os.environ, {'CODEX_HOME': str(self.root/'different-child-home')}):
+                self.assertEqual(module.guard_environment()['DEV_WORKFLOW_CODEX_SECRET_GUARD'],
+                                 str((origin/'plugins/capability-registry/scripts/secret-guard.sh').resolve()))
+            extra = cache/'untracked-file'
+            extra.touch()
+            assert_stopped()
+            extra.unlink()
+            misplaced = cache.with_name('wrong-version')
+            cache.rename(misplaced)
+            try:
+                with self.assertRaisesRegex(ValueError, 'hook_runtime_dependency_source_unverified'):
+                    load(misplaced/'scripts/codex-hook-runtime.py').guard_environment()
+                cache.symlink_to(origin/'plugins/dev-workflow', target_is_directory=True)
+                assert_stopped()
+            finally:
+                if cache.is_symlink():
+                    cache.unlink()
+                misplaced.rename(cache)
+        else:
+            write_registries([entry])
+            known.unlink()
+            assert_stopped()
+            write_registries([entry, entry])
+            assert_stopped()
+            write_registries([dict(entry, gitCommitSha='0'*40)])
+            assert_stopped()
+            write_registries([entry])
+        changed = cache/'scripts/git-destructive-guard.sh'
+        original = changed.read_bytes()
+        changed.write_bytes(original+b'\n')
+        assert_stopped()
+        changed.write_bytes(original)
+        secret = (origin/'plugins/capability-registry/scripts/secret-guard.sh').resolve()
+        sibling = secret.with_suffix('.py')
+        original = sibling.read_bytes()
+        sibling.unlink()
+        assert_stopped()
+        sibling.write_bytes(original + b'\n')
+        assert_stopped()
+        sibling.write_bytes(original)
+
+        deployed = load(origin/'plugins/dev-workflow/scripts/codex-hook-runtime.py')
+        self.assertEqual(Path(deployed.guard_environment()['DEV_WORKFLOW_CODEX_SECRET_GUARD']), secret)
+        env = module.prepare(self.target)
+        self.assertEqual(Path(env['DEV_WORKFLOW_CODEX_SECRET_GUARD']), secret)
+        result = subprocess.run([sys.executable, '-I', str(cache/'hooks/codex/pretool-guard.py')],
+                                input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                                  'tool_input': {'command': 'cat .env'}}),
+                                env=dict(os.environ, DEV_WORKFLOW_CODEX_SECRET_GUARD='/wrong/source'),
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'], 'deny')
+        self.assert_payloads(env)
+        if codex:
+            config.write_text('')
+            result = subprocess.run([sys.executable, '-I', str(cache/'hooks/codex/pretool-guard.py')],
+                                    input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                                      'tool_input': {'command': 'cat .env'}}),
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('未検査', result.stderr)
 
     def assert_payloads(self, env):
         hook = json.loads((self.target/'hooks.json').read_text())['hooks']['PreToolUse'][0]['hooks'][0]
@@ -134,6 +264,22 @@ class RuntimeTests(unittest.TestCase):
 
     def test_deployed_command_denies_and_allows_without_executing_payloads(self):
         self.assert_payloads(self.module.prepare(self.target))
+
+
+    def test_worker_loads_hook_runtime_without_writing_bytecode(self):
+        # The verified cache must stay byte-identical; a __pycache__ entry fails the next source check.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp)/'scripts'
+            scripts.mkdir()
+            for name in ('codex-worker.py', 'codex-hook-runtime.py', 'codex-guard-source.py'):
+                shutil.copy2(ROOT/'plugins/dev-workflow/scripts'/name, scripts/name)
+            code = ('import runpy,sys; m=runpy.run_path(sys.argv[1], run_name="worker_probe"); '
+                    'm["hook_runtime_module"]()')
+            env = dict(os.environ)
+            env.pop('PYTHONDONTWRITEBYTECODE', None)
+            subprocess.run([sys.executable, '-c', code, str(scripts/'codex-worker.py')],
+                           check=True, env=env, capture_output=True)
+            self.assertEqual([], [str(p) for p in Path(tmp).rglob('__pycache__')])
 
 
 if __name__ == '__main__':
