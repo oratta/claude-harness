@@ -15,6 +15,7 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -231,7 +232,13 @@ def hook_runtime_module():
     spec = importlib.util.spec_from_file_location(
         'codex_hook_runtime', Path(__file__).resolve().with_name('codex-hook-runtime.py'))
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # The plugin cache is verified byte for byte; writing __pycache__ there fails the next check.
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
     return module
 
 
@@ -409,6 +416,7 @@ def quota_available(result, margin, inflight):
 
 # Rpc.close waits up to three times this long: after closing stdin, after SIGTERM, after SIGKILL.
 CLOSE_WAIT = 3
+THREAD_START_TIMEOUT = 30
 
 
 class Rpc:
@@ -444,11 +452,12 @@ class Rpc:
             pass
         self.events.put({'disconnected': True})
 
-    def deadline(self):
+    def deadline(self, timeout=None):
         # The same budget the replies wait on: under the foreground grace period it is what is
         # left of it, and otherwise the plain per-request timeout.
         limit = self.budget()
-        return time.monotonic()+(self.timeout if limit is None else max(0.0, min(self.timeout, limit)))
+        timeout = self.timeout if timeout is None else timeout
+        return time.monotonic() + (timeout if limit is None else max(0.0, min(timeout, limit)))
 
     def send(self, msg):
         data = (json.dumps(msg)+'\n').encode()
@@ -487,7 +496,7 @@ class Rpc:
         self.next_id += 1
         rid = self.next_id
         self.send({'id': rid, 'method': method, 'params': params})
-        deadline = self.deadline()
+        deadline = self.deadline(THREAD_START_TIMEOUT if method == 'thread/start' else None)
         while time.monotonic() < deadline:
             wait = max(.001, deadline-time.monotonic())
             try:

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Codex PreToolUse adapter; inspect pending commands, never execute them.
 
-Dependency overrides must be absolute script paths. Defaults describe the source
-repository layout, not an installed/trusted Codex deployment (see #1863).
+The secret guard must come from the verified distribution.
 """
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -14,8 +14,6 @@ import sys
 PLUGIN = Path(__file__).resolve().parents[2]
 DEPENDENCIES = {
     'git': ('DEV_WORKFLOW_CODEX_GIT_GUARD', PLUGIN / 'scripts/git-destructive-guard.sh'),
-    'secret': ('DEV_WORKFLOW_CODEX_SECRET_GUARD',
-               PLUGIN.parent / 'capability-registry/scripts/secret-guard.sh'),
     'ask': ('DEV_WORKFLOW_CODEX_ASK_GUARD', PLUGIN / 'scripts/unattended-ask-guard.sh'),
 }
 # Only this synchronous hook name was measured on codex-cli 0.163.0.
@@ -28,13 +26,21 @@ def unchecked(kind, reason):
 
 
 def inspect(kind, data):
-    variable, default = DEPENDENCIES[kind]
-    path = Path(os.environ.get(variable, str(default)))
+    if kind == 'secret':
+        try:
+            resolve = runpy.run_path(str(PLUGIN/'scripts/codex-guard-source.py'))['secret_guard']
+            path = resolve(PLUGIN)
+        except (OSError, ValueError):
+            unchecked(kind, 'distribution dependency unavailable')
+            return None
+        override = os.environ.get('DEV_WORKFLOW_CODEX_SECRET_GUARD', str(path))
+        if override != str(path):
+            unchecked(kind, 'dependency override ignored')
+    else:
+        variable, default = DEPENDENCIES[kind]
+        path = Path(os.environ.get(variable, str(default)))
     if not path.is_absolute() or not path.is_file():
         unchecked(kind, 'dependency must be an existing absolute script path')
-        return None
-    if kind == 'secret' and not path.with_suffix('.py').is_file():
-        unchecked(kind, 'secret-guard.py sibling missing')
         return None
     if not shutil.which('bash') or not shutil.which('python3'):
         unchecked(kind, 'bash/python3 unavailable')
