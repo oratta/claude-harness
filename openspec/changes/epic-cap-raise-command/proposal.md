@@ -5,7 +5,7 @@
 ## What Changes
 
 - `pr-token-budget.md` の「記録先がエピックの子のとき」に、権限が天井であること、主が前もって許す書き方（権限コメントを `主の発言:` つきで広げる）、天井を超える引き上げは今までどおり主に聞くことを数行で足す
-- `scripts/epic-cap-raise.sh` を新設する。権限の読み取り・天井の検査・4 行コメントの投稿・`--cap` 付きの再計測・`needs-approval` 外しを 1 コマンドで行う
+- `scripts/epic-cap-raise.sh` を新設する。権限の読み取り・天井の検査（新上限は常に天井で、値を指定する引数は持たない）・4 行コメントの投稿・`--cap` 付きの再計測・`needs-approval` 外しを 1 コマンドで行う
 - `tests/epic-cap-raise.bats` を足す
 - 変えないもの: 既定の上限 30000000、権限コメントの書式、`epic-stop.md` の条件 (a)(b)、`pr-token-budget.sh` / `pr-token-measure.sh`
 
