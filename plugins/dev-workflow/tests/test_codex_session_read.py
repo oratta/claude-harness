@@ -85,6 +85,25 @@ class RolloutTests(unittest.TestCase):
         with patch.object(launch, "foreground", return_value=(*foreground, set())):
             self.assertFalse(launch.delivered(*args, str(self.home), THREAD))
 
+    def test_delivery_counts_exactly_one_new_input_across_turns(self):
+        spec = importlib.util.spec_from_file_location("launch", SCRIPTS / "epic-launch-codex.py")
+        launch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launch)
+        self.start("exact prompt")
+        self.finish("以前の返事")
+        since = self.rows[-1]["timestamp"]
+        self.start("exact prompt")
+        self.finish("了解")
+        self.start("<task-notification>完了</task-notification>")
+        self.write()
+        args = (str(self.cwd), "tmux", "%5", since, "exact prompt", "fixture-process")
+        foreground = ("fixture-process", self.home.resolve(), str(self.cwd), {self.path.resolve()})
+        with patch.object(launch, "foreground", return_value=foreground):
+            self.assertEqual(launch.delivered(*args, str(self.home), THREAD), THREAD)
+            self.item("UserMessage", "exact prompt")
+            self.write()
+            self.assertFalse(launch.delivered(*args, str(self.home), THREAD))
+
     def test_keepalive_windows_and_deduplication(self):
         for background in (False, True):
             with self.subTest(background=background):

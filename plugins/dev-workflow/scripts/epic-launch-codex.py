@@ -188,8 +188,8 @@ def foreground(wt, launcher, handle):
 
 
 def input_delivered(session, starts, text):
-    return any(event["kind"] == "input" and reader.timestamp(event["at"]) > starts
-               and event["text"] == text for event in session["turns"][-1]["events"])
+    return sum(event["kind"] == "input" and reader.timestamp(event["at"]) > starts
+               and event["text"] == text for turn in session["turns"] for event in turn["events"]) == 1
 
 
 def may_submit(wt, launcher, handle, since, text, expected_process, screen):
