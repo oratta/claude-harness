@@ -7,7 +7,7 @@
 - 新しいスクリプト `plugins/dev-workflow/scripts/epic-status.sh <エピック番号>` を足す。子ごとの PR・ゲート結果・待っている相手（主・親・子・CI）と、主が次にすること（無ければ「なし」）を 1 画面で出す。読むだけで、何も書かない
 - `references/epic-loop.md` に、マージの知らせを受けたときと主に状況を聞かれたときにこのスクリプトを使う手順を足す。`references/epic-merge-wait.md` に、マージ待ちの子を処理したあとの状況の聞かれ方への案内を足す
 - `tests/epic-status.bats` を足す
-- 新しい待ちの仕組みや子の記録の項目は作らない。子の記録は `epic-state.sh` の読み取り関数、PR のゲート結果は PR のラベル、依存は `blocked_by` をそのまま読む。`epic-dispatch.sh` は変えない
+- 新しい待ちの仕組みや子の記録の項目は作らない。子の記録は `epic-state.sh` の読み取り関数、PR のゲート結果は PR のラベル、依存は `blocked_by` をそのまま読む。前提は `gh`・`jq` と、親のワークツリーの origin から読むエピックのリポジトリ（単一リポジトリのエピックだけ）。既存の状態表は置き換えず、出力はその材料にする。`epic-dispatch.sh` は変えない
 
 ## Capabilities
 
