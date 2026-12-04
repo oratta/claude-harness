@@ -168,6 +168,8 @@ Codex の親は、`epic-dispatch.sh wait --codex <account-home> <cwd> <thread>` 
 
 `child-log-read.py --codex <home> <cwd> <thread> <current-turn> [stop-id]` で保存値に合う rollout 一本の実入力と通常発言を読む。停止にひも付ける場合は実イベント ID と終端を確かめる。別 thread を探索して補わず、一致しない場合は unreadable。保存 CLI が Claude または欄なしなら [Claude 子の対応](claude.md#op-child-log-read) を使う。
 
+直接の `reply` と `wait --resolve` の自動再起動は、同じ rollout から予約文を除いた最後の確認済みリクエストの時刻と入力トークン数を読み、子の既存閾値に照合する。
+
 <a id="op-cache-keepalive"></a>
 ## op:cache-keepalive
 

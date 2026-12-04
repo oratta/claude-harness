@@ -1502,6 +1502,13 @@ deliver_reply() {
       if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
+  if [ "$relaunch" = auto ]; then
+    if [ "$child_cli" = codex ]; then
+      relaunch="$(codex_decide_relaunch "$json")"
+    else
+      relaunch="$(decide_relaunch "$path" "$(es_get "$rec" stop_uuid)")"
+    fi
+  fi
   # 返事は記録の launcher の部品で届ける。その部品が使えない子だけ launcher-unavailable
   LAUNCHER_NAME="$(es_get "$rec" launcher)"
   launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
@@ -1586,13 +1593,7 @@ cmd_reply() {
   if [ "$relaunch" -eq 0 ]; then
     is_num "${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" || { echo "EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS must be a non-negative integer" >&2; usage; }
     is_num "${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" || { echo "EPIC_DISPATCH_RELAUNCH_IDLE_SEC must be a non-negative integer" >&2; usage; }
-    # 判定できない記録のエラーは deliver_reply が従来どおり返す。
-    # notify-closed の手動分類には広げず、直接の返事だけ既存判定を使う。
-    if child_record "$PARENT_TOP" "$2" && [ "$(es_child_cli "$ES_HIT")" = claude ]; then
-      local rec="$ES_HIT" path
-      path="$(es_get "$rec" worktree)"
-      [ -z "$path" ] || relaunch="$(decide_relaunch "$path" "$(es_get "$rec" stop_uuid)")"
-    fi
+    relaunch=auto
   fi
   launchers_gate "$2"
   deliver_reply "$relaunch" "$as" "$1" "$2" "$3"
@@ -1838,6 +1839,21 @@ PY
   [ $((now - last)) -ge "$idle" ] && echo 1 || echo 0
 }
 
+codex_decide_relaunch() {
+  local tokens last now
+  tokens="$(jq -r '.request_input_tokens // empty' <<< "$1")"
+  if is_num "$tokens" && [ "$tokens" -ge "${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" ]; then
+    echo 1; return 0
+  fi
+  last="$(jq -r '.request_epoch // empty' <<< "$1")"
+  now="$(date +%s)"
+  if is_num "$last" && [ $((now - last)) -ge "${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" ]; then
+    echo 1
+  else
+    echo 0
+  fi
+}
+
 # トランスクリプトの置き場（<ディレクトリ>）の全部の .jsonl と、そのセッションのサブエージェントの
 # トランスクリプト（<ディレクトリ>/<セッション>/subagents/*.jsonl）を通して、timestamp を持つ行（種類を問わない）の
 # 最大値を「<epoch 秒> <元の文字列>」で出す。置き場の直下に .jsonl が無い・読めない・timestamp が 1 つも無い・
@@ -1925,7 +1941,7 @@ EOF_ST
 resolve_stopped() {
   local epic="$1" n="$2"
   local judge="${EPIC_DISPATCH_JUDGE:-$(dirname "$0")/stop-judge.sh}"
-  local out rc l1 l2 l3 l4 reason="" reply="" url="" why="" res line body rl wpath
+  local out rc l1 l2 l3 l4 reason="" reply="" url="" why="" res line body
   local head1="親の判断: 判断できなかった"
   local rec="" su="" stopjson turn check_rc
   stopjson="$STOP_DIR/$(var_key "$n")"
@@ -1988,14 +2004,9 @@ resolve_stopped() {
   elif [ -z "$reply" ]; then
     why="判断は通すだが、返事の行が空"
   else
-    rl=0
-    # 子のワークツリーのパスは記録の worktree から読む（読めなければそのまま送る）
-    wpath=""
-    [ -z "$rec" ] || wpath="$(es_get "$rec" worktree)"
     wait_received "$rec" "$turn" >/dev/null; check_rc=$?
     case "$check_rc" in 0) ;; 3) return 1 ;; *) return 0 ;; esac
-    [ -z "$wpath" ] || rl="$(decide_relaunch "$wpath" "$su")"
-    res="$(deliver_reply "$rl" parent "$epic" "$n" "$reply" "$turn")"
+    res="$(deliver_reply auto parent "$epic" "$n" "$reply" "$turn")"
     case "$res" in
       # 送る直前に子が再開済みだった（主が子のタブで答えた）。送らず、エピックにも残さない
       "skipped $n not-stopped") return 0 ;;

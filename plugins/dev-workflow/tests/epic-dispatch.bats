@@ -12612,6 +12612,46 @@ SH
 
 }
 
+codex_auto_relaunch_fixture() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '
+    {codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ]
+  codex_fixture_stop "$1"
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$1.jsonl"
+  jq -cs --argjson tokens "$3" --arg request_at "$4" '.[-1] as $end | .[:-1][],
+    ($end | .timestamp = $request_at | .payload += {type:"token_count",info:{
+      total_token_usage:{total_tokens:$tokens}, last_token_usage:{input_tokens:$tokens}}}),
+    $end' "$rollout" > "$rollout.tmp" && mv "$rollout.tmp" "$rollout"
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  codex_fixture_relaunch "$1" "$2"
+}
+
+@test "Codex automatic relaunch: direct reply uses saved rollout usage" {
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  codex_auto_relaunch_fixture "$old" "$new" 150000 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]
+  run dispatch reply --as owner 1122 11 再開
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched 11' ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+}
+
+@test "Codex automatic relaunch: wait resolve uses saved rollout request time" {
+  local old=12345678-1234-1234-1234-123456789abc new=12345678-1234-1234-1234-123456789def
+  codex_auto_relaunch_fixture "$old" "$new" 200 '2025-01-01T00:00:00Z'
+  make_judge
+  judge_says judge_out 通す 範囲の内側 推奨どおり進めてよい
+  gh_seq 11 open closed
+  run dispatch wait --interval 0 --timeout 60 --watch-stopped --resolve 1122 11
+  [ "$status" -eq 0 ]; [ "$output" = 'closed 11' ]
+  [ "$(rec_get 11 codex_thread_id)" = "$new" ]
+}
+
 @test "child CLI: invalid values are rejected before contacting the launcher" {
   make_stub orca
   run dispatch launch --cli other 1122 11

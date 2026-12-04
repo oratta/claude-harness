@@ -371,6 +371,10 @@ def codex_log(args):
                 return 1
             print(session["path"])
             return 0
+        request = reader.last_request(session)
+        if request is not None:
+            out.update(request_input_tokens=request["request_input_tokens"],
+                       request_epoch=int(reader.timestamp(request["request_at"]).timestamp()))
         out.update(session=session["thread_id"], turn_id=current["id"],
                    turn_ended=current["status"] == "completed",
                    current_final_id=final["id"] if final else "",

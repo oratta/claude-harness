@@ -180,17 +180,22 @@ def read_session(home, cwd, thread, expected_turn=None):
                 last_activity_at=last)
 
 
-def last_request_epoch(session):
+def last_request(session):
     requests = []
     for turn in session["turns"]:
         kinds = {input_kind(event["text"]) for event in turn["events"] if event["kind"] == "input"}
         if "keepalive" in kinds and kinds <= {"keepalive", "notification"}:
             continue
         if turn.get("request_at"):
-            requests.append(int(timestamp(turn["request_at"]).timestamp()))
-    if not requests:
+            requests.append(turn)
+    return max(requests, key=lambda turn: timestamp(turn["request_at"]), default=None)
+
+
+def last_request_epoch(session):
+    request = last_request(session)
+    if request is None:
         raise ValueError("model request time unavailable")
-    return max(requests)
+    return int(timestamp(request["request_at"]).timestamp())
 
 
 def owner_records(session):
