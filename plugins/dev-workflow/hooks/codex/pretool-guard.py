@@ -11,7 +11,10 @@ import shutil
 import subprocess
 import sys
 
-PLUGIN = Path(__file__).resolve().parents[2]
+SCRIPT = Path(os.path.abspath(__file__))
+LEXICAL_PLUGIN = SCRIPT.parents[2]
+PLUGIN = SCRIPT.resolve().parents[2]
+CACHED = len(LEXICAL_PLUGIN.parents) > 4 and LEXICAL_PLUGIN.parents[2].name == 'cache'
 # Match the resolver pinned by codex-hook-runtime.py before executing cache code.
 RESOLVER_SHA256 = 'abad48dc8a34ea05c0500ebf6fd91236c6185b235ae1928a3fc23c68a3db69ac'
 DEPENDENCIES = {
@@ -31,9 +34,10 @@ def inspect(kind, data):
     if kind == 'secret':
         try:
             helper = PLUGIN/'scripts/codex-guard-source.py'
+            if CACHED and helper.resolve() != helper:
+                raise ValueError('resolver path unverified')
             code = helper.read_bytes()
-            if (len(PLUGIN.parents) > 4 and PLUGIN.parents[2].name == 'cache'
-                    and hashlib.sha256(code).hexdigest() != RESOLVER_SHA256):
+            if CACHED and hashlib.sha256(code).hexdigest() != RESOLVER_SHA256:
                 raise ValueError('resolver content mismatch')
             namespace = {}
             exec(compile(code, str(helper), 'exec'), namespace)
@@ -90,6 +94,11 @@ def main():
     tool, inp = data.get('tool_name'), data.get('tool_input')
     if not isinstance(tool, str) or not isinstance(inp, dict):
         return
+    if CACHED:
+        home = LEXICAL_PLUGIN.parents[4]
+        if home.resolve()/SCRIPT.relative_to(home) != SCRIPT.resolve():
+            unchecked('source', 'distribution path unverified')
+            return
     reasons = []
     if tool == 'Bash' and isinstance(inp.get('command'), str):
         normalized = {'tool_name': 'Bash', 'tool_input': {'command': inp['command']}}

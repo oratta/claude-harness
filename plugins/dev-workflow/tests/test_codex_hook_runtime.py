@@ -189,6 +189,17 @@ class RuntimeTests(unittest.TestCase):
                     load(misplaced/'scripts/codex-hook-runtime.py').guard_environment()
                 cache.symlink_to(origin/'plugins/dev-workflow', target_is_directory=True)
                 assert_stopped()
+                linked_worker = load(cache/'scripts/codex-worker.py')
+                with self.assertRaisesRegex(linked_worker.Rejected, 'hook_runtime_dependency_source_unverified'):
+                    linked_worker.prepare_hooks(self.target)
+                self.assertEqual(list(self.target.iterdir()), [])
+                linked_adapter = subprocess.run(
+                    [sys.executable, '-I', str(cache/'hooks/codex/pretool-guard.py')],
+                    input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                      'tool_input': {'command': 'true'}}),
+                    capture_output=True, text=True)
+                self.assertEqual(linked_adapter.returncode, 0, linked_adapter.stderr)
+                self.assertIn('未検査', linked_adapter.stderr)
             finally:
                 if cache.is_symlink():
                     cache.unlink()

@@ -23,7 +23,7 @@ def guard_environment():
     lexical_root = script.parents[1]
     if len(lexical_root.parents) > 4 and lexical_root.parents[2].name == 'cache':
         home = lexical_root.parents[4]
-        if home.resolve()/lexical_root.relative_to(home) != plugin:
+        if home.resolve()/script.relative_to(home) != script.resolve():
             raise ValueError('hook_runtime_dependency_source_unverified')
     helper = plugin/'scripts/codex-guard-source.py'
     if helper.resolve() != helper or not helper.is_file() or not os.access(helper, os.R_OK):

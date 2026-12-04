@@ -22,7 +22,7 @@ import time
 
 TERMINAL = {'completed', 'failed', 'interrupted'}
 # Verify the cached runtime before it checks the rest of the installed plugin.
-HOOK_RUNTIME_SHA256 = '3a88e0363d51947c23e12eec2f9ffc73d47da264e028d69f4ce833d4371457cc'
+HOOK_RUNTIME_SHA256 = '188b155dc8205d04381a6f41e60034cafd3ae33f6d0988115b6a471281cc45a6'
 # How long a running turn tolerates an unreadable auth.json: a token refresh may be caught
 # mid-write, while a file that stays unreadable is treated like a switched account.
 AUTH_UNREADABLE_GRACE = 5.0
@@ -231,11 +231,18 @@ def reject_project_config(cwd, common):
 
 
 def hook_runtime_module():
-    runtime = Path(__file__).resolve().with_name('codex-hook-runtime.py')
+    script = Path(os.path.abspath(__file__))
+    runtime = script.with_name('codex-hook-runtime.py')
     plugin = runtime.parents[1]
+    cached = len(plugin.parents) > 4 and plugin.parents[2].name == 'cache'
+    if cached:
+        home = plugin.parents[4]
+        if any(home.resolve()/path.relative_to(home) != path.resolve() for path in (script, runtime)):
+            raise ValueError('hook_runtime_dependency_source_unverified')
+    else:
+        runtime = script.resolve().with_name(runtime.name)
     code = runtime.read_bytes()
-    if (len(plugin.parents) > 4 and plugin.parents[2].name == 'cache'
-            and hashlib.sha256(code).hexdigest() != HOOK_RUNTIME_SHA256):
+    if cached and hashlib.sha256(code).hexdigest() != HOOK_RUNTIME_SHA256:
         raise ValueError('hook_runtime_dependency_content_mismatch')
     spec = importlib.util.spec_from_file_location('codex_hook_runtime', runtime)
     module = importlib.util.module_from_spec(spec)
