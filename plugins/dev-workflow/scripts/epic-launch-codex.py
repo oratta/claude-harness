@@ -72,8 +72,10 @@ def screen_reason(mode, raw, expected=None):
     index = composer_index
     row_index, row, composer = visible[index]
     composer = composer.lstrip()
+    placeholder = ((unstyled_orca and row == PLACEHOLDER_TEXT)
+                   or (composer == PLACEHOLDER_TEXT and row.rstrip().endswith(" " + PLACEHOLDER)))
     if expected is not None:
-        if not composer.startswith("› ") or composer == PLACEHOLDER_TEXT:
+        if not composer.startswith("› ") or placeholder:
             return "skipped unknown-state"
         wrapped = visible[index + 1:status_index]
         first = ANSI.sub("", row).lstrip()[2:]
@@ -98,7 +100,7 @@ def screen_reason(mode, raw, expected=None):
         return "skipped unknown-state"
     if composer == "›":
         return "ready"
-    if composer == PLACEHOLDER_TEXT and (unstyled_orca or row.rstrip().endswith(" " + PLACEHOLDER)):
+    if placeholder:
         return "ready"
     return "skipped input-not-empty" if composer.startswith("› ") else "skipped unknown-state"
 

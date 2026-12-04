@@ -12841,7 +12841,7 @@ SH
   export EPIC_DISPATCH_CHILD_CLI=codex
   echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
   local variant text footer draft reason
-  for variant in warning draft similar wrap dialog busy history; do
+  for variant in warning draft similar trailing wrap dialog busy history; do
     text='› Ask Codex to do anything'
     footer='← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view'
     draft=''
@@ -12850,6 +12850,7 @@ SH
       warning) footer='⚠ 2 warnings · f2 to view' ;;
       draft) draft='unfinished reply'; reason=input-not-empty ;;
       similar) text+='!'; reason=input-not-empty ;;
+      trailing) text+="   "; reason=input-not-empty ;;
       wrap) text+=$'\n  continued' ;;
       dialog) text=$'Trust this folder?\n'"$text"; reason=dialog ;;
       busy) text=$'Working (esc to interrupt)\n'"$text"; reason=busy ;;
