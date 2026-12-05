@@ -252,6 +252,47 @@ class RuntimeTests(unittest.TestCase):
             in_use.symlink_to(self.root, target_is_directory=True)
             assert_stopped()
             in_use.unlink()
+        marker = cache/'.in_use'
+        if not codex:
+            guard_env = module.guard_environment()
+            marker.touch()
+            self.assertEqual(module.guard_environment(), guard_env)
+            marker.unlink()
+
+        marker.mkdir()
+        (marker/'12345').write_text('running')
+        if codex:
+            with self.assertRaisesRegex(ValueError, 'content_mismatch'):
+                module.guard_environment()
+        else:
+            self.assertEqual(module.guard_environment(), guard_env)
+            extra = cache/'untracked-file'
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, 'content_mismatch'):
+                module.guard_environment()
+            extra.unlink()
+            tracked = cache/'scripts/git-destructive-guard.sh'
+            contents = tracked.read_bytes()
+            tracked.unlink()
+            with self.assertRaisesRegex(ValueError, 'content_mismatch'):
+                module.guard_environment()
+            tracked.write_bytes(contents + b'\n')
+            with self.assertRaisesRegex(ValueError, 'content_mismatch'):
+                module.guard_environment()
+            tracked.write_bytes(contents)
+        shutil.rmtree(marker)
+        if not codex:
+            nested = cache/'scripts/.in_use'
+            nested.mkdir()
+            (nested/'12345').touch()
+            with self.assertRaisesRegex(ValueError, 'content_mismatch'):
+                module.guard_environment()
+            shutil.rmtree(nested)
+            marker.symlink_to(cache/'scripts', target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'content_mismatch'):
+                module.guard_environment()
+            marker.unlink()
+
         resolver = cache/'scripts/codex-guard-source.py'
         original = resolver.read_bytes()
         resolver.write_bytes(original + b'\nraise RuntimeError("unverified resolver ran")\n')

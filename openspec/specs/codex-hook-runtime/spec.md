@@ -24,6 +24,10 @@ checkout/marketplace/cache の配置を区別し、runtime helper と adapter �
 
 Codex local marketplace の cache も対象とする。実読込 cache を所有する Codex home の導入情報から、実 cache と plugin ID を唯一の登録元へ結び付け、marketplace の定義と登録された checkout の commit を照合する（MUST）。cache の追跡ファイル相当の集合・内容と、同じ配布元の secret-guard.sh/.py の実体・内容を同一 commit で確認する（MUST）。`local` の名前、試験用の候補証跡、別 home や比較用 checkout の指定だけで出所を認めてはならない（MUST NOT）。既存の Claude cache と checkout/marketplace の出所確認を弱めてはならない（MUST NOT）。
 
+Claude の版別 dev-workflow cache では、Claude がルート直下に作る実ディレクトリ `.in_use` と、その直下にある通常ファイル（プロセスごとの記録）を、従来の通常ファイル形式と同様に、配布物との内容照合から除外しなければならない（MUST）。ルート直下の `.in_use` 自体がリンクの場合と、`.in_use` の中のリンクは除外せず、既存の照合に従う。配布元の確認、追跡ファイルの照合、および既存の除外対象外の余分なファイルの拒否は維持する（MUST）。
+
+**守備範囲（Claude の版別 cache の内容照合）**。入力は、登録元の該当版の配布物と Claude の版別 cache である。照合対象のファイルの集合と内容を比較し、配布物の欠落・改変と余分なファイルを検出する。ルート直下の実ディレクトリ `.in_use` 内にあるプロセス番号のファイルは、内容が変わっても照合対象が一致すれば通す。既存の除外対象を含め、除外した内容を網羅的に検査することは完了条件にしない。
+
 #### Scenario: 依存を揃えて worker を起動する
 - **WHEN** 全依存が存在する runtime で書込役と読取役を起動する
 - **THEN** 起動時に hook が発見でき、入口と依存は配布元の絶対パスを指し、親の同名パス指定に左右されず、role の砂場・account 照合・無人の印と既存 off 設定の意味は保持される
@@ -44,6 +48,14 @@ Codex local marketplace の cache も対象とする。実読込 cache を所有
 - **WHEN** 親が Codex の local marketplace から導入した実読込 cache の dispatch で Codex 子を起動し、登録元・版・内容を照合できる
 - **THEN** 端末操作前の preflight が確認済み guard の組を解決して起動へ進み、同じ plugin root の adapter も同じ組で既存判定を行う。子の選択 home を親 cache の出所にしない
 - **AND** 登録なし・別 home の登録・矛盾する登録・別版・改変・欠落・範囲外へのリンクではこの preflight を通さない。Claude cache への付け替えや、未検査のままの起動を成功としない
+
+#### Scenario: Claude の版別 cache に使用中の記録がある
+- **WHEN** Claude の版別 dev-workflow cache のルート直下に、実行中のプロセスを記録する通常ファイルまたは実ディレクトリ `.in_use` があり、照合対象の内容が登録元の版と一致する
+- **THEN** 内容照合はその通常ファイル、またはそのディレクトリと直下の通常ファイルを使用中の記録として除外し、照合済みの依存を解決する。書込役とレビュー役は既存の起動条件に従って進める
+
+#### Scenario: 使用中の記録以外にキャッシュの不一致がある
+- **WHEN** Claude の版別 cache に `.in_use` ディレクトリがあっても、照合対象に余分なファイル、欠落、内容改変があるか、ルート直下の `.in_use` 自体またはその中にシンボリックリンクがある
+- **THEN** 内容照合は `content_mismatch` で失敗し、役を起動しない。別の階層の `.in_use` や別の配置方式には、この除外を適用しない
 
 ### Requirement: 信頼方式を隔離した実機比較で確定する
 

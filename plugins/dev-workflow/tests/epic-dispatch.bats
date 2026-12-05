@@ -4553,7 +4553,7 @@ infer_ready() {
   r="$(run_section)"
   l="$(printf '%s\n' "$r" | grep -F '主がすること: なし' | grep -v '^8\. ' | head -1)"
   [ -n "$l" ]
-  printf '%s\n' "$l" | grep -qF 'ターンを終えるとき'
+  printf '%s\n' "$l" | grep -qF '途中報告と終了時の報告'
   printf '%s\n' "$l" | grep -qF '`~/.claude/output-styles/readable.md` の節 3'
   printf '%s\n' "$l" | grep -qF '1 行目と 2 行目'
   printf '%s\n' "$l" | grep -qF '1 行目を題名（依頼の形。質問にしない）'
