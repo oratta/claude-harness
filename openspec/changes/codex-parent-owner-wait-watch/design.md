@@ -18,12 +18,6 @@
 
 `.in_use` は Claude が版別キャッシュのルート直下に置く実行時の記録なので、ルート直下の実ディレクトリと配下を比較対象の列挙から外す。通常ファイル形式への既存対応も使う。パスの名前だけでどの階層でも除外すると、配布物への余分なファイルを見逃す。既存のシンボリックリンク判定、登録された配布元と版の照合、追跡ファイルの集合と内容の照合は引き続き適用する。キャッシュの実機ファイルに手を加えず、再現 fixture で通常ファイル、プロセス番号を含むディレクトリ、余分なファイルを確かめる。
 
-### Codex が command から作る skill を照合から外す
-
-実機の追加試行で、Codex local キャッシュの `.codex-plugin/migrated-command-skills/source-command-memory-refresh/SKILL.md` が余分なファイルとされ、Codex 子の launch が `content_mismatch` で止まった（__pycache__ は既存の除外で外れていた）。 [停止記録](https://github.com/oratta/codex-develop-trial/issues/65#issuecomment-7429746447)
-Codex が導入時に `commands/<名前>.md` から作る物なので、Codex local キャッシュに限り、名前が対応する command を持ち中身が SKILL.md 1 つだけのディレクトリを外す。それ以外の形と Claude キャッシュは従来どおり不一致にする。
-採らなかった案: Codex の生成処理を再現して中身を突き合わせる案は、Codex の版で文面が変わると照合が壊れる。`.codex-plugin` 配下をまとめて外す案は、配布物に無い余分なファイルを見逃す。この除外で見逃しうるのは対応する command がある SKILL.md の中身の改変だけで、hook の実行時の依存（secret-guard 等）には入らない。
-
 ## 実機の証拠
 
 - 群 6.4 相当を同じ候補版の Orca の Codex 親と Claude 親で行う。全員が主の返事待ちかマージ待ちになった区間、親からの依頼、元実行の ID・終端・親ターン、各子の `closed` と `state_reason=completed`、親の完了条件確認を時系列で対応付ける。通知で復帰する場合は通知と元実行の回収を照合する。主の所定の操作は子タブでの返事と GitHub でのマージ。依頼後に親への入力・再起動・手動回収が一度でも必要な試行や、全員主待ちの区間を観測できなかった試行は未達とする。
