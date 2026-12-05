@@ -22,3 +22,22 @@
 #### Scenario: 使用量 API を叩かずにセッション記録だけで選ぶ
 - **WHEN** usage snapshot が無く、A と B それぞれの鍵のセッション記録だけがあり、`surplus_pct` が `a < b` である
 - **THEN** selector は `b` の `securestorage` を出力し、理由行に `a` と `b` の margin を含める
+
+### Requirement: 値と選択理由を別の出力ストリームで返す
+成功時の selector は stdout に選んだ `securestorage` の実値だけを改行付きで出さなければならない（SHALL）。既定アカウントの stdout は空行とする。stderr には `selected=<id-or-sentinel> reason=<reason> margins=<entries>` の 1 行だけを出さなければならない（SHALL）。`selected` は選んだ登録スロットの実 id とし、登録されていない既定アカウントへの縮退だけは `@unregistered-default` とする。自動選択の `margins` は全登録スロットを宣言順に含み、候補は headroom の行の `margin`（週の経過率 − 使用率に、次の週次リセットより前に切れるリセット権 1 枚ごとに 100 を足した値。定義の正本は `dev-workflow-headroom` の要件「アカウントごとの項目と status」。選択には使わない）を小数点以下 2 桁、候補外は `missing`、`stale`、`five-hour>=90`、`off` のいずれかで示さなければならない（SHALL）。オフのスロットも `margins` から省いてはならない（MUST NOT）。省くと、登録したはずのスロットが選ばれない理由を理由行から読めなくなる。
+
+#### Scenario: shell は stdout だけを値として取り込める
+- **WHEN** 自動選択の stdout を command substitution で取得し、stderr を端末へ残す
+- **THEN** 変数には `securestorage` の実値だけが入り、選択 id・理由・全スロットの比較は stderr の 1 行で確認できる
+
+#### Scenario: 明示選択の理由を示す
+- **WHEN** 登録済み id を明示して選ぶ
+- **THEN** stderr は `reason=explicit` と `margins=-` を含む
+
+#### Scenario: オフのスロットも margins に並ぶ
+- **WHEN** 2 番目のスロットが `enabled: false` の登録簿で自動選択する
+- **THEN** stderr の `margins` は宣言順に 2 スロットを含み、2 番目は `<id>:off` である
+
+#### Scenario: margins は headroom の margin を出す
+- **WHEN** 週次リセットが 7 日より先のスロットを含めて自動選択する
+- **THEN** そのスロットの `margins` の値は headroom の行の `margin`（経過率を 0〜100 に切り詰めない値）と小数点以下 2 桁で一致する
