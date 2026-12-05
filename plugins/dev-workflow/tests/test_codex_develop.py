@@ -847,6 +847,30 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(evidence['claude']['fetched_at'], now - 7)
         self.assertEqual(evidence['codex']['margin'], 6.789)
 
+    def test_claude_margin_includes_a_reset_ticket_counted_this_week(self):
+        # codex-role-profiles「Claude の margin はリセット権の分を含む」: 使用 3%・週経過 1.2%
+        from datetime import datetime, timezone
+        now = 2_000_000
+        reset = now + round(604800 * (1 - 0.012))
+        ends = datetime.fromtimestamp(now + 12 * 3600, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        cases = (([{'resets_left': 1, 'ends_at': ends, 'paused': False}], 98.2,
+                  'claude-write-codex-review'),
+                 (None, -1.8, 'codex-standard'))
+        for grants, margin, selected_profile in cases:
+            with self.subTest(grants=grants):
+                entry = {'fetched_at': now, 'weekly_all_pct': 3, 'weekly_resets_epoch': reset}
+                if grants is not None:
+                    entry['reset_grants'] = grants
+                snapshot_path = self.write_claude_snapshot({'default': entry})
+                with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot_path)}, clear=False), \
+                        patch.object(m, '_run_usage_probe'), \
+                        patch.object(m, 'read_codex_usages',
+                                     return_value={'a': self.snapshot(5, now=now, minutes=10080)}):
+                    selected, evidence = m.automatic_selection({'a': '/a'}, now)
+                self.assertAlmostEqual(evidence['claude']['margin'], margin, places=1)
+                self.assertAlmostEqual(evidence['codex']['margin'], 5, places=1)
+                self.assertEqual(selected, selected_profile)
+
     def test_invalid_headroom_setting_blocks_automatic_selection(self):
         now = 2_000_000
         snapshot_path = self.write_claude_snapshot({'default': self.snapshot(10, now=now)})

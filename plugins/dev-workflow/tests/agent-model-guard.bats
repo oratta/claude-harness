@@ -115,6 +115,19 @@ JSON
   echo "$output" | grep -q 'depleted'
 }
 
+@test "fork: a reset ticket expiring this week counts as capacity, so 95% is not depleted" {
+  # execution-strategy「リセット権があれば 90% を超えても容量に対しては depleted にならない」
+  now=1000000000
+  cat > "${WORK}/snap.json" <<JSON
+{ "schema": 2, "accounts": { "default": { "fetched_at": ${now}, "weekly_all_pct": 95,
+  "weekly_resets_epoch": $(( now + 7 * 86400 - 60 )),
+  "reset_grants": [ { "resets_left": 1, "ends_at": "2001-09-09T13:46:40Z", "paused": false } ] } } }
+JSON
+  run env USAGE_SNAPSHOT="${WORK}/snap.json" USAGE_PROBE_NOW="$now" "$SCRIPT" <<<'{"tool_name":"Agent","tool_input":{"subagent_type":"fork","prompt":"x"}}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "fork: the shared mode comes from the active slot's session record without a snapshot" {
   now=1000000000
   mkdir -p "$USAGE_SESSIONS_DIR"

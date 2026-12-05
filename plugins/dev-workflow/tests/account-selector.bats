@@ -628,9 +628,10 @@ JSON
 
 # ── headroom の余りで選ぶ（usage-account-registry「起動アカウントを headroom の余りから自動選択する」）──
 
-@test "headroom: a slot holding a reset grant wins on surplus though its margin is smaller" {
+@test "headroom: a slot holding a reset grant wins on surplus and its margin includes the grant" {
   # 受け入れ条件 1。週の 50% 経過。a は週次 10%（margin 40・余り 70）。
-  # b は週次 40%（margin 10）で、12 時間後に切れるリセット権 1 枚を持つ（余り 約 134）
+  # b は週次 40% で、12 時間後に切れるリセット権 1 枚を持つ（余り 約 134）。
+  # 要件の変更（#1960）により、b の margin は券の分 100 を足して 10 + 100 = 110
   write_registry
   cat > "$SNAP" <<JSON
 { "schema": 2, "accounts": {
@@ -644,7 +645,26 @@ JSON
   run invoke
   [ "$status" -eq 0 ]
   [ "$(cat "${WORK}/stdout")" = "$SECURE_B" ]
-  [ "$(cat "${WORK}/stderr")" = "selected=b reason=max-surplus margins=a:40.00,b:10.00" ]
+  [ "$(cat "${WORK}/stderr")" = "selected=b reason=max-surplus margins=a:40.00,b:110.00" ]
+}
+
+@test "headroom: a larger surplus wins even when the other slot has the larger margin" {
+  # usage-account-registry「margin が大きくても余りの大きいスロットを選ぶ」。どちらも券なし。
+  # a は週次 0%・リセットまで 6 日（margin 14.29・余り 90）。
+  # b は週次 50%・リセットまで 12 時間（margin 42.86・余り 約 36）
+  write_registry
+  cat > "$SNAP" <<JSON
+{ "schema": 2, "accounts": {
+  "a": { "fetched_at": $NOW, "five_hour_pct": 10, "five_hour_resets_epoch": $((NOW + 9000)),
+           "weekly_all_pct": 0, "weekly_resets_epoch": $((NOW + 518400)) },
+  "b": { "fetched_at": $NOW, "five_hour_pct": 10, "five_hour_resets_epoch": $((NOW + 9000)),
+           "weekly_all_pct": 50, "weekly_resets_epoch": $((NOW + 43200)) }
+} }
+JSON
+  run invoke
+  [ "$status" -eq 0 ]
+  [ -z "$(cat "${WORK}/stdout")" ]
+  [ "$(cat "${WORK}/stderr")" = "selected=a reason=max-surplus margins=a:14.29,b:42.86" ]
 }
 
 @test "headroom: a slot whose five-hour use is unknown stays a candidate" {

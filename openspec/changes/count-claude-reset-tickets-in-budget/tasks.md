@@ -18,9 +18,9 @@
 
 ## 4. 呼び手の確認（コードは変えない）
 
-- [ ] 4.1 `codex-develop.py` の構成選択が新しい margin を使うことを、シナリオ「Claude の margin はリセット権の分を含む」（使用 3%・週経過 1.2%・券 1 枚で Claude margin 98.2、Codex +5 で `claude-write-codex-review`。券なしなら −1.8 で `codex-standard`）のテストで確かめる。`python3 -m unittest plugins/dev-workflow/tests/test_codex_develop.py` が通る。触る範囲: tests/test_codex_develop.py:822-878（`test_margins_come_from_the_headroom_rows` の近く）、scripts/codex-develop.py:95-180（読むだけ）
-- [ ] 4.2 `agent-model-guard.sh` の fork 判定が、券ありのスロットで `throttled` にならず fork を通すことを確かめる（既存の guard のテストに 1 件足す。guard のコードは変えない）。触る範囲: scripts/agent-model-guard.sh:67-80（読むだけ）、tests/ の guard のテスト（`grep -l agent-model-guard plugins/dev-workflow/tests` で探す）
-- [ ] 4.3 `account-selector.bats` の券ありのテストを新しい margin に合わせて直し（b の margin は 110.00）、シナリオ「margin が大きくても余りの大きいスロットを選ぶ」（どちらも券なし。a は週次 0%・リセットまで 6 日、b は週次 50%・リセットまで 12 時間）のテストを足す。`bats plugins/dev-workflow/tests/account-selector.bats` が通る。触る範囲: tests/account-selector.bats:629-647
+- [x] 4.1 `codex-develop.py` の構成選択が新しい margin を使うことを、シナリオ「Claude の margin はリセット権の分を含む」（使用 3%・週経過 1.2%・券 1 枚で Claude margin 98.2、Codex +5 で `claude-write-codex-review`。券なしなら −1.8 で `codex-standard`）のテストで確かめる。`python3 -m unittest plugins/dev-workflow/tests/test_codex_develop.py` が通る。触る範囲: tests/test_codex_develop.py:822-878（`test_margins_come_from_the_headroom_rows` の近く）、scripts/codex-develop.py:95-180（読むだけ）
+- [x] 4.2 `agent-model-guard.sh` の fork 判定が、券ありのスロットで `throttled` にならず fork を通すことを確かめる（既存の guard のテストに 1 件足す。guard のコードは変えない）。触る範囲: scripts/agent-model-guard.sh:67-80（読むだけ）、tests/ の guard のテスト（`grep -l agent-model-guard plugins/dev-workflow/tests` で探す）
+- [x] 4.3 `account-selector.bats` の券ありのテストを新しい margin に合わせて直し（b の margin は 110.00）、シナリオ「margin が大きくても余りの大きいスロットを選ぶ」（どちらも券なし。a は週次 0%・リセットまで 6 日、b は週次 50%・リセットまで 12 時間）のテストを足す。`bats plugins/dev-workflow/tests/account-selector.bats` が通る。触る範囲: tests/account-selector.bats:629-647
 
 ## 5. 文書と変更の記録
 
