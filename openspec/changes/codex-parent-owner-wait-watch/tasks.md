@@ -5,6 +5,7 @@
 ## 2. Claude の版別キャッシュの照合
 
 - [x] 2.1 Claude の版別キャッシュ直下の実ディレクトリ `.in_use` と配下を既存の内容照合から除く。確認は `python3 -B plugins/dev-workflow/tests/test_codex_hook_runtime.py` が exit 0。登録済みの版と一致する fixture で従来のファイル形式とプロセス番号のファイルを含むディレクトリ形式から同じ依存を解決できること、同じキャッシュに別の余分なファイルを加えると `content_mismatch` になることを検査する。別の階層、ルート直下の同名リンク、追跡ファイルの欠落・改変、Codex local キャッシュに除外が広がらないことも既存と追加の対照で確かめる。触る範囲: plugins/dev-workflow/scripts/codex-guard-source.py:95-151、plugins/dev-workflow/tests/test_codex_hook_runtime.py:117-333
+- [ ] 2.2 Codex local キャッシュ直下の実ディレクトリ `.codex-plugin/migrated-command-skills` の直下で、名前が `source-command-<名前>`・照合元の commit に `commands/<名前>.md` が追跡され・中身が通常ファイルの `SKILL.md` 1 つだけのディレクトリを既存の内容照合から除く。確認は `python3 -B plugins/dev-workflow/tests/test_codex_hook_runtime.py` が exit 0。fixture で、対応する command の skill と `__pycache__/*.pyc` があっても依存を解決できること、対応する command が無い・SKILL.md 以外のファイルがある・リンクである・名前の形が違う・`.codex-plugin` の他の場所に余分なファイルがある場合は `content_mismatch` になること、Claude の版別キャッシュには除外が広がらないことを検査する。実機の停止を起こしたキャッシュのコピー（__pycache__ を含む）で、直す前は `content_mismatch`、直した後は解決できることも確かめる。触る範囲: plugins/dev-workflow/scripts/codex-guard-source.py:116-143、plugins/dev-workflow/tests/test_codex_hook_runtime.py:117-444
 
 ## 3. 実機の受け入れ
 
