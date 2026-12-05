@@ -2026,7 +2026,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 }
 
 @test "short rewait (#1324): the step 5 timeout report is gone from the list of messages and no step waits at most 6 hours" {
-  l="$(grep -E '^親が別セッション方式でターンを終えるときに主に出す発言すべて' "$EPIC")"
+  l="$(grep -E '^親が主に出す報告（途中報告と終了時の報告）' "$EPIC")"
   [ -n "$l" ]
   ! printf '%s\n' "$l" | grep -qF '手順 5 の `timeout` の報告' || return 1
   ! grep -qF '最長 6 時間' "$EPIC" || return 1
@@ -2120,7 +2120,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   for word in '元発言の真正性と対象' '返事→通知→純粋な timeout' '引き継ぎコメントの写しだけ' 'pending-owner' '停止記録 URL' '再送しない' '条件 (d)' '終了直前の確認' '新たな 6 時間待ち'; do
     printf '%s\n' "$p7" | grep -qF "$word" || return 1
   done
-  l="$(grep '^親が別セッション方式でターンを終えるときに主に出す発言すべて' "$EPIC")"
+  l="$(grep '^親が主に出す報告（途中報告と終了時の報告）' "$EPIC")"
   printf '%s\n' "$l" | grep -qF '`reply-after-idle.md`「親への適用」で続行する純粋な `timeout` で起こされたときは主に発言を書かない'
   parent="$(section '親への適用' "$SKILL_DIR/references/reply-after-idle.md")"
   printf '%s\n' "$parent" | grep -F '| 親の最後のリクエストから 60 分未満' | grep -qF '| そのまま続ける |'
