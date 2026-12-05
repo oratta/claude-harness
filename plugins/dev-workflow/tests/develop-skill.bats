@@ -2375,7 +2375,7 @@ split_section() { awk '/^### 動いている時の PR の区切り/{f=1} /^## /{
 @test "pr split (#1958): SKILL.md points to the four triggers and the check" {
   grep -F '`区切り:` の行があるか' "$SKILL" | grep -F 'epic-granularity.md' | grep -qF '4 つのきっかけと `pr-split-check.sh`'
   s="$(split_section)"
-  for k in '1. 待ち' '2. 実装の差分' '3. main の変更' '4. PR トークン上限' 'bash plugins/dev-workflow/scripts/pr-split-check.sh' \
+  for k in '1. 待ち' '2. 実装の差分' '3. main の変更' '4. PR トークン上限' 'bash scripts/pr-split-check.sh' \
     '`head_is_boundary` が true' '切れる区切りが無いときだけ' '`段の切れ目` があれば'; do
     printf '%s' "$s$(grep -F '計画の記録と増分' -A4 "${SKILL_DIR}/references/epic-granularity.md")" | grep -qF "$k" || { echo "missing: $k"; return 1; }
   done
