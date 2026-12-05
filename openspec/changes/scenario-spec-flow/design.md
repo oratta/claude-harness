@@ -101,7 +101,7 @@ python にしたのは、diff の行番号とテストの範囲の対応づけ�
 
 `spec-touch-check.sh` に `--flow scenario|openspec`（省略時 openspec＝今と同じ）を足す。`scenario` のときは `SPEC_FLOW=scenario` と `SHEET_DIFF=yes|no`（`specs/` 配下の差分）を出し、`OPENSPEC_DIFF` による終了コード 2 を返さない（0）。pass.md は `spec-flow.sh` の結果を `--flow` に渡す。
 
-既存の行がシナリオの流れの PR に当たらないよう、整合表の「`仕様化判断: する`（`通し方: 文言合わせ` の行なし）」を「（`通し方:` の行なし）」に、その下の「`通し方: 文言合わせ` の行が無い PR は『行なし』の行で照合する」を「`通し方: 文言合わせ` も `通し方: シナリオ` も無い PR」に直し、判断の取り出し（`WAY=`）に `通し方: シナリオ` の分岐を足す。`plugins/dev-workflow/tests/spec-wording-sync-light-path.bats` の 3 つのテスト（「step 5: consistency table has four rows」「step 5: plain 'yes' row still demands the APPROVE review」「step 5 commands: latest decision without the line counts zero (falls back to the plain 'yes' row)」）がこの行の見出しと件数を grep しているので、表の行数と見出しに合わせて書き換える（この変更はいままでの流れなので記録は tasks に書く）。
+既存の行がシナリオの流れの PR に当たらないよう、整合表の「`仕様化判断: する`（`通し方: 文言合わせ` の行なし）」を「（`通し方:` の行なし）」に直す。その下の「`通し方: 文言合わせ` の行が無い PR は『行なし』の行で照合する」の文（130 行目）は、`行が無い PR` と `仕様レビュー: APPROVE` の語を残したまま、`通し方: シナリオ` の PR はシナリオの行で照合する旨を足す文面に直す。判断の取り出しの `WAY=` は値（`通し方: 文言合わせ` の件数）と echo の出力の並びを変えず、`通し方: シナリオ` の判定は別の変数で取る。その変数は、`DEC=` から `grep -h … Requirement:` までの照合のコマンドの範囲では echo しない（範囲の外か、表のあとの別のコードブロックに置く）。既存のテストが読む pass.md は `tests/lib/gate-docs.py` が `stages/pass-wording.md` を差し込んだもので、「step 5 commands」のテストはその範囲の出力の行の位置に依存するため。`plugins/dev-workflow/tests/spec-wording-sync-light-path.bats` の 3 つのテスト（「step 5: consistency table has four rows」「step 5: plain 'yes' row still demands the APPROVE review」「step 5 commands: latest decision without the line counts zero (falls back to the plain 'yes' row)」）がこの行の見出しと件数を grep しているので、表の行数と見出しに合わせて書き換える（この変更はいままでの流れなので記録は tasks に書く）。
 
 ### D10. 止める指摘の引用元
 
