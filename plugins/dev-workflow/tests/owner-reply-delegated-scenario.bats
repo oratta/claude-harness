@@ -427,3 +427,43 @@ expect_trigger_pass() {
   trigger "$TRIGGER_UUID"
   expect_trigger_pass
 }
+
+# ---- ターン途中に届いた主の発言（issue #1955。2026-12-05 の genetta-inc/flatmate#2516 と同じ形）
+# 親のターンの途中に届いた発言は queue-operation の enqueue / remove と、type:"attachment" の queued_command の行で残る。
+
+QUEUED_TEXT="判断は親がなるべくやって"
+queued_line() {  # $1 = uuid, $2 = timestamp, $3 = 本文
+  add '{"type":"queue-operation","operation":"enqueue","timestamp":"'"$2"'","sessionId":"s","content":"'"$3"'"}'
+  add '{"type":"queue-operation","operation":"remove","timestamp":"'"$2"'","sessionId":"s"}'
+  add '{"type":"attachment","isSidechain":false,"uuid":"'"$1"'","timestamp":"'"$2"'","attachment":{"type":"queued_command","prompt":"'"$3"'","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}}'
+}
+# 並び: 親が止まりを報告（11:01）→ ターン途中の主の発言（11:02）→ 親の発言（11:03）→ 委任の記録（11:03:32）
+build_queued_log() {  # $1 = きっかけと記録のあいだに通常の主の発言を入れるなら 1
+  parent_line "$REPORT_UUID" "2026-10-23T11:01:00.000Z" "子 #2058 がリスク許容で止まった。停止の記録: $STOP_URL"
+  queued_line "$TRIGGER_UUID" "2026-10-23T11:02:00.000Z" "$QUEUED_TEXT"
+  [ "${1:-}" = 1 ] && owner_line "$NEXT_UUID" "2026-10-23T11:02:30.000Z" "あと 2060 も見て"
+  parent_line "$AFTER_UUID" "2026-10-23T11:03:00.000Z" "委任の記録を出す"
+}
+
+@test "delegated-trigger scenario: a mid-turn owner message is found by --locate" {
+  build_queued_log
+  run bash "$SCRIPT" --locate "$SID" "$QUEUED_TEXT"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"MATCH: 2026-10-23T11:02:00.000Z $TRIGGER_UUID $QUEUED_TEXT"* ]] || return 1
+  [[ "$output" == *"MATCHES=1"* ]] || return 1
+}
+
+@test "delegated-trigger scenario: a mid-turn owner message passes as the trigger" {
+  build_queued_log
+  trigger "$TRIGGER_UUID" "$QUEUED_TEXT"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"MATCH: 2026-10-23T11:02:00.000Z $QUEUED_TEXT"* ]] || return 1
+  [[ "$output" == *"MATCHES=1"* ]] || return 1
+  [[ "$output" != *"REASON="* ]] || return 1
+}
+
+@test "delegated-trigger scenario: another owner message after a mid-turn trigger is not-adjacent" {
+  build_queued_log 1
+  trigger "$TRIGGER_UUID" "$QUEUED_TEXT"
+  expect_fail not-adjacent
+}

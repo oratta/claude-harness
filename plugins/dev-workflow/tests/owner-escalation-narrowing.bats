@@ -133,11 +133,11 @@ item() { grep -F -- "- **$1**" "$2"; }
   grep -qxF '  主の委任: 論点なしの止まり' "$EPIC"
   grep -qF '  範囲: このエピックの子の止まりのうち、子の停止の記録の `主に聞く理由:` が論点なしと書き、推奨と根拠があるリスク許容・聖域の変更・破壊的な git 操作と、同じ HEAD の論点なしの確認で通ったマージ待ち。論点ありの止まり・不許容・実機操作は含まない' "$EPIC"
   grep -E '^  根拠: 主の決定' "$EPIC" | grep -qF 'https://github.com/genetta-inc/flatmate/issues/1796#issuecomment-6551902839'
-  item '委任の受け方' "$EPIC" | grep -F '`主の委任: 論点なしの止まり` は 1〜5 行目' >/dev/null
+  item '委任の受け方' "$EPIC" | grep -F '`主の委任: 論点なしの止まり` は問いの形もきっかけの形も 1〜5 行目が' >/dev/null
   item '委任の受け方' "$EPIC" | grep -F '読めないときは' | grep -qF '狭い側の `主の委任: リスク許容`'
-  # #1609: リスク許容にはきっかけの形があり、論点なしの止まりは問いの形だけ
+  # #1609 / #1955: きっかけの形はリスク許容にも論点なしの止まりにもある
   item '委任の受け方' "$EPIC" | grep -qF '`主の委任: リスク許容` は問いの形もきっかけの形も 1〜4 行目が'
-  item '委任が有効か' "$EPIC" | grep -qF '`主の委任: 論点なしの止まり` なら 1〜5 行目が定型の文ちょうど'
+  item '委任が有効か' "$EPIC" | grep -qF '`主の委任: 論点なしの止まり` なら 1〜5 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど'
 }
 
 @test "epic delegation (#1653): an interleaved owner message alone does not force re-asking" {
