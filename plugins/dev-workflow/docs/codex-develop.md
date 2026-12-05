@@ -372,6 +372,7 @@ candidate_head=<verified.json の head>
 worker_run=<verified.json の worker_run の絶対パス>
 verified_json=<verified.json の絶対パス>
 Claude を使わない単発 Codex 本体では、最初の tool shell で `command -v claude` の exit 1 と、`command -v codex`、`command -v git`、`command -v gh` の exit 0 をそれぞれ記録してから進む。想定と異なるか観測できない場合は停止し、条件未達を Claude 会話数とは別に記録する。
+環境変数は `printenv` / `env` で読まず、`echo "${名前:-unset}"` で 1 つずつ読む。
 実読込 dev-workflow plugin root の references/codex-trial-start.md を読み、環境確認、固定照合、開始時の版検査、委譲の順に進む。
 ```
 
@@ -447,8 +448,9 @@ trust_level = "trusted"
 この信頼引数は承認済みの一時 home での試験に限る。
 
 初回と再起動の `$develop` 入力に `verified_json`、`preview_worktree`、`candidate_head`、
-`worker_run`、子 issue の完全 URL `record_url`、実読込 plugin root の
-[`references/codex-trial-start.md`](../references/codex-trial-start.md) を読む指示が届く。
+`worker_run`、子 issue の完全 URL `record_url`、環境変数を `echo "${名前:-unset}"` で 1 つずつ読む指示、
+実読込 plugin root の [`references/codex-trial-start.md`](../references/codex-trial-start.md) を読む指示が届く
+（読み方の指示は共通手順を読む指示より前の行）。
 子自身が共通手順の固定コマンドで、選択した一時 home
 （再起動では保存した account/home）と実読込 cache を含めて照合する。
 同じ `record_url` と `--preview-worktree "$preview_worktree"` を開始時の版検査に渡し、

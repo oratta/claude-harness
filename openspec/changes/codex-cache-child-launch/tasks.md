@@ -8,8 +8,8 @@
 
 ## 3. 環境変数の読み方と拒否の報告
 
-- [ ] 3.1 `epic-dispatch.sh` が組む試験用の起動入力（初回と reply 再起動）に、`references/codex-trial-start.md` を読む指示より前の行として「環境変数は `printenv` / `env` で読まず、`echo "${名前:-unset}"` で 1 つずつ読む」を足す。確認は `bats plugins/dev-workflow/tests/epic-dispatch.bats` が exit 0。`assert_codex_trial_prompt` で、その行があり、共通手順を読む行より前にあること、`verified.json` が無い起動ではその行も無いことを検査する。触る範囲: plugins/dev-workflow/scripts/epic-dispatch.sh:815-824（codex_launch_attempt の suffix）、plugins/dev-workflow/tests/epic-dispatch.bats:12399-12408,12470-12530
-- [ ] 3.2 docs の単発の完走試験の初回入力の例に、共通手順を読む行より前に同じ読み方の行を足す。確認は `python3 -B plugins/dev-workflow/tests/test_codex_worktree_docs.py` が exit 0。`assert_preview_handoff` で、初回入力の例にその行があり共通手順を読む行より前にあることを検査する。触る範囲: plugins/dev-workflow/docs/codex-develop.md:367-376（完走試験の初回入力）、plugins/dev-workflow/tests/test_codex_worktree_docs.py:505-530
+- [x] 3.1 `epic-dispatch.sh` が組む試験用の起動入力（初回と reply 再起動）に、`references/codex-trial-start.md` を読む指示より前の行として「環境変数は `printenv` / `env` で読まず、`echo "${名前:-unset}"` で 1 つずつ読む」を足す。確認は `bats plugins/dev-workflow/tests/epic-dispatch.bats` が exit 0。`assert_codex_trial_prompt` で、その行があり、共通手順を読む行より前にあること、`verified.json` が無い起動ではその行も無いことを検査する。触る範囲: plugins/dev-workflow/scripts/epic-dispatch.sh:815-824（codex_launch_attempt の suffix）、plugins/dev-workflow/tests/epic-dispatch.bats:12399-12408,12470-12530
+- [x] 3.2 docs の単発の完走試験の初回入力の例に、共通手順を読む行より前に同じ読み方の行を足す。確認は `python3 -B plugins/dev-workflow/tests/test_codex_worktree_docs.py` が exit 0。`assert_preview_handoff` で、初回入力の例にその行があり共通手順を読む行より前にあることを検査する。触る範囲: plugins/dev-workflow/docs/codex-develop.md:367-376（完走試験の初回入力）、plugins/dev-workflow/tests/test_codex_worktree_docs.py:505-530
 - [ ] 3.3 作業役の共通指示 `worker/common.md` に、環境変数を `printenv` / `env` で読まず必要な非秘密の変数だけを `echo "${名前:-unset}"` で 1 つずつ読むこと、hook に拒否されたら打ったコマンドの全文と受け取った拒否の文を return に書くこと（破壊的 git 操作の拒否で止まる既存の規則は変えない）を足す。確認は、文言を固定する既存の検査があればそれに足し、`bats plugins/dev-workflow/tests/` のうち worker の指示書を読む検査と `bats tests/injection-budget.bats` が exit 0。触る範囲: plugins/dev-workflow/skills/develop/references/roles/worker/common.md:7-11（W がしないこと）または新しい節
 
 ## 4. 記録

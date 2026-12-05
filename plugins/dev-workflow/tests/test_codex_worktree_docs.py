@@ -518,6 +518,10 @@ class WorktreeDocsTests(unittest.TestCase):
             first_input = first_input.replace(placeholder, value)
         lines = first_input.splitlines()
         self.assertIn('references/codex-trial-start.md', first_input)
+        env_line = '環境変数は `printenv` / `env` で読まず、`echo "${名前:-unset}"` で 1 つずつ読む。'
+        self.assertEqual(lines.count(env_line), 1)
+        start_index = next(i for i, line in enumerate(lines) if 'references/codex-trial-start.md' in line)
+        self.assertLess(lines.index(env_line), start_index)
         self.assertIn('実読込', first_input)
         trial_start = TRIAL_START.read_text()
         for token in ('環境変数の一覧や値をまとめて出すコマンドを使わず',
