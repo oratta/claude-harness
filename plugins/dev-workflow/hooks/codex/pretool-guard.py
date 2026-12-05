@@ -16,7 +16,7 @@ LEXICAL_PLUGIN = SCRIPT.parents[2]
 PLUGIN = SCRIPT.resolve().parents[2]
 CACHED = len(LEXICAL_PLUGIN.parents) > 4 and LEXICAL_PLUGIN.parents[2].name == 'cache'
 # Match the resolver pinned by codex-hook-runtime.py before executing cache code.
-RESOLVER_SHA256 = '4133f38c81143da671f89724dbb57644233d3053d6153920504a30a2330c5500'
+RESOLVER_SHA256 = 'f99da381d4fcefc834f7fa96ef89979cd373e120321dd50387343a9df546bf96'
 DEPENDENCIES = {
     'git': ('DEV_WORKFLOW_CODEX_GIT_GUARD', PLUGIN / 'scripts/git-destructive-guard.sh'),
     'ask': ('DEV_WORKFLOW_CODEX_ASK_GUARD', PLUGIN / 'scripts/unattended-ask-guard.sh'),
