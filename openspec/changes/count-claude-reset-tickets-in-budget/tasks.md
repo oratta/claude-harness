@@ -30,4 +30,4 @@
 
 ## 6. まとめての確認
 
-- [ ] 6.1 dev-workflow の全テスト（`python3 -m unittest discover -s plugins/dev-workflow/tests -p 'test_*.py'` と `bats plugins/dev-workflow/tests/`）と `bats tests/injection-budget.bats` が通り、`openspec validate count-claude-reset-tickets-in-budget --type change --strict` が valid
+- [x] 6.1 dev-workflow の全テスト（`python3 -m unittest discover -s plugins/dev-workflow/tests -p 'test_*.py'` と `bats plugins/dev-workflow/tests/`）と `bats tests/injection-budget.bats` が通り、`openspec validate count-claude-reset-tickets-in-budget --type change --strict` が valid
