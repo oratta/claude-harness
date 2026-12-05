@@ -18,4 +18,5 @@
 
 ## 5. 実機の受け入れ（本体が行う）
 
-- [ ] 5.1 試験用リポジトリで、Orca の Codex 親から実読込キャッシュの dispatch で Codex の子を起こす。子の launch がキャッシュの照合を通ること、子とその役が意図した `.env` の拒否のほかに secret guard の拒否で止まらないこと、Draft PR からゲート合格・主のマージ・`completed` による close・親の完了条件の確認まで、子への追加の返事・役の再起動・起動元の切替なしで進むことを、子の issue・状態記録・会話ログで照合し、#1917 に記録する。拒否が起きた試行は拒否されたコマンドの全文を記録して未達とする。主の実 Codex アカウント 2 つでの子の起動は対象外。触る範囲: plugins/dev-workflow/changes/1917.md（末尾、参照）、openspec/specs/manual-codex-develop/spec.md:435-441（参照）
+- [x] 5.1 試験用リポジトリで、Orca の Codex 親から実読込キャッシュの dispatch で Codex の子を起こす。子の launch がキャッシュの照合を通ること、子とその役が意図した `.env` の拒否のほかに secret guard の拒否で止まらないこと、Draft PR からゲート合格・主のマージ・`completed` による close・親の完了条件の確認まで、子への追加の返事・役の再起動・起動元の切替なしで進むことを、子の issue・状態記録・会話ログで照合し、#1917 に記録する。拒否が起きた試行は拒否されたコマンドの全文を記録して未達とする。主の実 Codex アカウント 2 つでの子の起動は対象外。触る範囲: plugins/dev-workflow/changes/1917.md（末尾、参照）、openspec/specs/manual-codex-develop/spec.md:435-441（参照）
+  - 結果: 合格（本体、候補 db7cad13。子の launch はキャッシュの dispatch で照合を通り、secret guard の拒否は意図した `.env` の 1 件だけ、Draft PR からマージ・close・親の完了条件の確認まで追加入力なし）。 https://github.com/oratta/claude-harness/issues/1917#issuecomment-7437193014
