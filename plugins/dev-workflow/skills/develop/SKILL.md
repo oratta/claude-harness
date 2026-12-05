@@ -124,7 +124,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       文言合わせの通し方なら W は仕様の差分 1 ファイルだけを書いて return（正本: `references/spec-decision.md` Step B・`references/roles/worker/spec.md`）。
            return の文面ではなく記録先の最新の判断に `通し方: 文言合わせ` があれば R1 の工程を飛ばして `段: implement` で再開。
            行が無ければ `段: spec` で判断を投稿し直させ R1 の工程を通す
-      シナリオの流れ（`spec-flow.sh` が `FLOW=scenario`）は R1 に `仕様シナリオ` を渡し、(3a)(3b) は W の指示書の同名の段落
+      シナリオの流れ（`spec-flow.sh` が `FLOW=scenario` のときに「する」と判断し、判断に `通し方: シナリオ` の行がある）は R1 に `仕様シナリオ` を渡し、(3a)(3b) は W の指示書の同名の段落
 (2) R1 を spawn（model: `request` が返した `model`。既定 opus。マージ条件・層間契約・課金/法務に触れれば `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider） として spawn する。聖域パスだけでは上げない）:
       references/roles/spec-reviewer.md に従って別コンテキストで仕様レビュー → 結果を記録先にコメント → return
       dev-workflow:decider で起こした R1 は gh を実行できないので投稿せず return し、本体が同じ書式で代理投稿する

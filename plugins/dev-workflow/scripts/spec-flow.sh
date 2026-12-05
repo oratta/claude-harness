@@ -11,6 +11,11 @@
 #   2. リポジトリの根に specs/index.md（地図）が無ければ openspec（地図なし）
 #   3. それ以外は scenario（判断なし / シナリオの判断）
 #
+# FLOW は W が仕様化判断を投稿する前に流れを決めるための値。「する」の判断が無い記録先
+# （「しない」や軽い通し方だけ）でも、地図があれば scenario を返す。
+# ゲートの変えるテストの確認と合格判定は、FLOW ではなく最新の仕様化判断の「通し方: シナリオ」の行で決める
+# （pr-review-gate の stages/prepare-scenario.md と stages/pass.md の SCN）。
+#
 # 環境変数（テスト用）:
 #   SPEC_FLOW_COMMENTS_FILE  gh api --paginate --slurp と同じ形の JSON。あれば gh を呼ばずにそれを読む
 #   SPEC_FLOW_ROOT           リポジトリの根。無ければ git rev-parse --show-toplevel

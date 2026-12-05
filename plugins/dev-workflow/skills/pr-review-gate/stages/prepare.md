@@ -42,9 +42,9 @@
    HEAD_SHA=$(gh api repos/$R/pulls/$N --jq '.head.sha')
    ```
 
-6. HEAD 固定後、最新の仕様化判断に `通し方: 軽い` の行があるときだけ、`stages/prepare-light.md` の確認を行う。行が無ければ確認も投稿もせず手順 2-0 へ進む。
+6. HEAD 固定後、最新の仕様化判断に `通し方: 軽い` の行があるときだけ、`stages/prepare-light.md` の確認を行う。行が無ければ確認も投稿もせず手順 1 の 7 へ進む。
 
-7. 手順 1 の 6 のあと、`scripts/spec-flow.sh` が `FLOW=scenario` を返す PR（シナリオの流れ）だけ、`stages/prepare-scenario.md` の変えるテストの確認を行う。`FLOW=openspec` なら確認も投稿もせず手順 2-0 へ進む。
+7. 手順 1 の 6 のあと、最新の仕様化判断に `通し方: シナリオ` の行がある PR だけ（シナリオの流れ。合格処理の `stages/pass.md` の `SCN` と同じ条件）、`stages/prepare-scenario.md` の変えるテストの確認を行う。行が無ければ（`仕様化判断: しない` と軽い通し方を含む）確認も投稿もせず手順 2-0 へ進む。
 
 ### 2. レビュー（実装と別コンテキスト）
 

@@ -1,17 +1,18 @@
 # prepare-scenario — pr-review-gate
 
-入口: `stages/prepare.md` の手順 1 の 7 から、`spec-flow.sh` が `FLOW=scenario` を返したときだけ読む。
+入口: `stages/prepare.md` の手順 1 の 7 から、最新の仕様化判断に `通し方: シナリオ` の行があるときだけ読む（`仕様化判断: しない` と軽い通し方の PR には当てない。`spec-flow.sh` が地図から決める流れではなく、記録された判断で決める）。
 
-7. **変えるテストの確認**（シナリオの流れの PR だけ）: 手順 1 の 3 で解決した記録先（issue 参照が無い PR は PR 自身）を `REC` に置き、手順 1 の 5 で固定した `$HEAD_SHA` に対して、既存のテストの書き換えが記録先の最新の `仕様シナリオ` のコメントの `変えるテスト:` の行と合っているかを確かめる。
+7. **変えるテストの確認**（シナリオの流れの PR だけ）: 手順 1 の 3 で解決した記録先（issue 参照が無い PR は PR 自身）を `REC` に置き、最新の仕様化判断だけを読む。そのコメントに `^通し方: シナリオ$` と完全一致する行があるときだけ（`stages/pass.md` の `SCN` と同じ条件）、手順 1 の 5 で固定した `$HEAD_SHA` に対して、既存のテストの書き換えが記録先の最新の `仕様シナリオ` のコメントの `変えるテスト:` の行と合っているかを確かめる。
 
    ```bash
-   bash <plugin>/scripts/spec-flow.sh $R $REC        # FLOW=scenario のときだけ続ける
+   DEC=$(gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様化判断: (する|しない)$"))] | last | .body')
+   SCN=$(printf '%s\n' "$DEC" | grep -cx '通し方: シナリオ')   # 1 以上のときだけ続ける。0 件のとき grep の終了コードは 1 になるので、出力の値で判定する
    BASE=$(gh api repos/$R/pulls/$N --jq '.base.ref')
    python3 <plugin>/scripts/changed-tests-check.py --base origin/$BASE --head $HEAD_SHA --repo $R --record $REC
    echo "exit=$?"
    ```
 
-   `<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。`FLOW=openspec` なら確認も投稿もせず手順 2-0 へ進む。
+   `<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。`SCN` が 0 なら確認も投稿もせず手順 2-0 へ進む。
 
    **結果のコメント**: 終了コードが 0 か 1 なら、PR コメントの 1 行目を `^変えるテストの確認: (一致|漏れあり)$` に完全一致させ（0 なら `一致`、1 なら `漏れあり`）、2 行目を `対象 HEAD: <40 桁>`（`$HEAD_SHA` のフル SHA）、続けて 1 のときは出力の `漏れ: <パス>「<テスト名>」` の行をそのまま書く。合格処理（`stages/pass.md` の手順 5）は、今の HEAD に対するこの `一致` のコメントを合格の条件にする。
 

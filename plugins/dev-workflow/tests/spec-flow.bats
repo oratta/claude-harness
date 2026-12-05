@@ -91,3 +91,10 @@ map() { mkdir -p "$ROOT/specs"; printf '# 地図\n' > "$ROOT/specs/index.md"; }
   grep -q '通ることを許す' "$BATS_TEST_TMPDIR/head"
   grep -q '塞ぎ切ることを完了条件にしない' "$BATS_TEST_TMPDIR/head"
 }
+
+@test "spec-flow: the header says FLOW is for W's next decision and the gate keys on the scenario line" {
+  # しない＋軽い の記録先でも地図があれば FLOW=scenario になる（上の「no decision and a map」）。
+  # それをゲートの確認の条件にしないことを、スクリプトの説明に書いておく
+  grep -qF 'FLOW は W が仕様化判断を投稿する前に流れを決めるための値' "$SCRIPT"
+  grep -qF 'ゲートの変えるテストの確認と合格判定は、FLOW ではなく最新の仕様化判断の「通し方: シナリオ」の行で決める' "$SCRIPT"
+}

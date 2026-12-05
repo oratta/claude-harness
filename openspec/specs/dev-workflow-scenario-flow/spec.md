@@ -158,11 +158,15 @@ dev-workflow は `scripts/changed-tests-check.py` を持たなければならな
 - **THEN** 想定する入力の出どころ・拾いたい誤り・通ることを許す入力の例・塞ぎ切ることを完了条件にしないことの 4 つが書かれている
 
 ### Requirement: ゲートは突き合わせが通らなければレビュアーを起こさず戻す
-pr-review-gate は、流れが `scenario` の PR で、対象 HEAD を固定したあと `changed-tests-check.py` を走らせ、結果を 1 行目 `^変えるテストの確認: (一致|漏れあり)$`・2 行目 `対象 HEAD: <40 桁>` の PR コメントに残さなければならない（MUST）。1 で終わったら、レビュアーを起こさず `agent-review:failed` を付け、`原因: 変えるテストの記録漏れ` で W に戻さなければならない（MUST）。この failed はレビューの周に数えない（MUST NOT）。2 なら合格にも failed にもせず止める（MUST）。前提確認と重さ判定の段が返しうる Status に failed（変えるテストの記録漏れ）を足し、W の修正後の再レビュー（周回に 1 を足す扱い）から `原因: 変えるテストの記録漏れ` を除かなければならない（MUST）。
+pr-review-gate は、最新の仕様化判断に `通し方: シナリオ` の行がある PR で（合格判定がシナリオの行で照合する PR と同じ範囲。`spec-flow.sh` が地図から `FLOW=scenario` を返しても、`仕様化判断: しない` と軽い通し方の PR には当てない）、対象 HEAD を固定したあと `changed-tests-check.py` を走らせ、結果を 1 行目 `^変えるテストの確認: (一致|漏れあり)$`・2 行目 `対象 HEAD: <40 桁>` の PR コメントに残さなければならない（MUST）。1 で終わったら、レビュアーを起こさず `agent-review:failed` を付け、`原因: 変えるテストの記録漏れ` で W に戻さなければならない（MUST）。この failed はレビューの周に数えない（MUST NOT）。2 なら合格にも failed にもせず止める（MUST）。前提確認と重さ判定の段が返しうる Status に failed（変えるテストの記録漏れ）を足し、W の修正後の再レビュー（周回に 1 を足す扱い）から `原因: 変えるテストの記録漏れ` を除かなければならない（MUST）。
 
 #### Scenario: 漏れがあるとレビュアーを起こさない
 - **WHEN** `skills/pr-review-gate/stages/prepare.md` と `stages/prepare-scenario.md` を読む
 - **THEN** シナリオの流れの PR で `changed-tests-check.py` が 1 のとき、レビュアーを起こさず `原因: 変えるテストの記録漏れ` で failed にし、周に数えないことが書かれている
+
+#### Scenario: しないと軽い通し方の PR には確認を走らせない
+- **WHEN** `skills/pr-review-gate/stages/prepare.md` の手順 1 の 7 と `stages/prepare-scenario.md` の入口を読む
+- **THEN** 確認を走らせる条件が最新の仕様化判断の `通し方: シナリオ` の行（`stages/pass.md` の `SCN` と同じ）で、`spec-flow.sh` の `FLOW=scenario` ではない。手順 1 の 6 は、`通し方: 軽い` の行が無ければ手順 1 の 7 へ進む
 
 #### Scenario: 本体は W を仕様の段で再開する
 - **WHEN** `skills/develop/references/roles/gate-runner.md` と develop の SKILL.md を読む
@@ -220,7 +224,7 @@ pr-review-gate の仕様宣言は、シナリオの流れの PR のための形 
 
 #### Scenario: 当てない要件の一覧が README にある
 - **WHEN** `openspec/specs/README.md` を読む
-- **THEN** この優先の要件の場所と、当てない要件と読み替える要件が分けて列挙されている。当てない要件（openspec の変更フォルダ・delta spec・archive・差分・既存 spec との整合を前提にする文を当てない）は `dev-workflow-develop` の「1 ループは W→R1→W→G の順で回る」「W の (3) は 2 回の return に分かれる」「W の仕様化経路は openspec CLI だけで進める」「G は段ごとに新しく起こし、SendMessage で再開しない」「G が passed を返したら本体が CI を見張る」、`dev-workflow-spec-review` の「書いた仕様は実装前に別コンテキストがレビューする」「仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む」「軽い通し方を途中で外れたら W を起こして通常の通し方に戻す」、`dev-workflow-pr-review-gate` の「仕様宣言を通過の必須点に加える」「合格処理は仕様宣言の実在と issue 記録との整合を実測する」「spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する」「マージを止めるかの判定は全周共通にする」「2 周目終了時に残った指摘を違反文の引用で仕分ける」の 13 個の名前。読み替える要件（「`通し方:` の行の無い仕様化判断」を「`通し方: 軽い` と `通し方: 文言合わせ` の行の無い仕様化判断」と読む）は `dev-workflow-develop` の「1 ループは W→R1→W→G の順で回る」「G が passed を返したら本体が CI を見張る」、`dev-workflow-spec-review` の「軽い通し方を途中で外れたら W を起こして通常の通し方に戻す」の 3 個の名前
+- **THEN** この優先の要件の場所と、当てない要件と読み替える要件が分けて列挙されている。当てない要件（openspec の変更フォルダ・delta spec・archive・差分・既存 spec との整合を前提にする文を当てない）は `dev-workflow-develop` の「1 ループは W→R1→W→G の順で回る」「W の (3) は 2 回の return に分かれる」「W の仕様化経路は openspec CLI だけで進める」「G は段ごとに新しく起こし、SendMessage で再開しない」「G が passed を返したら本体が CI を見張る」、`dev-workflow-spec-review` の「書いた仕様は実装前に別コンテキストがレビューする」「仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む」「軽い通し方を途中で外れたら W を起こして通常の通し方に戻す」、`dev-workflow-pr-review-gate` の「仕様宣言を通過の必須点に加える」「合格処理は仕様宣言の実在と issue 記録との整合を実測する」「spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する」「マージを止めるかの判定は全周共通にする」「2 周目終了時に残った指摘を違反文の引用で仕分ける」、`dev-workflow-develop` の「(1) で作業項目ごとに触る範囲を書く」（tasks.md に `触る範囲:` を書く文を当てない。シナリオの流れでは作業項目と `触る範囲:` を return に書く）の 14 個の名前。読み替える要件は 2 種類で、軽い通し方から戻す文（「`通し方:` の行の無い仕様化判断」を「`通し方: 軽い` と `通し方: 文言合わせ` の行の無い仕様化判断」と読む）は `dev-workflow-develop` の「1 ループは W→R1→W→G の順で回る」「G が passed を返したら本体が CI を見張る」、`dev-workflow-spec-review` の「軽い通し方を途中で外れたら W を起こして通常の通し方に戻す」の 3 個、止める指摘の引用元と要否の印の文（「delta spec」を「記録先の最新の `仕様シナリオ` のコメントのシナリオと、PR が触れる領域の紙の `## 壊してはいけない決まり`」と読む）は `dev-workflow-pr-review-gate` の「レビュアーの指摘に固定書式を課す」「指摘を受け取った G は仕分け表の順に当てる」「止めない指摘は振り分け表に上から当てる」「レビュアーに受け入れ条件を渡し、指摘ごとに要否の印を付けさせる」の 4 個で、あわせて 7 個の名前
 
 #### Scenario: いままでの流れの変更には既存の要件が当たる
 - **WHEN** 最新の仕様化判断に `通し方: シナリオ` の行が無い `仕様化判断: する` の変更を進める

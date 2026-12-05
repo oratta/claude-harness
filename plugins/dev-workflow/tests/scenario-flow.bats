@@ -145,6 +145,12 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
   has "$f" 'ゲートの開始として起こす'
 }
 
+@test "scenario-flow: SKILL.md defines the scenario flow by the scenario line of a yes decision" {
+  line=$(grep -F 'R1 に `仕様シナリオ` を渡し' "$DEV/SKILL.md")
+  sec_has "$line" '`通し方: シナリオ` の行がある'
+  sec_has "$line" '「する」'
+}
+
 @test "scenario-flow: SKILL.md prerequisites limit the openspec CLI rule to FLOW=openspec" {
   t=$(section "$DEV/SKILL.md" '^## 前提' '^## [^前]')
   sec_has "$t" 'シナリオの流れ'
@@ -170,6 +176,12 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
 @test "scenario-flow: prepare.md has the entry line for the changed-test check" {
   f="$GATE/stages/prepare.md"
   has "$f" '`stages/prepare-scenario.md`'
+  # 手順 1 の 6（軽い通し方の確認）は、行が無ければ手順 1 の 7 へ進む（7 を飛ばさない）
+  grep -E '^6\. ' "$f" | grep -qF '手順 1 の 7 へ進む'
+  # 手順 1 の 7 の入口は最新の仕様化判断の `通し方: シナリオ` の行で、spec-flow.sh の FLOW=scenario ではない
+  line7=$(grep -E '^7\. ' "$f")
+  sec_has "$line7" '最新の仕様化判断に `通し方: シナリオ` の行がある PR だけ'
+  if printf '%s\n' "$line7" | grep -qF 'FLOW=scenario'; then echo "prepare.md step 7 still keys on FLOW=scenario"; return 1; fi
   grep -F 'G として動くとき' -A40 "$f" | grep -qF 'failed（変えるテストの記録漏れ）'
   grep -F 'W の修正後の再レビュー' "$f" | grep -qF '変えるテストの記録漏れ'
 }
@@ -184,6 +196,19 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
   has "$f" '`原因: 変えるテストの記録漏れ`'
   has "$f" '周に数えない'
   has "$f" '合格にも failed にもせず'
+}
+
+@test "scenario-flow: prepare-scenario.md enters only when the latest decision has the scenario line" {
+  f="$GATE/stages/prepare-scenario.md"
+  grep -E '^入口: ' "$f" | grep -qF '最新の仕様化判断に `通し方: シナリオ` の行がある'
+  has "$f" "grep -cx '通し方: シナリオ'"
+  if grep -qF 'FLOW=scenario' "$f"; then echo "prepare-scenario.md still keys on FLOW=scenario"; return 1; fi
+}
+
+@test "scenario-flow: the changed-test check and the scenario pass row use the same condition" {
+  # 確認を走らせる範囲（prepare）と、合格に確認を求める範囲（pass の SCN）がそろっている
+  has "$GATE/stages/pass.md" "SCN=\$(printf '%s\\n' \"\$DEC\" | grep -cx '通し方: シナリオ')"
+  has "$GATE/stages/prepare-scenario.md" "SCN=\$(printf '%s\\n' \"\$DEC\" | grep -cx '通し方: シナリオ')"
 }
 
 @test "scenario-flow: prepare-scenario.md states the scope of the check" {
@@ -233,6 +258,24 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
   done
 }
 
+@test "scenario-flow: triage-convergence.md counts the scenario and the sheet as citation sources" {
+  f="$GATE/stages/triage-convergence.md"
+  sentence='シナリオの流れの PR（最新の仕様化判断に `通し方: シナリオ` の行がある）では、記録先の最新の `仕様シナリオ` のコメントのシナリオと、PR が触れる領域の紙（`specs/<領域>.md`）の `## 壊してはいけない決まり` も引用元に数える。'
+  has "$GATE/stages/triage.md" "$sentence"
+  # 周の終わりの止める指摘の条件（閉じない指摘）と、2周目の終わりの引用元の両方
+  grep -F '**周の終わりの止める指摘の条件**' "$f" | grep -qF -- "$sentence"
+  grep -E '^1\. \*\*残った指摘ごとに、違反する文を引用する。\*\*' "$f" | grep -qF -- "$sentence"
+}
+
+# --- openspec/specs/dev-workflow-scenario-flow/spec.md ---
+
+@test "scenario-flow: the spec runs the changed-test check only for the scenario line" {
+  f="$REPO_ROOT/openspec/specs/dev-workflow-scenario-flow/spec.md"
+  req=$(section "$f" '^### Requirement: ゲートは突き合わせが通らなければレビュアーを起こさず戻す' '^#### ')
+  sec_has "$req" '最新の仕様化判断に `通し方: シナリオ` の行がある PR で'
+  if printf '%s\n' "$req" | grep -qF '流れが `scenario` の PR'; then echo "spec still keys the check on the flow"; return 1; fi
+}
+
 # --- openspec/specs/README.md ---
 
 @test "scenario-flow: openspec/specs/README.md says the scenario flow does not update it" {
@@ -243,7 +286,7 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
   has "$f" 'シナリオの流れには既存の openspec 前提の要件を当てない'
 }
 
-@test "scenario-flow: README lists the 13 requirements not applied and the 3 read differently" {
+@test "scenario-flow: README lists the 14 requirements not applied and the 7 read differently" {
   f="$REPO_ROOT/openspec/specs/README.md"
   skip_list=$(section "$f" '^### 当てない要件' '^#')
   read_list=$(section "$f" '^### 読み替える要件' '^#')
@@ -252,13 +295,17 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
     "書いた仕様は実装前に別コンテキストがレビューする" "仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む" \
     "軽い通し方を途中で外れたら W を起こして通常の通し方に戻す" "仕様宣言を通過の必須点に加える" \
     "合格処理は仕様宣言の実在と issue 記録との整合を実測する" "spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する" \
-    "マージを止めるかの判定は全周共通にする" "2 周目終了時に残った指摘を違反文の引用で仕分ける"; do
+    "マージを止めるかの判定は全周共通にする" "2 周目終了時に残った指摘を違反文の引用で仕分ける" \
+    "(1) で作業項目ごとに触る範囲を書く"; do
     printf '%s\n' "$skip_list" | grep -qxF -- "  - $r" || { echo "not in 当てない要件: $r"; return 1; }
     grep -qxF -- "### Requirement: $r" "$REPO_ROOT"/openspec/specs/dev-workflow-*/spec.md || { echo "no such requirement: $r"; return 1; }
   done
-  [ "$(printf '%s\n' "$skip_list" | grep -c '^  - ')" -eq 13 ]
-  for r in "1 ループは W→R1→W→G の順で回る" "G が passed を返したら本体が CI を見張る" "軽い通し方を途中で外れたら W を起こして通常の通し方に戻す"; do
+  [ "$(printf '%s\n' "$skip_list" | grep -c '^  - ')" -eq 14 ]
+  for r in "1 ループは W→R1→W→G の順で回る" "G が passed を返したら本体が CI を見張る" "軽い通し方を途中で外れたら W を起こして通常の通し方に戻す" \
+    "レビュアーの指摘に固定書式を課す" "指摘を受け取った G は仕分け表の順に当てる" "止めない指摘は振り分け表に上から当てる" \
+    "レビュアーに受け入れ条件を渡し、指摘ごとに要否の印を付けさせる"; do
     printf '%s\n' "$read_list" | grep -qxF -- "  - $r" || { echo "not in 読み替える要件: $r"; return 1; }
+    grep -qxF -- "### Requirement: $r" "$REPO_ROOT"/openspec/specs/dev-workflow-*/spec.md || { echo "no such requirement: $r"; return 1; }
   done
-  [ "$(printf '%s\n' "$read_list" | grep -c '^  - ')" -eq 3 ]
+  [ "$(printf '%s\n' "$read_list" | grep -c '^  - ')" -eq 7 ]
 }
