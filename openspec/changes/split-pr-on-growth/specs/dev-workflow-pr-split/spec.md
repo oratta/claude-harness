@@ -10,7 +10,23 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 
 #### Scenario: 手順書に書いてある
 - **WHEN** `roles/worker/implement.md` を読む
-- **THEN** 単独でマージできる順に進めること、項目ごとに `区切り:` の行で commit を区切ること、区切りごとに `pr-split-check.sh` を走らせること、exit 2 で返すときの 2 行が書かれている
+- **THEN** 単独でマージできる順に進めること、項目ごとに `区切り:` の行で commit を区切ること、区切りごとに `pr-split-check.sh` を走らせること、exit 2 で返すときの 2 行、段の切れ目の印のある項目で返すことが書かれている
+
+### Requirement: 段の切れ目は作業役が項目に印を付けて見分ける
+
+記録先の本文に段の切れ目（子を作る時点で、ここで別の段に分かれると書かれた区切り。別 issue で足すと書かれたもの、段の関係の記録）が書かれているとき、作業役（W）は仕様づくりのときにそれを写し、その切れ目で終わる `tasks.md` の番号付きの節の見出しの末尾に `（段の切れ目）` と書かなければならない（MUST）。仕様化しない経路では、return に書く作業項目のうち切れ目で終わる項目の末尾に同じ印を書く（MUST）。`skills/develop/references/roles/worker/spec.md` にこれを書く（MUST）。子を作る側が段の切れ目を記録先にどう書くかは、この要件では決めない（#1939 の範囲）。
+
+#### Scenario: 記録先に段の切れ目が無ければ印を付けない
+- **WHEN** 記録先の本文に段の切れ目が書かれていない子を仕様化する
+- **THEN** `tasks.md` のどの節の見出しにも `（段の切れ目）` は無い
+
+### Requirement: 作業役は段の切れ目の印のある項目を終えたら返す
+
+作業役（W）は、実装の途中で `（段の切れ目）` の印のある項目を終えて `区切り: 項目 <番号>` の commit を作り、残りの項目があるときは、`pr-split-check.sh` の結果によらず次の項目に進まず、(3a) をそこで終えて `区切り: <HEAD の 40 桁>` と `区切りのきっかけ: 段の切れ目` の行を書いて返さなければならない（MUST。`pr-split-check.sh` も当たっていれば、その語を読点で続ける）。残りの項目が無ければ、印があっても今までどおり (3a) を終える。`roles/worker/implement.md` にこれを書く（MUST）。
+
+#### Scenario: 段の切れ目の印のある節を終えたら返す
+- **WHEN** `tasks.md` の節 2 の見出しが `## 2. 〜（段の切れ目）` で、W が節 2 を終えて `区切り: 項目 2` の commit を作り、`pr-split-check.sh` が exit 0 を返し、節 3 が残っている
+- **THEN** W は節 3 に進まず、`区切り: <HEAD>` と `区切りのきっかけ: 段の切れ目` の行を書いた return で (3a) を終える
 
 ### Requirement: 作業役は区切りごとにきっかけを測り、当たったら (3a) を終える
 
@@ -31,7 +47,7 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 
 `plugins/dev-workflow/scripts/pr-split-check.sh` は、作業ツリーで次を測り、1 行 JSON を stdout に出さなければならない（MUST）。
 
-- `impl_lines`: `git merge-base HEAD <base>`（既定の base は `origin/main`、`--base <ref>` で変える）から HEAD までの `git diff --numstat` の追加＋削除のうち、設定ファイルの除外パターンに当たるパスを除いた合計。バイナリ（`-`）は数えない
+- `impl_lines`: `git merge-base HEAD <base>`（既定の base は `origin/main`、`--base <ref>` で変える）から HEAD までの `git diff --numstat --no-renames` の追加＋削除のうち、設定ファイルの除外パターンに当たるパスを除いた合計。バイナリ（`-`）は数えない。除外パターンの照らし方は次の要件
 - `impl_lines_limit`・`config_version`・`config_source`: 設定ファイルから読んだ上限・版・出典
 - `triggers`: 当たったきっかけの語の配列。`impl_lines` が上限を超えたら `impl_lines` を入れる（`main_touched` の語は次の要件）
 
@@ -39,8 +55,12 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 - **WHEN** 上限 10 の設定ファイルを `--config` で渡し、merge-base から HEAD までに `src/a.sh` を 8 行足し `tests/a.bats` を 30 行足した作業ツリーで実行し、次に `src/b.sh` を 5 行足して実行する
 - **THEN** 1 回目は `impl_lines` が 8 で exit 0、2 回目は `impl_lines` が 13、`triggers` が `["impl_lines"]` で exit 2
 
+### Requirement: 除外パターンは ERE でパス全体に照らす
+
+設定ファイルの `exclude` の各要素は POSIX の拡張正規表現（ERE。`grep -E` で照らす）とし、`pr-split-check.sh` は `git diff --numstat --no-renames` が出すリポジトリ相対のパス全体に照らして、どれか 1 つに当たれば数えない（MUST）。照らし方は部分一致で、先頭や末尾に合わせるときはパターンに `^`・`$` を書く（SHALL）。
+
 #### Scenario: openspec と変更の記録は数えない
-- **WHEN** merge-base から HEAD までに `openspec/changes/x/tasks.md` と `plugins/dev-workflow/changes/1958.md` だけを変えた作業ツリーで実行する
+- **WHEN** 除外パターンが `^openspec/` と `^plugins/[^/]+/changes/` の設定で、merge-base から HEAD までに `openspec/changes/x/tasks.md` と `plugins/dev-workflow/changes/1958.md` だけを変えた作業ツリーで実行する
 - **THEN** `impl_lines` は 0 で exit 0
 
 ### Requirement: 区切りのきっかけのコマンドは main 側の変更と区切りの commit も出す
@@ -62,7 +82,7 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 
 `plugins/dev-workflow/scripts/pr-split-check.sh` の終了コードは 0（`triggers` が空）・2（`triggers` が空でない）・1（測れない: リポジトリの外、base が解決できない、設定ファイルが読めないか不正、`git` の失敗）とする（MUST）。exit 1 のときは stdout に `{"error": ...}` を出す。base の取得のため、既定では `git fetch origin <base のブランチ>` を 1 回行い、`--no-fetch` で省ける（SHALL）。このスクリプトは GitHub を読まず、PR も作らない（MUST NOT）。
 
-**守備範囲**: 入力は作業ツリーの git の履歴と設定ファイルだけである。拾う誤りは、上限を超えた差分に気づかずに 1 本の PR で続けること、触っているファイルへの main 側の変更に気づかずに続けることである。除外パターンがテストを完全に見分けること、rename を 1 件として数えることは完了条件にしない。
+**守備範囲**: 入力は作業ツリーの git の履歴と設定ファイルだけである。拾う誤りは、上限を超えた差分に気づかずに 1 本の PR で続けること、触っているファイルへの main 側の変更に気づかずに続けることである。通してよい例: `tests/` の外に置いたテスト（例えば `src/a_test.sh`）は除外パターンに当たらず実装として数えられ、そのまま通る。rename は `--no-renames` で元のパスの削除と新しいパスの追加として数えられ、そのまま通る。どちらも区切りが早めに来るだけで、区切りの PR はゲートを通る。穴をすべて塞ぐことを完了条件にしない。
 
 #### Scenario: 測れない
 - **WHEN** 設定ファイルの上限が数でない、または base が存在しない
@@ -70,7 +90,7 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 
 ### Requirement: 実装の差分の上限は設定ファイルに出典つきで 1 か所だけに置く
 
-実装の差分の上限の値は `plugins/dev-workflow/references/pr-split-thresholds.json` にだけ置かなければならない（MUST）。ファイルは `version`・`source`（測定のコメントの URL）・`impl_lines_limit`（正の整数）・`basis`（値の根拠）・`revisit`（決め直す条件）・`exclude`（除外パターンの配列）・`exclude_source` を持つ（MUST）。手順の本文（develop の SKILL.md・`references/` の下の文書・作業役の指示書・テンプレート）には上限の数値を書かず、設定ファイルを指さなければならない（MUST NOT 数値を書く）。`pr-split-check.sh` は `--config <path>` で別の設定ファイルを読める（SHALL）。
+実装の差分の上限の値は `plugins/dev-workflow/references/pr-split-thresholds.json` にだけ置かなければならない（MUST）。ファイルは `version`・`source`（測定のコメントの URL）・`impl_lines_limit`（正の整数）・`basis`（値の根拠）・`revisit`（決め直す条件）・`exclude`（除外パターンの配列。各要素は ERE で、照らし方は「区切りのきっかけを 1 つのコマンドで測る」）・`exclude_source` を持つ（MUST）。手順の本文（develop の SKILL.md・`references/` の下の文書・作業役の指示書・テンプレート）には上限の数値を書かず、設定ファイルを指さなければならない（MUST NOT 数値を書く）。`pr-split-check.sh` は `--config <path>` で別の設定ファイルを読める（SHALL）。
 
 #### Scenario: 手順の本文に数値が無い
 - **WHEN** 設定ファイルの `impl_lines_limit` の値を、develop の SKILL.md と `skills/develop/references/` の下・`templates/escalation-tripwires.md` の本文で探す
@@ -89,13 +109,26 @@ develop の本体は、次の 4 つのきっかけのどれかに当たり、切
 3. main の変更: `pr-split-check.sh` の `triggers` に `main_touched` がある
 4. PR トークン上限: `pr-token-measure.sh` が exit 2 を返した（上限を上げる前に見る）
 
+
 #### Scenario: 待つ前に終えた分を出す
-- **WHEN** (3a) の return が `画面確認: 要る` で、W の return に `区切り:` の行があり、HEAD が区切りで残りの項目がある
-- **THEN** 本体は画面確認を待つ前に、終えた項目までを区切りの PR にしてゲートに通す
+- **WHEN** W の return が `区切りのきっかけ: 待ち`（主の返事が要る）で、`区切り:` の行があり、HEAD が区切りで、残りの項目がある
+- **THEN** 本体は主に問う前に、終えた項目までを区切りの PR にしてゲートに通す
+
+#### Scenario: 画面確認だけでは区切らない
+- **WHEN** (3a) の return が `画面確認: 要る` で、`区切りのきっかけ:` の行が無い
+- **THEN** 本体は区切りの PR を出さず、今までどおり画面確認に進む
+
+### Requirement: 文言合わせと軽い通し方では区切らない
+
+文言合わせの通し方（記録先の最新の仕様化判断のコメントに `通し方: 文言合わせ` の行がある）と軽い通し方の記録先では、本体は区切りの PR を出してはならない（MUST NOT）。ゲートの文言合わせの照合は archive 済みの差分を見るので、archive しない区切りの PR と合わないため。
+
+#### Scenario: 文言合わせの通し方では区切らない
+- **WHEN** 記録先の最新の仕様化判断のコメントに `通し方: 文言合わせ` の行がある
+- **THEN** 本体は 4 つのきっかけのどれに当たっても区切りの PR を出さない
 
 ### Requirement: 本体は区切りを確かめて出させ、上限を上げるのは区切りが無いときだけにする
 
-本体は W の return に `区切り:` の行があったら、`pr-split-check.sh` を自分で走らせ直して確かめる（MUST）。区切りの PR は `段: finish` の W に、再開指示に `区切りの PR: <k> 本目` の行を書いて作らせる（SHALL）。PR トークン上限を上げるのは、切れる区切りが無いときだけとする（MUST）。子を作る時点で書かれた段の切れ目（別 issue で足すと記録先に書かれたもの、段の関係の記録）では、きっかけが無くても区切りの PR を出す（MUST）。
+本体は W の return に `区切り:` の行があったら、`pr-split-check.sh` を自分で走らせ直して確かめる（MUST）。区切りの PR は `段: finish` の W に、再開指示に `区切りの PR: <k> 本目` の行を書いて作らせる（SHALL）。PR トークン上限を上げるのは、切れる区切りが無いときだけとする（MUST）。W の return の `区切りのきっかけ:` に `段の切れ目`（見分け方は「段の切れ目は作業役が項目に印を付けて見分ける」）があれば、ほかのきっかけが無くても区切りの PR を出す（MUST。切れる区切りの条件は同じ）。
 
 #### Scenario: 区切りが無ければ上限を上げる経路へ
 - **WHEN** `pr-token-measure.sh` が exit 2 を返し、`pr-split-check.sh` の `head_is_boundary` が false である
@@ -103,7 +136,11 @@ develop の本体は、次の 4 つのきっかけのどれかに当たり、切
 
 #### Scenario: SKILL.md に 4 つのきっかけと確かめ方がある
 - **WHEN** develop の SKILL.md と `references/epic-granularity.md`「計画の記録と増分」を読む
-- **THEN** 4 つのきっかけ、`pr-split-check.sh` のコマンド、切れる区切りの条件、上限を上げるのは区切りが無いときだけであること、段の切れ目では必ず出すことが書かれている
+- **THEN** 4 つのきっかけ、`pr-split-check.sh` のコマンド、切れる区切りの条件、上限を上げるのは区切りが無いときだけであること、`区切りのきっかけ: 段の切れ目` では必ず出すこと、文言合わせ・軽い通し方では区切らないことが書かれている
+
+#### Scenario: 段の切れ目で返ってきたら出す
+- **WHEN** W の return が `区切りのきっかけ: 段の切れ目` で、本体が走らせ直した `pr-split-check.sh` が exit 0 で `head_is_boundary` が true、残りの項目がある
+- **THEN** 本体は終えた項目までを区切りの PR にする
 
 ### Requirement: 区切りの PR は Refs で issue を閉じず、最後の PR だけが Closes で閉じる
 
@@ -116,6 +153,8 @@ develop の本体は、次の 4 つのきっかけのどれかに当たり、切
 ### Requirement: ゲートは区切りの PR を写した受け入れ条件だけで判定する
 
 pr-review-gate は、本文で最初に現れる issue 参照が `Refs` で `## この PR で満たす受け入れ条件` の節がある PR を区切りの PR とし、節に写した条件と、既存のテスト・検査が壊れていないことだけで判定しなければならない（MUST）。節に写した条件が記録先の受け入れ条件の原文に無ければ不合格とする（MUST）。区切りの PR の仕様宣言は `仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）` の形を使い、合格処理はこの形を区切りの PR にだけ認める（MUST）。区切りの PR では、`openspec/` の差分が無くても change が base に未 archive で在れば、仕様の差分の条件を満たすとする（SHALL）。`skills/pr-review-gate/stages/prepare.md`・`stages/pass.md`・`declarations.md` にこれを書く（MUST）。
+
+**守備範囲**: 入力は区切りの PR の本文（最初の issue 参照と `## この PR で満たす受け入れ条件` の節）と、記録先の受け入れ条件の原文である。拾う誤りは、原文に無い条件を節に写して通すこと、最初の参照が `Closes`（または `Fixes`）の PR が区切りの PR 用の仕様宣言の形で通ること、区切りの PR が節に写していない条件の未達で落ちることである。通してよい例: 写した条件を満たしているかの深さは通常のレビューに任せる。写す条件の選び方が粗くても（この PR で満たせる条件を写し漏らしても）、最後の PR が全部の受け入れ条件で判定するので通す。穴をすべて塞ぐことを完了条件にしない。
 
 #### Scenario: 写した条件だけで合格
 - **WHEN** 区切りの PR が、記録先の受け入れ条件 4 つのうち 2 つを節に写し、その 2 つを満たし、既存のテストが通る
@@ -131,19 +170,43 @@ pr-review-gate は、本文で最初に現れる issue 参照が `Refs` で `## 
 
 ### Requirement: 区切りの PR は作業ブランチから出し、マージ後は origin/main をマージして続ける
 
-区切りの PR の head は作業ブランチとし、区切りの commit が HEAD のときに作らなければならない（MUST）。本体は区切りの PR のゲートが passed になってから W を残りの項目へ再開してよい（SHALL）。区切りの PR がマージされるか閉じられるまで、作業ブランチを push してはならない（MUST NOT）。マージを確かめたら、`git fetch origin` のあと `git merge origin/main` を作業ブランチに入れてから push し、次の PR を同じブランチから作る（MUST）。作業ブランチを rebase・reset・force-push で付け直してはならない（MUST NOT）。区切りの PR がゲートで不合格になったら、W はその PR の上で直し、区切りの先の項目には進まない（MUST）。区切りの PR がマージされずに閉じられたら、残りの PR がその分を含み、記録先に経緯をコメントする（SHALL）。
+区切りの PR の head は作業ブランチとし、区切りの commit が HEAD のときに作らなければならない（MUST）。最初の参照が `Refs` の区切りの PR のマージを見届けたら、本体はループを終えず、`epic-dispatch.sh mark` も呼ばず、`git fetch origin` のあと `git merge origin/main` を作業ブランチに入れ、W を `段: implement` で残りの項目へ再開する（MUST）。次の PR は同じブランチから作る（MUST）。作業ブランチを rebase・reset・force-push で付け直してはならない（MUST NOT）。区切りの PR がマージされずに閉じられたら、残りの PR がその分を含み、記録先に経緯をコメントしてから W を残りの項目へ再開する（SHALL）。
 
 #### Scenario: マージのあとの差分は残りの分だけ
 - **WHEN** 区切りの PR が squash でマージされ、本体が作業ブランチに `origin/main` をマージして次の項目の commit を足す
 - **THEN** 次の PR の差分には、区切りの PR に入った変更が現れない
 
-#### Scenario: 開いている区切りの PR に混ぜない
-- **WHEN** 区切りの PR が passed でマージ待ちのあいだに、W が次の項目の commit を作った
-- **THEN** 作業ブランチは push されず、区切りの PR の head は区切りの commit のままである
+#### Scenario: マージを見届けたら残りの項目へ進む
+- **WHEN** 最初の参照が `Refs #<issue>` の区切りの PR がマージされたのを本体が見届けた
+- **THEN** 本体は `epic-dispatch.sh mark` を呼ばず、`git fetch origin` と `git merge origin/main` のあと W を `段: implement` で残りの項目へ再開する
+
+### Requirement: 区切りの PR が開いているあいだ W を残りの項目へ再開しない
+
+本体は、区切りの PR がマージされるか閉じられるまで、W を残りの項目へ再開してはならない（MUST NOT）。そのあいだ作業ブランチに積んでよいのは、その区切りの PR の直し（ゲートの不合格の直し、CI の見張りの直し、ゲートの取り直しのための `origin/main` のマージ）だけとする（MUST）。区切りの PR がゲートで不合格になったら、W はその PR の上で直す（MUST）。ゲートが passed になったあとは、今までの流れ（`references/ci-watch.md` の CI の見張り、マージ待ち、エピックの子なら親のマージ判断）をそのまま通す（SHALL）。`references/gate-result.md` の「passed」と `references/ci-watch.md` にこの扱いを書く（MUST）。
+
+#### Scenario: 区切りの PR が開いているあいだ W を再開しない
+- **WHEN** 区切りの PR のゲートが passed で、CI の見張りかマージ待ちのあいだに、CI の見張りの直しが作業ブランチに commit を積んで push する
+- **THEN** 本体は W を残りの項目へ再開しておらず、作業ブランチの区切りの commit より後の commit はその区切りの PR の直しだけで、区切りの PR に次の項目の変更は混ざらない
+
+### Requirement: 区切りの PR のマージを主に頼むときは、引き継ぎを書いて合図を頼む
+
+区切りの PR のマージを主に頼んで止まるとき（ゲートの保留・ラベルで人が押すと決まったマージ・自動マージの仕組みが無い・マージ待ちの見張りの打ち切り）、本体は止まる前に `references/handover.md` の引き継ぎを記録先に書き、その「次に起こす役割」に「区切りの PR #<P> のマージ後、`git fetch origin` と `git merge origin/main` のあと W を `段: implement` で残りの項目へ進める」と書かなければならない（MUST）。主にマージを頼む文のアクションの行には「マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ」と書く（MUST）。区切りの PR のマージでは記録先が閉じず、親が子を起こさないためである。新しいセッションで `/develop <記録先>` から入ったときは、入口の既存の引き継ぎの読み方で残りの項目へ進む（SHALL）。
+
+#### Scenario: 新しいセッションから残りへ進む
+- **WHEN** 主が区切りの PR をマージし、新しいセッションで `/develop <記録先>` を打つ
+- **THEN** 本体は記録先の引き継ぎを読み、`origin/main` をマージして W を `段: implement` で残りの項目へ起こす
+
+### Requirement: 区切りの PR のマージの合図は、マージ後の連絡を頼まない決まりの例外にする
+
+エピックの子がマージ後の連絡を主に頼まない決まり（develop の SKILL.md「ループの終わり」と `references/ci-watch.md`）は、マージを頼む PR が区切りの PR（本文の最初の参照が `Refs`）のときは当てず、「区切りの PR のマージを主に頼むときは、引き継ぎを書いて合図を頼む」のとおり引き継ぎを書いて合図を頼まなければならない（MUST）。親の `epic-dispatch.sh wait` がマージ済みの `Refs` の PR を見て子を起こす仕組みは作らない（MUST NOT）。
+
+#### Scenario: 区切りの PR のマージを主に頼む
+- **WHEN** エピックの子で、区切りの PR に `human-merge` が付き、本体が主にマージを頼んで止まる
+- **THEN** 記録先に「次に起こす役割」が残りの項目への W（`段: implement`）の引き継ぎがあり、頼む文のアクションの行に「マージしたら、子のタブで『続けて』と打つ」があり、「このタブは放っておいてよい」とは書かない
 
 ### Requirement: 区切りのたびに PR トークン上限の基準を移す
 
-区切りの PR を出すたびに、本体は記録先に次の 5 行のコメントを投稿し、以後この記録先の計測に `--cap <基準＋幅>` を渡さなければならない（MUST）。基準はその時点の `pr-token-measure.sh` の `total_tokens`、幅は直前の上限から直前の基準（最初の区切りでは 0）を引いた値とする。幅を広げてはならない（MUST NOT）。
+区切りの PR を出すたびに、本体は記録先に次の 5 行のコメントを投稿し、以後この記録先の計測に `--cap <基準＋幅>` を渡さなければならない（MUST）。基準はその時点の `pr-token-measure.sh` の `total_tokens`、幅は直前の上限から直前の基準を引いた値とする。直前の上限と直前の基準の決め方は次の要件。幅を広げてはならない（MUST NOT）。
 
 ```
 PR トークン上限: <基準＋幅>
@@ -158,6 +221,22 @@ PR トークン上限: <基準＋幅>
 #### Scenario: 2 本目も同じ幅を使う
 - **WHEN** 上限 30,000,000 の記録先で、合計 31,000,000 のときに上限の確認が入り、切れる区切りがあって区切りの PR を出した
 - **THEN** 本体は `PR トークン上限: 61000000`・`基準: 31000000`・`幅: 30000000` のコメントを投稿し、以後 `--cap 61000000` で測る
+
+### Requirement: 直前の上限と直前の基準は記録先のコメントから決める
+
+直前の上限は、記録先の `PR トークン上限:` のコメントのうち最新の 1 件の値（無ければ既定の上限）としなければならない（MUST）。直前の基準は、`基準:` の行を持つ `PR トークン上限:` のコメントのうち最新の 1 件の `基準:` の値とし、そのようなコメントが無ければ 0 とする（MUST）。主の「続ける」や親の権限で書かれたコメントには `基準:` の行が無いので、直前の基準にならない。`skills/develop/references/pr-token-budget.md` にこの決め方を書く（MUST）。
+
+#### Scenario: 基準の無い上限のコメントのあとで区切る
+- **WHEN** 記録先の `PR トークン上限:` のコメントが、主の「続ける」で書かれた `PR トークン上限: 60000000`（`基準:` の行なし）の 1 件だけで、合計 62,000,000 のときに上限の確認が入り、区切りの PR を出した
+- **THEN** 直前の基準は 0、幅は 60,000,000 で、本体は `PR トークン上限: 122000000`・`基準: 62000000`・`幅: 60000000` のコメントを投稿する
+
+### Requirement: 基準を移すことは上限を上げることに数えず、親の権限は累計に掛ける
+
+区切りで基準を移すことは、上限を上げることに数えない。エピックの親が持つ子 1 件あたりの PR トークンの権限は、今までどおり記録先の累計（`total_tokens`）に掛けなければならない（MUST）。基準を移したあとの上限が権限の値以上の子で、切れる区切りの無い exit 2 が来たときは、親の権限で上限を上げず、主に問う（MUST。権限の内に上げる先が無いため）。`skills/develop/references/pr-token-budget.md`「記録先がエピックの子のとき」と `references/epic-stop.md` の「PR トークン上限の子」にこれを書く（MUST）。
+
+#### Scenario: 基準を移した上限が権限を超えた子は主に問う
+- **WHEN** 子 1 件あたりの権限が 60,000,000 のエピックの子で、記録先の最新の上限のコメントが `PR トークン上限: 61000000`・`基準: 31000000` であり、切れる区切りの無いまま `pr-token-measure.sh` が exit 2 を返した
+- **THEN** 本体は親の権限で上限を上げず（権限が今の上限より小さいため）、主に「続けるか、範囲外として閉じるか」を問う
 
 ### Requirement: 区切りのきっかけと回数を記録先に残す
 

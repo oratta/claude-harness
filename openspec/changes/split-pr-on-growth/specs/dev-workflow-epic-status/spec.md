@@ -2,7 +2,9 @@
 
 ### Requirement: 待っている相手は決まった順で最初に当たったものにする
 
-待っている相手は上から最初に当たったものとする（MUST）。まず次の 5 つ。1 子の issue が閉じている、または選んだ PR がマージ済みで本文で最初に現れる issue 参照が `Closes` か `Fixes` なら「なし（完了）」。選んだ PR がマージ済みで最初の参照が `Refs`（区切りの PR）なら完了とせず、子の issue が open である限り下の条件へ進む（MUST NOT 完了にする）。2 `needs-approval` が PR か issue にあれば「主」。3 記録の stop が `stopped-seen` で `told_uuid` が空でなく `stop_uuid` と同じなら「主」。4 記録の stop が `stopped` か `stopped-seen`（伝え済みでない）で `blocked_by` に open の issue があれば「子」（依存先の番号を理由に書く）。5 記録の stop が `stopped` か `stopped-seen`（それ以外）なら「親」。
+待っている相手は上から最初に当たったものとする（MUST）。まず次の 5 つ。1 子の issue が閉じている、または選んだ PR がマージ済みで本文で最初に現れる issue 参照が `Closes` か `Fixes` なら「なし（完了）」。選んだ PR がマージ済みで最初の参照が `Refs`（区切りの PR）なら完了とせず、子の issue が open である限り下の条件へ進む（MUST NOT 完了にする）。2 `needs-approval` が PR か issue にあれば「主」。3 記録の stop が `stopped-seen` で `told_uuid` が空でなく `stop_uuid` と同じなら「主」。4 記録の stop が `stopped` か `stopped-seen`（伝え済みでない）で `blocked_by` に open の issue があれば「子」（依存先の番号を理由に書く）。5 記録の stop が `stopped` か `stopped-seen`（それ以外）なら「親」。選んだ PR がマージ済みの `Refs` の PR で、上の 2〜5 にも「PR と依存から待ち先を決める」の 6〜10 にも当たらない子は、11 の「子」とし、理由を「作業中」ではなく「区切りの PR #<P> はマージ済み・残りを作業中」（`<P>` はその PR の番号）とする（MUST）。
+
+**守備範囲**: 入力は子のリポジトリの PR 一覧の本文と状態、子の issue の状態、状態の記録である。拾う誤りは、区切りの PR のマージで子を完了と出すことである。通してよい例: 本文の最初の参照が別の issue を指す PR は子の PR として拾われず、その子は完了にも区切りにも数えない。穴をすべて塞ぐことを完了条件にしない。
 
 #### Scenario: 先に当たった条件が勝つ
 - **WHEN** 子の PR がマージ済みで、記録の stop が `stopped` のままである
@@ -10,7 +12,7 @@
 
 #### Scenario: 区切りの PR だけがマージ済みの子は完了にしない
 - **WHEN** 子 #7 の issue が open で、本文が `Refs #7` のマージ済みの PR だけがあり、open の PR も記録の止まりも依存も無い
-- **THEN** 待ちは「子」で理由は「作業中」であり、「なし（完了）」ではない
+- **THEN** 待ちは「子」で理由は「区切りの PR #<P> はマージ済み・残りを作業中」（`<P>` はそのマージ済みの PR の番号）であり、「なし（完了）」ではない
 
 #### Scenario: 最後の PR がマージされたら完了
 - **WHEN** 子 #7 に本文が `Refs #7` のマージ済みの PR と、本文が `Closes #7` のより新しいマージ済みの PR がある
