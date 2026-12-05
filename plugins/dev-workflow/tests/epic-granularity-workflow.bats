@@ -173,3 +173,33 @@ for old in ['unplaced', 'merge_reasons', 'parallel_comparison', 'exit 2', '三�
 PYTEST
   [ "$status" -eq 0 ]
 }
+
+@test "pr split while running (#1958): table row, plan section and four triggers" {
+  run python3 - "$REF/epic-granularity.md" <<'PY'
+from pathlib import Path
+import sys
+t = Path(sys.argv[1]).read_text()
+assert 'PR の区切り' in t.splitlines()[0]
+row = [l for l in t.splitlines() if l.startswith('| 理由にしないもの |')][0]
+assert 'issue を分ける理由にしない' in row and '「計画の記録と増分」に従う' in row
+plan = t.split('## 計画の記録と増分', 1)[1].split('## 既存 issue を代表子へ集約する', 1)[0]
+assert '同じ PR で続け' not in plan
+assert '同じ issue で続け、PR の区切りは本体が決める' in plan
+assert '上限を上げるのは切れる区切りが無いときだけ' in plan
+sec = plan.split('### 動いている時の PR の区切り', 1)[1]
+for k in ['1. 待ち', '2. 実装の差分', '3. main の変更', '4. PR トークン上限',
+          'pr-split-check.sh', '`head_is_boundary` が true', '`impl_lines` が 0 より大きい', '残りの項目がある',
+          '`段の切れ目` があれば、ほかのきっかけが無くても必ず出す',
+          'pr-split-thresholds.json', '`画面確認: 要る` だけでは区切らない',
+          '`区切りの PR: <k> 本目`', '`PR の区切り: <k> 本目`', '最後の PR には書かない',
+          'W を残りの項目へ再開しない', 'git merge origin/main', 'rebase・reset・force-push',
+          '待ち理由 `区切りの PR のマージ`', 'マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ',
+          '同じセッションで「続けて」と打たれたときも']:
+    assert k in sec, k
+rule = [l for l in sec.splitlines() if l.startswith('**区切らない記録先**')][0]
+for k in ['`通し方: 文言合わせ`', '軽い通し方', '記録先が Draft PR', 'きっかけが `待ち` なら今までどおり主に問い',
+          'それ以外なら W を残りの項目へ進める']:
+    assert k in rule, k
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

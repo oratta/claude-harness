@@ -201,3 +201,16 @@ commit_all() {
   run grep -nE '(^|[^a-z_])gh ' "$SCRIPT"
   [ "$status" -ne 0 ]
 }
+
+# 4.7: 上限の数値は設定ファイルにだけ置き、手順の本文には書かない
+@test "docs: the impl lines limit appears only in the config, docs point to it" {
+  plugin="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  limit="$(jq -r '.impl_lines_limit' "$plugin/references/pr-split-thresholds.json")"
+  [ -n "$limit" ] && [ "$limit" != null ]
+  files=("$plugin/skills/develop/SKILL.md" "$plugin/templates/escalation-tripwires.md")
+  while IFS= read -r f; do files+=("$f"); done < <(find "$plugin/skills/develop/references" -name '*.md')
+  # 区切りのきっかけの文脈（区切り・pr-split を含む行）にその数値が無い
+  hits="$(grep -HnE '区切り|pr-split' "${files[@]}" | grep -E "(^|[^0-9,])${limit}([^0-9,]|$)" || true)"
+  [ -z "$hits" ] || { echo "limit in docs: $hits"; return 1; }
+  grep -qF 'pr-split-thresholds.json' "$plugin/skills/develop/references/epic-granularity.md"
+}
