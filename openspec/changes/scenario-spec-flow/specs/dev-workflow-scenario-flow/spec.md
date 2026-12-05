@@ -2,6 +2,8 @@
 
 develop と pr-review-gate の「シナリオの流れ」を定める。仕様は実装前に記録先のシナリオで確かめ、あとに残すのは地図・領域ごとの紙の短い決まりとテストだけにし、openspec の変更フォルダと archive を使わない。
 
+シナリオの流れの前提は `gh`・`git`・`python3` で、openspec CLI は使わない。仕様化経路の有無を `openspec --version` で決める既存の規則は、`spec-flow.sh` が `FLOW=openspec` を返した変更にだけ当てる。
+
 ## ADDED Requirements
 
 ### Requirement: 流れは記録先とリポジトリの状態から決める
@@ -13,22 +15,33 @@ dev-workflow は `scripts/spec-flow.sh <owner/repo> <記録先番号>` を持た
 
 #### Scenario: 判断がまだ無く地図がある
 - **WHEN** 記録先に `仕様化判断:` のコメントが無く、`specs/index.md` がある
-- **THEN** `FLOW=scenario` を出して 0 で終わる
+- **THEN** `FLOW=scenario` と `REASON=判断なし` を出して 0 で終わる
 
 #### Scenario: シナリオの流れの判断がある
 - **WHEN** 記録先の `仕様化判断: する` のコメントがすべて `通し方: シナリオ` の行を持ち、`specs/index.md` がある
-- **THEN** `FLOW=scenario` を出して 0 で終わる
+- **THEN** `FLOW=scenario` と `REASON=シナリオの判断` を出して 0 で終わる
 
 #### Scenario: 地図が無いリポジトリ
 - **WHEN** 記録先に `仕様化判断:` のコメントが無く、`specs/index.md` が無い
 - **THEN** `FLOW=openspec` と `REASON=地図なし` を出して 0 で終わる
 
+### Requirement: 流れの決め方の守備範囲
+`spec-flow.sh` の冒頭のコメントと `skills/develop/references/spec-decision.md` に守備範囲を書かなければならない（MUST）。入力は記録先のコメント（W と本体が書く）と、作業ツリーの根に地図があるかどうか。拾いたい誤りは、進行中の変更が途中で流れを変えることと、地図の無いリポジトリが新しい流れに入ること。通ることを許す入力は、OWNER など以外が書いた判断のコメント（投稿者で絞らない）と、地図の無い古い base から切った worktree（地図なしとしていままでの流れになる）。穴を塞ぎ切ることを完了条件にしない。
+
+#### Scenario: 流れの決め方の守備範囲が書かれている
+- **WHEN** `spec-flow.sh` の冒頭のコメントか `skills/develop/references/spec-decision.md` を読む
+- **THEN** 想定する入力の出どころ・拾いたい誤り・通ることを許す入力の例・塞ぎ切ることを完了条件にしないことの 4 つが書かれている
+
 ### Requirement: シナリオの流れの判断は通し方の行で記録する
-W は、流れが `scenario` で仕様化すると判定したとき、`仕様化判断: する` のコメントの 2 行目以降に `^通し方: シナリオ$` に完全一致する 1 行を置かなければならない（MUST）。同じコメントに `通し方: 文言合わせ` と `通し方: 軽い` を置いてはならない（MUST NOT）。流れが `openspec` のときは `通し方: シナリオ` の行を置いてはならない（MUST NOT）。
+W は、流れが `scenario` で仕様化すると判定したとき、`仕様化判断: する` のコメントの 2 行目以降に `^通し方: シナリオ$` に完全一致する 1 行を置かなければならない（MUST）。同じコメントに `通し方: 文言合わせ` と `通し方: 軽い` を置いてはならない（MUST NOT）。流れが `openspec` のときは `通し方: シナリオ` の行を置いてはならない（MUST NOT）。軽い通し方を途中で外れて W が起こされたとき、軽い通し方の PR の CI の失敗から W が起こされて通常の通し方に戻るときも、W は判断を投稿し直す前に `spec-flow.sh` で流れを決め、`scenario` で「する」なら `通し方: シナリオ` の行を置く（MUST）。既存の手順と要件が求める「`通し方:` の行の無い仕様化判断」は、この場合「`通し方: 軽い` と `通し方: 文言合わせ` の行の無い仕様化判断」と読み替える（MUST）。
 
 #### Scenario: 手順書に通し方の行の書き方がある
 - **WHEN** `skills/develop/references/roles/worker/spec.md` と `skills/develop/references/roles/spec-reviewer.md` の「判断記録の契約」を読む
 - **THEN** `spec-flow.sh` を判断の投稿の前に走らせること、`scenario` なら `通し方: シナリオ` の行を置くこと、その行の正規表現 `^通し方: シナリオ$` が書かれている
+
+#### Scenario: 軽い通し方から戻るときも流れを決める
+- **WHEN** `skills/develop/references/light-path.md` の途中で外れたとき・CI 見張りの fix からの戻し方と、`worker/spec.md` の「CI fix から起きた場合の先行確認」を読む
+- **THEN** 判断を投稿し直す前に `spec-flow.sh` を走らせ、`scenario` で「する」なら `通し方: シナリオ` を置くこと、「`通し方:` の行の無い」を「`通し方: 軽い` と `通し方: 文言合わせ` の行の無い」と読み替えることが書かれている
 
 ### Requirement: シナリオの流れでは変更フォルダを作らず記録先にシナリオを書く
 流れが `scenario` のとき、W は `openspec new change` を実行してはならず、`openspec/changes/` にファイルを作ってはならない（MUST NOT）。W は 1 行目が `^仕様シナリオ$` に完全一致するコメントを記録先に投稿し、変わるシナリオ（見出しと WHEN / THEN の行）と、既存のテストを書き換えるなら `変えるテスト:` の行を書かなければならない（MUST）。作業項目と `触る範囲:` は return に書く（MUST）。
@@ -103,6 +116,13 @@ dev-workflow は `scripts/spec-sheets-lint.sh [<リポジトリの根>]` を持�
 - **WHEN** `scripts/lint.sh` を読む
 - **THEN** 引数が無いときに `spec-sheets-lint.sh` を走らせ、その失敗で 0 以外になる
 
+### Requirement: 地図と紙の lint の守備範囲
+`spec-sheets-lint.sh` の冒頭のコメント に守備範囲を書かなければならない（MUST）。入力は W が書く地図と紙。拾いたい誤りは、長すぎる地図や紙と、テストに裏付けられない決まり。通ることを許す入力は、シナリオや経緯を書いた箇条（形は満たすもの）、名前だけが合うテスト、決まりと中身の合わないテストで、これらは仕上げの手順と R1・G のレビューで見る。穴を塞ぎ切ることを完了条件にしない。
+
+#### Scenario: 地図と紙の lint の守備範囲が書かれている
+- **WHEN** `spec-sheets-lint.sh` の冒頭のコメントを読む
+- **THEN** 想定する入力の出どころ・拾いたい誤り・通ることを許す入力の例・塞ぎ切ることを完了条件にしないことの 4 つが書かれている
+
 ### Requirement: 既存のテストの書き換えを変えるテストの行と突き合わせる
 dev-workflow は `scripts/changed-tests-check.py` を持たなければならない（MUST）。base にある bats か python のテストファイルに削除の行があり、その行を含むテスト（テストの外なら `共通部分`）の「パスとテスト名」の組が記録先の最新の `仕様シナリオ` の `変えるテスト:` の行に無ければ、無かった組を `漏れ:` の行で出して 1 で終わる（MUST）。全部あるか追加の行だけなら 0、入力の失敗は 2 で終わる（MUST）。
 
@@ -134,7 +154,7 @@ dev-workflow は `scripts/changed-tests-check.py` を持たなければならな
 - **THEN** 想定する入力の出どころ・拾いたい誤り・通ることを許す入力の例・塞ぎ切ることを完了条件にしないことの 4 つが書かれている
 
 ### Requirement: ゲートは突き合わせが通らなければレビュアーを起こさず戻す
-pr-review-gate は、流れが `scenario` の PR で、対象 HEAD を固定したあと `changed-tests-check.py` を走らせ、結果を 1 行目 `^変えるテストの確認: (一致|漏れあり)$`・2 行目 `対象 HEAD: <40 桁>` の PR コメントに残さなければならない（MUST）。1 で終わったら、レビュアーを起こさず `agent-review:failed` を付け、`原因: 変えるテストの記録漏れ` で W に戻さなければならない（MUST）。この failed はレビューの周に数えない（MUST NOT）。2 なら合格にも failed にもせず止める（MUST）。
+pr-review-gate は、流れが `scenario` の PR で、対象 HEAD を固定したあと `changed-tests-check.py` を走らせ、結果を 1 行目 `^変えるテストの確認: (一致|漏れあり)$`・2 行目 `対象 HEAD: <40 桁>` の PR コメントに残さなければならない（MUST）。1 で終わったら、レビュアーを起こさず `agent-review:failed` を付け、`原因: 変えるテストの記録漏れ` で W に戻さなければならない（MUST）。この failed はレビューの周に数えない（MUST NOT）。2 なら合格にも failed にもせず止める（MUST）。前提確認と重さ判定の段が返しうる Status に failed（変えるテストの記録漏れ）を足し、W の修正後の再レビュー（周回に 1 を足す扱い）から `原因: 変えるテストの記録漏れ` を除かなければならない（MUST）。
 
 #### Scenario: 漏れがあるとレビュアーを起こさない
 - **WHEN** `skills/pr-review-gate/stages/prepare.md` と `stages/prepare-scenario.md` を読む
@@ -144,12 +164,16 @@ pr-review-gate は、流れが `scenario` の PR で、対象 HEAD を固定し�
 - **WHEN** `skills/develop/references/roles/gate-runner.md` と develop の SKILL.md を読む
 - **THEN** `原因: 変えるテストの記録漏れ` の failed では W を `段: spec` で再開し、R1 に足した行だけを見させ、APPROVE のあとゲートを始めから起こすことが書かれている
 
+#### Scenario: 段の表と再レビューの除外に新しい原因がある
+- **WHEN** `skills/develop/references/roles/gate-runner.md` の段の表と `skills/pr-review-gate/stages/prepare.md` の「G として動くとき（develop）」を読む
+- **THEN** 前提確認と重さ判定の段が返しうる Status に failed（変えるテストの記録漏れ）があり、W の修正後の再レビューの条件から `原因: 変えるテストの記録漏れ` が除かれている
+
 ### Requirement: シナリオの流れの PR は openspec の差分が無いことで落とさない
-pr-review-gate の合格判定は、最新の仕様化判断が `通し方: シナリオ` を持つ PR で、`openspec/` の差分が無いことを不合格の理由にしてはならない（MUST NOT）。合格には、最新の `仕様レビュー:` が APPROVE であること・仕様宣言がシナリオの形であること・今の HEAD の `変えるテストの確認: 一致` のコメントがあることを要する（MUST）。`spec-touch-check.sh` は `--flow scenario` のとき `SPEC_FLOW=scenario` と `SHEET_DIFF=yes|no` を出し、終了コード 2 を返してはならない（MUST NOT）。
+pr-review-gate の合格判定は、最新の仕様化判断が `通し方: シナリオ` を持つ PR で、`openspec/` の差分が無いことを不合格の理由にしてはならない（MUST NOT）。合格には、最新の `仕様レビュー:` が APPROVE であること・仕様宣言がシナリオの形であること・今の HEAD の `変えるテストの確認: 一致` のコメントがあることを要する（MUST）。`spec-touch-check.sh` は `--flow scenario` のとき `SPEC_FLOW=scenario` と `SHEET_DIFF=yes|no` を出し、終了コード 2 を返してはならない（MUST NOT）。整合表の既存の「する」の行（`openspec/` の差分を求める行）は、最新の判断に `通し方: シナリオ` の行がある PR に当ててはならない（MUST NOT）。
 
 #### Scenario: 合格の表にシナリオの行がある
 - **WHEN** `skills/pr-review-gate/stages/pass.md` の手順 5 を読む
-- **THEN** 整合表に `通し方: シナリオ` の行があり、`openspec/` の差分を求めず、仕様レビューの APPROVE・シナリオの形の仕様宣言・今の HEAD の `変えるテストの確認: 一致` を求めている
+- **THEN** 整合表に `通し方: シナリオ` の行があり、`openspec/` の差分を求めず、仕様レビューの APPROVE・シナリオの形の仕様宣言・今の HEAD の `変えるテストの確認: 一致` を求めている。既存の「する」の行の条件は `通し方:` の行の無い判断に限られ、`通し方: シナリオ` の PR に当たらない
 
 #### Scenario: spec-touch-check がシナリオの流れで 2 を返さない
 - **WHEN** `SPEC_TOUCH_FILES` に `scripts/a.sh` だけを渡し `--flow scenario` で実行する
@@ -158,6 +182,13 @@ pr-review-gate の合格判定は、最新の仕様化判断が `通し方: シ�
 #### Scenario: いままでの流れは変わらない
 - **WHEN** `SPEC_TOUCH_FILES` に `scripts/a.sh` だけを渡し `--flow` を付けずに実行する
 - **THEN** これまでどおり `OPENSPEC_DIFF=no` を出して 2 で終わる
+
+### Requirement: シナリオの流れの合格判定の守備範囲
+`skills/pr-review-gate/stages/pass.md` に守備範囲を書かなければならない（MUST）。入力は記録先と PR のコメント（W・R1・G が書く）。拾いたい誤りは、R1 の APPROVE か今の HEAD の `変えるテストの確認: 一致` が無いまま通すこと。通ることを許す入力は、`足す決まりなし` の理由の妥当性と、宣言の紙の一覧と実際の差分の一致で、これらはレビュアーが読む。穴を塞ぎ切ることを完了条件にしない。
+
+#### Scenario: シナリオの流れの合格判定の守備範囲が書かれている
+- **WHEN** `skills/pr-review-gate/stages/pass.md` を読む
+- **THEN** 想定する入力の出どころ・拾いたい誤り・通ることを許す入力の例・塞ぎ切ることを完了条件にしないことの 4 つが書かれている
 
 ### Requirement: シナリオの流れの仕様宣言
 pr-review-gate の仕様宣言は、シナリオの流れの PR のための形 `仕様: シナリオの流れ — 紙 <紙のパスの一覧>（決まりを足した | 足す決まりなし — 理由: <理由>）／仕様レビュー: APPROVE（<コメントの URL>）` を持たなければならない（MUST）。この形を使ってよいのは、最新の仕様化判断に `通し方: シナリオ` の行がある PR だけとする（MUST）。
@@ -181,11 +212,11 @@ pr-review-gate の仕様宣言は、シナリオの流れの PR のための形 
 - **THEN** シナリオの流れの変更から更新しないこと・正は紙とテストであること・`specs/index.md` の場所が書かれている
 
 ### Requirement: シナリオの流れには既存の openspec 前提の要件を当てない
-最新の仕様化判断に `通し方: シナリオ` の行がある変更には、既存の要件のうち変更フォルダ・delta spec・archive・`openspec/` の差分・既存 spec との整合を前提にする文を当てず、この capability の要件を当てる（MUST）。当てない要件は名前で列挙する（下のシナリオ「当てない要件の一覧」）。
+最新の仕様化判断に `通し方: シナリオ` の行がある変更には、既存の要件のうち変更フォルダ・delta spec・archive・`openspec/` の差分・既存 spec との整合を前提にする文を当てず、この capability の要件を当てる（MUST）。当てない要件と読み替える要件は、名前で `openspec/specs/README.md` に列挙する（MUST）。
 
-#### Scenario: 当てない要件の一覧
-- **WHEN** `通し方: シナリオ` の行がある変更で、既存の要件が当たるかを確かめる
-- **THEN** `dev-workflow-develop` の「1 ループは W→R1→W→G の順で回る」「W の (3) は 2 回の return に分かれる」「W の仕様化経路は openspec CLI だけで進める」、`dev-workflow-spec-review` の「書いた仕様は実装前に別コンテキストがレビューする」「仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む」、`dev-workflow-pr-review-gate` の「仕様宣言を通過の必須点に加える」「合格処理は仕様宣言の実在と issue 記録との整合を実測する」「spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する」「マージを止めるかの判定は全周共通にする」「2 周目終了時に残った指摘を違反文の引用で仕分ける」のうち、前提にする文は当たらず、この capability の要件が当たる
+#### Scenario: 当てない要件の一覧が README にある
+- **WHEN** `openspec/specs/README.md` を読む
+- **THEN** この優先の要件の場所と、当てない要件 `dev-workflow-develop` の「1 ループは W→R1→W→G の順で回る」「W の (3) は 2 回の return に分かれる」「W の仕様化経路は openspec CLI だけで進める」「G は段ごとに新しく起こし、SendMessage で再開しない」「G が passed を返したら本体が CI を見張る」、`dev-workflow-spec-review` の「書いた仕様は実装前に別コンテキストがレビューする」「仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む」「軽い通し方を途中で外れたら W を起こして通常の通し方に戻す」、`dev-workflow-pr-review-gate` の「仕様宣言を通過の必須点に加える」「合格処理は仕様宣言の実在と issue 記録との整合を実測する」「spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する」「マージを止めるかの判定は全周共通にする」「2 周目終了時に残った指摘を違反文の引用で仕分ける」の名前が書かれている
 
 #### Scenario: いままでの流れの変更には既存の要件が当たる
 - **WHEN** 最新の仕様化判断に `通し方: シナリオ` の行が無い `仕様化判断: する` の変更を進める

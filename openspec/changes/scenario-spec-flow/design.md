@@ -31,7 +31,11 @@ develop の仕様化経路は W が `openspec new change` で変更フォルダ�
 
 テスト用に環境変数 `SPEC_FLOW_COMMENTS_FILE`（`gh api --paginate --slurp` と同じ形の JSON）があれば `gh` を呼ばずにそれを読む。
 
-W は仕様化判断を投稿する前にこれを走らせ、本体（R1 を起こすか・(3a)/(3b) の指示）と G（prepare・pass）は投稿のあとで同じスクリプトを走らせる。投稿のあとは、シナリオの流れなら最新の判断が `通し方: シナリオ` を持つので 3 に、いままでの流れなら 1 に当たり、どの時点で走らせても同じ答えになる。
+W は仕様化判断を投稿する前にこれを走らせ、本体（R1 を起こすか・(3a)/(3b) の指示）と G（prepare・pass）は投稿のあとで同じスクリプトを走らせる。軽い通し方を途中で外れたとき・軽い通し方の PR の CI の失敗から通常の通し方に戻るときも、W は判断を投稿し直す前にこれを走らせる（記録先には `しない`＋`通し方: 軽い` しか無いので、地図があれば `scenario` になる）。既存の手順（`light-path.md` と `worker/spec.md` の「CI fix から起きた場合の先行確認」）の「`通し方:` の行の無い仕様化判断」は「`通し方: 軽い` と `通し方: 文言合わせ` の行の無い仕様化判断」と読み替え、その旨を両方の手順書に書く。
+
+前提: シナリオの流れは `gh`・`git`・`python3` を使い、openspec CLI を使わない。仕様化経路の有無を `openspec --version` で決める既存の規則は `FLOW=openspec` の変更にだけ当て、SKILL.md の前提の表にその旨を書く。
+
+投稿のあとは、シナリオの流れなら最新の判断が `通し方: シナリオ` を持つので 3 に、いままでの流れなら 1 に当たり、どの時点で走らせても同じ答えになる。
 
 他の案: 「最新の判断だけを見る」は、いままでの流れで進行中の変更が判断をやり直したときに流れが変わる。「ラベルで分ける」は、記録先とは別の場所に状態を持つことになり、既存の判断記録の契約（記録先のコメント）とずれる。
 
@@ -77,13 +81,13 @@ python にしたのは、diff の行番号とテストの範囲の対応づけ�
 
 ### D7. 既存の openspec 前提の要件は書き換えず、新しい capability の要件で当てる範囲を外す
 
-シナリオの流れと食い違う既存の要件は、少なくとも `dev-workflow-pr-review-gate` の「合格処理は仕様宣言の実在と issue 記録との整合を実測する」「仕様宣言を通過の必須点に加える」「spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する」「2 周目終了時に残った指摘を違反文の引用で仕分ける」「マージを止めるかの判定は全周共通にする」、`dev-workflow-spec-review` の「仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む」、`dev-workflow-develop` の「W の仕様化経路は openspec CLI だけで進める」「1 ループは W→R1→W→G の順で回る」「W の (3) は 2 回の return に分かれる」。これらを MODIFIED で書き換えると、要件の全文（合わせて数万バイト）を書き写すことになり、この issue が減らそうとしている書き写しそのものになる。そこで新しい capability `dev-workflow-scenario-flow` に「記録先の最新の仕様化判断に `通し方: シナリオ` の行がある変更には、既存の要件のうち openspec の変更フォルダ・delta spec・archive・`openspec/` の差分・既存 spec との整合を前提にする文を当てず、この capability の要件を当てる」という優先の要件を置き、当てない要件の名前を列挙する。いままでの流れの変更には既存の要件がそのまま当たる。
+シナリオの流れと食い違う既存の要件は、少なくとも `dev-workflow-pr-review-gate` の「合格処理は仕様宣言の実在と issue 記録との整合を実測する」「仕様宣言を通過の必須点に加える」「spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する」「2 周目終了時に残った指摘を違反文の引用で仕分ける」「マージを止めるかの判定は全周共通にする」、`dev-workflow-spec-review` の「書いた仕様は実装前に別コンテキストがレビューする」「仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む」「軽い通し方を途中で外れたら W を起こして通常の通し方に戻す」、`dev-workflow-develop` の「W の仕様化経路は openspec CLI だけで進める」「1 ループは W→R1→W→G の順で回る」「W の (3) は 2 回の return に分かれる」「G は段ごとに新しく起こし、SendMessage で再開しない」「G が passed を返したら本体が CI を見張る」（spec の「当てない要件の一覧が README にある」と同じ 13 個。軽い通し方から戻る 2 つは読み替えで当てる）。これらを MODIFIED で書き換えると、要件の全文（合わせて数万バイト）を書き写すことになり、この issue が減らそうとしている書き写しそのものになる。そこで新しい capability `dev-workflow-scenario-flow` に「記録先の最新の仕様化判断に `通し方: シナリオ` の行がある変更には、既存の要件のうち openspec の変更フォルダ・delta spec・archive・`openspec/` の差分・既存 spec との整合を前提にする文を当てず、この capability の要件を当てる」という優先の要件を置き、当てない要件の名前を `openspec/specs/README.md` に列挙する（bats で確かめられる形にするため）。いままでの流れの変更には既存の要件がそのまま当たる。
 
 他の案: MODIFIED で各要件に「シナリオの流れを除く」と足す案は正確だが書き写しが大きい。`openspec/specs/README.md` だけに書く案は、R1 の観点 2 が README を読まないので食い違いとして差し戻されうる。
 
 ### D8. ゲートでの突き合わせは前提確認の段（手順 1 の 7）で行う
 
-`stages/prepare.md` の手順 1 に 7 を足す。HEAD を固定したあと、`spec-flow.sh` が `scenario` のときだけ `changed-tests-check.py --base origin/<base ブランチ> --head $HEAD_SHA --repo $R --record $REC` を走らせ、PR コメント（1 行目 `^変えるテストの確認: (一致|漏れあり)$`、2 行目 `対象 HEAD: <40 桁>`、漏れの行）を投稿する。0 なら手順 2-0 へ。1 なら `agent-review:failed` を付け、レビュアーを起こさず Status `failed`・`次の段: 前提確認と重さ判定`・`原因: 変えるテストの記録漏れ` で返す。2 なら止めて取得失敗を報告する（合格にも failed にもしない）。この failed はレビューの周に数えない（軽い通し方の条件外と同じ扱い）。本体は W を `段: spec` で再開し、`変えるテスト:` の行を足した `仕様シナリオ` を投稿し直させ、R1 に差分レビュー（足した `変えるテスト:` の行だけ）をさせ、APPROVE のあと G を前の Gate Result を貼らずにゲートの開始として起こす。詳細は新しいファイル `stages/prepare-scenario.md` に置き、prepare.md には入口の 1 行だけを書く（prepare.md の長さを増やさないため）。
+`stages/prepare.md` の手順 1 に 7 を足す。HEAD を固定したあと、`spec-flow.sh` が `scenario` のときだけ `changed-tests-check.py --base origin/<base ブランチ> --head $HEAD_SHA --repo $R --record $REC` を走らせ、PR コメント（1 行目 `^変えるテストの確認: (一致|漏れあり)$`、2 行目 `対象 HEAD: <40 桁>`、漏れの行）を投稿する。0 なら手順 2-0 へ。1 なら `agent-review:failed` を付け、レビュアーを起こさず Status `failed`・`次の段: 前提確認と重さ判定`・`原因: 変えるテストの記録漏れ` で返す。2 なら止めて取得失敗を報告する（合格にも failed にもしない）。この failed はレビューの周に数えない（軽い通し方の条件外と同じ扱い）。本体は W を `段: spec` で再開し、`変えるテスト:` の行を足した `仕様シナリオ` を投稿し直させ、R1 に差分レビュー（足した `変えるテスト:` の行だけ）をさせ、APPROVE のあと G を前の Gate Result を貼らずにゲートの開始として起こす。前提確認と重さ判定の段が返しうる Status の表（`gate-runner.md` の段の表と `prepare.md` の「G として動くとき（develop）」）に failed（変えるテストの記録漏れ）を足し、W の修正後の再レビューの条件（`原因: 軽い通し方の条件外` を除く、の箇所）からこの原因も除く。足さないと、W が直したあとの G が周回に 1 を足す。詳細は新しいファイル `stages/prepare-scenario.md` に置き、prepare.md には入口の 1 行だけを書く（prepare.md の長さを増やさないため）。
 
 ### D9. シナリオの流れの合格判定と仕様宣言
 
@@ -96,6 +100,8 @@ python にしたのは、diff の行番号とテストの範囲の対応づけ�
 ```
 
 `spec-touch-check.sh` に `--flow scenario|openspec`（省略時 openspec＝今と同じ）を足す。`scenario` のときは `SPEC_FLOW=scenario` と `SHEET_DIFF=yes|no`（`specs/` 配下の差分）を出し、`OPENSPEC_DIFF` による終了コード 2 を返さない（0）。pass.md は `spec-flow.sh` の結果を `--flow` に渡す。
+
+既存の行がシナリオの流れの PR に当たらないよう、整合表の「`仕様化判断: する`（`通し方: 文言合わせ` の行なし）」を「（`通し方:` の行なし）」に、その下の「`通し方: 文言合わせ` の行が無い PR は『行なし』の行で照合する」を「`通し方: 文言合わせ` も `通し方: シナリオ` も無い PR」に直し、判断の取り出し（`WAY=`）に `通し方: シナリオ` の分岐を足す。`plugins/dev-workflow/tests/spec-wording-sync-light-path.bats` の 3 つのテスト（「step 5: consistency table has four rows」「step 5: plain 'yes' row still demands the APPROVE review」「step 5 commands: latest decision without the line counts zero (falls back to the plain 'yes' row)」）がこの行の見出しと件数を grep しているので、表の行数と見出しに合わせて書き換える（この変更はいままでの流れなので記録は tasks に書く）。
 
 ### D10. 止める指摘の引用元
 
