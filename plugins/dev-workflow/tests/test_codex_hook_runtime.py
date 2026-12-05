@@ -236,6 +236,22 @@ class RuntimeTests(unittest.TestCase):
                 assert_stopped()
                 registration_file.unlink()
                 external_copy.rename(registration_file)
+            # Claude Code keeps one file per running process in a .in_use directory of the cache.
+            in_use = cache/'.in_use'
+            in_use.mkdir()
+            (in_use/'17844').touch()
+            module.guard_environment()
+            extra = cache/'extra.txt'
+            extra.touch()
+            assert_stopped()
+            extra.unlink()
+            # Only a real directory is exempt: a linked .in_use or a link inside it still counts.
+            (in_use/'link').symlink_to('17844')
+            assert_stopped()
+            shutil.rmtree(in_use)
+            in_use.symlink_to(self.root, target_is_directory=True)
+            assert_stopped()
+            in_use.unlink()
         resolver = cache/'scripts/codex-guard-source.py'
         original = resolver.read_bytes()
         resolver.write_bytes(original + b'\nraise RuntimeError("unverified resolver ran")\n')
