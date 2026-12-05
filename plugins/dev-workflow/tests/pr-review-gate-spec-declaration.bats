@@ -240,3 +240,14 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
   step5 | grep -qF '`openspec/` の差分が無くても、宣言が指す change が base に未 archive で在れば' || return 1
   step5 | grep -qF '最初の参照が `Closes`／`Fixes` の PR がこの形で宣言していたら合格しない' || return 1
 }
+
+# spec: dev-workflow-pr-split（ゲートは区切りの PR を写した受け入れ条件だけで判定する。PR #1981 のゲートの指摘 P5-F3）
+@test "split PR: reviewer brief and triage use only the copied criteria" {
+  grep -qF '区切りの PR（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR）では、起こす側は節に写した条件だけを受け入れ条件として依頼文に入れ、記録先のほかの条件は区画の対象外として扱わせる' "$REVIEWER_BRIEF" || return 1
+  stop="$(grep -F '**マージを止めるかの判定（全周共通）**' "$TRIAGE")"
+  printf '%s\n' "$stop" | grep -qF '区切りの PR（`stages/prepare.md` 手順 3）では、根拠の引用元が節 `## この PR で満たす受け入れ条件` に写した条件のときだけ受け入れ条件の中とする' || return 1
+  row2="$(grep -E '^\| 2 \|' "$TRIAGE")"
+  printf '%s\n' "$row2" | grep -qF '区切りの PR では、根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' || return 1
+  SPEC="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-split/spec.md"
+  grep -qF '`stages/reviewer-brief.md` のレビュアーの依頼文では節に写した条件だけを受け入れ条件として渡し、`stages/triage.md` の止める判定と止める指摘の仕分け表の順 2 では根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' "$SPEC" || return 1
+}
