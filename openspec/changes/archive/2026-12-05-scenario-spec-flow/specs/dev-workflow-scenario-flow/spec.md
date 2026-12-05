@@ -157,7 +157,7 @@ dev-workflow は `scripts/changed-tests-check.py` を持たなければならな
 - **THEN** 想定する入力の出どころ・拾いたい誤り・通ることを許す入力の例・塞ぎ切ることを完了条件にしないことの 4 つが書かれている
 
 ### Requirement: ゲートは突き合わせが通らなければレビュアーを起こさず戻す
-pr-review-gate は、最新の仕様化判断に `通し方: シナリオ` の行がある PR で（合格判定がシナリオの行で照合する PR と同じ範囲。`spec-flow.sh` が地図から `FLOW=scenario` を返しても、`仕様化判断: しない` と軽い通し方の PR には当てない）、対象 HEAD を固定したあと `changed-tests-check.py` を走らせ、結果を 1 行目 `^変えるテストの確認: (一致|漏れあり)$`・2 行目 `対象 HEAD: <40 桁>` の PR コメントに残さなければならない（MUST）。1 で終わったら、レビュアーを起こさず `agent-review:failed` を付け、`原因: 変えるテストの記録漏れ` で W に戻さなければならない（MUST）。この failed はレビューの周に数えない（MUST NOT）。2 なら合格にも failed にもせず止める（MUST）。前提確認と重さ判定の段が返しうる Status に failed（変えるテストの記録漏れ）を足し、W の修正後の再レビュー（周回に 1 を足す扱い）から `原因: 変えるテストの記録漏れ` を除かなければならない（MUST）。
+pr-review-gate は、最新の仕様化判断に `通し方: シナリオ` の行がある PR で、対象 HEAD を固定したあと `changed-tests-check.py` を走らせ、結果を 1 行目 `^変えるテストの確認: (一致|漏れあり)$`・2 行目 `対象 HEAD: <40 桁>` の PR コメントに残さなければならない（MUST）。1 で終わったら、レビュアーを起こさず `agent-review:failed` を付け、`原因: 変えるテストの記録漏れ` で W に戻さなければならない（MUST）。この failed はレビューの周に数えない（MUST NOT）。2 なら合格にも failed にもせず止める（MUST）。前提確認と重さ判定の段が返しうる Status に failed（変えるテストの記録漏れ）を足し、W の修正後の再レビュー（周回に 1 を足す扱い）から `原因: 変えるテストの記録漏れ` を除かなければならない（MUST）。
 
 #### Scenario: 漏れがあるとレビュアーを起こさない
 - **WHEN** `skills/pr-review-gate/stages/prepare.md` と `stages/prepare-scenario.md` を読む
@@ -165,7 +165,7 @@ pr-review-gate は、最新の仕様化判断に `通し方: シナリオ` の�
 
 #### Scenario: しないと軽い通し方の PR には確認を走らせない
 - **WHEN** `skills/pr-review-gate/stages/prepare.md` の手順 1 の 7 と `stages/prepare-scenario.md` の入口を読む
-- **THEN** 確認を走らせる条件が最新の仕様化判断の `通し方: シナリオ` の行（`stages/pass.md` の `SCN` と同じ）で、`spec-flow.sh` の `FLOW=scenario` ではない。手順 1 の 6 は、`通し方: 軽い` の行が無ければ手順 1 の 7 へ進む
+- **THEN** 確認を走らせる条件が最新の仕様化判断の `通し方: シナリオ` の行（`stages/pass.md` の `SCN` と同じ）で、`spec-flow.sh` の `FLOW=scenario` ではない（地図があれば `FLOW=scenario` を返す `仕様化判断: しない` と軽い通し方の PR には当てない）。手順 1 の 6 は、`通し方: 軽い` の行が無ければ手順 1 の 7 へ進む
 
 #### Scenario: 本体は W を仕様の段で再開する
 - **WHEN** `skills/develop/references/roles/gate-runner.md` と develop の SKILL.md を読む
