@@ -118,7 +118,7 @@ step_headings() {
     [ "$(grep -c '^入口: ' "$f")" -eq 1 ] || { echo "entry count: $name"; return 1; }
     [ "$(grep -c '^出口: ' "$f")" -eq 1 ] || { echo "exit count: $name"; return 1; }
   done
-  [ "$count" -eq 22 ] || { echo "detail count: $count"; return 1; }
+  [ "$count" -eq 23 ] || { echo "detail count: $count"; return 1; }
 }
 
 # --- Requirement: develop 以外で本体がスキルを直接使うときは索引から段ごとに読む ---
