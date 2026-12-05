@@ -11,3 +11,4 @@
 | 1 | stdout 空（読めない・信頼できない入力） | 決める役を起こさず、調べ直す必要を添えて手順 8 の形で主に上げる |
 
 処理を終えたら `epic-status.sh <エピック番号>` で全体の状況を出す。
+主にマージを依頼する報告後は [op:epic-watch](../../../references/develop-operations.md#op-epic-watch) へ戻る。開いた子を `wait` の位置引数に残し、`closed` を受けたら手順 4 で `state_reason` を確認して処理する。

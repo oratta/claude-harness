@@ -170,7 +170,7 @@ writer は gh/commit/push を自分で実行する。read-only と reviewer の�
 <a id="op-epic-watch"></a>
 ## op:epic-watch
 
-`epic-dispatch.sh wait` は Bash の `run_in_background: true` で起動し、元タスク ID を控える。完了通知で復帰し、元タスクの最終 stdout 全行・stderr・exit を回収する。Monitor を自己通知に使う場合はその ID も別に控え、通知自体を元結果にしない。待ちを中止するときは TaskStop で元タスクと残っている自己通知を止め、生存を確認する。背景実行・復帰が使えない場合は前景で待ち、前景でも回収できなければ停止する。親の待ちの上限は [op:cache-keepalive](#op-cache-keepalive) のとおり。回収不能時は [op:epic-watch の共通契約](../develop-operations.md#op-epic-watch) に従い記録する。
+`epic-dispatch.sh wait` は Bash の `run_in_background: true` で起動し、元タスク ID を控える。同じ親の手順に戻れると確認した場合は、途中報告後にターンを終え、完了通知で復帰し、元タスクの最終 stdout 全行・stderr・exit を回収する。結果は [共通契約](../develop-operations.md#op-epic-watch) に従い全行を処理する。Monitor を自己通知に使う場合はその ID も別に控え、通知自体を元結果にしない。待ちを中止するときは TaskStop で元タスクと残っている自己通知を止め、生存を確認する。背景実行・通知復帰が使えない場合は途中報告後も同一ターンで元タスクを回収する。背景実行を使えなければ前景で待つ。親の待ちの上限は [op:cache-keepalive](#op-cache-keepalive) のとおり。回収不能時は [op:epic-watch の共通契約](../develop-operations.md#op-epic-watch) に従い記録する。
 
 <a id="op-owner-reply-check"></a>
 ## op:owner-reply-check

@@ -149,7 +149,7 @@ writer は親環境とnetworkで GitHub読み書き・commit/push・Draft PR作�
 
 Codex の親は、`epic-dispatch.sh wait --codex <account-home> <cwd> <thread>` に確認済みの実行値を渡す。後ろに見張り対象と待機オプションを続ける。明示した上限も、同じ rollout で確認した残り秒に収まるよう `wait` が調整する。
 
-親 CLI と account/cwd/thread を `wait` に渡す。ホストのシェル実行が継続を返したら、その実行 handle を保存し、同じ handle の出力回収で完了まで追う。例えば `exec_command` の session ID は `write_stdin` に渡す。ホストが両ストリームを混ぜて返す場合は起動時に一時領域の別ファイルに分ける。stdout 全行・stderr と終端の exit を回収する。完了通知で同じ手順に戻れるホストだけ、元作業 ID と自己通知 ID を保存してターンを終えてよい。通知復帰が無い場合は、子の途中結果や主への依頼を途中報告で出し、同じターンで元の実行を回収して通常の結果処理に進む。ポーリングの「継続中」は引き続き同じ ID で待つ。通知復帰も同一ターンでの回収も不能な場合だけ、見張り対象・未回収の ID・回収できない理由を親の記録先に残して中断する。中止は元の実行 handle に対して行い、生存確認まで行う。親の待ち上限は [op:cache-keepalive](#op-cache-keepalive) を使う。
+親 CLI と account/cwd/thread を `wait` に渡す。ホストのシェル実行が継続を返したら、その実行 handle を保存し、同じ handle の出力回収で完了まで追う。例えば `exec_command` の session ID は `write_stdin` に渡す。ホストが両ストリームを混ぜて返す場合は起動時に一時領域の別ファイルに分ける。stdout 全行・stderr と終端の exit を回収する。完了通知で同じ手順に戻れるホストだけ、元作業 ID と自己通知 ID を保存してターンを終えてよい。通知復帰が無い場合は、子の途中結果や主への依頼を途中報告で出し、同じターンで元の実行を回収して通常の結果処理に進む。報告直後に同じ ID の回収へ戻る。終端を回収済みなら、[共通契約](../develop-operations.md#op-epic-watch) に従い全行を処理して停止条件と残る対象を確認する。ポーリングの「継続中」は引き続き同じ ID で待つ。通知復帰も同一ターンでの回収も不能な場合だけ、見張り対象・未回収の ID・回収できない理由を親の記録先に残して中断する。中止は元の実行 handle に対して行い、生存確認まで行う。親の待ち上限は [op:cache-keepalive](#op-cache-keepalive) を使う。
 
 <a id="op-owner-reply-check"></a>
 ## op:owner-reply-check
