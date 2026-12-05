@@ -11,6 +11,10 @@ Claude Code が既に書いている会話ログ（`${CLAUDE_CONFIG_DIR:-$HOME/.
 プラグインのコマンドは `/cost-ledger:cost <番号>` と名前空間付きで打つ。`claude --plugin-dir <plugins/cost-ledger>` で開発中の版を読み込んだときも同じ。
 スクリプトの探索は、コマンド本文の読み込み時に置換される `${CLAUDE_PLUGIN_ROOT}` を先頭候補にする（`commands/cost.md`）ので、`--plugin-dir` で読み込んだ版のスクリプトが使われる。
 
+## 変更 1 件あたりの工程別の消費を前後で比べる
+
+仕様とテストの進め方を変える前後を、工程ごとの消費・稼働秒・テスト実行の回数と秒で比べる手順は [docs/phase-breakdown.md](docs/phase-breakdown.md)（`scripts/phase_breakdown.py` の `collect` / `compare`）。
+
 ## 実行時に必要なもの
 
 | 依存 | 用途 |
