@@ -2,7 +2,7 @@
 
 - [x] 1.1 別セッションの親の報告と、親の待機・終了の手順を分ける。手順 2・7・8 とマージ待ちの報告後に `op:epic-watch` へ戻し、未回収の元実行 ID の回収、終端の全行処理、開いた主待ちの子を含む再待機を記載する。両 provider の通知復帰と同一ターン回収、報告の書き直し、`expired`、回収不能時の記録と中断を照合する。確認は `python3 -B plugins/dev-workflow/scripts/check-develop-operations.py` と `bats plugins/dev-workflow/tests/develop-operations.bats` が exit 0。継続中の ID がある報告、`stopped` 回収後の報告、停止条件のある終端、通知復帰、回収不能の各経路の次の操作を回帰検査で固定する。触る範囲: plugins/dev-workflow/skills/develop/references/epic-loop.md:27-46,60-93、plugins/dev-workflow/skills/develop/references/epic-stop.md:5-19、plugins/dev-workflow/skills/develop/references/epic-merge-wait.md:1-30、plugins/dev-workflow/references/develop-operations.md:94-98、plugins/dev-workflow/references/develop-providers/codex.md:147-154、plugins/dev-workflow/references/develop-providers/claude.md:170-174、plugins/dev-workflow/tests/develop-operations.bats:385-406
 
-## 2. インストール済みキャッシュの照合
+## 2. Claude の版別キャッシュの照合
 
 - [x] 2.1 Claude の版別キャッシュ直下の実ディレクトリ `.in_use` と直下の通常ファイルを既存の内容照合から除く（実装は #1957 で main に入った `in_use_entry` に揃え、`.in_use` の中のリンクは除かない）。確認は `python3 -B plugins/dev-workflow/tests/test_codex_hook_runtime.py` が exit 0。登録済みの版と一致する fixture で従来のファイル形式とプロセス番号のファイルを含むディレクトリ形式から同じ依存を解決できること、同じキャッシュに別の余分なファイルを加えると `content_mismatch` になることを検査する。別の階層、ルート直下の同名リンク、`.in_use` の中のリンク、追跡ファイルの欠落・改変、Codex local キャッシュに除外が広がらないことも既存と追加の対照で確かめる。触る範囲: plugins/dev-workflow/scripts/codex-guard-source.py:95-151、plugins/dev-workflow/tests/test_codex_hook_runtime.py:117-333
 
