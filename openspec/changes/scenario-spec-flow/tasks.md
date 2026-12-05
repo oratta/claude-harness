@@ -5,8 +5,8 @@
 
 ## 2. 既存テストの書き換えの突き合わせ（changed-tests-check.py）
 
-- [ ] 2.1 `plugins/dev-workflow/tests/changed-tests-check.bats` を先に書く。`$BATS_TMPDIR` に一時 git リポジトリを作り、spec の「既存のテストの書き換えを変えるテストの行と突き合わせる」の 5 シナリオ（行が無い → `漏れ:` と 1／行があれば `一致` と 0／追加だけ → 0／テストの外の行 → `共通部分`／python の `def test_…`）と、ファイル削除・リネーム（旧ファイルの全テストを拾う）・引数不足で 2 を確かめる。`--scenario-file` を使い `gh` を呼ばない。確かめ方: 実装前に bats が落ちる。触る範囲: plugins/dev-workflow/tests/changed-tests-check.bats（新規）
-- [ ] 2.2 `plugins/dev-workflow/scripts/changed-tests-check.py` を design D6 どおりに書く（`--base` `--head` と `--repo`＋`--record` か `--scenario-file`。記録先は最新の `仕様シナリオ` のコメントを全ページから取る）。冒頭のコメントに守備範囲（入力・拾う誤り・通すもの）を書く。確かめ方: `bats plugins/dev-workflow/tests/changed-tests-check.bats` が exit 0。触る範囲: plugins/dev-workflow/scripts/changed-tests-check.py（新規）
+- [x] 2.1 `plugins/dev-workflow/tests/changed-tests-check.bats` を先に書く。`$BATS_TMPDIR` に一時 git リポジトリを作り、spec の「既存のテストの書き換えを変えるテストの行と突き合わせる」の 5 シナリオ（行が無い → `漏れ:` と 1／行があれば `一致` と 0／追加だけ → 0／テストの外の行 → `共通部分`／python の `def test_…`）と、ファイル削除・リネーム（旧ファイルの全テストを拾う）・引数不足で 2 を確かめる。`--scenario-file` を使い `gh` を呼ばない。確かめ方: 実装前に bats が落ちる。触る範囲: plugins/dev-workflow/tests/changed-tests-check.bats（新規）
+- [x] 2.2 `plugins/dev-workflow/scripts/changed-tests-check.py` を design D6 どおりに書く（`--base` `--head` と `--repo`＋`--record` か `--scenario-file`。記録先は最新の `仕様シナリオ` のコメントを全ページから取る）。冒頭のコメントに守備範囲（入力・拾う誤り・通すもの）を書く。確かめ方: `bats plugins/dev-workflow/tests/changed-tests-check.bats` が exit 0。触る範囲: plugins/dev-workflow/scripts/changed-tests-check.py（新規）
 
 ## 3. 地図と紙と lint
 
