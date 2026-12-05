@@ -1291,6 +1291,6 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
 @test "pr split (#1958): size tripwire continues in the same issue and leaves PR splits to the main agent" {
   for f in "$W_COMMON" "${PLUGIN_DIR}/templates/escalation-tripwires.md"; do
     grep -qF '同じ issue で続け、PR の区切りは本体が決める' "$f" || { echo "missing in $f"; return 1; }
-    ! grep -qF '同じ PR で続け' "$f" || { echo "old wording in $f"; return 1; }
+    if grep -qF '同じ PR で続け' "$f"; then echo "old wording in $f"; return 1; fi
   done
 }

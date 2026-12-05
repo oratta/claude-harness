@@ -44,5 +44,5 @@
 
 ## 6. 全体の確認
 
-- [ ] 6.1 `openspec validate split-pr-on-growth --type change --strict` が exit 0。触る範囲: openspec/changes/split-pr-on-growth/
-- [ ] 6.2 `./scripts/test.sh` と `./scripts/lint.sh` がどちらも exit 0。触る範囲: なし（落ちたら落ちたテストの節に戻って直す）
+- [x] 6.1 `openspec validate split-pr-on-growth --type change --strict` が exit 0。触る範囲: openspec/changes/split-pr-on-growth/
+- [x] 6.2 `./scripts/test.sh` と `./scripts/lint.sh` がどちらも exit 0。触る範囲: なし（落ちたら落ちたテストの節に戻って直す）
