@@ -1,7 +1,7 @@
 ## 1. 流れの決め方（spec-flow.sh）
 
-- [ ] 1.1 `plugins/dev-workflow/tests/spec-flow.bats` を先に書く（design D1 の 4 つの場合: `通し方:` の無い `仕様化判断: する` がある → `FLOW=openspec` `REASON=既存の判断`／地図なし → `openspec` `地図なし`／判断なし＋地図あり → `scenario` `判断なし`／`通し方: シナリオ` の判断だけ → `scenario` `シナリオの判断`、引数不足は終了コード 1）と、`spec-flow.sh` の冒頭のコメントに守備範囲の 4 点（入力の出どころ・拾いたい誤り・通すことを許す入力・塞ぎ切りを完了条件にしないこと）があること。`SPEC_FLOW_COMMENTS_FILE` と `SPEC_FLOW_ROOT` で `gh` と実リポジトリを使わない。確かめ方: 実装前に bats が落ちる。触る範囲: plugins/dev-workflow/tests/spec-flow.bats（新規）
-- [ ] 1.2 `plugins/dev-workflow/scripts/spec-flow.sh <owner/repo> <記録先番号>` を design D1 どおりに書く（コメントは `gh api --paginate --slurp` で全ページ取得）。冒頭のコメントに守備範囲（spec の「流れの決め方の守備範囲」）を書く。確かめ方: `bats plugins/dev-workflow/tests/spec-flow.bats` が exit 0、`shellcheck` が通る。触る範囲: plugins/dev-workflow/scripts/spec-flow.sh（新規）
+- [x] 1.1 `plugins/dev-workflow/tests/spec-flow.bats` を先に書く（design D1 の 4 つの場合: `通し方:` の無い `仕様化判断: する` がある → `FLOW=openspec` `REASON=既存の判断`／地図なし → `openspec` `地図なし`／判断なし＋地図あり → `scenario` `判断なし`／`通し方: シナリオ` の判断だけ → `scenario` `シナリオの判断`、引数不足は終了コード 1）と、`spec-flow.sh` の冒頭のコメントに守備範囲の 4 点（入力の出どころ・拾いたい誤り・通すことを許す入力・塞ぎ切りを完了条件にしないこと）があること。`SPEC_FLOW_COMMENTS_FILE` と `SPEC_FLOW_ROOT` で `gh` と実リポジトリを使わない。確かめ方: 実装前に bats が落ちる。触る範囲: plugins/dev-workflow/tests/spec-flow.bats（新規）
+- [x] 1.2 `plugins/dev-workflow/scripts/spec-flow.sh <owner/repo> <記録先番号>` を design D1 どおりに書く（コメントは `gh api --paginate --slurp` で全ページ取得）。冒頭のコメントに守備範囲（spec の「流れの決め方の守備範囲」）を書く。確かめ方: `bats plugins/dev-workflow/tests/spec-flow.bats` が exit 0、`shellcheck` が通る。触る範囲: plugins/dev-workflow/scripts/spec-flow.sh（新規）
 
 ## 2. 既存テストの書き換えの突き合わせ（changed-tests-check.py）
 
