@@ -147,7 +147,7 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
 
 @test "scenario-flow: SKILL.md defines the scenario flow by the scenario line of a yes decision" {
   line=$(grep -F 'R1 に `仕様シナリオ` を渡し' "$DEV/SKILL.md")
-  sec_has "$line" '`通し方: シナリオ` の行がある'
+  sec_has "$line" '判断に `通し方: シナリオ` の行'
   sec_has "$line" '「する」'
 }
 
