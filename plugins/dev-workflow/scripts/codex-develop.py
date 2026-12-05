@@ -19,7 +19,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 # Claude の実効値の規則は usage_view.py の 1 か所に置く（正本: usage-session-records）
-# margin（週の経過率 − 使用率）は headroom.py の行から取る（正本: dev-workflow-headroom）
+# margin（週の経過率 − 使用率。Claude は今週中に切れるリセット券 1 枚ごとに 100 を足す）は
+# headroom.py の行から取る（正本: dev-workflow-headroom）
 sys.path.insert(0, str(ROOT / 'scripts'))
 import usage_view  # noqa: E402
 import headroom  # noqa: E402

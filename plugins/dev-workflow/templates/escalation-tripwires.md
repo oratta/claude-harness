@@ -67,7 +67,7 @@
    `request` が返した model と違う model を独自に指定したりしない（Codex の手順は
    `references/codex-develop.md`「本体が行う操作」）。
    `SHARED_BUDGET_MODE=throttled`（全モデル共通の週次枠が週の経過ペースより速く減っている）では
-   昇格上限を上位、`depleted`（同枠 90% 超）では昇格しない。
+   昇格上限を上位、`depleted`（同枠が容量の 90% 超。今週中に切れるリセット券は 1 枚ごとに容量 100% として数える）では昇格しない。
    `FABLE_BUDGET_MODE=reserve` の自動実行（unmanned / cron / loop）と `exhausted`（Fable 週次枠を
    実質使い切った。明示宣言またはセッション記録と usage snapshot の実効値からの自動導出）では、決める役も
    `dev-workflow:decider` のまま上位止まりとする（種別は変えない。どちらも `request` が適用する）。

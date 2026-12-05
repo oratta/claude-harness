@@ -13,8 +13,8 @@
 | 段 | 値 | 意味・導出 | 効果 |
 |---|---|---|---|
 | ①共有枠モード | `ok` | データ無し、または消費が週の経過ペース以下 | 制約なし。役割表の既定どおり |
-| ①共有枠モード | `throttled` | `weekly_all_pct` が週経過% より大きい（このペースだと週末までに枠が尽きる） | W / R1 / G と G が要求するレビュアーの既定を **Sonnet** に落とす。昇格上限 Opus。`abundant` の押し上げは無効 |
-| ①共有枠モード | `depleted` | `weekly_all_pct > 90` | 全役割 Sonnet 上限・昇格なし。事前分類に当たっても Fable / Opus を使わない（枠が無いので使えば全員が止まる） |
+| ①共有枠モード | `throttled` | `weekly_all_pct − (capacity_pct − 100)` が週経過% より大きい（このペースだと週末までに枠が尽きる。`capacity_pct` は今週中に切れるリセット券 1 枚ごとに 100 を足した容量で、券が無ければ 100 なので `weekly_all_pct` そのもの） | W / R1 / G と G が要求するレビュアーの既定を **Sonnet** に落とす。昇格上限 Opus。`abundant` の押し上げは無効 |
+| ①共有枠モード | `depleted` | `100 × weekly_all_pct ÷ capacity_pct > 90`（券が無ければ `weekly_all_pct > 90`） | 全役割 Sonnet 上限・昇格なし。事前分類に当たっても Fable / Opus を使わない（枠が無いので使えば全員が止まる） |
 | ②事前分類 | マージ権限・層間契約・課金/法務 | `references/pre-classification.md` の表（聖域パスだけでは当たらない） | ①の範囲内で、読んで判断する役（R1 / G が要求するレビュアー）を [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で起こす。そのモデルは③が決める。実行役（W）は上げない |
 | ③Fable 残量モード | `abundant` | Fable が余っている（消費が週の経過ペースより遅い） | **どの役割の既定も上げない**。役割表の既定どおりで、Fable が使われる経路は決める役（[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`））だけ。余った Fable 枠は人間の対話と verify に回す（abundant を役割の既定引き上げに使うと、消費ペースが遅い週ほど大半の実行が Fable に流れ、温存のつもりが最大消費の経路になる） |
 | ③Fable 残量モード | `conserve` | 使い切りそう / 消費が週の経過ペースより速い（既定） | 役割表の既定どおり（W = Sonnet、R1 = Opus、G = Sonnet）。事前分類（`references/pre-classification.md`）のマージ権限・層間契約・課金/法務に当たる場合、読んで判断する役（R1 / G が要求するレビュアー）だけ [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で Fable（聖域パスだけでは上げない）。実行役（W）はどの分類でも `opus` 止まり |

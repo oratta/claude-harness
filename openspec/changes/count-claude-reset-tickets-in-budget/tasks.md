@@ -24,9 +24,9 @@
 
 ## 5. 文書と変更の記録
 
-- [ ] 5.1 古い式を書いた文書とコメントを、券の分を含む形に直す（券が無ければ今と同じ、と書く）。共有枠モードの `throttled` と `depleted` の導出は容量に対する形に、margin の言い換え（週経過率 − 週次使用率）は「今週中に切れるリセット券 1 枚ごとに 100 を足す」を含む形にする。`tests/test_codex_develop.py` の `DocumentationContracts` が通る。触る範囲: skills/develop/references/decision-criteria.md:14-17、references/develop-providers/claude.md:24、docs/codex-develop.md:30、scripts/codex-develop.py:22（コメント）、templates/escalation-tripwires.md:70
-- [ ] 5.2 Fable 週次を券が戻すかを手元の材料（`scripts/usage-probe.sh` が受け取る応答の形の記録・README・flatmate の `account_allocation.py`）で確かめる。戻すと分かる材料が見つかったら Fable の式を変えずに手を止めて本体に返す。触る範囲: scripts/usage-probe.sh（読むだけ）
-- [ ] 5.3 `changes/1960.md` を書く。何が変わったか（margin・共有枠モード・注入文）、margin の定義が issue の受け入れ条件の言い方（容量に対する割合）と食い違い例に合わせた理由、5.2 の結論と根拠。版は上げない。触る範囲: changes/1960.md（新規）
+- [x] 5.1 古い式を書いた文書とコメントを、券の分を含む形に直す（券が無ければ今と同じ、と書く）。共有枠モードの `throttled` と `depleted` の導出は容量に対する形に、margin の言い換え（週経過率 − 週次使用率）は「今週中に切れるリセット券 1 枚ごとに 100 を足す」を含む形にする。`tests/test_codex_develop.py` の `DocumentationContracts` が通る。触る範囲: skills/develop/references/decision-criteria.md:14-17、references/develop-providers/claude.md:24、docs/codex-develop.md:30、scripts/codex-develop.py:22（コメント）、templates/escalation-tripwires.md:70
+- [x] 5.2 Fable 週次を券が戻すかを手元の材料（`scripts/usage-probe.sh` が受け取る応答の形の記録・README・flatmate の `account_allocation.py`）で確かめる。戻すと分かる材料が見つかったら Fable の式を変えずに手を止めて本体に返す。触る範囲: scripts/usage-probe.sh（読むだけ）
+- [x] 5.3 `changes/1960.md` を書く。何が変わったか（margin・共有枠モード・注入文）、margin の定義が issue の受け入れ条件の言い方（容量に対する割合）と食い違い例に合わせた理由、5.2 の結論と根拠。版は上げない。触る範囲: changes/1960.md（新規）
 
 ## 6. まとめての確認
 
