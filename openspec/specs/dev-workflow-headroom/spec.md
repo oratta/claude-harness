@@ -58,6 +58,8 @@ headroom は Claude の各スロットについて、次の週次リセットよ
 
 `reset_grants` の欄が無い・形が読めないときは、リセット権 0 枚と同じ数を出し、`tickets` を null にしなければならない（SHALL）。
 
+headroom は、残量モードの導出（`usage_view.build_view`）が同じ数え方の容量を得るための関数 `claude_capacity_pct(grants, now, reset_at)` を持たなければならない（SHALL）。引数は 1 スロットの `reset_grants` の値（欄が無ければ `None`）・現在時刻・週次リセットの epoch 秒で、戻り値は行の `capacity_pct` と同じ `100 + 100 × 数えるリセット権の枚数` でなければならない（SHALL。読めない・無いときは 100）。この関数はファイルを読まず、設定（`HEADROOM_*`）も読んではならない（MUST NOT。設定の誤りで残量モードの導出を止めないため）。Claude の行の `capacity_pct`・`left_pct`・`rocket` とこの関数は、同じ数え方の 1 か所から求めなければならない（SHALL）。
+
 #### Scenario: リセット権の枚数で使える量が変わる
 - **WHEN** 週次の使用率 40%・週次リセットまで 24 時間の Claude のスロットに、リセット権が無い／12 時間後に切れる 1 枚／6 時間後と 12 時間後に切れる 2 枚／30 時間後に切れる 1 枚、の snapshot を入れる
 - **THEN** `capacity_pct` が順に 100・200・300・100、`rocket.count` が順に null（`rocket` 自体が null）・1・2・null になる
@@ -65,6 +67,10 @@ headroom は Claude の各スロットについて、次の週次リセットよ
 #### Scenario: flatmate と同じ余りを出す
 - **WHEN** flatmate の `test_account_allocation.py` の `Surplus` と `TicketSurplus` の Claude のケースと同じ使用率・週次リセット・リセット権・天井・ペースを入れる
 - **THEN** `surplus_pct` が同じ値になる（例: 使用率 40%・残り 24 時間・リセット権なしで 43.3、12 時間後に切れる 1 枚で 136.7、6 時間後と 12 時間後で 228.3）
+
+#### Scenario: 容量の関数は行と同じ数を返す
+- **WHEN** 上の「リセット権の枚数で使える量が変わる」と同じ 4 通りのリセット権・使用率・週次リセットで、`claude_capacity_pct` と `claude_rows` の行の `capacity_pct` を比べる
+- **THEN** 4 通りとも同じ値（100・200・300・100）になる。`HEADROOM_7D_CAP_PCT` が `abc` でも `claude_capacity_pct` は例外を出さない
 
 ### Requirement: Codex はリセット権の失効を期限にする
 headroom は Codex の account（`compute` では `current`、`codex_row` では呼び手が渡した account）について、リセット権で使える量を足してはならない（MUST NOT。`capacity_pct` は 100、`left_pct` は `100 − used_pct`）。次の週次リセットより前に切れるリセット権があれば、`deadline_at` をその最短の失効、`deadline_reason` を `ticket_expiry` にし、`elapsed_pct` を週の始まり（週次リセットの 7 日前）から期限までに対する経過率にしなければならない（SHALL）。無ければ `deadline_at` は週次リセット、`deadline_reason` は `weekly_reset` でなければならない（SHALL）。`surplus_pct` は `max(0, to_cap − rate × (deadline_at − now) / 3600)` でなければならない（SHALL）。キャッシュに `resets` が無いときは、リセット権 0 枚と同じ数を出し、`tickets` を null にしなければならない（SHALL）。Codex の `tickets.count` は `resets.available_count` から、`resets.expires_at` のうち整数で `now` 以前のもの（取得後に失効したリセット権）の数を引いた値（0 未満にしない）、`tickets.earliest_expiry` と `rocket` は `resets.expires_at` のうち整数で `now` より後のものから数えなければならない（SHALL。null の失効は `rocket` に入れない）。
@@ -103,7 +109,7 @@ headroom は天井 `HEADROOM_7D_CAP_PCT`（既定 90、0 以上 100 以下）と
 - `missing`: 週次の値が読めない。数の項目は null
 - `off`: レジストリでオフ（Claude はスロットの `enabled: false`、Codex はレジストリの `codex.enabled: false`）。数の項目は null で、Codex の取得もしない
 
-`tickets` は持っているリセット権（停止中・残り 0・失効済みを除く）の `{count, earliest_expiry}`、`margin` は `週次の経過率 − used_pct`（期限ではなく週次で測る）、`forecast` は期限までに通常のペースで使った見込み `left_pct − rate × 期限までの時間` が 0 以上なら `{kind: "spare", pct}`、負なら `{kind: "exhaust", at}`（尽きる見込みの epoch 秒）でなければならない（SHALL）。
+`tickets` は持っているリセット権（停止中・残り 0・失効済みを除く）の `{count, earliest_expiry}`、`margin` は `週次の経過率 − used_pct + (capacity_pct − 100)`（期限ではなく週次で測る。リセット権の分は `capacity_pct` を通して足し、Codex と、数えるリセット権の無い Claude の行では `週次の経過率 − used_pct` と同じ値になる）、`forecast` は期限までに通常のペースで使った見込み `left_pct − rate × 期限までの時間` が 0 以上なら `{kind: "spare", pct}`、負なら `{kind: "exhaust", at}`（尽きる見込みの epoch 秒）でなければならない（SHALL）。
 
 `observed_at` は、Claude では `usage_view.build_view` の `observed_at`、Codex ではキャッシュの `fetched_at` でなければならない（SHALL）。`five_hour_pct` は、Claude では `build_view` の `five_hour_pct`（実効値。リセット後は 0、無ければ null）、Codex ではキャッシュの `minutes` が 300 の窓の `used_percent`（`reset_at` を過ぎていれば 0、窓が無ければ null）でなければならない（SHALL）。`used_pct`・`elapsed_pct`・`weekly_reset_at`・`capacity_pct`・`left_pct`・`deadline_at`・`deadline_reason` の定義は、この要件と上の Claude・Codex の要件に書いたもののほか、design.md の決定 3 の表を正本とする。
 
@@ -116,6 +122,14 @@ headroom は天井 `HEADROOM_7D_CAP_PCT`（既定 90、0 以上 100 以下）と
 #### Scenario: オフのスロット
 - **WHEN** レジストリでスロット b が `enabled: false`
 - **THEN** b の行は `status: off` で数の項目が null になり、`best` の候補にならない
+
+#### Scenario: margin はリセット権の分を足す
+- **WHEN** 週次の使用率 3%・週の経過率 1.2% の Claude のスロットに、リセット権が無い／週次リセットより前に切れる 1 枚／週次リセットより後に切れる 1 枚、の snapshot を入れる
+- **THEN** `margin` が順に −1.8・98.2・−1.8 になる
+
+#### Scenario: Codex の margin はリセット権で変わらない
+- **WHEN** 週次の使用率 40%・週次リセットまで 24 時間の Codex の account のキャッシュに、6 時間後に切れるリセット権 1 枚がある
+- **THEN** `margin` はリセット権の無いときと同じ `週次の経過率 − 40` になる
 
 ### Requirement: 一番余っているアカウント（best）を選ぶ
 `best` は、`status` が `ok` で `surplus_pct` が数で、5 時間の使用率が 90% 未満（分からないときは候補に残す）のアカウントのうち、`surplus_pct` が最大のものの `{provider, account}` でなければならない（SHALL。候補が無ければ null）。同点は Claude を Codex より先に、同じ provider の中は宣言順で先のものを選ばなければならない（SHALL）。`best_by_provider` は `claude`・`codex` のキーを持ち、それぞれ同じ規則をその provider の中だけで当てた結果でなければならない（SHALL）。

@@ -168,8 +168,12 @@
 `plugins/dev-workflow/scripts/select-account.sh` は、引数が無いときに `dev-workflow-headroom` capability の `headroom.compute(now)` を呼び、その `best_by_provider.claude` が指すスロットを選ばなければならない（SHALL）。`now` は環境変数 `SELECT_ACCOUNT_NOW` があればその値、無ければ現在時刻とする。`best`（provider をまたいだ最大）を選択に使ってはならない（MUST NOT。Codex を指すことがあるため）。余り（`surplus_pct`）の数え方・候補の条件・同点の決め方は headroom の要件「一番余っているアカウント（best）を選ぶ」に従い、`select-account.sh` は経過率と使用率から余裕や余りを数え直してはならない（MUST NOT）。`.headroom.json` を読んで選んではならない（MUST NOT。probe が書かなかった実行で古い計算を使わないため）。選択は起動時の 1 回だけであり、起動済みセッションのアカウントを変更してはならない（MUST NOT）。どのスロットを候補に通し、どれを落とすかの守備範囲は、要件「古い・欠測・短期枠逼迫のスロットを候補から外す」の守備範囲の段落に従う。
 
 #### Scenario: リセット権を持つスロットを margin より余りで選ぶ
-- **WHEN** 2 スロットのうち `a` は週次 10%・リセット権なし、`b` は週次 40%・次の週次リセットより前に切れるリセット権 1 枚を持ち、margin（週の経過率 − 使用率）では `a` が大きく、`surplus_pct` では `b` が大きい
-- **THEN** selector は `b` の `securestorage` を出力し、理由行は `selected=b reason=max-surplus` と、`a` と `b` の margin を小数点以下 2 桁で含む
+- **WHEN** 2 スロットのうち `a` は週次 10%・リセット権なし、`b` は週次 40%・次の週次リセットより前に切れるリセット権 1 枚を持ち、`surplus_pct` では `b` が大きい
+- **THEN** selector は `b` の `securestorage` を出力し、理由行は `selected=b reason=max-surplus` と、`a` と `b` の margin を小数点以下 2 桁で含む。`b` の margin はリセット権の分（100）を含む（`dev-workflow-headroom` の `margin` の定義）
+
+#### Scenario: margin が大きくても余りの大きいスロットを選ぶ
+- **WHEN** 2 スロットのうち `a` は週次 0%・週次リセットまで 6 日、`b` は週次 50%・週次リセットまで 12 時間で、どちらもリセット権が無く、margin では `b` が大きく、`surplus_pct` では `a` が大きい
+- **THEN** selector は `a` の `securestorage` を出力し、理由行は `selected=a reason=max-surplus` を含む
 
 #### Scenario: Codex が一番余っていても Claude のスロットを選ぶ
 - **WHEN** headroom の `best` が Codex の `current` を指し、`best_by_provider.claude` がスロット `a` を指す
@@ -271,7 +275,7 @@
 - **THEN** selector は stdout に値を出さず exit 2 になり、stderr はその id、`enabled`、レジストリファイルのパス、`accounts.sh on <id>` を含む 1 行である
 
 ### Requirement: 値と選択理由を別の出力ストリームで返す
-成功時の selector は stdout に選んだ `securestorage` の実値だけを改行付きで出さなければならない（SHALL）。既定アカウントの stdout は空行とする。stderr には `selected=<id-or-sentinel> reason=<reason> margins=<entries>` の 1 行だけを出さなければならない（SHALL）。`selected` は選んだ登録スロットの実 id とし、登録されていない既定アカウントへの縮退だけは `@unregistered-default` とする。自動選択の `margins` は全登録スロットを宣言順に含み、候補は headroom の行の `margin`（週の経過率 − 使用率。選択には使わない）を小数点以下 2 桁、候補外は `missing`、`stale`、`five-hour>=90`、`off` のいずれかで示さなければならない（SHALL）。オフのスロットも `margins` から省いてはならない（MUST NOT）。省くと、登録したはずのスロットが選ばれない理由を理由行から読めなくなる。
+成功時の selector は stdout に選んだ `securestorage` の実値だけを改行付きで出さなければならない（SHALL）。既定アカウントの stdout は空行とする。stderr には `selected=<id-or-sentinel> reason=<reason> margins=<entries>` の 1 行だけを出さなければならない（SHALL）。`selected` は選んだ登録スロットの実 id とし、登録されていない既定アカウントへの縮退だけは `@unregistered-default` とする。自動選択の `margins` は全登録スロットを宣言順に含み、候補は headroom の行の `margin`（週の経過率 − 使用率に、次の週次リセットより前に切れるリセット権 1 枚ごとに 100 を足した値。定義の正本は `dev-workflow-headroom` の要件「アカウントごとの項目と status」。選択には使わない）を小数点以下 2 桁、候補外は `missing`、`stale`、`five-hour>=90`、`off` のいずれかで示さなければならない（SHALL）。オフのスロットも `margins` から省いてはならない（MUST NOT）。省くと、登録したはずのスロットが選ばれない理由を理由行から読めなくなる。
 
 #### Scenario: shell は stdout だけを値として取り込める
 - **WHEN** 自動選択の stdout を command substitution で取得し、stderr を端末へ残す

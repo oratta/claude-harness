@@ -118,7 +118,7 @@ profile dispatch は pending_execution の role/executor/account/model/effort �
 - **THEN** profile 全体を拒否し、別 executor や既定 executor に置換しない
 
 ### Requirement: 明示指定が無い工程では provider の週次余裕から構成を選ぶ
-develop role resolver は、profile と旧 account/model のどちらも明示されない各 canonical phase の開始時に、Claude 起動 account と登録 Codex accounts の週次余裕を評価しなければならない（MUST）。Claude 起動 account は `usage-account-registry` capability の「active スロットの判定規則」で起動環境から解決しなければならない（MUST）。余裕（margin）は `dev-workflow-headroom` capability の行の `margin`（週の経過率 − 週次の使用率の未丸め値）を使わなければならない（MUST）: Claude は `headroom.claude_rows(now, snapshot_path)` の起動 account の行、Codex は `read_codex_usages` が認証の主体を照合した各 account の cache を `headroom.codex_row(account, cache, now)` に渡した行で、行の `status` が `ok` のときだけその `margin` を使い、それ以外は欠測とする。起動 account がオフ（`enabled: false`）のスロットなら行は `off` で、Claude の margin は欠測になる。resolver は経過率と使用率から margin を数え直してはならない（MUST NOT）。工程途中の role を切り替えてはならず、次工程で再評価しなければならない（MUST）。
+develop role resolver は、profile と旧 account/model のどちらも明示されない各 canonical phase の開始時に、Claude 起動 account と登録 Codex accounts の週次余裕を評価しなければならない（MUST）。Claude 起動 account は `usage-account-registry` capability の「active スロットの判定規則」で起動環境から解決しなければならない（MUST）。余裕（margin）は `dev-workflow-headroom` capability の行の `margin`（週の経過率 − 週次の使用率に、Claude は次の週次リセットより前に切れるリセット権 1 枚ごとに 100 を足した未丸め値。定義の正本は `dev-workflow-headroom` の要件「アカウントごとの項目と status」）を使わなければならない（MUST）: Claude は `headroom.claude_rows(now, snapshot_path)` の起動 account の行、Codex は `read_codex_usages` が認証の主体を照合した各 account の cache を `headroom.codex_row(account, cache, now)` に渡した行で、行の `status` が `ok` のときだけその `margin` を使い、それ以外は欠測とする。起動 account がオフ（`enabled: false`）のスロットなら行は `off` で、Claude の margin は欠測になる。resolver は経過率と使用率から margin を数え直してはならない（MUST NOT）。工程途中の role を切り替えてはならず、次工程で再評価しなければならない（MUST）。
 
 Claude の実行可否は要件「claude が無い環境では Codex のみを選ぶか起動前に止まる」で先に判定しなければならない（MUST）。以下の選択表とシナリオは Claude の役を実行できる環境に適用する。Claude 本体で Agent を使える従来の呼び出しは、PATH に claude が無くても実行可能として既存の選択結果を維持しなければならない（MUST）。
 
@@ -196,6 +196,10 @@ headroom の設定（`HEADROOM_7D_CAP_PCT`・`HEADROOM_NORMAL_RATE_PCT_PER_DAY`�
 #### Scenario: headroom の設定が不正なら止まる
 - **WHEN** `HEADROOM_7D_CAP_PCT` が `abc` で profile を明示せず工程を開始する
 - **THEN** 構成を選ばず、`status: blocked` と `HEADROOM_7D_CAP_PCT` を含むエラーを出して終了コード 2 で終わる
+
+#### Scenario: Claude の margin はリセット権の分を含む
+- **WHEN** 基準が既定で、起動 account の Claude のスロットが使用 3%・週経過 1.2% で次の週次リセットより前に切れるリセット権 1 枚を持ち（headroom の行の margin は 98.2）、最良 Codex margin が +5 で profile を明示せず工程を開始する
+- **THEN** 証跡の Claude margin が 98.2 になり、`claude-write-codex-review` を選ぶ（リセット権が無ければ Claude margin は −1.8 で `codex-standard`）
 
 ### Requirement: snapshot の鮮度と週次窓を fail-safe に検証する
 Codex の自動選択は、取得からの経過時間で値を捨ててはならない（MUST NOT）。`fetched_at` が整数、週次使用率が有限の 0..100、reset が整数の snapshot について、Claude 側と同じ実効値の規則で読まなければならない（MUST）。リセット時刻を過ぎた窓は使用率 0%・リセット時刻は 1 週間単位で現在より先へ送った値とし、過ぎていなければ取得した使用率を下限としてそのまま使う。リセット時刻が現在から 7 日より先でも欠測にせず、週経過率が負になって余裕が負になるだけとする。Codex は `minutes=10080` の有効な window だけを週次比較に使い、5 時間窓や reset credit を代用してはならない（MUST NOT）。不正な値、週次窓が無い snapshot は欠測として扱わなければならない（MUST）。取得時刻の未来の扱いは Claude・Codex とも `dev-workflow-headroom` の 60 秒の規則に従わなければならない（MUST）: 今より 60 秒以内の未来は時計のずれとしてそのまま使い、60 秒を超えて未来なら欠測とする（headroom の行の `status` が `stale`）。Claude 側は取得からの経過時間で判定せず、`usage-session-records` の実効値の規則（リセット時刻を過ぎた窓は 0%、過ぎていなければ下限）に従わなければならない（MUST）。Claude の実効値の週次使用率が有限の 0..100 でない、または週次のリセット時刻が求まらないときは欠測として扱わなければならない（MUST）。これらの判定は headroom の行の `status` が担い、resolver で独自の検査を足してはならない（MUST NOT）。
