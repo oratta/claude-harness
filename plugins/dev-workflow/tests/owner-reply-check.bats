@@ -864,3 +864,64 @@ print(json.dumps({"parentUuid": None, "isSidechain": False, "type": "user",
   run_check "$SID" "許容する"
   [ "$status" -eq 1 ]
 }
+
+# ---- ターン途中に届いた主の発言（issue #1955）
+# 親のターンの途中に届いた主の発言は、queue-operation の enqueue / remove の行とは別に、
+# type:"attachment"・attachment.type:"queued_command" の行として残る（2026-12-05 の実物の形）。
+QC_UUID="77777777-7777-4777-8777-777777777777"
+add_queue_ops() {
+  add '{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-05T01:00:00.000Z","sessionId":"s","content":"判断は親がなるべくやって"}'
+  add '{"type":"queue-operation","operation":"remove","timestamp":"2026-12-05T01:00:05.000Z","sessionId":"s"}'
+}
+QC_ATT='{"type":"queued_command","prompt":"判断は親がなるべくやって","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}'
+add_queued() {  # $1 = attachment の JSON（空なら人の入力の形 QC_ATT）, $2 = 行の追加キー（先頭にカンマ付き。例 ,"isMeta":true）
+  local att="$1"
+  [ -n "$att" ] || att="$QC_ATT"
+  add '{"type":"attachment","isSidechain":false'"${2:-}"',"uuid":"'"$QC_UUID"'","timestamp":"2026-12-05T01:00:06.000Z","attachment":'"$att"'}'
+}
+
+@test "owner-reply #1955: a queued_command attachment line is counted as the owner's message in all usages" {
+  add_queue_ops
+  add_queued
+  run_check "$SID" "判断は親がなるべくやって"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"MATCH: 2026-12-05T01:00:06.000Z 判断は親がなるべくやって"* ]] || return 1
+  run_check --locate "$SID" "判断は親がなるべくやって"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"MATCH: 2026-12-05T01:00:06.000Z $QC_UUID 判断は親がなるべくやって"* ]] || return 1
+  run bash "$SCRIPT" --delegated-trigger "$SID" "$QC_UUID" "2026-12-05T01:05:00Z" "判断は親がなるべくやって"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"MATCHES=1"* ]] || return 1
+}
+
+@test "owner-reply #1955: a queued_command line that is not the owner's typed prompt is not counted" {
+  local bad
+  for bad in \
+    '{"type":"queued_command","prompt":"判断は親がなるべくやって","commandMode":"task-notification","origin":{"kind":"human"}}' \
+    '{"type":"queued_command","prompt":"判断は親がなるべくやって","commandMode":"prompt"}' \
+    '{"type":"queued_command","prompt":"判断は親がなるべくやって","commandMode":"prompt","origin":{"kind":"peer"}}' \
+    '{"type":"queued_command","prompt":["判断は親がなるべくやって"],"commandMode":"prompt","origin":{"kind":"human"}}' \
+    '{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"}}' \
+    '{"type":"other","prompt":"判断は親がなるべくやって","commandMode":"prompt","origin":{"kind":"human"}}' \
+    '{"type":"queued_command","prompt":"主の返事（親エピック #1944 経由）: 判断は親がなるべくやって","commandMode":"prompt","origin":{"kind":"human"}}' \
+    '{"type":"queued_command","prompt":"<bash-stdout>判断は親がなるべくやって</bash-stdout>","commandMode":"prompt","origin":{"kind":"human"}}'; do
+    : > "$LOG"
+    add_queued "$bad"
+    run_check --locate "$SID" "判断は親がなるべくやって"
+    [ "$status" -eq 1 ] || { echo "attachment=$bad status=$status"; return 1; }
+  done
+}
+
+@test "owner-reply #1955: a queued_command line with isMeta or isSidechain true is not counted, and queue-operation lines alone are not counted" {
+  add_queued "" ',"isMeta":true'
+  run_check --locate "$SID" "判断は親がなるべくやって"
+  [ "$status" -eq 1 ] || return 1
+  : > "$LOG"
+  add '{"type":"attachment","isSidechain":true,"uuid":"'"$QC_UUID"'","timestamp":"2026-12-05T01:00:06.000Z","attachment":{"type":"queued_command","prompt":"判断は親がなるべくやって","commandMode":"prompt","origin":{"kind":"human"}}}'
+  run_check --locate "$SID" "判断は親がなるべくやって"
+  [ "$status" -eq 1 ] || return 1
+  : > "$LOG"
+  add_queue_ops
+  run_check --locate "$SID" "判断は親がなるべくやって"
+  [ "$status" -eq 1 ] || return 1
+}

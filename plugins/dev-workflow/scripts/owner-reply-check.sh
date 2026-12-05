@@ -15,7 +15,12 @@
 #   読むのは ${OWNER_REPLY_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}/*/<セッション ID>.jsonl だけ
 #   （<セッション ID>/subagents/ の下は読まない）。OWNER_REPLY_PROJECTS_DIR はテスト用の差し替え口。
 # 比べ方: 原文と各発言の本文の連続する空白（改行を含む）を 1 個の空白にまとめ、前後の空白を落として部分一致。
-# 主の発言として数える行（すべて満たすもの。5 つの使い方で同じ）:
+# 主の発言として数える行（次の 2 つの形のどちらか。5 つの使い方で同じ）:
+#   [A] 親のターンの途中に届いた主の発言（issue #1955）: type が "attachment"、isSidechain と isMeta が true でない、
+#       attachment.type が "queued_command"、attachment.commandMode が "prompt"、attachment.origin が {"kind": "human"}、
+#       attachment.prompt が文字列。本文は attachment.prompt で、下の 6・7・9 を当てる。uuid と timestamp は行の最上位の値。
+#       queue-operation の行は数えない（uuid が無く、本体の行が別にある）。
+#   [B] 次のすべてを満たす type:"user" の行:
 #   1. type が "user"            2. isSidechain が true でない
 #   3. isMeta が true でない（4 のチャンネルの行は除かない。実物は isMeta: true で残る）
 #   4. origin のキーがあるなら（null を含む）origin.kind が "human"、または "channel" で次のすべてを満たす（issue #1125）:
@@ -257,8 +262,40 @@ def norm(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def body_ok(text):
+    """本文の 6・7・9 の条件。通れば本文を、落ちれば None を返す。"""
+    stripped = text.lstrip()
+    if stripped.startswith(FORWARD_PREFIX) or "<teammate-message" in text:
+        return None
+    if stripped.startswith(OUTPUT_PREFIXES):
+        return None
+    if stripped.startswith(RELAY_PREFIXES) or DISPATCH_ARGS.search(text):
+        return None
+    return text
+
+
+def queued_text(rec):
+    """親のターンの途中に届いた主の発言（type:"attachment" の queued_command の行）なら本文を、そうでなければ None を返す（issue #1955）。"""
+    if rec.get("isSidechain") is True or rec.get("isMeta") is True:
+        return None
+    att = rec.get("attachment")
+    if not isinstance(att, dict) or att.get("type") != "queued_command":
+        return None
+    if att.get("commandMode") != "prompt":
+        return None
+    origin = att.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "human":
+        return None
+    prompt = att.get("prompt")
+    if not isinstance(prompt, str):
+        return None
+    return body_ok(prompt)
+
+
 def owner_text(rec):
     """主の発言なら本文を、そうでなければ None を返す。"""
+    if isinstance(rec, dict) and rec.get("type") == "attachment":
+        return queued_text(rec)
     if not isinstance(rec, dict) or rec.get("type") != "user":
         return None
     if rec.get("isSidechain") is True:
@@ -296,14 +333,7 @@ def owner_text(rec):
         text = channel_inside(channel, text, part_count)
         if text is None:
             return None
-    stripped = text.lstrip()
-    if stripped.startswith(FORWARD_PREFIX) or "<teammate-message" in text:
-        return None
-    if stripped.startswith(OUTPUT_PREFIXES):
-        return None
-    if stripped.startswith(RELAY_PREFIXES) or DISPATCH_ARGS.search(text):
-        return None
-    return text
+    return body_ok(text)
 
 
 def parse_time(value):
