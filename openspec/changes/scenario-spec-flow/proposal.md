@@ -28,7 +28,7 @@ develop の仕様化経路は、変更のたびに openspec の変更フォル�
 
 ## Impact
 
-- 手順書: `plugins/dev-workflow/skills/develop/SKILL.md`・`references/spec-decision.md`・`references/roles/worker/{spec,implement,finish}.md`・`references/roles/spec-reviewer.md`・`references/roles/gate-runner.md`、`plugins/dev-workflow/skills/pr-review-gate/{declarations.md,stages/prepare.md,stages/pass.md,stages/triage.md,stages/reviewer-brief.md}`（pr-review-gate は auto-merge の MERGE_CONDITION に当たるので、この PR は人のマージになる）
+- 手順書: `plugins/dev-workflow/skills/develop/SKILL.md`・`references/spec-decision.md`・`references/roles/worker/{spec,implement,finish}.md`・`references/roles/spec-reviewer.md`・`references/roles/gate-runner.md`・`references/light-path.md`、`plugins/dev-workflow/skills/pr-review-gate/{declarations.md,stages/prepare.md,stages/prepare-scenario.md（新規）,stages/pass.md,stages/triage.md,stages/reviewer-brief.md}`（pr-review-gate は auto-merge の MERGE_CONDITION に当たるので、この PR は人のマージになる）
 - スクリプト: `plugins/dev-workflow/scripts/spec-flow.sh`（新規）・`changed-tests-check.py`（新規）・`spec-sheets-lint.sh`（新規）・`spec-touch-check.sh`（オプション追加）・`scripts/lint.sh`（lint の呼び出し追加）
 - 文書: `specs/index.md`（新規。地図）・`specs/dev-workflow-spec-flow.md`（新規。この変更で触る領域の紙）・`openspec/specs/README.md`（新規）・`plugins/dev-workflow/changes/1977.md`
 - テスト: `plugins/dev-workflow/tests/` に bats を足す
