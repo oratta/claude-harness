@@ -1251,3 +1251,13 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
   grep -F 'return-declaration.md' "$W_COMMON" | grep -qF '読' || return 1
   grep -F 'return-declaration.md' "$GATE" | grep -qF '読' || return 1
 }
+
+# spec: split-pr-on-growth（区切りの PR は Refs で issue を閉じず、archive しない）
+@test "worker/finish.md branches on the split PR line: no archive, Refs body, split-PR declaration" {
+  F="${ROLES}/worker/finish.md"
+  grep -qF '本体の再開指示に `区切りの PR: <k> 本目` の行がある' "$F" || return 1
+  grep -qF 'archive しない（手順 1 を飛ばす）。`tasks.md` に `- [ ]` が残っていることを理由に止まらない' "$F" || return 1
+  grep -qF 'PR は作業ブランチから今の HEAD（区切りの commit）で作る' "$F" || return 1
+  grep -qF '最初の参照を `Refs #<issue>`、`Closes`・`Fixes` を書かない' "$F" || return 1
+  grep -qF '`仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）`' "$F" || return 1
+}

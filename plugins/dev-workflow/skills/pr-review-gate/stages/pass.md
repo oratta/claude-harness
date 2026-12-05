@@ -129,6 +129,8 @@ echo "$WAY"; printf '%s\n' "$FIXES"
 
 最新の仕様化判断のコメントに `通し方: 文言合わせ` の行が無い PR は、仕様宣言が `仕様レビュー: 省いた` の形でも「行なし」の行で照合する（`仕様レビュー: APPROVE` を求める）。
 
+**区切りの PR の仕様宣言。** 最初の参照の語は `gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | cut -d' ' -f1` で取る。それが `Refs`（大文字小文字不問）で、本文に `## この PR で満たす受け入れ条件` の行がある PR（区切りの PR）だけ、仕様宣言の `（未 archive。区切りの PR）` の形を認める。このとき「`仕様化判断: する`（行なし）」の行の仕様の差分の条件は、`openspec/` の差分が無くても、宣言が指す change が base に未 archive で在れば（`git cat-file -e origin/<base>:openspec/changes/<change-name>/proposal.md`）満たすとする。`仕様レビュー: APPROVE` の条件は変わらない。最初の参照が `Closes`／`Fixes` の PR がこの形で宣言していたら合格しない（宣言を出し直させる）。
+
 **`needs-approval` が付いていないことを、Ready 化より前に確認する。** auto-merge は `needs-approval` を
 BLOCKING_LABELS に含むため無審査マージにはならないが、**passed と併存すると
 「合格済みなのに永久にマージされないスタック」**になり、Ready 化だけ済ませると保留中の PR が Draft でなくなる。

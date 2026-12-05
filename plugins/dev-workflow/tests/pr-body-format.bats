@@ -139,3 +139,11 @@ assert i_overview >= 0, "existing 概要 section must remain"
 assert i_change < i_overview and i_cost < i_overview, "new sections must precede 概要"
 PY
 }
+
+# spec: split-pr-on-growth（区切りの PR は Refs で issue を閉じず、最後の PR だけが Closes で閉じる）
+@test "reference: split PRs use Refs, copy the criteria verbatim and leave Closes to the last PR" {
+  grep -q '## 区切りの PR の本文' "$REF"
+  grep -q '`Refs #<番号>` にし、`Closes`・`Fixes` を書かない' "$REF"
+  grep -q '`## この PR で満たす受け入れ条件` の節を置き、記録先の受け入れ条件のうちこの PR で満たすものを原文のまま写す' "$REF"
+  grep -q '最後の PR だけが今までどおり `Closes #<番号>`' "$REF"
+}

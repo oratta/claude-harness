@@ -6,6 +6,12 @@
 
 (3a) の return を本体が受け取り、コンテキスト量を測ってから再開（または手渡し）されて入る節。実装内容には手を入れず、事務手続きだけを行う。
 
+**区切りの PR のとき**（本体の再開指示に `区切りの PR: <k> 本目` の行がある。いつ区切るかは本体が `skills/develop/references/epic-granularity.md`「計画の記録と増分」で決める）は、次のとおり書き分ける。それ以外は下の手順のまま。
+
+- archive しない（手順 1 を飛ばす）。`tasks.md` に `- [ ]` が残っていることを理由に止まらない（残りは次の PR で実装する）
+- PR は作業ブランチから今の HEAD（区切りの commit）で作る。本文は `plugins/dev-workflow/references/pr-body-format.md`「区切りの PR の本文」の型（最初の参照を `Refs #<issue>`、`Closes`・`Fixes` を書かない、`## この PR で満たす受け入れ条件` に記録先の受け入れ条件を原文のまま写す）
+- 仕様宣言は区切りの PR 用の形 `仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）` を使う（仕様化しない経路では `仕様: 変更なし`＋理由のまま）
+
 1. `openspec archive <change-name> --yes`（仕様化した場合。完了した change をアーカイブし、archive 済みの状態を PR に含める）。`--yes` は未完了タスクの確認も飛ばすので、実行の前に `tasks.md` に `- [ ]` が残っていれば archive せず、残りの項目を本体に返す（文言合わせの通し方では `tasks.md` が無いので、この確認は無い）。実行の後に `openspec/changes/archive/` へ移り、元の `openspec/changes/<change-name>/` が無いことを確かめ、移っていなければ出力を添えて本体に返す（`openspec archive` は差分の見出しが既存の要件名と一致しないとき、何も変えずに終了コード 0 で終わる。終了コードでは判定せず、`openspec/changes/archive/` に change のディレクトリがあることを確かめる）
 2. 本体から V の `画面確認結果: 合格` が渡されたら開いた URL・見た要素・観測値を動作確認証拠の入力にする。`画面確認結果: 実行不能` なら理由を引き継ぎ、画面確認の証拠は書かない。
 3. PR を **Draft のまま**用意する: 記録先が Draft PR ならそのまま使う。issue が記録先なら `gh pr create --draft` で作成する（本文に `Closes #<issue>`。unmanned では `plugins/dev-workflow/references/pr-body-format.md` の型に従い `agent-review:pending` を付ける — 憲法 Step 3 の 5〜6 に相当）。W は Draft を外さない（Ready 化は G が pr-review-gate 手順 5 で `agent-review:passed` の直前に行う。CI を Draft で止めるリポで、レビューと修正の周回ごとに CI を走らせないため）

@@ -18,11 +18,11 @@
 
 ## 3. 区切りの PR の本文・作り方とゲートの判定
 
-- [ ] 3.1 PR 本文の型に、区切りの PR は最初の参照を `Refs #<番号>` にし `Closes`・`Fixes` を書かないこと、`## この PR で満たす受け入れ条件` の節に記録先の受け入れ条件を原文のまま写すこと、最後の PR だけ `Closes` にすることを書く。確かめ方: 文言を確かめる bats（既存の pr-body-format のテストがあればそこ、無ければ develop-roles.bats）が通る。触る範囲: plugins/dev-workflow/references/pr-body-format.md:60 とその前後
-- [ ] 3.2 (3b) の手順に、再開指示に `区切りの PR: <k> 本目` の行があるときの分岐を書く（archive しない・`tasks.md` の未完了を理由に止まらない・本文は 3.1 の区切りの PR の型・仕様宣言は区切りの PR 用の形・作業ブランチから作る）。確かめ方: develop-roles.bats に文言のテストを足して通る。触る範囲: plugins/dev-workflow/skills/develop/references/roles/worker/finish.md:9-13
-- [ ] 3.3 ゲートの準備の段に、最初の参照が `Refs` で `## この PR で満たす受け入れ条件` の節がある PR を区切りの PR とし、節に写した条件（記録先の原文に無ければ不合格）と既存のテスト・検査だけで判定することを書く。`Closes` の PR は今までどおり全部で判定する。確かめ方: ゲートの文言を確かめる bats に足して通る。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/prepare.md:34-37
-- [ ] 3.4 仕様宣言の書式に区切りの PR 用の形 `仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）` を足し、合格処理でこの形を最初の参照が `Refs` の PR にだけ認め、`openspec/` の差分が無くても change が base に未 archive で在れば仕様の差分の条件を満たすとする。確かめ方: 合格処理の照合のテスト（区切りの PR で通る・`Closes` の PR では区切りの形を拒む）を足して通る。触る範囲: plugins/dev-workflow/skills/pr-review-gate/declarations.md:75-108、plugins/dev-workflow/skills/pr-review-gate/stages/pass.md:103-130
-- [ ] 3.5 `bats tests/gate-reading-budget.bats` と `bats tests/develop-worker-stage-budget.bats` を走らせ、超えたら予算の値を直す。変更の記録に追記する。触る範囲: tests/gate-reading-budget.txt、tests/develop-worker-stage-budget.txt（超えたときだけ）、plugins/dev-workflow/changes/1958.md
+- [x] 3.1 PR 本文の型に、区切りの PR は最初の参照を `Refs #<番号>` にし `Closes`・`Fixes` を書かないこと、`## この PR で満たす受け入れ条件` の節に記録先の受け入れ条件を原文のまま写すこと、最後の PR だけ `Closes` にすることを書く。確かめ方: 文言を確かめる bats（既存の pr-body-format のテストがあればそこ、無ければ develop-roles.bats）が通る。触る範囲: plugins/dev-workflow/references/pr-body-format.md:60 とその前後
+- [x] 3.2 (3b) の手順に、再開指示に `区切りの PR: <k> 本目` の行があるときの分岐を書く（archive しない・`tasks.md` の未完了を理由に止まらない・本文は 3.1 の区切りの PR の型・仕様宣言は区切りの PR 用の形・作業ブランチから作る）。確かめ方: develop-roles.bats に文言のテストを足して通る。触る範囲: plugins/dev-workflow/skills/develop/references/roles/worker/finish.md:9-13
+- [x] 3.3 ゲートの準備の段に、最初の参照が `Refs` で `## この PR で満たす受け入れ条件` の節がある PR を区切りの PR とし、節に写した条件（記録先の原文に無ければ不合格）と既存のテスト・検査だけで判定することを書く。`Closes` の PR は今までどおり全部で判定する。確かめ方: ゲートの文言を確かめる bats に足して通る。触る範囲: plugins/dev-workflow/skills/pr-review-gate/stages/prepare.md:34-37
+- [x] 3.4 仕様宣言の書式に区切りの PR 用の形 `仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）` を足し、合格処理でこの形を最初の参照が `Refs` の PR にだけ認め、`openspec/` の差分が無くても change が base に未 archive で在れば仕様の差分の条件を満たすとする。確かめ方: 合格処理の照合のテスト（区切りの PR で通る・`Closes` の PR では区切りの形を拒む）を足して通る。触る範囲: plugins/dev-workflow/skills/pr-review-gate/declarations.md:75-108、plugins/dev-workflow/skills/pr-review-gate/stages/pass.md:103-130
+- [x] 3.5 `bats tests/gate-reading-budget.bats` と `bats tests/develop-worker-stage-budget.bats` を走らせ、超えたら予算の値を直す。変更の記録に追記する。触る範囲: tests/gate-reading-budget.txt、tests/develop-worker-stage-budget.txt（超えたときだけ）、plugins/dev-workflow/changes/1958.md
 
 ## 4. 本体が 4 つのきっかけで区切りの PR を出す
 

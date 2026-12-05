@@ -223,3 +223,20 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
   v="$(awk '/^version:/{print $2; exit}' "$SKILL")"
   [ "$(printf '1.3.0\n%s\n' "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "1.3.0" ]
 }
+
+# spec: split-pr-on-growth（ゲートは区切りの PR を写した受け入れ条件だけで判定する）
+@test "split PR: prepare judges only the copied criteria and fails criteria not in the original" {
+  P="${PLUGIN_DIR}/skills/pr-review-gate/stages/prepare.md"
+  grep -qF '本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR' "$P" || return 1
+  grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$P" || return 1
+  grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$P" || return 1
+  grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$P" || return 1
+}
+
+@test "split PR: the unarchived declaration form is accepted only for Refs PRs" {
+  step3 | grep -qF '`仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）`' || return 1
+  step3 | grep -qF 'この形は区切りの PR にだけ認め、最初の参照が `Closes`／`Fixes` の PR がこの形で宣言しても手順5は合格させない' || return 1
+  step5 | grep -qF '区切りの PR）だけ、仕様宣言の `（未 archive。区切りの PR）` の形を認める' || return 1
+  step5 | grep -qF '`openspec/` の差分が無くても、宣言が指す change が base に未 archive で在れば' || return 1
+  step5 | grep -qF '最初の参照が `Closes`／`Fixes` の PR がこの形で宣言していたら合格しない' || return 1
+}
