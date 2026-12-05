@@ -88,21 +88,21 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
 # --- develop: 軽い通し方から戻るとき ---
 
 @test "scenario-flow: light-path 'leaving midway' decides the flow and reads the line rule" {
-  t=$(section "$REF/light-path.md" '^\*\*途中で外れたとき\*\*' '^\*\*G の failed')
+  t=$(section "$REF/light-path.md" '^[*][*]途中で外れたとき[*][*]' '^[*][*]G の failed')
   sec_has "$t" 'spec-flow.sh'
   sec_has "$t" '`通し方: シナリオ`'
   sec_has "$t" '`通し方: 軽い` と `通し方: 文言合わせ` の行の無い'
 }
 
 @test "scenario-flow: light-path 'G failed' decides the flow and reads the line rule" {
-  t=$(section "$REF/light-path.md" '^\*\*G の failed からの戻し方\*\*' '^\*\*CI 見張り')
+  t=$(section "$REF/light-path.md" '^[*][*]G の failed からの戻し方[*][*]' '^[*][*]CI 見張り')
   sec_has "$t" 'spec-flow.sh'
   sec_has "$t" '`通し方: シナリオ`'
   sec_has "$t" '`通し方: 軽い` と `通し方: 文言合わせ` の行の無い'
 }
 
 @test "scenario-flow: light-path 'CI fix' decides the flow and reads the line rule" {
-  t=$(section "$REF/light-path.md" '^\*\*CI 見張りの fix からの戻し方\*\*' '^(\*\*|## )')
+  t=$(section "$REF/light-path.md" '^[*][*]CI 見張りの fix からの戻し方[*][*]' '^([*][*]|## )')
   sec_has "$t" 'spec-flow.sh'
   sec_has "$t" '`通し方: シナリオ`'
   sec_has "$t" '`通し方: 軽い` と `通し方: 文言合わせ` の行の無い'
@@ -213,7 +213,7 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
 }
 
 @test "scenario-flow: pass.md states the scope of the scenario pass check" {
-  t=$(section "$GATE/stages/pass.md" '^\*\*シナリオの流れの合格判定の守備範囲\*\*' '^$')
+  t=$(section "$GATE/stages/pass.md" '^[*][*]シナリオの流れの合格判定の守備範囲[*][*]' '^$')
   sec_has "$t" '想定する入力'
   sec_has "$t" '拾いたい誤り'
   sec_has "$t" '通ることを許す入力'
