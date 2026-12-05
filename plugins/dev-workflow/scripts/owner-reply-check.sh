@@ -52,7 +52,7 @@
 #   --locate:  一致した発言ごとに "MATCH: <timestamp> <uuid> <空白をまとめた本文の全文>"（uuid の無い行は出さず数えない）、
 #              最後に "MATCHES=<件数>"
 #   --relayed: 通れば "MATCH: <timestamp> <空白をまとめた本文の全文>" と "MATCHES=1"。落ちたら "REASON=<理由>" と "MATCHES=0"
-#              理由は次の順に確かめる: not-found（その uuid の行が無い）→ not-owner（主の発言の 9 条件を満たさない）
+#              理由は次の順に確かめる: not-found（その uuid の行が無い）→ not-owner（主の発言の [A] か [B] の条件を満たさない。[B] は 9 条件）
 #              → not-after（その行の timestamp が停止の記録の作成日時より後でない）→ not-asked（作成日時より後でその行より前の
 #              親の発言（type:"assistant"・isSidechain が true でない）の text の本文に停止の記録の URL が無い）
 #              → not-direct（URL を書いた最後の親の発言とその行のあいだに、別の主の発言がある）
