@@ -14,7 +14,7 @@
 
 ## 3. 注入文の「全モデル週次」の行（`dev-workflow-escalation-tripwires`）
 
-- [ ] 3.1 `session-tripwires.sh` で実効値の `capacity_pct` を取り出し、100 を超えるときだけ `- 全モデル週次: 使用 N% / 容量 C%（今週中に切れるリセット券 K 枚を含む） / 残 R%`（R = C − N、K = (C − 100) ÷ 100）にする。券を数えないときは今の行のまま。閾値の比較は足さない。`tests/tripwire-hook.bats` に、シナリオ「リセット券を数えたときは容量と残りを容量に対して出す」（`SHARED_BUDGET_MODE: ok` と容量の行）と「リセット券を数えないときの行は変わらない」を足し、`bats plugins/dev-workflow/tests/tripwire-hook.bats plugins/dev-workflow/tests/subagent-start-context.bats` が通る。触る範囲: scripts/session-tripwires.sh:76-148（表示は 145-146）、tests/tripwire-hook.bats:198-250
+- [x] 3.1 `session-tripwires.sh` で実効値の `capacity_pct` を取り出し、100 を超えるときだけ `- 全モデル週次: 使用 N% / 容量 C%（今週中に切れるリセット券 K 枚を含む） / 残 R%`（R = C − N、K = (C − 100) ÷ 100）にする。券を数えないときは今の行のまま。閾値の比較は足さない。`tests/tripwire-hook.bats` に、シナリオ「リセット券を数えたときは容量と残りを容量に対して出す」（`SHARED_BUDGET_MODE: ok` と容量の行）と「リセット券を数えないときの行は変わらない」を足し、`bats plugins/dev-workflow/tests/tripwire-hook.bats plugins/dev-workflow/tests/subagent-start-context.bats` が通る。触る範囲: scripts/session-tripwires.sh:76-148（表示は 145-146）、tests/tripwire-hook.bats:198-250
 
 ## 4. 呼び手の確認（コードは変えない）
 

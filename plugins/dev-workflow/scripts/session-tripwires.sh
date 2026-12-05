@@ -142,7 +142,13 @@ else:
     lines.append("- Fable 週次: usage データなし（snapshot 未取得）→ conserve 既定")
 lines.append(f"- {mode} の効果: {effect}")
 lines.append(f"- 共有枠モード SHARED_BUDGET_MODE: {shared}（{shared_source}）")
-if all_pct is not None:
+capacity = slot.get("capacity_pct")  # usage_view.build_view が headroom で数えた値（数え直さない）
+if all_pct is not None and isinstance(capacity, (int, float)) and not isinstance(capacity, bool) \
+        and capacity > 100 and capacity == capacity and capacity != float("inf"):
+    tickets = round((capacity - 100) / 100)
+    lines.append(f"- 全モデル週次: 使用 {round(all_pct)}% / 容量 {round(capacity)}%"
+                 f"（今週中に切れるリセット券 {tickets} 枚を含む） / 残 {round(capacity - all_pct)}%")
+elif all_pct is not None:
     lines.append(f"- 全モデル週次: 使用 {round(all_pct)}% / 残 {round(100 - all_pct)}%")
 lines.append(f"- {shared} の効果: {shared_effect}")
 if SCOPE == "subagent-budget":

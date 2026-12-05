@@ -205,6 +205,46 @@ JSON
   echo "$out" | grep -q "全モデル週次: 使用 95%"
 }
 
+@test "derivation: a reset ticket expiring this week shows the capacity and keeps the shared mode ok" {
+  # escalation-tripwires「リセット券を数えたときは容量と残りを容量に対して出す」
+  now=1000000000
+  # セッション記録が新しいので probe は叩かない（叩いて失敗すると snapshot の reset_grants が除かれる）
+  mkdir -p "$USAGE_SESSIONS_DIR"
+  printf '{"schema":1,"key":"default","observed_at":%s,"five_hour_pct":10,"five_hour_resets_epoch":null,"weekly_all_pct":3,"weekly_resets_epoch":%s}\n' \
+    "$now" "$(( now + 166 * 3600 ))" > "${USAGE_SESSIONS_DIR}/default.json"
+  cat > "${TMPDIR_EMPTY}/snap.json" <<JSON
+{ "schema": 2, "accounts": { "default": { "fetched_at": ${now},
+  "weekly_all_pct": 3, "weekly_resets_epoch": $(( now + 166 * 3600 )),
+  "reset_grants": [ { "resets_left": 1, "ends_at": "2001-09-09T13:46:40Z", "paused": false } ] } } }
+JSON
+  out="$(ctx_at "${TMPDIR_EMPTY}/snap.json" "$now")"
+  echo "$out" | grep -q "SHARED_BUDGET_MODE: ok（自動導出）" || return 1
+  echo "$out" | grep -qF "全モデル週次: 使用 3% / 容量 200%（今週中に切れるリセット券 1 枚を含む） / 残 197%" || return 1
+  run env CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" USAGE_SNAPSHOT="${TMPDIR_EMPTY}/snap.json" \
+      USAGE_PROBE_NOW="$now" TRIPWIRES_SCOPE=subagent-budget "$SCRIPT"
+  [ "$status" -eq 0 ] || return 1
+  echo "$output" | grep -qF "全モデル週次: 使用 3% / 容量 200%（今週中に切れるリセット券 1 枚を含む） / 残 197%"
+}
+
+@test "derivation: without a counted reset ticket the weekly line is unchanged" {
+  # escalation-tripwires「リセット券を数えないときの行は変わらない」（券は週次リセットより後に切れる）
+  now=1000000000
+  # セッション記録が新しいので probe は叩かない（叩いて失敗すると snapshot の reset_grants が除かれる）
+  mkdir -p "$USAGE_SESSIONS_DIR"
+  printf '{"schema":1,"key":"default","observed_at":%s,"five_hour_pct":10,"five_hour_resets_epoch":null,"weekly_all_pct":3,"weekly_resets_epoch":%s}\n' \
+    "$now" "$(( now + 166 * 3600 ))" > "${USAGE_SESSIONS_DIR}/default.json"
+  cat > "${TMPDIR_EMPTY}/snap.json" <<JSON
+{ "schema": 2, "accounts": { "default": { "fetched_at": ${now},
+  "weekly_all_pct": 3, "weekly_resets_epoch": $(( now + 166 * 3600 )),
+  "reset_grants": [ { "resets_left": 1, "ends_at": "2001-09-20T01:46:40Z", "paused": false } ] } } }
+JSON
+  out="$(ctx_at "${TMPDIR_EMPTY}/snap.json" "$now")"
+  echo "$out" | grep -q "SHARED_BUDGET_MODE: throttled（自動導出）" || return 1
+  echo "$out" | grep -qF "全モデル週次: 使用 3% / 残 97%" || return 1
+  # テンプレ本文が語彙として「容量」を含むので、全モデル週次の行だけを見る
+  ! echo "$out" | grep -F "全モデル週次" | grep -qF "容量"
+}
+
 @test "derivation: an old snapshot's Fable value past its reset reads as 0%" {
   now=1000000000
   cat > "${TMPDIR_EMPTY}/snap.json" <<JSON
