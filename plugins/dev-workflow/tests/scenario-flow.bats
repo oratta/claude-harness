@@ -156,7 +156,7 @@ sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section:
   f="$REF/roles/gate-runner.md"
   has "$f" '`原因: 変えるテストの記録漏れ`'
   has "$f" '`段: spec`'
-  grep -E '^\| *前提確認と重さ判定' "$f" | grep -qF 'failed（変えるテストの記録漏れ）'
+  grep -E '^\| *前提確認と重さ判定' "$f" | grep -qF 'failed（変えるテストの記録漏れ。'
 }
 
 @test "scenario-flow: gate-runner.md does not count the missing-line failed as a round" {
