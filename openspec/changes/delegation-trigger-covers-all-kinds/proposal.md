@@ -12,7 +12,7 @@
 - きっかけの形で受ける条件に、委任の種類の決め方を足す。論点なしの止まり全体（聖域の変更・破壊的な git 操作・マージ待ちを含む）を任せる旨が全文から読めるときは `論点なしの止まり`、それ以外（リスク許容だけが読める・どちらか読めない）は狭い側の `リスク許容` をきっかけの形で受ける。
 - 「なるべく」「できるだけ」「基本的に」のような程度の語は、除外・期限・条件として数えない。
 - `owner-reply-check.sh` が、親のターンの途中に届いた主の発言（`queued_command` の `attachment` 行）を主の発言として数える。既定の使い方・`--locate`・`--relayed`・`--delegated`・`--delegated-trigger` のすべてで同じ。
-- 子とゲート（`authenticity-delegated.md`）が、論点なしの止まりのきっかけの形を有効な委任として読む。
+- 子（`epic-child-stop.md` の「親から届いた返事」）とゲート（`authenticity-delegated.md`）が、論点なしの止まりのきっかけの形を有効な委任として読む。
 - bats で、2026-12-05 の発言と同じ形のログが `--locate` と `--delegated-trigger` で通ることと、論点なしの止まりのきっかけの形をゲートの手順が読むことを固定する。
 
 ## Capabilities
@@ -29,5 +29,6 @@
 - `plugins/dev-workflow/scripts/owner-reply-check.sh`
 - `plugins/dev-workflow/skills/pr-review-gate/stages/authenticity-delegated.md`
 - `plugins/dev-workflow/tests/owner-reply-check.bats`・`owner-reply-delegated-scenario.bats`
+- `plugins/dev-workflow/skills/develop/references/epic-child-stop.md`（触るファイルの欄の外）
 - `plugins/dev-workflow/changes/1955.md`
 - 手順書の文言を固定している既存の bats（`develop-skill.bats`・`pr-review-gate-skill.bats` など）が落ちたら、落ちた文言だけ追従する。

@@ -93,7 +93,7 @@ owner-reply-check.sh は、会話ログの行のうち、次のすべてを満�
 
 #### Scenario: 人の入力でない queued_command は通さない
 
-- **WHEN** `attachment.type` が `queued_command` でも、`commandMode` が `prompt` でない、`origin` が無い、`origin.kind` が `human` でない、`prompt` が文字列でない、`isSidechain` が true、または本文が `主の返事（親エピック #` で始まる
+- **WHEN** `attachment.type` が `queued_command` でも、`commandMode` が `prompt` でない、`origin` が無い、`origin.kind` が `human` でない、`prompt` が文字列でない、`isSidechain` が true、`isMeta` が true、または本文が `主の返事（親エピック #` で始まる
 - **THEN** その行は主の発言として数えず、既定の使い方・`--locate`・`--relayed` は exit 1 を返す
 
 #### Scenario: queue-operation の行は数えない
