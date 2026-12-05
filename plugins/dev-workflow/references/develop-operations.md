@@ -95,7 +95,9 @@ writer は GitHub 操作・commit/push を自分で行う。読取専用役/revi
 <a id="op-epic-watch"></a>
 ## op:epic-watch
 
-wait 引数・元作業 ID・自己通知 ID（あれば）を保持し、元実行の stdout 全行・stderr・exit・生存/停止を回収する。復帰が可能ならターンを終えてよい。復帰が不能なら同一ターンで待つ。両方不能なら見張り対象・未回収の元実行 ID・理由を親の記録先に残して中断する。復帰条件は [Codex](develop-providers/codex.md#op-epic-watch) または [Claude](develop-providers/claude.md#op-epic-watch) で確認する。
+wait 引数・元作業 ID・自己通知 ID を保持する。報告直後は同じ実行 ID の回収へ戻る。stdout 全行・stderr・exit・生存/停止を回収し全行を処理する。停止条件なら次の wait は起動しない。対象が残れば手順 2 へ戻る。
+
+同じ手順に通知復帰できればターンを終えてよい。復帰不能なら同一ターンで待つ。両方不能なら対象・未回収の元実行 ID・理由を記録先に残して中断する。
 
 <a id="op-owner-reply-check"></a>
 ## op:owner-reply-check

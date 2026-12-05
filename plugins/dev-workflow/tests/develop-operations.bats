@@ -397,3 +397,24 @@ PY
   grep -qF '完了通知で復帰' <<<"$claude"
   grep -qF '元タスクの最終 stdout 全行・stderr・exit' <<<"$claude"
 }
+
+@test "operations: epic owner reports return to the original watch before another wait" {
+  local refs="$PLUGIN_DIR/skills/develop/references"
+  local report watch claude
+  report="$(sed -n '/^## 主への報告$/,/^## 起床の入口$/p' "$refs/epic-loop.md")"
+  watch="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-operations.md")"
+  claude="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
+
+  grep -qE '報告直後.*同じ実行 ID.*回収' <<<"$watch" || return 1
+  grep -qE 'stdout 全行・stderr・exit.*全行.*処理' <<<"$watch" || return 1
+  grep -qE '停止条件.*次の wait.*起動しない' <<<"$watch" || return 1
+  grep -qE '両方不能.*対象.*未回収の元実行 ID.*理由.*記録.*中断' <<<"$watch" || return 1
+  grep -qE '同じ親の手順.*完了通知で復帰.*元タスク.*回収' <<<"$claude" || return 1
+  grep -qE '復帰が使えない.*同一ターン' <<<"$claude" || return 1
+  grep -qE '書き直す.*ターンを終える条件' <<<"$report" || return 1
+  grep -qE '^2\. .*主の返事待ち・マージ待ち.*位置引数' "$refs/epic-loop.md" || return 1
+  grep -qE '^7\. .*報告後.*op:epic-watch' "$refs/epic-loop.md" || return 1
+  grep -qE 'stopped.*told.*op:epic-watch.*全行.*手順 2' "$refs/epic-stop.md" || return 1
+  grep -qE '報告後.*op:epic-watch' "$refs/epic-merge-wait.md" || return 1
+  grep -qE '^9\. .*expired.*wait.*掛けない' "$refs/epic-loop.md"
+}
