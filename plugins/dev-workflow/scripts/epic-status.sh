@@ -77,6 +77,7 @@ elif [ "$(printf '%s' "$prs" | jq 'length')" -ge "$PR_LIMIT" ]; then
 fi
 
 # 子 N の PR を選ぶ（open 優先 → 最新のマージ済み → 最新の closed）。無ければ空
+# マージ済みでも本文の最初の参照が Refs の PR（区切りの PR）は子の完了に数えない
 pick_pr() {
   printf '%s' "$prs" | jq -c --argjson n "$1" '
     [ .[] | select((.body // "") | capture("(?i)(?:closes|fixes|refs)\\s+#(?<n>[0-9]+)")? | (.n | tonumber) == $n) ]
@@ -105,9 +106,12 @@ for n in $children; do
   ilabels="$(printf '%s' "$issue" | jq -r '[.labels[]?.name] | join(",")')"
   open_blocker="$(printf '%s' "$blockers" | jq -r '[.[] | select((.state // "" | ascii_downcase) == "open") | .number] | first // empty')"
   [ "$pr_ok" = 1 ] && pr="$(pick_pr "$n")"
-  pstate=""; plabels=""
+  pstate=""; plabels=""; pref=""; pnum=""
   if [ -n "$pr" ]; then
     pstate="$(printf '%s' "$pr" | jq -r '.state')"
+    pnum="$(printf '%s' "$pr" | jq -r '.number')"
+    # 本文で最初に現れる参照の語（closes / fixes / refs）。refs は区切りの PR で issue を閉じない
+    pref="$(printf '%s' "$pr" | jq -r '(.body // "") | capture("(?i)(?<k>closes|fixes|refs)\\s+#[0-9]+")? | .k | ascii_downcase')"
     plabels="$(printf '%s' "$pr" | jq -r '[.labels[]?.name] | join(",")')"
     pr_txt="#$(printf '%s' "$pr" | jq -r '.number') $(printf '%s' "$pstate" | tr 'A-Z' 'a-z')"
     case ",$plabels," in
@@ -124,7 +128,7 @@ for n in $children; do
   fi
   case "$ilabels,$plabels," in *needs-approval*) has_na=1 ;; *) has_na=0 ;; esac
   # 待ちの判定（上から最初に当たったもの）
-  if [ "$istate" = closed ] || [ "$pstate" = MERGED ]; then who="なし"; why="完了"
+  if [ "$istate" = closed ] || { [ "$pstate" = MERGED ] && [ "$pref" != refs ]; }; then who="なし"; why="完了"
   elif [ "$has_na" = 1 ]; then who="主"; why="needs-approval が付いている"
   elif [ "$stop" = stopped-seen ] && [ -n "$stop_uuid" ] && [ "$stop_uuid" = "$told_uuid" ]; then
     who="主"; why="止まりを主に伝え済み"
@@ -155,6 +159,7 @@ for n in $children; do
         else who="子"; why="ゲート中"; fi ;;
     esac
   elif [ -z "$pr" ] && [ -n "$open_blocker" ]; then who="子"; why="依存先 #$open_blocker の完了待ち"
+  elif [ "$pstate" = MERGED ] && [ "$pref" = refs ]; then who="子"; why="区切りの PR #$pnum はマージ済み・残りを作業中"
   else who="子"; why="作業中"; fi
   rows+=("#$n|$pr_txt|$gate|$who|$why")
   [ "$who" = 主 ] && owner_lines+=("- #$n $why")

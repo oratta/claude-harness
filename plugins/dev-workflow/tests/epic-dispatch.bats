@@ -1615,6 +1615,18 @@ launch_ignores_idle_compact() {
   grep -q 'could not read the state of #11' "$BATS_TEST_TMPDIR/stderr"
 }
 
+# spec: split-pr-on-growth（親の進捗は issue 単位で 1 回だけ数える）。子 #11 は区切りの PR（Refs #11）だけが
+# マージ済みで issue は open。epic-dispatch.sh は PR を読まず issue の状態で数えるので、枠を使い続ける
+@test "launch: a child whose split PR alone is merged keeps its slot while the issue is open" {
+  make_stub orca
+  set_current 400
+  put_record 11
+  gh_seq 11 open
+  EPIC_DISPATCH_MAX_PARALLEL=1 run dispatch launch 400 12
+  [ "$status" -eq 0 ]
+  [ "$output" = "deferred 12" ]
+}
+
 @test "launch: records of another parent worktree are not counted, records of another epic under this parent are" {
   make_stub orca
   set_current 400
@@ -2598,6 +2610,23 @@ in_child() { echo "$BATS_TEST_TMPDIR/work/issue-$1" > "$STUB_CFG/toplevel"; }
   [ "$status" -eq 0 ]
   [ "$output" = "closed 12" ]
   [ "${#lines[@]}" -eq 1 ]
+}
+
+# spec: split-pr-on-growth。区切りの PR がマージされても issue が open の間は closed を出さず、
+# 最後の PR（Closes #11）のマージで issue が閉じたら closed を 1 回だけ出す
+@test "wait: a child whose split PR alone is merged is not reported closed while the issue is open" {
+  gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 11
+  [ "$status" -eq 2 ]
+  [[ "$output" != *"closed 11"* ]] || return 1
+}
+
+@test "wait: the final PR closing the child issue reports closed exactly once" {
+  gh_seq 11 open open closed
+  run dispatch wait --interval 0 --timeout 60 11
+  [ "$status" -eq 0 ]
+  [ "$output" = "closed 11" ]
+  [ "$(grep -c 'closed 11' <<<"$output")" -eq 1 ]
 }
 
 @test "wait: all open with --timeout 0 ends with timeout after one poll" {
