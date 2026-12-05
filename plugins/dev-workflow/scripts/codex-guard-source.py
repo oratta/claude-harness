@@ -75,6 +75,15 @@ def codex_registration(plugin, registry, marketplace):
     return Path(registration['source'])
 
 
+def in_use_entry(plugin, path):
+    # Claude Code marks a running cache version with .in_use (a file, or a directory of per-process files).
+    # Only the real entry and regular files directly under a real directory are exempt; links still count.
+    marker = plugin/'.in_use'
+    if path.is_symlink() or marker.is_symlink():
+        return False
+    return path == marker or (marker.is_dir() and path.parent == marker)
+
+
 def cache_source(plugin):
     marketplace = plugin.parent.parent.name
     registry = plugin.parents[3]
@@ -128,7 +137,7 @@ def cache_source(plugin):
     expected = {path.relative_to(workflow) for path in tracked if path.is_relative_to(workflow)}
     actual = {path.relative_to(plugin) for path in plugin.rglob('*')
               if (path.is_symlink() or not path.is_dir())
-              and not (claude and path == plugin/'.in_use' and not path.is_symlink())
+              and not (claude and in_use_entry(plugin, path))
               and not bytecode_cache(path)}
     if not expected or actual != expected:
         fail('content_mismatch')
