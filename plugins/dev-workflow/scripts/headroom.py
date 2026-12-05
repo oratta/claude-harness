@@ -120,6 +120,19 @@ def _claude_tickets(grants):
     return items
 
 
+def claude_capacity_pct(grants, now, reset_at):
+    """100 + 100 per Claude reset ticket that expires after now and before reset_at.
+
+    grants is the raw reset_grants of the snapshot entry. Unreadable grants or a reset_at that is
+    not a finite number count no ticket (100). Reads no file and no HEADROOM_* setting, so the
+    budget modes can use it (usage_view.build_view) without a bad setting stopping them.
+    """
+    items = _claude_tickets(grants)
+    if items is None or not usage_view.finite_number(reset_at):
+        return 100
+    return 100 + 100 * sum(n for _, n in counted_tickets(items, now, reset_at))
+
+
 def _codex_tickets(resets, now):
     """Cache resets -> (held count, [(expires_at or None, 1)]) or None when unreadable.
 
@@ -182,13 +195,15 @@ def _row(provider, account, label, *, observed, five, used, reset, now, cfg, tic
             # not begun: 0, and no division by a zero or negative span.
             row['elapsed_pct'] = (0.0 if deadline <= start else
                                   min(100.0, max(0.0, 100 * (now - start) / (deadline - start))))
+    # A ticket counted this week adds a whole week (100), like left_pct; capacity is 100 for Codex.
+    margin = weekly_elapsed - used + (capacity - 100)
     spare = left - rate * (deadline - now) / 3600
     forecast = ({'kind': 'spare', 'pct': spare} if spare >= 0 else
                 {'kind': 'exhaust', 'at': now + left / rate * 3600})
     row.update(rocket=rocket,
                tickets=None if items is None else _held(ticket_count, items, now),
                capacity_pct=capacity, left_pct=left, deadline_at=deadline, deadline_reason=reason,
-               forecast=forecast, surplus_pct=surplus, margin=weekly_elapsed - used)
+               forecast=forecast, surplus_pct=surplus, margin=margin)
     return row
 
 

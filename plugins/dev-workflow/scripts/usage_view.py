@@ -304,6 +304,21 @@ def _detail(mode, shown, source):
     return {"mode": mode, "shown": shown, "source": source}
 
 
+def _capacity(slot):
+    """The slot's capacity_pct (build_view), read as 100 when absent, not a number or below 100."""
+    capacity = slot.get("capacity_pct")
+    return capacity if finite_number(capacity) and capacity >= 100 else 100
+
+
+def _capacity_counter():
+    """headroom.claude_capacity_pct, imported late (headroom imports this module), or None."""
+    try:
+        import headroom
+        return headroom.claude_capacity_pct
+    except Exception:
+        return None
+
+
 def budget_mode_details(slot, now, environ=None):
     """FABLE_BUDGET_MODE and SHARED_BUDGET_MODE of one slot's effective values, with their source.
 
@@ -331,11 +346,13 @@ def budget_mode_details(slot, now, environ=None):
         shared = _detail(shared if shared in SHARED_MODES else "throttled", shared, SOURCE_EXPLICIT)
     elif all_pct is None:
         shared = _detail("ok", "ok", SOURCE_NO_DATA)
-    elif all_pct > 90:
+    elif 100 * all_pct / _capacity(slot) > 90:
         shared = _detail("depleted", "depleted", SOURCE_DERIVED)
     else:
+        # Each reset ticket counted this week adds a whole week (headroom's margin < 0).
         elapsed = elapsed_pct(slot.get("weekly_resets_epoch"), now)
-        mode = "throttled" if elapsed is not None and all_pct > elapsed else "ok"
+        mode = ("throttled" if elapsed is not None and all_pct - (_capacity(slot) - 100) > elapsed
+                else "ok")
         shared = _detail(mode, mode, SOURCE_DERIVED)
     return {"fable": fable, "shared": shared}
 
@@ -359,9 +376,20 @@ def build_view(accounts_file=None, sessions_dir=None, snapshot_path=None, now=No
     snapshot = read_snapshot(snapshot_path)
     entries = snapshot.get("accounts") if isinstance(snapshot.get("accounts"), dict) else {}
     accounts = {}
+    count_capacity = _capacity_counter()
     for slot_id, secure in slots:
         record = _read_json(os.path.join(sessions_dir, session_key(secure) + ".json"))
-        accounts[slot_id] = slot_view(record, entries.get(slot_id), now)
+        entry = entries.get(slot_id)
+        view = slot_view(record, entry, now)
+        if count_capacity is not None:
+            # The reset tickets are counted only in headroom (dev-workflow-headroom); a failure
+            # leaves the field out, which the budget modes read as 100 (today's result).
+            try:
+                grants = entry.get("reset_grants") if isinstance(entry, dict) else None
+                view["capacity_pct"] = count_capacity(grants, now, view["weekly_resets_epoch"])
+            except Exception:
+                pass
+        accounts[slot_id] = view
     return {"now": now, "active": active_slot(slots, snapshot, active_secure),
             "accounts": accounts}
 

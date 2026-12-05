@@ -466,5 +466,97 @@ class CodexEnabled(unittest.TestCase):
         self.assertEqual(after.stdout, before)
 
 
+def iso(epoch):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+class ResetTicketCapacity(unittest.TestCase):
+    # dev-workflow-escalation-tripwires: build_view adds capacity_pct counted by
+    # headroom.claude_capacity_pct; dev-workflow-execution-strategy: the shared mode reads it.
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.sessions = self.root / 'sessions'
+        self.sessions.mkdir()
+        self.accounts = self.root / 'accounts.json'
+        self.snapshot = self.root / 'snapshot.json'
+        self.accounts.write_text(json.dumps({'accounts': [{'id': 'a', 'securestorage': ''}]}))
+        scripts = str(SCRIPT.parent)
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+            self.addCleanup(sys.path.remove, scripts)
+
+    def slot(self, grants, *, used=3, hours_left=166):
+        entry = {'fetched_at': NOW, 'weekly_all_pct': used,
+                 'weekly_resets_epoch': NOW + hours_left * HOUR}
+        if grants is not None:
+            entry['reset_grants'] = grants
+        self.snapshot.write_text(json.dumps({'schema': 2, 'active': 'a', 'accounts': {'a': entry}}))
+        view = m.build_view(accounts_file=str(self.accounts), sessions_dir=str(self.sessions),
+                            snapshot_path=str(self.snapshot), now=NOW, active_secure='')
+        return view['accounts']['a']
+
+    @staticmethod
+    def grant(hours, count=1):
+        return [{'resets_left': count, 'ends_at': iso(NOW + hours * HOUR), 'paused': False}]
+
+    def shared(self, slot):
+        return m.budget_modes(slot, NOW, {})['shared']
+
+    def test_ticket_before_the_weekly_reset_is_counted(self):
+        slot = self.slot(self.grant(12))
+        self.assertEqual(slot['capacity_pct'], 200)
+        # 使用 3%・経過 約 1.2% でも券があるので ok（受け入れ条件 1 の例）
+        self.assertEqual(self.shared(slot), 'ok')
+
+    def test_ticket_after_the_weekly_reset_is_not_counted(self):
+        slot = self.slot(self.grant(200))
+        self.assertEqual(slot['capacity_pct'], 100)
+        self.assertEqual(self.shared(slot), 'throttled')
+
+    def test_no_ticket_keeps_the_current_mode(self):
+        for grants in (None, [], 'broken'):
+            with self.subTest(grants=grants):
+                slot = self.slot(grants)
+                self.assertEqual(slot['capacity_pct'], 100)
+                self.assertEqual(self.shared(slot), 'throttled')
+
+    def test_over_90_with_a_ticket_is_not_depleted(self):
+        slot = self.slot(self.grant(12), used=95, hours_left=24)
+        self.assertEqual(slot['capacity_pct'], 200)
+        self.assertEqual(self.shared(slot), 'ok')
+        self.assertEqual(self.shared(self.slot(None, used=95, hours_left=24)), 'depleted')
+
+    def test_headroom_import_failure_adds_no_capacity(self):
+        from unittest.mock import patch
+        with patch.dict(sys.modules, {'headroom': None}):
+            slot = self.slot(self.grant(12))
+        self.assertNotIn('capacity_pct', slot)
+        self.assertEqual(self.shared(slot), 'throttled')
+
+    def test_unusable_capacity_reads_as_100(self):
+        reset = NOW + 166 * HOUR
+        for capacity in (None, 'x', 50, float('nan'), True):
+            with self.subTest(capacity=capacity):
+                slot = {'weekly_all_pct': 3, 'weekly_resets_epoch': reset}
+                if capacity is not None:
+                    slot['capacity_pct'] = capacity
+                self.assertEqual(self.shared(slot), 'throttled')
+                slot['weekly_all_pct'] = 95
+                self.assertEqual(self.shared(slot), 'depleted')
+
+    def test_capacity_formulas(self):
+        reset = NOW + 166 * HOUR  # 経過 約 1.19%
+        cases = [(3, 200, 'ok'), (95, 200, 'ok'), (100, 200, 'ok'), (3, 100, 'throttled'),
+                 (1, 100, 'ok'), (95, 100, 'depleted')]
+        for used, capacity, mode in cases:
+            with self.subTest(used=used, capacity=capacity):
+                slot = {'weekly_all_pct': used, 'weekly_resets_epoch': reset,
+                        'capacity_pct': capacity}
+                self.assertEqual(self.shared(slot), mode)
+
+
 if __name__ == '__main__':
     unittest.main()

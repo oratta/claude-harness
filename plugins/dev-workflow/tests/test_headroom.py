@@ -165,6 +165,40 @@ class ClaudeTickets(unittest.TestCase):
                 self.assertEqual(row['capacity_pct'], 100)
                 self.assertAlmostEqual(row['surplus_pct'], 43.333, places=2)
 
+    def test_margin_adds_100_per_ticket_counted_this_week(self):
+        elapsed = 100 * (1 - 24 * HOUR / WEEK)
+        cases = [('absent', 0), ([], 0), (grants((12, 1)), 100), (grants((6, 1), (12, 1)), 200),
+                 (grants((30, 1)), 0), (grants((None, 1)), 0)]
+        for value, extra in cases:
+            with self.subTest(grants=value):
+                env = Env(self)
+                env.claude('a', grants=value)
+                row = env.row(h.compute(NOW), 'claude', 'a')
+                self.assertAlmostEqual(row['margin'], elapsed - 40 + extra)
+
+    def test_capacity_function_matches_the_row(self):
+        # dev-workflow-headroom「容量の関数は行と同じ数を返す」
+        reset = NOW + 24 * HOUR
+        cases = [([], 100), (grants((12, 1)), 200), (grants((6, 1), (12, 1)), 300),
+                 (grants((30, 1)), 100)]
+        for value, capacity in cases:
+            with self.subTest(grants=value):
+                env = Env(self)
+                env.claude('a', grants=value)
+                row = env.row(h.compute(NOW), 'claude', 'a')
+                self.assertEqual(h.claude_capacity_pct(value, NOW, reset), capacity)
+                self.assertEqual(row['capacity_pct'], capacity)
+                with patch.dict(os.environ, {'HEADROOM_7D_CAP_PCT': 'abc'}):
+                    self.assertEqual(h.claude_capacity_pct(value, NOW, reset), capacity)
+
+    def test_capacity_function_reads_unknown_input_as_100(self):
+        reset = NOW + 24 * HOUR
+        for value, at in ((None, reset), ({'resets_left': 1}, reset), ([{'resets_left': 'x'}], reset),
+                          (grants((12, 1)), None), (grants((12, 1)), 'x'),
+                          (grants((12, 1)), float('nan'))):
+            with self.subTest(grants=value, reset=at):
+                self.assertEqual(h.claude_capacity_pct(value, NOW, at), 100)
+
     def test_empty_grants_are_known_zero(self):
         env = Env(self)
         env.claude('a', grants=[])
@@ -189,7 +223,8 @@ class Items(unittest.TestCase):
         self.assertEqual(row['used_pct'], 40)
         self.assertEqual(row['weekly_reset_at'], NOW + 24 * HOUR)
         self.assertAlmostEqual(row['elapsed_pct'], 100 * (1 - 24 * HOUR / WEEK))
-        self.assertAlmostEqual(row['margin'], 100 * (1 - 24 * HOUR / WEEK) - 40)
+        # 今週中に切れる券 1 枚の分（100）を足す（dev-workflow-headroom「margin はリセット権の分を足す」）
+        self.assertAlmostEqual(row['margin'], 100 * (1 - 24 * HOUR / WEEK) - 40 + 100)
         self.assertEqual(row['left_pct'], 160)
         self.assertEqual(row['forecast']['kind'], 'spare')
         self.assertAlmostEqual(row['forecast']['pct'], 160 - 40 / 144 * 24)
