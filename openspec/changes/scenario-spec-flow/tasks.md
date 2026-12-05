@@ -10,10 +10,10 @@
 
 ## 3. 地図と紙と lint
 
-- [ ] 3.1 `plugins/dev-workflow/tests/spec-sheets-lint.bats` を先に書く（spec の「地図と紙の形を lint で確かめる」の 6 シナリオ。一時ディレクトリに地図と紙を作る。`lint.sh から走る` は `scripts/lint.sh` の本文に `spec-sheets-lint.sh` の呼び出しがあることを確かめる）と、`spec-sheets-lint.sh` の冒頭のコメントに守備範囲の 4 点があること。確かめ方: 実装前に bats が落ちる。触る範囲: plugins/dev-workflow/tests/spec-sheets-lint.bats（新規）
-- [ ] 3.2 `plugins/dev-workflow/scripts/spec-sheets-lint.sh [<リポジトリの根>]` を design D5 どおりに書き（冒頭のコメントに spec の「地図と紙の lint の守備範囲」を書く）、`scripts/lint.sh` が引数（フィルタ）の無いときだけ最後に走らせて終了コードに反映するようにする。確かめ方: `bats plugins/dev-workflow/tests/spec-sheets-lint.bats` が exit 0、`bash scripts/lint.sh` が exit 0。触る範囲: plugins/dev-workflow/scripts/spec-sheets-lint.sh（新規）、scripts/lint.sh:118-147（末尾の集計と終了コード）
+- [x] 3.1 `plugins/dev-workflow/tests/spec-sheets-lint.bats` を先に書く（spec の「地図と紙の形を lint で確かめる」の 6 シナリオ。一時ディレクトリに地図と紙を作る。`lint.sh から走る` は `scripts/lint.sh` の本文に `spec-sheets-lint.sh` の呼び出しがあることを確かめる）と、`spec-sheets-lint.sh` の冒頭のコメントに守備範囲の 4 点があること。確かめ方: 実装前に bats が落ちる。触る範囲: plugins/dev-workflow/tests/spec-sheets-lint.bats（新規）
+- [x] 3.2 `plugins/dev-workflow/scripts/spec-sheets-lint.sh [<リポジトリの根>]` を design D5 どおりに書き（冒頭のコメントに spec の「地図と紙の lint の守備範囲」を書く）、`scripts/lint.sh` が引数（フィルタ）の無いときだけ最後に走らせて終了コードに反映するようにする。確かめ方: `bats plugins/dev-workflow/tests/spec-sheets-lint.bats` が exit 0、`bash scripts/lint.sh` が exit 0。触る範囲: plugins/dev-workflow/scripts/spec-sheets-lint.sh（新規）、scripts/lint.sh:118-147（末尾の集計と終了コード）
 - [ ] 3.3 地図 `specs/index.md` と紙 `specs/dev-workflow-spec-flow.md` を作る。紙の `## 壊してはいけない決まり` は、この変更で足す決まり（流れの選び方・`通し方: シナリオ`・`仕様シナリオ` のコメント・`変えるテスト:` の行・突き合わせ・地図と紙の形）だけを、1 から 3 と 4・5 のテストを `テスト: <パス>「<テスト名>」` で指して書く（既存の仕様は移さない。#1979 の範囲）。確かめ方: `bash plugins/dev-workflow/scripts/spec-sheets-lint.sh` が exit 0（4・5 のテストを書いたあとにもう一度走らせる）。触る範囲: specs/index.md（新規）、specs/dev-workflow-spec-flow.md（新規）
-- [ ] 3.4 `openspec/specs/README.md` に、シナリオの流れの変更からは更新しないこと・正は領域ごとの紙とテストであること・優先の要件（`dev-workflow-scenario-flow` の「シナリオの流れには既存の openspec 前提の要件を当てない」）の場所と、当てない要件 13 個と読み替える要件 3 個の名前を、見出しを分けて書く（spec のシナリオ「当てない要件の一覧が README にある」の一覧）。確かめ方: 5.1 の bats の README の場合（当てない 13 個と読み替える 3 個の名前が、それぞれの見出しの下にあるか）が通る。触る範囲: openspec/specs/README.md（新規）
+- [x] 3.4 `openspec/specs/README.md` に、シナリオの流れの変更からは更新しないこと・正は領域ごとの紙とテストであること・優先の要件（`dev-workflow-scenario-flow` の「シナリオの流れには既存の openspec 前提の要件を当てない」）の場所と、当てない要件 13 個と読み替える要件 3 個の名前を、見出しを分けて書く（spec のシナリオ「当てない要件の一覧が README にある」の一覧）。確かめ方: 5.1 の bats の README の場合（当てない 13 個と読み替える 3 個の名前が、それぞれの見出しの下にあるか）が通る。触る範囲: openspec/specs/README.md（新規）
 
 ## 4. develop の手順書（W・R1・本体）
 
