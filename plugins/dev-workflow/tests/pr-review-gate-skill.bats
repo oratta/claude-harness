@@ -2329,7 +2329,7 @@ deleg_reads_canonical() {
   echo "$line" | grep -qF '「今日の分だけ任せる」'
   echo "$line" | grep -qF '「任せる」だけ'
   fail="$(echo "$body" | grep '^通したら、')"
-  echo "$fail" | grep -qF 'きっかけの形で `MATCH:` の全文がこの子を除くか定型と違う期限を付けているか子の止まりを任せる旨が読めない'
+  echo "$fail" | grep -qF 'きっかけの形で `MATCH:` の全文がこの子を除くか定型と違う期限を付けているか子の止まりも子の判断も任せる旨が読めない'
   echo "$fail" | grep -F '合格させず' | grep -qF '子のタブ'
   for r in not-before-record not-same not-adjacent; do
     echo "$fail" | grep -qF "\`$r\`" || { echo "missing $r"; return 1; }
