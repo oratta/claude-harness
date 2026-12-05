@@ -131,6 +131,49 @@ commit_head() { git add -A; git commit -qm head; HEAD_SHA=$(git rev-parse HEAD);
   [ "$status" -eq 0 ]
 }
 
+@test "changed-tests-check: a deleted line starting with '-- ' is not read as a file header" {
+  # 1 つ目のテストの中に「-- foo」の行を置いた base を作り直し、その行を消して 2 つ目のテストも変える
+  awk 'NR==6{print "-- foo"} {print}' t/a.bats > t/a.tmp && mv t/a.tmp t/a.bats
+  git add -A; git commit -qm base2; BASE=$(git rev-parse HEAD)
+  sed -i.bak '/^-- foo$/d; s/^  true$/  false/' t/a.bats && rm t/a.bats.bak
+  commit_head
+  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
+  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「b」'
+}
+
+@test "changed-tests-check: a binary attribute does not hide the rewrite" {
+  printf '*.bats binary\n' > .gitattributes
+  git add -A; git commit -qm attrs; BASE=$(git rev-parse HEAD)
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' t/a.bats && rm t/a.bats.bak
+  commit_head
+  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
+}
+
+@test "changed-tests-check: a textconv driver does not hide the rewrite" {
+  printf '*.bats diff=empty\n' > .gitattributes
+  git config diff.empty.textconv true
+  git add -A; git commit -qm attrs; BASE=$(git rev-parse HEAD)
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' t/a.bats && rm t/a.bats.bak
+  commit_head
+  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
+}
+
+@test "changed-tests-check: a path with non-ASCII characters is read" {
+  mkdir -p 'u'; cp t/a.bats 'u/テスト.bats'
+  git add -A; git commit -qm u; BASE=$(git rev-parse HEAD)
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' 'u/テスト.bats' && rm 'u/テスト.bats.bak'
+  commit_head
+  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: u/テスト.bats「a」'
+}
+
 @test "changed-tests-check: missing arguments exit 2" {
   run python3 "$SCRIPT" --base "$BASE"
   [ "$status" -eq 2 ]

@@ -34,6 +34,16 @@ BATS_TEST = re.compile(r'''^\s*@test\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')''')
 PY_TEST = re.compile(r'^(\s*)(?:async\s+)?def\s+(test_\w*)\s*\(')
 CHANGE_LINE = re.compile(r'^変えるテスト: (.+?)「(.+?)」— ')
 COMMON = '共通部分'
+BINARY = re.compile(r'^Binary files (.+?) and (?:.+) differ$')
+
+
+def unquote(p):
+    """git の ---/+++ の行のパスを読む。末尾のタブ（空白を含むパス）を落とし、C 形式の引用符を外す。"""
+    p = p.rstrip('\t')
+    if len(p) >= 2 and p[0] == '"' and p[-1] == '"':
+        raw = p[1:-1].encode('latin-1', 'backslashreplace').decode('unicode_escape').encode('latin-1')
+        p = raw.decode('utf-8', 'replace')
+    return p
 
 
 class Fail(Exception):
@@ -97,24 +107,36 @@ def name_at(ranges, lineno):
 
 def touched_tests(base, head):
     mb = git('merge-base', base, head).strip()
-    diff = git('diff', '--no-renames', '-U0', mb, head)
+    # --text --no-ext-diff --no-textconv: .gitattributes の binary 属性・textconv・外部 diff で hunk が隠れないようにする。
+    # core.quotePath=false: 非 ASCII のパスを引用符で囲ませない（それでも引用符が付くパスは unquote する）。
+    diff = git('-c', 'core.quotePath=false', 'diff', '--no-renames', '--text', '--no-ext-diff', '--no-textconv',
+               '-U0', mb, head)
     deleted = {}   # path -> set(base の行番号)
-    gone = set()   # ファイルごと消えたもの
+    gone = set()   # ファイルごと消えたもの（Binary files の行が出たものも、閉じる側に倒してここに入れる）
     cur = None
+    in_header = False   # diff --git の行から最初の @@ の行までだけ ---/+++ をヘッダとして読む
     for line in diff.split('\n'):
         if line.startswith('diff --git '):
-            cur = None
-        elif line.startswith('--- '):
-            p = line[4:]
+            cur, in_header = None, True
+        elif in_header and line.startswith('--- '):
+            p = unquote(line[4:])
             cur = p[2:] if p.startswith('a/') else None
             if cur is not None and not is_test_file(cur):
                 cur = None
-        elif line.startswith('+++ ') and cur is not None:
-            if line[4:] == '/dev/null':
+        elif in_header and line.startswith('+++ '):
+            if cur is not None and line[4:] == '/dev/null':
                 gone.add(cur)
-        elif cur is not None:
-            m = HUNK.match(line)
+        elif in_header and line.startswith('Binary files '):
+            m = BINARY.match(line)
             if m:
+                p = unquote(m.group(1))
+                if p.startswith('a/') and is_test_file(p[2:]):
+                    gone.add(p[2:])
+                    deleted.setdefault(p[2:], set()).add(0)
+        elif line.startswith('@@'):
+            in_header = False
+            m = HUNK.match(line)
+            if m and cur is not None:
                 start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
                 deleted.setdefault(cur, set()).update(range(start, start + count))
     pairs = []
