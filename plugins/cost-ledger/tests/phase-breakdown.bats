@@ -102,7 +102,8 @@ collect() { pb collect 2026-11-01 "$OUT" --ledger "$NOLEDGER" --projects-dir "$B
 
 @test "phase-breakdown collect: logs older than the start date are not read" {
   make_sample
-  touch -t 202001010000 "$PROJ/sess1.jsonl"
+  # 判定はファイルごとの更新日時。本体のログもサブエージェントのログも古くする
+  find "$PROJ" -name '*.jsonl' -exec touch -t 202001010000 {} +
   run collect
   [ "$status" -eq 0 ]
   [ "$(cellof 100 消費/main)" = NOROW ]
