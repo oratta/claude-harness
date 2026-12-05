@@ -75,6 +75,15 @@ def codex_registration(plugin, registry, marketplace):
     return Path(registration['source'])
 
 
+def in_use_entry(plugin, path):
+    # Claude Code marks a running cache version with .in_use (a file, or a directory of per-process files).
+    # Only the real entry and regular files directly under a real directory are exempt; links still count.
+    marker = plugin/'.in_use'
+    if path.is_symlink() or marker.is_symlink():
+        return False
+    return path == marker or (marker.is_dir() and path.parent == marker)
+
+
 def cache_source(plugin):
     marketplace = plugin.parent.parent.name
     registry = plugin.parents[3]
@@ -126,19 +135,10 @@ def cache_source(plugin):
     if not {*required, manifest_path}.issubset(tracked):
         fail('missing')
     expected = {path.relative_to(workflow) for path in tracked if path.is_relative_to(workflow)}
-    actual = set()
-    for directory, dirs, files in os.walk(plugin):
-        directory = Path(directory)
-        # Claude owns this marker at the version root. A symlink is still compared.
-        if claude and directory == plugin and not (plugin/'.in_use').is_symlink():
-            if '.in_use' in dirs:
-                dirs.remove('.in_use')
-            if '.in_use' in files:
-                files.remove('.in_use')
-        actual.update((directory/name).relative_to(plugin) for name in dirs
-                      if (directory/name).is_symlink())
-        actual.update((directory/name).relative_to(plugin) for name in files
-                      if not bytecode_cache(directory/name))
+    actual = {path.relative_to(plugin) for path in plugin.rglob('*')
+              if (path.is_symlink() or not path.is_dir())
+              and not (claude and in_use_entry(plugin, path))
+              and not bytecode_cache(path)}
     if not expected or actual != expected:
         fail('content_mismatch')
     for relative, oid in tracked.items():

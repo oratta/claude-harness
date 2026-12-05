@@ -2182,7 +2182,7 @@ filing_approval_block() { issue_approved_section | awk '/^- \*\*起票の承認\
 # 4 条件・6 条件・推奨の判定の文字列は develop-skill.bats の DELEG_STOP4・DELEG_VALID6・DELEG_RECOMMEND と同じ文字列にする
 # （epic-delegation.md を親・子・G が読むため）。
 
-PRG_DELEG_VALID6='委任の記録が、①エピック #<E> の issue のコメントで、1 行目が `主の委任: リスク許容` なら 1〜4 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど（きっかけの形なら 5 行目が `きっかけ: ` で始まり、そのあとの値が空白をまとめて空でなく `なし` でない）、`主の委任: 論点なしの止まり` なら 1〜5 行目が定型の文ちょうど、2 行目の番号が <E> ②投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか ③エピックの、投稿者が同じ 3 種の `主の委任:` で始まるコメントのうち最新 ④`lastEditedAt` が null ⑤エピックが開いている ⑥子 issue がエピックの子（sub-issue か本文の子の表にある）'
+PRG_DELEG_VALID6='委任の記録が、①エピック #<E> の issue のコメントで、1 行目が `主の委任: リスク許容` なら 1〜4 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど（きっかけの形なら 5 行目が `きっかけ: ` で始まり、そのあとの値が空白をまとめて空でなく `なし` でない）、`主の委任: 論点なしの止まり` なら 1〜5 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど（きっかけの形なら 6 行目が `きっかけ: ` で始まり、そのあとの値が空白をまとめて空でなく `なし` でない）、2 行目の番号が <E> ②投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか ③エピックの、投稿者が同じ 3 種の `主の委任:` で始まるコメントのうち最新 ④`lastEditedAt` が null ⑤エピックが開いている ⑥子 issue がエピックの子（sub-issue か本文の子の表にある）'
 PRG_DELEG_STOP4='①子 issue の番号を、本文で最初に現れる `Closes #N`・`Fixes #N`・`Refs #N` の `N` に持つ開いた PR に `needs-approval` が付いている ②その PR の、投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` で `## リスク宣言` で始まる最新のコメントが `主のリスク許容が必要。` の行を持ち、`対象 HEAD:` が PR の今の HEAD と同じで、`主の回答:` で始まる行をまだ持たない（G では、今確かめている委任の形の記録の行だけは除く） ③停止の記録の作成日時が、そのコメントの作成日時より後（委任の確認の timestamp との前後は見ない。委任の確認より前に止まった子にも効く） ④停止の記録の `推奨:` の値（先頭の空白を除く）が `許容する` で始まる'
 PRG_DELEG_RECOMMEND='`推奨:` の値（先頭の空白を除く）が `許容する` で始まる'
 
@@ -2323,13 +2323,13 @@ deleg_reads_canonical() {
 @test "delegation trigger (#1609): step 5 does not pass a trigger-form record whose MATCH text excludes this child, sets another period or names nothing" {
   body="$(deleg_check_body)"
   line="$(echo "$body" | grep '^4\. ')"
-  echo "$line" | grep -qF '`MATCH:` の全文だけから子の止まりを親に任せる意思が読め'
+  echo "$line" | grep -qF '`MATCH:` の全文だけから子の止まりか子の判断を親に任せる意思が読め'
   echo "$line" | grep -qF 'この子・この止まりを除く条件も定型と違う期限や条件も付けていない'
   echo "$line" | grep -qF '「#2058 以外は任せる」でこの PR の子が #2058'
   echo "$line" | grep -qF '「今日の分だけ任せる」'
   echo "$line" | grep -qF '「任せる」だけ'
   fail="$(echo "$body" | grep '^通したら、')"
-  echo "$fail" | grep -qF 'きっかけの形で `MATCH:` の全文がこの子を除くか定型と違う期限を付けているか子の止まりを任せる旨が読めない'
+  echo "$fail" | grep -qF 'きっかけの形で `MATCH:` の全文がこの子を除くか定型と違う期限を付けているか子の止まりも子の判断も任せる旨が読めない'
   echo "$fail" | grep -F '合格させず' | grep -qF '子のタブ'
   for r in not-before-record not-same not-adjacent; do
     echo "$fail" | grep -qF "\`$r\`" || { echo "missing $r"; return 1; }
@@ -2751,4 +2751,10 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   for token in '補足済み回数: 1' '残差' 'review-incomplete' '合格処理へ進まない'; do
     echo "$receive" | grep -qF -- "$token" || return 1
   done
+}
+
+@test "delegation trigger (#1955): step 5 reads the no-point trigger form as a valid delegation and takes the value from the sixth line" {
+  body="$(deleg_check_body)"
+  echo "$body" | grep -qF '`主の委任: 論点なしの止まり` のきっかけの形も有効な委任として読む'
+  echo "$body" | grep -qF '`主の委任: リスク許容` は 5 行目、`主の委任: 論点なしの止まり` は 6 行目'
 }
