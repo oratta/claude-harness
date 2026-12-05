@@ -391,11 +391,12 @@ Orca/tmux と Orca の両親 CLI の下の Codex 子で、初回入力と親 rep
 - **WHEN** 試験の記録先に対して候補の印を発行し、単発の Codex 本体またはエピックの Codex 子が初回起動または reply 再起動で試験を開始する
 - **THEN** 本体は開始入力が指定する共通手順 `references/codex-trial-start.md` を実読込 dev-workflow plugin root から読み、入力の `verified.json` の絶対パスを使って、共通手順の固定コマンドで実読込 cache、候補 worktree、候補 HEAD、手順・委譲 helper、候補の hook 依存を照合する。照合に失敗したら開始・委譲を止め、別の起動元で代行しない
 - **AND** 開始時の版検査には候補元を `--preview-worktree` として、実読込 cache と試験の記録先を渡す。照合が成功し、開始時の検査が exit 0 かつ `preview`（main と同じ指紋なら `same`）なら、照合対象外の README に差があっても進む。開始時の `continue` では進まない
+- **AND** 開始入力そのもの（単発の初回入力、エピックの子の初回と reply 再起動の入力）に、環境変数を `printenv` や `env` で読まず `echo "${名前:-unset}"` で 1 つずつ読む指示を、共通手順を読む指示より前に書く。本体は共通手順を読む前の最初の tool 実行からこの読み方に従う
 - **AND** 共通手順に従い、必要な非秘密の環境変数だけを `echo "${名前:-unset}"` で個別に読み、まとめて出力するコマンドや `printenv`、`env` で値を取得しない。本体は自分の thread ID を `echo "${CODEX_THREAD_ID:-unset}"` で得て登録・計測し、`unset` は欠測として扱う。子は一時 home を `echo "${CODEX_HOME:-unset}"` で確認する。共通手順や照合に必要な値が得られなければ開始・委譲を止める
 
 #### Scenario: エピックの Codex 子が候補版で開始する
 - **WHEN** 群 6.3 または 6.4 で、当該子の issue に対して候補の印を発行し、Codex 子を初回起動または reply で再起動する
-- **THEN** 状態記録と現行 thread の最初の入力で候補情報と子の URL を照合する。子は実際に選ばれた一時 home と実読込 cache で固定の候補照合を行い、その子の URL と `--preview-worktree` 付きの開始時検査で `preview` または `same` を確認して進む。欠落・不一致や開始時の `continue` で進まず、候補を補う親の追加入力を要した試行は未達とする
+- **THEN** 親は実読込 cache（`verified.json` の `installed_path`）の `scripts/epic-dispatch.sh` で子を起動し、候補 worktree の dispatch に切り替えない。状態記録と現行 thread の最初の入力で候補情報と子の URL を照合する。子は実際に選ばれた一時 home と実読込 cache で固定の候補照合を行い、その子の URL と `--preview-worktree` 付きの開始時検査で `preview` または `same` を確認して進む。欠落・不一致や開始時の `continue` で進まず、候補を補う親の追加入力を要した試行は未達とする
 - **AND** 群 6.3・6.4 では main と異なる手順の指紋を持つ候補で、共通手順への指示が初回と再起動で届いたことと、子自身による `--preview-worktree` 付きの開始時検査が exit 0・`preview` を返したことを実機記録で照合する
 - **AND** 群 6.3・6.4 では同じ候補で二件以上の Codex 子を続けて起動する。先の子の開始時検査より前に後の子の印を発行し、各子自身の記録先で exit 0・`preview` が成立した証拠を残す
 - **AND** Orca の入力待ち、初回入力と親 reply の現行 thread への到達、および操作者の Enter が無いことを、端末観測・状態記録・入力イベントで照合する。再起動は新しい thread と保存 account/home を照合する
@@ -439,3 +440,17 @@ Orca/tmux と Orca の両親 CLI の下の Codex 子で、初回入力と親 rep
 #### Scenario: 主が所定の子タブへの返事と PR マージを行う
 - **WHEN** Codex 親の試験エピックを再試行し、主が所定の子タブへの返事と PR マージを行う
 - **THEN** 実読込 cache からの Codex 子の起動、同じ親ターンでの見張り結果の回収、各子の `completed` による close と親の完了条件確認の証拠を残す。起動元切替や親の見張りを再開させる操作者入力が必要なら未達とする
+- **AND** 子とその役は、試験で意図した `.env` の拒否のほかに secret guard の拒否で止まらず、Draft PR とゲートまで進む。環境変数の読み取りなどで拒否されて止まり、子への返事や役の再起動を要した試行は未達とし、拒否されたコマンドの全文を記録する
+
+### Requirement: develop の作業役に環境変数の読み方と拒否の報告を先に渡す
+develop の作業役（W）の共通指示は、環境変数を `printenv` や `env` で読まず、必要な非秘密の変数だけを `echo "${名前:-unset}"` で 1 つずつ読むよう指示しなければならない（MUST）。hook にコマンドを拒否されたときは、打ったコマンドの全文と拒否の理由として受け取った文を return に書くよう指示しなければならない（MUST）。破壊的 git 操作を拒否されたら打ち直さず止まる既存の規則は変えない。secret guard の拒否の規則は変えない（MUST NOT）。
+
+**守備範囲**。入力は作業役の共通指示と、作業役が実際に打つコマンドである。拾いたい誤りは、作業役が名前を付けた `printenv` などで secret guard に拒否されて止まり、Codex の作業役では一時 home が消えて何を打ったか分からなくなることである。指示に従わないコマンドを機械的に防ぐことと、Claude で動く作業役と Codex で動く作業役の違いを検査することは完了条件にしない。
+
+#### Scenario: 作業役が比較用 checkout の場所を確かめる
+- **WHEN** 作業役が `CLAUDE_HARNESS_DEV_DIR` などの環境変数の値を知る必要がある
+- **THEN** 共通指示に従って `echo "${CLAUDE_HARNESS_DEV_DIR:-unset}"` で読み、`printenv` / `env` は使わない
+
+#### Scenario: 作業役が hook に拒否される
+- **WHEN** 作業役のコマンドが hook に拒否される
+- **THEN** 作業役は return に打ったコマンドの全文と受け取った拒否の文を書く。環境変数の読み取りが拒否されたなら、共通指示の読み方で読み直して進めてよい
