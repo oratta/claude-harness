@@ -10,7 +10,7 @@
 
 ## 3. 手順書
 
-- [ ] 3.1 使い方（いつ・どのコマンドで測るか、20 件まで判断しない、差分の行数を並べて大きさを確かめる）を書く。触る範囲: `plugins/cost-ledger/docs/phase-breakdown.md`（新規）、`plugins/cost-ledger/README.md`（コマンドの節の近くにリンクを足す）
+- [ ] 3.1 使い方（基準値 CSV を #1980 のコメントの `<details>` 内の csv ブロックから `gh issue view 1980 --json comments` で切り出して `compare --before` に渡す手順も書く。いつ・どのコマンドで測るか、20 件まで判断しない、差分の行数を並べて大きさを確かめる）を書く。触る範囲: `plugins/cost-ledger/docs/phase-breakdown.md`（新規）、`plugins/cost-ledger/README.md`（コマンドの節の近くにリンクを足す）
 - [ ] 3.2 変更の記録を書く。触る範囲: `plugins/cost-ledger/changes/1976.md`（新規）
 
 ## 4. 確認
