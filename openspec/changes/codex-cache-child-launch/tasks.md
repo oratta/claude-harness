@@ -4,7 +4,7 @@
 
 ## 2. 群 6.3 の子の起動元
 
-- [ ] 2.1 docs の「群 6.3 の Codex 子を起動する」で、子の初回と再起動に実読込キャッシュ（`verified.json` の `installed_path`）の `scripts/epic-dispatch.sh` を使うよう、節の冒頭の説明と起動ブロックの `dispatch=` の行を書き直す（`installed_path` は `verified.json` から読む）。状態記録の読み取りの補助（`codex-session-read.py`）は変えない。docs の検査を新しい置き場に合わせる。確認は `python3 -B plugins/dev-workflow/tests/test_codex_worktree_docs.py` が exit 0。起動ブロックを実行した fixture で、`installed_path` の下の dispatch が呼ばれ、候補 worktree の dispatch が呼ばれないことを検査する。触る範囲: plugins/dev-workflow/docs/codex-develop.md:380-445（群 6.3 の Codex 子を起動する）、plugins/dev-workflow/tests/test_codex_worktree_docs.py:676-730,810-816
+- [x] 2.1 docs の「群 6.3 の Codex 子を起動する」で、子の初回と再起動に実読込キャッシュ（`verified.json` の `installed_path`）の `scripts/epic-dispatch.sh` を使うよう、節の冒頭の説明と起動ブロックの `dispatch=` の行を書き直す（`installed_path` は `verified.json` から読む）。状態記録の読み取りの補助（`codex-session-read.py`）は変えない。docs の検査を新しい置き場に合わせる。確認は `python3 -B plugins/dev-workflow/tests/test_codex_worktree_docs.py` が exit 0。起動ブロックを実行した fixture で、`installed_path` の下の dispatch が呼ばれ、候補 worktree の dispatch が呼ばれないことを検査する。触る範囲: plugins/dev-workflow/docs/codex-develop.md:380-445（群 6.3 の Codex 子を起動する）、plugins/dev-workflow/tests/test_codex_worktree_docs.py:676-730,810-816
 
 ## 3. 環境変数の読み方と拒否の報告
 

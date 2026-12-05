@@ -675,6 +675,8 @@ class WorktreeDocsTests(unittest.TestCase):
 
     def test_terminal_trial_documents_guard_evidence(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
+        self.assertIn('`installed_path`', guide.split('```bash', 1)[0])
+        self.assertIn('候補 worktree の dispatch に切り替えない', guide)
         for token in ('epic-dispatch.sh', 'preview_worktree', 'CLAUDE_ACCOUNTS_FILE',
                       'hooks.json', '一時 home', 'CDX_DEFAULT_ARGS',
                       '--dangerously-bypass-hook-trust', 'reply --relaunch',
@@ -713,13 +715,21 @@ class WorktreeDocsTests(unittest.TestCase):
         block = next(block for block in guide.split('```bash\n') if launch in block).split('```', 1)[0]
         flag = '--dangerously-bypass-hook-trust'
         with tempfile.TemporaryDirectory() as tmp:
-            dispatch = Path(tmp)/'plugins/dev-workflow/scripts/epic-dispatch.sh'
+            candidate = Path(tmp)/'candidate'
+            candidate_dispatch = candidate/'plugins/dev-workflow/scripts/epic-dispatch.sh'
+            candidate_dispatch.parent.mkdir(parents=True)
+            candidate_dispatch.write_text('#!/bin/bash\necho candidate-dispatch-called\nexit 9\n')
+            candidate_dispatch.chmod(0o700)
+            cache = Path(tmp)/'cache/dev-workflow/abc123'
+            dispatch = cache/'scripts/epic-dispatch.sh'
             dispatch.parent.mkdir(parents=True)
             dispatch.write_text('#!/bin/bash\nprintf "%s\\n" "$CDX_DEFAULT_ARGS" "$@"\n')
             dispatch.chmod(0o700)
-            env = dict(os.environ, preview_worktree=tmp, trial_registry=f'{tmp}/accounts.json',
+            verified = Path(tmp)/'verified.json'
+            verified.write_text(json.dumps({'cwd': str(candidate), 'installed_path': str(cache)}))
+            env = dict(os.environ, preview_worktree=str(candidate), trial_registry=f'{tmp}/accounts.json',
                        trial_comparison_checkout=tmp, trial_launcher='orca',
-                       verified_json=f'{tmp}/verified.json', trial_epic='400', trial_child='11',
+                       verified_json=str(verified), trial_epic='400', trial_child='11',
                        trial_reply='fixture reply')
             env.pop('CDX_DEFAULT_ARGS', None)
             for command, args in (
@@ -736,6 +746,15 @@ class WorktreeDocsTests(unittest.TestCase):
                         output = subprocess.check_output(
                             ['bash', '-c', block.replace(launch, command)], env=trial_env, text=True)
                         self.assertEqual(output, '\n'.join([expected, *args, '']))
+                        self.assertNotIn('candidate-dispatch-called', output)
+            for broken in ({'cwd': str(candidate)}, {'installed_path': 'relative/cache'}):
+                with self.subTest(verified=broken):
+                    verified.write_text(json.dumps(broken))
+                    result = subprocess.run(['bash', '-c', block], env=env, text=True,
+                                            capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn('candidate-dispatch-called', result.stdout)
+                    self.assertNotIn('launch', result.stdout)
 
     def test_trial_claude_role_requires_candidate_probe_and_observed_source(self):
         provider = (ROOT/'plugins/dev-workflow/references/develop-providers/codex.md').read_text()

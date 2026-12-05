@@ -379,10 +379,12 @@ Claude を使わない単発 Codex 本体では、最初の tool shell で `comm
 
 ### 群 6.3 の Codex 子を起動する
 
-照合済みの候補 worktree を `preview_worktree` に指定し、その完全な worktree の
-`plugins/dev-workflow/scripts/epic-dispatch.sh` を初回と再起動の両方で使う。
-dispatch は候補内の runtime helper で guard の配布元と依存を確認する。
+照合済みの候補 worktree を `preview_worktree` に指定する。子の初回と再起動の両方で、
+親が実際に読むキャッシュ（`verified.json` の `installed_path`）の `scripts/epic-dispatch.sh` を使い、
+候補 worktree の dispatch に切り替えない。`installed_path` は起動ブロックで `verified.json` から読む。
+dispatch はキャッシュ内の runtime helper で guard の配布元と依存を確認する。
 選ばれた一時 home の手順 cache は子の版検査と記録に使う。
+状態記録の読み取りの補助（`codex-session-read.py`）は候補 worktree のものを使う。
 
 起動前に、承認済みの一時 home に準備した既存の `hooks.json` と guard の参照先を確認する。
 
@@ -433,7 +435,8 @@ trust_level = "trusted"
     CDX_DEFAULT_ARGS="${CDX_DEFAULT_ARGS:+$CDX_DEFAULT_ARGS }--dangerously-bypass-hook-trust"
   fi
   export CDX_DEFAULT_ARGS
-  dispatch="${preview_worktree:?照合済みの候補 worktree}/plugins/dev-workflow/scripts/epic-dispatch.sh"
+  installed_path="$(jq -er '.installed_path | strings | select(startswith("/"))' "$EPIC_DISPATCH_CODEX_VERIFIED_JSON")" || exit 1
+  dispatch="$installed_path/scripts/epic-dispatch.sh"
   "$dispatch" launch --cli codex "$trial_epic" "$trial_child"
 )
 ```
