@@ -26,7 +26,7 @@ W は**このファイルと、`段:` が指す段のファイル**（`worker/sp
 
 詳細は `templates/escalation-tripwires.md`。W は発火したら手を止め、ここまでの成果（編集済みファイル・通ったテスト・判明した事実・埋めた決定・読んだコードの要点）を列挙して本体に return する。乗り換え先は本体が決める:
 
-- **規模超過**: 増えた作業が別のユーザー体験（例外を除く）・別リポジトリ・承認待ちなら増えた作業・条件・成果を return。容量・量の不明・個数で止めず上限を広げない（`references/epic-granularity.md`）。
+- **規模超過**: 増えた作業が別のユーザー体験（例外を除く）・別リポジトリ・承認待ちなら増えた作業・条件・成果を return。容量・量の不明・個数で止めず同じ issue で続け、PR の区切りは本体が決める（区切りのきっかけに当たったら `区切り:`・`区切りのきっかけ:` の行で返す。`worker/implement.md`）。上限を広げない（`references/epic-granularity.md`）。
 - **失敗ループ**（同じテストが 2 連続で落ちた、または同じ箇所を 2 回書き直した）→ return。**return には「指示のどこまでやって、どこで何が起きたか」を必ず書く**（本体が原因を判断側か実行側かに分類する入力になり、決める役の入力契約でもある）。本体は失敗の原因が実行側（指示どおりやって結果が違う）なら W の phase に `--failure executor` を渡した `request` が返した model の W を起こし（model が変われば新しい W に手渡す）、判断側（指示を解釈できなかった・指示自体が外れていた）なら [op:role-start](../../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） を立てて修正方針を作らせる（決める役と実行役の**どちらか一方だけ**を上げる。ラダーの正本は `templates/escalation-tripwires.md`）。**W が `fable` で再開されることはない**（実行役の上限は `opus`。強制層は `scripts/agent-model-guard.sh`）。残量モードと共有枠モードの適用は `codex-develop.py request` が行う。優先順位の表は `skills/develop/references/decision-criteria.md`。昇格のあとの失敗（判断側・実行側のどちらの経路でも）が続く場合は記録先に `needs-approval` を付けて経緯をコメントし、unmanned ならサイクルを終了する
 - **仕様の発明**（記録先に書かれていない仕様上の決定を自分で埋めた回数が 2 回に達した）→ 埋めた決定を列挙して return。interactive は本体が [op:owner-ask](../../../../../references/develop-operations.md#op-owner-ask)、unmanned は埋めた決定を列挙し、質問文・理由と `needs-approval` を return に含める。記録先に `needs-approval` を付けて経緯をコメントし、作業を止めて本体へ return する。W は Discord（MCP・CLI とも）へ直接送信しない。本体の代理送信手順は SKILL.md「実行モード」を参照
 - 昇格・乗り換え時は成果を破棄せず引き継ぐ（再開時に前回の return を前提に続ける）

@@ -227,6 +227,24 @@ row() { grep -E "^#$1 " <<<"$output"; }
   [[ "$(row 7)" == *"なし"* ]] || return 1
 }
 
+# spec: split-pr-on-growth（区切りの PR だけがマージ済みの子は完了にしない）
+@test "split PR: a merged Refs PR alone does not complete an open child" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 MERGED "agent-review:passed" "$OK" "Refs #7"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" != *"完了"* ]] || return 1
+  [[ "$(row 7)" == *"子"*"区切りの PR #107 はマージ済み・残りを作業中"* ]] || return 1
+}
+
+# spec: split-pr-on-growth（最後の PR がマージされたら完了）
+@test "split PR: a newer merged Closes PR after a Refs PR completes the child" {
+  issue 7 open; issue 8 open; issue 9 open
+  pr 7 MERGED "" "$OK" "Refs #7" "2026-01-01T00:00:00Z"
+  pr 7 MERGED "" "$OK" "Closes #7" "2026-01-02T00:00:00Z"
+  run "$SCRIPT" 1
+  [[ "$(row 7)" == *"なし"*"完了"* ]] || return 1
+}
+
 @test "child without mark resumed shows the recorded value" {
   issue 7 open; issue 8 open; issue 9 open
   record 7 stopped

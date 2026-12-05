@@ -1251,3 +1251,46 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
   grep -F 'return-declaration.md' "$W_COMMON" | grep -qF '読' || return 1
   grep -F 'return-declaration.md' "$GATE" | grep -qF '読' || return 1
 }
+
+# spec: split-pr-on-growth（区切りの PR は Refs で issue を閉じず、archive しない）
+@test "worker/finish.md branches on the split PR line: no archive, Refs body, split-PR declaration" {
+  F="${ROLES}/worker/finish.md"
+  grep -qF '本体の再開指示に `区切りの PR: <k> 本目` の行がある' "$F" || return 1
+  grep -qF 'archive しない（手順 1 を飛ばす）。`tasks.md` に `- [ ]` が残っていることを理由に止まらない' "$F" || return 1
+  grep -qF 'PR は作業ブランチから今の HEAD（区切りの commit）で作る' "$F" || return 1
+  grep -qF '最初の参照を `Refs #<issue>`、`Closes`・`Fixes` を書かない' "$F" || return 1
+  grep -qF '`仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）`' "$F" || return 1
+}
+
+# spec: dev-workflow-pr-split「作業役は項目を単独でマージできる順に進め、項目ごとに commit を区切る」Scenario「手順書に書いてある」（#1958）
+@test "pr split (#1958): implement.md orders items, cuts commits per item, measures and returns two lines" {
+  for k in '単独でマージできる順' '`区切り: 項目 <番号>`' '項目の途中の変更を混ぜない' \
+           'pr-split-check.sh' '`区切り: <HEAD の 40 桁>`' '`区切りのきっかけ: <triggers の語を読点で>`' \
+           '測れなかった' '`区切りのきっかけ: 待ち`' '変えずに返せる場合だけ' \
+           'PR を自分で分けない' '区切りの PR が開いているあいだに W が起こされるのはその PR の直しのときだけ'; do
+    grep -qF -- "$k" "$W_IMPL" || { echo "missing in implement.md: $k"; return 1; }
+  done
+}
+
+# spec: dev-workflow-pr-split「作業役は段の切れ目の印のある項目を終えたら返す」Scenario「段の切れ目の印のある節を終えたら返す」（#1958）
+@test "pr split (#1958): an item marked as a stage break ends (3a) regardless of pr-split-check" {
+  grep -qF '見出しの末尾が `（段の切れ目）`' "$W_IMPL"
+  grep -qF '`pr-split-check.sh` の結果によらず' "$W_IMPL"
+  grep -qF '`区切りのきっかけ: 段の切れ目`' "$W_IMPL"
+  grep -qF '残りの項目が無ければ、印があっても今までどおり (3a) を終える' "$W_IMPL"
+}
+
+# spec: dev-workflow-pr-split「段の切れ目は作業役が項目に印を付けて見分ける」（#1958）
+@test "pr split (#1958): spec.md marks stage breaks from the record target and nothing otherwise" {
+  grep -qF '見出しの末尾に `（段の切れ目）`' "$W_SPEC"
+  grep -qF '切れ目で終わる項目の末尾に同じ印' "$W_SPEC"
+  grep -qF '記録先に段の切れ目が無ければ印を付けない' "$W_SPEC"
+}
+
+# spec: dev-workflow-escalation-tripwires「昇格トリップワイヤー3本の定義」の規模超過（#1958）
+@test "pr split (#1958): size tripwire continues in the same issue and leaves PR splits to the main agent" {
+  for f in "$W_COMMON" "${PLUGIN_DIR}/templates/escalation-tripwires.md"; do
+    grep -qF '同じ issue で続け、PR の区切りは本体が決める' "$f" || { echo "missing in $f"; return 1; }
+    if grep -qF '同じ PR で続け' "$f"; then echo "old wording in $f"; return 1; fi
+  done
+}
