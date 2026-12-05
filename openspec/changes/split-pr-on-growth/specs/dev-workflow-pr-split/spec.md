@@ -6,9 +6,18 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 
 - 項目を、先に入れても残りが壊れない順（単独でマージできる順）に並べて進める（SHALL）
 - 1 項目を終え、その項目のテストが通ったら、その項目の最後の commit のメッセージに `区切り: 項目 <番号>` の行を書いて commit を区切る（MUST）。項目の途中の変更を、`区切り:` の行のある commit に混ぜてはならない（MUST NOT）
+- 作業役は PR を自分で分けない（MUST NOT）。区切りの PR を出すかは本体が決める
+
+#### Scenario: 手順書に書いてある
+- **WHEN** `roles/worker/implement.md` を読む
+- **THEN** 単独でマージできる順に進めること、項目ごとに `区切り:` の行で commit を区切ること、区切りごとに `pr-split-check.sh` を走らせること、exit 2 で返すときの 2 行が書かれている
+
+### Requirement: 作業役は区切りごとにきっかけを測り、当たったら (3a) を終える
+
+develop の作業役（W）の実装の手順（`skills/develop/references/roles/worker/implement.md`）は、次を規定しなければならない（MUST）。
+
 - commit を区切るたびに `scripts/pr-split-check.sh` を走らせる（MUST）。exit 2 なら次の項目に進まず、(3a) をそこで終えて return し、return に `区切り: <HEAD の 40 桁>` と `区切りのきっかけ: <出力の triggers の語を読点で>` の行を書く（MUST）。exit 1 なら区切らずに続け、測れなかったことを return に書く（SHALL）
 - 実装の途中で主の返事・承認・実機の確認が要ると分かったとき、終えた項目の区切りがあれば、作業ツリーをその区切りの状態のまま変えずに返せる場合だけ `区切りのきっかけ: 待ち` で返す（SHALL）。項目の途中なら今までどおり返し、区切りの行は書かない
-- 作業役は PR を自分で分けない（MUST NOT）。区切りの PR を出すかは本体が決める
 
 #### Scenario: 項目の区切りで測って、当たらなければ続ける
 - **WHEN** W が項目 1 を終えてテストが通り、`区切り: 項目 1` の行を書いて commit し、`pr-split-check.sh` が exit 0 を返した
@@ -18,23 +27,13 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 - **WHEN** W が項目 2 の区切りで `pr-split-check.sh` を走らせ、exit 2 で triggers に `impl_lines` が出た
 - **THEN** W は項目 3 に進まず、1 行目 `工程完了: 実装＋verify` の return に `区切り: <HEAD>` と `区切りのきっかけ: impl_lines` の行を書いて返す
 
-#### Scenario: 手順書に書いてある
-- **WHEN** `roles/worker/implement.md` を読む
-- **THEN** 単独でマージできる順に進めること、項目ごとに `区切り:` の行で commit を区切ること、区切りごとに `pr-split-check.sh` を走らせること、exit 2 で返すときの 2 行が書かれている
-
 ### Requirement: 区切りのきっかけを 1 つのコマンドで測る
 
 `plugins/dev-workflow/scripts/pr-split-check.sh` は、作業ツリーで次を測り、1 行 JSON を stdout に出さなければならない（MUST）。
 
 - `impl_lines`: `git merge-base HEAD <base>`（既定の base は `origin/main`、`--base <ref>` で変える）から HEAD までの `git diff --numstat` の追加＋削除のうち、設定ファイルの除外パターンに当たるパスを除いた合計。バイナリ（`-`）は数えない
 - `impl_lines_limit`・`config_version`・`config_source`: 設定ファイルから読んだ上限・版・出典
-- `main_touched`: merge-base から HEAD までに変えたファイルと、merge-base から base までに変わったファイルの共通部分（パスの配列。並びはバイト順）
-- `head_is_boundary`: HEAD の commit メッセージに `^区切り: ` の行があり、作業ツリーに未コミットの変更が無いか
-- `triggers`: 当たったきっかけの語の配列。`impl_lines`（`impl_lines` が上限を超えた）と `main_touched`（`main_touched` が空でない）
-
-終了コードは 0（`triggers` が空）・2（`triggers` が空でない）・1（測れない: リポジトリの外、base が解決できない、設定ファイルが読めないか不正、`git` の失敗）とする（MUST）。exit 1 のときは stdout に `{"error": ...}` を出す。base の取得のため、既定では `git fetch origin <base のブランチ>` を 1 回行い、`--no-fetch` で省ける（SHALL）。このスクリプトは GitHub を読まず、PR も作らない（MUST NOT）。
-
-**守備範囲**: 入力は作業ツリーの git の履歴と設定ファイルだけである。拾う誤りは、上限を超えた差分に気づかずに 1 本の PR で続けること、触っているファイルへの main 側の変更に気づかずに続けることである。除外パターンがテストを完全に見分けること、rename を 1 件として数えることは完了条件にしない。
+- `triggers`: 当たったきっかけの語の配列。`impl_lines` が上限を超えたら `impl_lines` を入れる（`main_touched` の語は次の要件）
 
 #### Scenario: 上限を超えた実装の差分
 - **WHEN** 上限 10 の設定ファイルを `--config` で渡し、merge-base から HEAD までに `src/a.sh` を 8 行足し `tests/a.bats` を 30 行足した作業ツリーで実行し、次に `src/b.sh` を 5 行足して実行する
@@ -44,6 +43,13 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 - **WHEN** merge-base から HEAD までに `openspec/changes/x/tasks.md` と `plugins/dev-workflow/changes/1958.md` だけを変えた作業ツリーで実行する
 - **THEN** `impl_lines` は 0 で exit 0
 
+### Requirement: 区切りのきっかけのコマンドは main 側の変更と区切りの commit も出す
+
+`pr-split-check.sh` の 1 行 JSON は、次も出さなければならない（MUST）。
+
+- `main_touched`: merge-base から HEAD までに変えたファイルと、merge-base から base までに変わったファイルの共通部分（パスの配列。並びはバイト順）。空でなければ `triggers` に `main_touched` を入れる
+- `head_is_boundary`: HEAD の commit メッセージに `^区切り: ` の行があり、作業ツリーに未コミットの変更が無いか
+
 #### Scenario: 触っているファイルを main の側でも変えた
 - **WHEN** 作業ブランチが `src/a.sh` を変え、base の側でも分岐のあとに `src/a.sh` と `src/c.sh` を変えた commit が入っている
 - **THEN** `main_touched` は `["src/a.sh"]`、`triggers` に `main_touched` が入り exit 2
@@ -51,6 +57,12 @@ develop の作業役（W）の実装の手順（`skills/develop/references/roles
 #### Scenario: 区切りの commit かどうか
 - **WHEN** HEAD の commit メッセージに `区切り: 項目 2` の行があり作業ツリーがきれいな場合と、同じ HEAD で未コミットの変更がある場合に実行する
 - **THEN** `head_is_boundary` は前者で true、後者で false
+
+### Requirement: pr-split-check.sh の終了コードと守備範囲
+
+`plugins/dev-workflow/scripts/pr-split-check.sh` の終了コードは 0（`triggers` が空）・2（`triggers` が空でない）・1（測れない: リポジトリの外、base が解決できない、設定ファイルが読めないか不正、`git` の失敗）とする（MUST）。exit 1 のときは stdout に `{"error": ...}` を出す。base の取得のため、既定では `git fetch origin <base のブランチ>` を 1 回行い、`--no-fetch` で省ける（SHALL）。このスクリプトは GitHub を読まず、PR も作らない（MUST NOT）。
+
+**守備範囲**: 入力は作業ツリーの git の履歴と設定ファイルだけである。拾う誤りは、上限を超えた差分に気づかずに 1 本の PR で続けること、触っているファイルへの main 側の変更に気づかずに続けることである。除外パターンがテストを完全に見分けること、rename を 1 件として数えることは完了条件にしない。
 
 #### Scenario: 測れない
 - **WHEN** 設定ファイルの上限が数でない、または base が存在しない
@@ -77,11 +89,13 @@ develop の本体は、次の 4 つのきっかけのどれかに当たり、切
 3. main の変更: `pr-split-check.sh` の `triggers` に `main_touched` がある
 4. PR トークン上限: `pr-token-measure.sh` が exit 2 を返した（上限を上げる前に見る）
 
-本体は W の return に `区切り:` の行があったら、`pr-split-check.sh` を自分で走らせ直して確かめる（MUST）。区切りの PR は `段: finish` の W に、再開指示に `区切りの PR: <k> 本目` の行を書いて作らせる（SHALL）。PR トークン上限を上げるのは、切れる区切りが無いときだけとする（MUST）。子を作る時点で書かれた段の切れ目（別 issue で足すと記録先に書かれたもの、段の関係の記録）では、きっかけが無くても区切りの PR を出す（MUST）。
-
 #### Scenario: 待つ前に終えた分を出す
 - **WHEN** (3a) の return が `画面確認: 要る` で、W の return に `区切り:` の行があり、HEAD が区切りで残りの項目がある
 - **THEN** 本体は画面確認を待つ前に、終えた項目までを区切りの PR にしてゲートに通す
+
+### Requirement: 本体は区切りを確かめて出させ、上限を上げるのは区切りが無いときだけにする
+
+本体は W の return に `区切り:` の行があったら、`pr-split-check.sh` を自分で走らせ直して確かめる（MUST）。区切りの PR は `段: finish` の W に、再開指示に `区切りの PR: <k> 本目` の行を書いて作らせる（SHALL）。PR トークン上限を上げるのは、切れる区切りが無いときだけとする（MUST）。子を作る時点で書かれた段の切れ目（別 issue で足すと記録先に書かれたもの、段の関係の記録）では、きっかけが無くても区切りの PR を出す（MUST）。
 
 #### Scenario: 区切りが無ければ上限を上げる経路へ
 - **WHEN** `pr-token-measure.sh` が exit 2 を返し、`pr-split-check.sh` の `head_is_boundary` が false である
