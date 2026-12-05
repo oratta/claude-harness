@@ -35,7 +35,7 @@
 
 ## Impact
 
-- 手順書: `plugins/dev-workflow/skills/develop/SKILL.md`、`skills/develop/references/epic-granularity.md`・`pr-token-budget.md`・`epic-loop.md`・`roles/worker/common.md`・`roles/worker/spec.md`・`gate-result.md`・`handover.md`・`epic-stop.md`・`plugins/dev-workflow/references/ci-watch.md`・`roles/worker/implement.md`・`roles/worker/finish.md`、`plugins/dev-workflow/templates/escalation-tripwires.md`、`plugins/dev-workflow/references/pr-body-format.md`、`plugins/dev-workflow/skills/pr-review-gate/stages/prepare.md`・`stages/pass.md`・`declarations.md`
+- 手順書: `plugins/dev-workflow/skills/develop/SKILL.md`、`skills/develop/references/epic-granularity.md`・`pr-token-budget.md`・`epic-loop.md`・`roles/worker/common.md`・`roles/worker/spec.md`・`gate-result.md`・`handover.md`・`epic-stop.md`・`epic-merge-wait.md`・`plugins/dev-workflow/references/ci-watch.md`・`roles/worker/implement.md`・`roles/worker/finish.md`、`plugins/dev-workflow/templates/escalation-tripwires.md`、`plugins/dev-workflow/references/pr-body-format.md`、`plugins/dev-workflow/skills/pr-review-gate/stages/prepare.md`・`stages/pass.md`・`declarations.md`
 - スクリプト: `plugins/dev-workflow/scripts/pr-split-check.sh`（新規）、`plugins/dev-workflow/scripts/epic-status.sh`
 - 設定: `plugins/dev-workflow/references/pr-split-thresholds.json`（新規）
 - テスト: `plugins/dev-workflow/tests/pr-split-check.bats`（新規）、`tests/epic-status.bats`、`tests/epic-dispatch.bats`、手順書の文言を確かめる bats
