@@ -79,8 +79,21 @@
 - **THEN** マージ依頼の前に `ci-watch.md` の見張りで `ready` を受けていることが条件として書かれている
 
 ### Requirement: skills 配下からの ci-watch.md の参照はその場所から解決できる
-`plugins/dev-workflow/skills/` 配下の文書が共有の CI の見張りの手順を指すときは、その文書のディレクトリから解決できる相対リンク、または `plugins/dev-workflow/references/ci-watch.md` のリポジトリ相対パスで書かなければならない（MUST）。その文書の場所から読むと存在しない `references/ci-watch.md` の書き方をしてはならない（MUST NOT）。回帰検査は `skills/` 配下の全文書を対象に、この書き方が無いことと、リンクが実在のファイルに解決することを確かめる（MUST）。
+`plugins/dev-workflow/skills/` 配下の文書が共有の CI の見張りの手順をパスで指すときは、その文書のディレクトリから解決できる相対リンク（例: `../../../references/ci-watch.md`）で書かなければならない（MUST）。この change で直す参照と新しく書く参照は相対リンクにする（MUST）。既存のリポジトリ相対の `plugins/dev-workflow/references/ci-watch.md`（`gate-result.md`・`pr-review-gate/stages/pass.md` の一部）は変えないが、この change では新しく使わない。その文書の場所から読むと存在しない `references/ci-watch.md` の書き方をしてはならない（MUST NOT）。
+
+#### Scenario: 直した参照は相対リンクになる
+- **WHEN** この change で直した `skills/` 配下の `ci-watch.md` への参照を読む
+- **THEN** その文書のディレクトリからの相対リンクで、実在の `plugins/dev-workflow/references/ci-watch.md` に解決する
+
+### Requirement: 回帰検査は skills 配下の解決しない ci-watch.md の参照で落ちる
+回帰検査は `plugins/dev-workflow/skills/` 配下の全 Markdown から、`/` を含むパスで `ci-watch.md` を指す参照（Markdown リンクの行き先とバッククォートのパス）を集め、その文書の場所からかリポジトリの根から実在のファイルに解決しないものが 1 件でもあれば落ちなければならない（MUST）。リポジトリ相対の `plugins/dev-workflow/references/ci-watch.md` は根から解決するので通す。
+
+守備範囲: 拾いたい誤りは、その文書の場所から存在しないパスで `ci-watch.md` を指すこと。パスを持たない裸の言及（「`ci-watch.md` の 2」のような節番号つきの呼び名）は `/` を含まないので集めず通す。`skills/` の外の文書、`ci-watch.md` 以外の参照、言い換えた表記の誤りは対象外で、穴を塞ぎ切ることを完了条件にしない。
 
 #### Scenario: 存在しないパスの参照が残らない
-- **WHEN** 回帰検査が `plugins/dev-workflow/skills/` 配下の文書から `ci-watch.md` への参照を集める
-- **THEN** 各参照はその文書の場所かリポジトリの根から実在の `plugins/dev-workflow/references/ci-watch.md` に解決し、解決できない参照が 1 件でもあれば検査が落ちる
+- **WHEN** 回帰検査が `skills/` 配下の文書から `/` を含むパスで `ci-watch.md` を指す参照を集める
+- **THEN** 解決できない参照が 1 件でもあれば検査が落ち、出力にその文書のパスが出る
+
+#### Scenario: 裸の言及は通す
+- **WHEN** `skills/` 配下の文書が「`ci-watch.md` の 2」のように `/` を含まない名前だけで節を指す
+- **THEN** 検査はその言及を集めず、落とさない

@@ -11,10 +11,10 @@ Codex を本体（指揮役）にした develop は、ゲート合格のあと C
 ## What Changes
 
 - ゲート合格のあとは、どの本体でも先に `references/ci-watch.md` の手順で見張りを始め、`ready` を受けてからマージ待ち・マージ依頼に進む、と `codex.md` の nested の子の通常ターンと `epic-child-stop.md` のマージ依頼の文に書く。見張りが要らない形（CI の workflow が無いリポジトリなど）も `ci-watch.sh wait` の決着（`settled` → `next` → `ready`）で判断し、本体が文面だけで飛ばさない
-- `skills/` 配下の文書が共有の `ci-watch.md` を指すときは、その文書の場所から解決できる相対リンク（または `plugins/dev-workflow/references/ci-watch.md` のリポジトリ相対パス）で書く。対象は `epic-child-stop.md`・`parent-pass-criteria.md`・`epic-merge-wait.md`・`pr-review-gate/stages/pass.md` の該当箇所
+- `skills/` 配下の文書が共有の `ci-watch.md` を指すときは、その文書の場所から解決できる相対リンクで書く（既存のリポジトリ相対の表記は変えない）。対象は `epic-child-stop.md`・`parent-pass-criteria.md`・`epic-merge-wait.md`・`pr-review-gate/stages/pass.md` の該当箇所
 - `ci-watch.md` の「3. 待ち方」を本体の種類に依らない書き方にし、Claude 本体（`run_in_background` と完了通知）と Codex 本体（前景で起動し、実行 handle で同じターンに回収）の待ち方を分けて書く。Codex 側の詳しい回収の仕方は `codex.md` に置き、`op:epic-watch` と同じ書き方にそろえる
 - 回帰検査を足す: `skills/` 配下の文書にある `ci-watch.md` への参照がその場所から解決できること、`codex.md` に CI の見張りの待ち方とゲート合格後の順序が書かれていること
-- `plugins/dev-workflow/README.md` の「実機で確認後に #1917 に記録する」を、指揮役の Codex の既定（`gpt-6.2-sol`、推論の強さは既定）と根拠（#1917 の消費の表）に置き換える
+- `plugins/dev-workflow/README.md` の「実機で確認後に #1917 に記録する」を、指揮役の Codex の既定（`gpt-6.2-sol`、推論の強さは既定）と根拠に置き換える。根拠の消費の表は #1917 の記録先コメントにしか無いので、`changes/1917.md` に節として写し、README はその節を指す
 - `plugins/dev-workflow/docs/codex-develop.md` の試験の準備に、一時 home の `config.toml` で自動コンパクトの閾値（`model_auto_compact_token_limit`）を小さくして、コンパクトのあと手順書を読み直して続けられるかを確かめる手順を 1 段落足す
 - `plugins/dev-workflow/changes/1917.md` に 4 本目の分を足す
 
