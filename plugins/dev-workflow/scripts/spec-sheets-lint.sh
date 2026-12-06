@@ -55,7 +55,14 @@ for line in index:
 for t in pointed:
     if not os.path.isfile(os.path.join(specs, t)):
         bad.append('specs/index.md: 地図が指す紙が無い: %s' % t)
+# 1 行目が # 仕様の目次 ちょうどなら 2 段の目次（spec-setup.sh が書く）。分野の行は - <分野> — <dir>/
+two_level = bool(index) and index[0].rstrip() == '# 仕様の目次'
+areas = [m.group(1) for m in (re.match(r'^- (\S+) — \S+/$', l.rstrip()) for l in index) if m]
 sheets = sorted(n for n in os.listdir(specs) if n.endswith('.md') and n != 'index.md' and os.path.isfile(os.path.join(specs, n)))
+if two_level:
+    # 2 段の目次では、指された紙と <分野>- で始まる紙だけを見る（手書きの紙は見ない）
+    sheets = [n for n in sheets if n in pointed or any(n.startswith(a + '-') for a in areas)]
+entries = {}
 for n in sheets:
     rel = 'specs/' + n
     if n not in pointed:
@@ -67,6 +74,16 @@ for n in sheets:
     for s in SECTIONS:
         if s not in heads:
             bad.append('%s: 節が無い: %s' % (rel, s))
+    in_entry = False
+    for line in lines:
+        if line.startswith('## '):
+            in_entry = line.rstrip() == '## 入口'
+            continue
+        m = re.match(r'^- ([^\s（]+)', line) if in_entry else None
+        if m:
+            entries.setdefault(m.group(1), [])
+            if rel not in entries[m.group(1)]:
+                entries[m.group(1)].append(rel)
     inside = False
     for no, line in enumerate(lines, 1):
         if line.startswith('## '):
@@ -93,6 +110,9 @@ for n in sheets:
                 continue
             if not ok:
                 bad.append('%s:%d: %s に名前のテストが無い: 「%s」' % (rel, no, path, name))
+for path, owners in sorted(entries.items()):
+    if len(owners) > 1:
+        bad.append('%s: 同じ入口のファイル: %s' % ('・'.join(owners), path))
 for b in bad:
     print(b)
 sys.exit(1 if bad else 0)
