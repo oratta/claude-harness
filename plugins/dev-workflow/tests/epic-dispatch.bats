@@ -12418,6 +12418,8 @@ TOML
   done
 }
 
+CODEX_TRIAL_ENV_LINE='環境変数は `printenv` / `env` で読まず、`echo "${名前:-unset}"` で 1 つずつ読む。'
+
 codex_trial_proof() {
   export EPIC_DISPATCH_CODEX_VERIFIED_JSON="$BATS_TEST_TMPDIR/candidate proof/verified.json"
   mkdir -p "${EPIC_DISPATCH_CODEX_VERIFIED_JSON%/*}"
@@ -12435,6 +12437,11 @@ assert_codex_trial_prompt() {
   grep -Fx "worker_run=$BATS_TEST_TMPDIR/candidate source/plugins/dev-workflow/scripts/codex-worker.py" "$input"
   [ "$(grep -Fc 'references/codex-trial-start.md' "$input")" -eq 1 ]
   grep -F '実読込 dev-workflow' "$input"
+  local env_line start_line
+  env_line="$(grep -nFx "$CODEX_TRIAL_ENV_LINE" "$input" | cut -d: -f1)"
+  start_line="$(grep -nF 'references/codex-trial-start.md' "$input" | cut -d: -f1)"
+  [ "$(grep -cFx "$CODEX_TRIAL_ENV_LINE" "$input")" -eq 1 ]
+  [ "$env_line" -lt "$start_line" ]
 }
 
 @test "Codex trial: explicit missing proof fails before Orca terminal changes" {
@@ -12505,6 +12512,7 @@ assert_tmux_codex_launch_and_relaunch() {
       "$CODEX_FIXTURE_HOME/sessions/rollout-fixture-$old.jsonl" > "$STUB_CFG/trial-input"
     grep -F '$develop' "$STUB_CFG/trial-input"
     [ "$(grep -Fc 'references/codex-trial-start.md' "$STUB_CFG/trial-input")" -eq 0 ]
+    [ "$(grep -Fc 'echo "${名前:-unset}"' "$STUB_CFG/trial-input")" -eq 0 ]
   fi
   assert_codex_child_guards
   assert_codex_comparison
@@ -12553,6 +12561,7 @@ assert_tmux_codex_launch_and_relaunch() {
     assert_codex_trial_prompt "$STUB_CFG/trial-input" 'https://github.com/oratta/claude-harness/issues/11'
   else
     [ "$(grep -Fc 'references/codex-trial-start.md' "$STUB_CFG/trial-input")" -eq 0 ]
+    [ "$(grep -Fc 'echo "${名前:-unset}"' "$STUB_CFG/trial-input")" -eq 0 ]
   fi
   [ "$(rec_get 11 codex_account)" = fixture ]
   [ "$(rec_get 11 codex_home)" = "$CODEX_FIXTURE_HOME" ]

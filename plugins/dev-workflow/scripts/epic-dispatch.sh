@@ -818,8 +818,9 @@ codex_launch_attempt() {
   if [ -n "${codex_trial_fields:-}" ]; then
     local repo number suffix
     repo="$(es_get "$rec" repo)" && number="$(es_get "$rec" number)" || return 1
-    suffix="$(printf '\n%s\nrecord_url=https://github.com/%s/issues/%s\n実読込 dev-workflow plugin root の references/codex-trial-start.md を読み、環境確認、固定照合、開始時の版検査、委譲の順に進む。' \
-      "$codex_trial_fields" "$repo" "$number")"
+    suffix="$(printf '\n%s\nrecord_url=https://github.com/%s/issues/%s\n%s\n実読込 dev-workflow plugin root の references/codex-trial-start.md を読み、環境確認、固定照合、開始時の版検査、委譲の順に進む。' \
+      "$codex_trial_fields" "$repo" "$number" \
+      '環境変数は `printenv` / `env` で読まず、`echo "${名前:-unset}"` で 1 つずつ読む。')"
     if [ "$mode" = start ]; then text+="$suffix"; else prompt+="$suffix"; fi
   fi
   if [ "$mode" = deliver ]; then saved_account="$(es_get "$rec" codex_account)"; fi
