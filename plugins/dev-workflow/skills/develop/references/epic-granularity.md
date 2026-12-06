@@ -141,6 +141,15 @@ W の return の `区切りのきっかけ:` に `段の切れ目` があれば�
 6. マージを待って止まるとき（ラベルで人が押すマージ・自動マージの仕組みが無い・見張りの打ち切り・エピックの子が親のマージ判断を待つとき）は、止まる前に `references/handover.md` の引き継ぎ（待ち理由 `区切りの PR のマージ`・ラベルの付け先 `なし`・「次に起こす役割」は「区切りの PR #<P> のマージ後、`git fetch origin` と `git merge origin/main` のあと W を `段: implement` で残りの項目へ進める」）を書き、主に頼む文のアクションの行に「マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ」と書く。同じセッションで「続けて」と打たれたときも、handover.md の区切りの PR のマージの分岐（PR の state で分ける）を通す
 7. きっかけが `待ち` なら、区切りの PR をゲートに通したあと、W の return の問いを今までどおり主に問う。引き継ぎはその問いの場面で 1 件だけ書き、区切りの PR の URL を添える。残りの項目への再開は、マージと主の答えの両方がそろってから行う
 
+### 2 つの数字を決め直す
+
+まとめる上限（`references/epic-granularity-coefficients.json` の `merge_line_limit`）と区切る上限（`references/pr-split-thresholds.json` の `impl_lines_limit`）は実績から決め直す仮の値で、集計は数字を自動では変えない。主か親が決め直すときは次の順に進む。
+
+1. 集計を出す: `python3 scripts/develop-record-summary.py --repo <owner/repo> [--repo …] [--since YYYY-MM-DD] [--until YYYY-MM-DD]`（dev-workflow の scripts）。入力は記録先の `develop 実績: ` の 1 行だけで、`scripts/develop-record.py write` が最後の PR のマージのあとに書く（SKILL.md「ループの終わり」と `epic-loop.md` 手順 4）
+2. 見る表: `merge_line_limit` は表 2（まとめた子の実際と見込みの差。合計の差が負ならまとめた方が安い）と表 4、`impl_lines_limit` は表 1（帯ごとの総トークン・止まっていた時間・停止の回数の中央値）と表 4。表 4 は見積もりの上限を実際の実装の行数の帯に当てはめるので、表 3 の倍率と合わせて読む。`少ない` と出た帯だけを根拠に数字を動かさない
+3. 根拠を残す: 集計の出力を記録先（エピックか決め直しの issue）のコメントに貼る
+4. 設定ファイルを直す: `merge_line_limit` なら `merge_line_limit_source`（3 のコメントの URL）と `merge_line_limit_basis`（どの表のどの数字で決めたか）を、`impl_lines_limit` なら `source`（3 のコメントの URL）・`basis`・`revisit`（次に見直す条件）・`version` を合わせて直し、PR にする
+
 ## 既存 issue を代表子へ集約する
 
 1. 着手済み（W・worktree・未マージ PR・状態記録がある）issue は自動集約しない。完了を待つか、除外理由を親へ記録する。既存セッションを移し替えない。
