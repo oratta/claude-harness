@@ -10982,7 +10982,7 @@ no_touch() {
   [ "$(calls '^judge ')" -eq 0 ]
 }
 
-@test "wait owner-away: an owner question older than the default 3600s is reported once and touches nothing" {
+@test "wait owner-away: an owner question older than the threshold is reported once and touches nothing" {
   make_stub orca
   put_record 11
   put_transcript 90 150001
@@ -11000,15 +11000,15 @@ no_touch() {
   no_touch
 }
 
-@test "wait owner-away: the default is 3600 seconds" {
+@test "wait owner-away: the default is 1800 seconds" {
   make_stub orca
   put_record 11
   put_turn 11 owner 主の返事待ち
-  age_turn 11 3500
+  age_turn 11 1700
   unset EPIC_DISPATCH_OWNER_AWAY_SEC
   away_wait
   [ "$output" = 'timeout 11' ]
-  age_turn 11 3700
+  age_turn 11 1900
   away_wait
   [ "$output" = 'owner-away 11' ]
 }
@@ -11039,6 +11039,125 @@ no_touch() {
     [ "$output" = 'timeout 11' ]
     no_touch
   done
+}
+
+# --- wait の短い確認（#2010）: 通常の間隔の待ちを EPIC_DISPATCH_FAST_INTERVAL 秒に刻み、記録だけを読む ---
+# sleep をスタブにして、<n> 回目の呼び出しで $STUB_CFG/sleep_hook_<n> を実行する（記録の書き換えを待ちの途中に起こす）
+hook_sleep() {
+  printf '%s\n' '#!/bin/bash' '{ printf sleep; printf " %q" "$@"; echo; } >> "$STUB_LOG"' \
+    'n=$(( $(cat "$STUB_CFG/sleepn" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB_CFG/sleepn"' \
+    '[ -e "$STUB_CFG/sleep_hook_$n" ] && bash "$STUB_CFG/sleep_hook_$n"; exit 0' > "$STUB_BIN/sleep"
+  chmod +x "$STUB_BIN/sleep"
+}
+# 子 <N> の記録を、<n> 回目の sleep のあとに「止まり」の記録へ差し替える（<子> <回数> [<送り手>]）
+stop_at_sleep() {
+  local n="$1" at="$2" sender="${3:-parent}" f
+  f="$(rec_of 1122 "$n")"
+  cp "$f" "$BATS_TEST_TMPDIR/before-$n.json"
+  put_turn "$n" "$sender"
+  cp "$f" "$BATS_TEST_TMPDIR/after-$n.json"
+  cp "$BATS_TEST_TMPDIR/before-$n.json" "$f"
+  printf 'cp %q %q\n' "$BATS_TEST_TMPDIR/after-$n.json" "$f" > "$STUB_CFG/sleep_hook_$at"
+}
+
+@test "wait fast check: a stop written during the interval is reported after the fast interval, not the full interval" {
+  make_stub orca
+  hook_sleep
+  put_record 11
+  put_turn 11 owner 作業報告
+  stop_at_sleep 11 3
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 100000 11
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+  [ "$(calls '^sleep 15$')" -eq 3 ]
+  [ "$(calls '^sleep 300$')" -eq 0 ]
+}
+
+@test "wait fast check: a done mark of a --watch-done child ends the interval early" {
+  make_stub orca
+  hook_sleep
+  put_record 11
+  put_record 12
+  cp "$(rec_of 1122 12)" "$BATS_TEST_TMPDIR/before-12.json"
+  jq -c '.status = "done"' "$BATS_TEST_TMPDIR/before-12.json" > "$BATS_TEST_TMPDIR/after-12.json"
+  printf 'cp %q %q\n' "$BATS_TEST_TMPDIR/after-12.json" "$(rec_of 1122 12)" > "$STUB_CFG/sleep_hook_2"
+  gh_seq 11 open
+  gh_seq 12 open
+  run dispatch wait --watch-stopped --watch-done 12 --timeout 100000 11
+  [ "$status" -eq 0 ]; [ "$output" = 'done 12' ]
+  [ "$(calls '^sleep 15$')" -eq 2 ]
+}
+
+@test "wait fast check: the short checks call no gh, judge or orca; only full passes call gh" {
+  make_stub orca
+  hook_sleep
+  put_record 11
+  put_turn 11 owner 作業報告
+  stop_at_sleep 11 25
+  gh_seq 11 open
+  : > "$STUB_LOG"
+  run dispatch wait --watch-stopped --resolve 400 --timeout 100000 11
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+  [ "$(calls '^sleep 15$')" -eq 25 ]
+  # 全体の確認は 3 回（初め・1 回目の待ちのあと・早められた回）。子の state の確認は全体の確認ごとの 1 回だけで、
+  # 短い確認の 22 回は gh を呼ばない（残りの gh は止まりが出たあとの --resolve の判断の材料の読み取り）
+  [ "$(calls '^gh api repos/.*issues/11 --jq \.state$')" -eq 3 ]
+  [ "$(calls '^judge ')" -eq 0 ]
+  [ "$(calls '^orca terminal ')" -eq 0 ]
+}
+
+@test "wait fast check: a child that keeps matching but reports nothing does not cut the interval, a new stopped child does" {
+  make_stub orca
+  hook_sleep
+  put_record 11
+  put_turn 11 owner 主の返事待ち
+  age_turn 11 3700
+  put_chat 11 s2 "$(said d1 "$(ago 3800)" '前のセッションの続き')" "$(chat_line user "$(ago 60 | sed 's/Z$/.500Z/')" '新しいセッションで再開した')"
+  put_record 12
+  put_turn 12 owner 作業報告
+  stop_at_sleep 12 4
+  gh_seq 11 open
+  gh_seq 12 open
+  EPIC_DISPATCH_OWNER_AWAY_SEC=3600 run dispatch wait --watch-stopped --timeout 100000 11 12
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 12' ]
+  [ "$(calls '^sleep 15$')" -eq 4 ]
+  [ "$(rec_get 11 owner_away_told)" = null ]
+}
+
+@test "wait fast check: EPIC_DISPATCH_FAST_INTERVAL 0 sleeps the whole interval, and an invalid value is a usage error" {
+  make_stub orca
+  hook_sleep
+  put_record 11
+  put_turn 11 owner 作業報告
+  stop_at_sleep 11 1
+  gh_seq 11 open
+  EPIC_DISPATCH_FAST_INTERVAL=0 run dispatch wait --watch-stopped --interval 100 --timeout 100000 11
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+  [ "$(calls '^sleep 100$')" -eq 1 ]
+  [ "$(calls '^sleep 15$')" -eq 0 ]
+  EPIC_DISPATCH_FAST_INTERVAL=abc run dispatch wait --watch-stopped --interval 100 --timeout 100000 11
+  [ "$status" -eq 1 ]
+}
+
+@test "wait fast check: no slicing without --watch-stopped, with --interval 0, or when the interval is not longer than the fast interval" {
+  make_stub orca
+  hook_sleep
+  put_record 11
+  gh_seq 11 open closed
+  run dispatch wait --interval 100 --timeout 100000 11
+  [ "$status" -eq 0 ]; [ "$output" = 'closed 11' ]
+  [ "$(calls '^sleep 100$')" -eq 1 ]
+  [ "$(calls '^sleep 15$')" -eq 0 ]
+  : > "$STUB_LOG"
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --interval 0 --timeout 0 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  [ "$(calls '^sleep ')" -eq 0 ]
+  : > "$STUB_LOG"
+  gh_seq 11 open closed; printf '0\n' > "$STUB_CFG/ghcount_11"
+  run dispatch wait --watch-stopped --interval 10 --timeout 100000 11
+  [ "$output" = 'closed 11' ]
+  [ "$(calls '^sleep 10$')" -eq 1 ]
 }
 
 @test "wait owner-away: a child resumed in a new session with a newer owner input is not reported and nothing is written" {
