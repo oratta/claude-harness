@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 #
-# spec-flow.sh（issue #1977・#2000）— 記録先のコメントと目次の有無から、仕様化の流れ（scenario / openspec）とセットアップの要否を決める。
+# spec-flow.sh（issue #1977）— 記録先のコメントとリポジトリの地図から、仕様化の流れ（scenario / openspec）を決める。
 # spec: dev-workflow-scenario-flow「流れは記録先とリポジトリの状態から決める」「流れの決め方の守備範囲」
 
 setup() {
