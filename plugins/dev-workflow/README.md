@@ -126,7 +126,7 @@ export CLAUDE_HARNESS_DEV_DIR="<比較用 Git checkout の絶対パス>"
 CODEX_HOME="<確認済みホームの絶対パス>" codex
 ```
 
-無人印 `DEV_WORKFLOW_UNATTENDED` が trim 後に空でも `0` でもなければ、sbscllm は Codex の取得・選択を止め、適格な Claude だけを使う。無人の Codex 制限を外すのは歯止め整備後。指揮役のモデル・推論の推奨設定は Orca で計測した消費を根拠に決める。二つの実アカウントでの選択結果とともに、実機で確認後に #1917 に記録する。
+無人印 `DEV_WORKFLOW_UNATTENDED` が trim 後に空でも `0` でもなければ、sbscllm は Codex の取得・選択を止め、適格な Claude だけを使う。無人の Codex 制限を外すのは歯止め整備後。指揮役（Codex 本体）の既定はモデル `gpt-6.2-sol`、推論の強さは既定のままとする。根拠は Orca で計測した消費で、本体 4 件とも 1 回の入力の最大が窓の 3 割未満・自動コンパクト 0 回・週の使用率の増分 0〜2 % だった（[changes/1917.md の「指揮役（Codex 本体）の消費の記録」](changes/1917.md)）。二つの実アカウントでの選択結果は未確認で、主の実アカウントを 2 つ登録したあとの実機で確かめる。
 
 ## references/（他プラグインと共有する契約）
 

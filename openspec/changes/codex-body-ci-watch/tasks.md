@@ -16,10 +16,10 @@
 
 ## 4. 既定・試験手順・記録
 
-- [ ] 4.1 `changes/1917.md` に節「指揮役（Codex 本体）の消費の記録」を足し、#1917 の記録先コメント https://github.com/oratta/claude-harness/issues/1917#issuecomment-7452577407 の同名の表（4 件の本体の thread・モデル・total_tokens・週の使用率・1 回の入力の最大・コンパクトの回数）と表の下の注記を写し、コメントの URL を添える。確認: `changes/1917.md` に見出し「指揮役（Codex 本体）の消費の記録」と `gpt-6.2-sol` が現れる。触る範囲: plugins/dev-workflow/changes/1917.md:79（末尾）
-- [ ] 4.2 README の「指揮役のモデル・推論の推奨設定は…実機で確認後に #1917 に記録する」を、指揮役の Codex の既定（`gpt-6.2-sol`、推論の強さは既定）と根拠（4.1 で足した `changes/1917.md` の節へのリンク。入力の最大が窓の 3 割未満・コンパクト 0 回）に置き換える。二つの実アカウントでの選択結果は未確認のまま残す旨を保つ。確認: README に `gpt-6.2-sol` と `changes/1917.md` の節へのリンクがあり、リンク先の見出しが実在し、「実機で確認後に #1917 に記録する」が無い。触る範囲: plugins/dev-workflow/README.md:129
-- [ ] 4.3 `docs/codex-develop.md` の試験の準備（一時 home の `config.toml` に信頼を登録する段落の近く）に、自動コンパクトを起こす試行のときだけ一時 home の `config.toml` に `model_auto_compact_token_limit` を入れる段落を足す。値は試行のときに直近の記録（4.1 の節）の 1 回の入力の最大を見て、それより小さく決める（今の記録では約 12 万未満）。コンパクトの回数とコンパクトのあと手順書を読み直して続けられたかを記録すること、通常の home の設定は変えないことを書く。確認: 該当段落があり、`model_auto_compact_token_limit` が現れる。文書を照合している既存の検査（`plugins/dev-workflow/tests/test_codex_worktree_docs.py` など）が通る。触る範囲: plugins/dev-workflow/docs/codex-develop.md:393-405
-- [ ] 4.4 `changes/1917.md` に 4 本目の分（原因 3 つと直した箇所、README の既定、試験手順の追記、自動コンパクトの試行と Codex 本体の CI 見張りの並びは本体がマージ後の実機で確かめること）を足す。確認: 節が増えている。触る範囲: plugins/dev-workflow/changes/1917.md（4.1 のあとの末尾）
+- [x] 4.1 `changes/1917.md` に節「指揮役（Codex 本体）の消費の記録」を足し、#1917 の記録先コメント https://github.com/oratta/claude-harness/issues/1917#issuecomment-7452577407 の同名の表（4 件の本体の thread・モデル・total_tokens・週の使用率・1 回の入力の最大・コンパクトの回数）と表の下の注記を写し、コメントの URL を添える。確認: `changes/1917.md` に見出し「指揮役（Codex 本体）の消費の記録」と `gpt-6.2-sol` が現れる。触る範囲: plugins/dev-workflow/changes/1917.md:79（末尾）
+- [x] 4.2 README の「指揮役のモデル・推論の推奨設定は…実機で確認後に #1917 に記録する」を、指揮役の Codex の既定（`gpt-6.2-sol`、推論の強さは既定）と根拠（4.1 で足した `changes/1917.md` の節へのリンク。入力の最大が窓の 3 割未満・コンパクト 0 回）に置き換える。二つの実アカウントでの選択結果は未確認のまま残す旨を保つ。確認: README に `gpt-6.2-sol` と `changes/1917.md` の節へのリンクがあり、リンク先の見出しが実在し、「実機で確認後に #1917 に記録する」が無い。触る範囲: plugins/dev-workflow/README.md:129
+- [x] 4.3 `docs/codex-develop.md` の試験の準備（一時 home の `config.toml` に信頼を登録する段落の近く）に、自動コンパクトを起こす試行のときだけ一時 home の `config.toml` に `model_auto_compact_token_limit` を入れる段落を足す。値は試行のときに直近の記録（4.1 の節）の 1 回の入力の最大を見て、それより小さく決める（今の記録では約 12 万未満）。コンパクトの回数とコンパクトのあと手順書を読み直して続けられたかを記録すること、通常の home の設定は変えないことを書く。確認: 該当段落があり、`model_auto_compact_token_limit` が現れる。文書を照合している既存の検査（`plugins/dev-workflow/tests/test_codex_worktree_docs.py` など）が通る。触る範囲: plugins/dev-workflow/docs/codex-develop.md:393-405
+- [x] 4.4 `changes/1917.md` に 4 本目の分（原因 3 つと直した箇所、README の既定、試験手順の追記、自動コンパクトの試行と Codex 本体の CI 見張りの並びは本体がマージ後の実機で確かめること）を足す。確認: 節が増えている。触る範囲: plugins/dev-workflow/changes/1917.md（4.1 のあとの末尾）
 
 ## 5. 検証
 
