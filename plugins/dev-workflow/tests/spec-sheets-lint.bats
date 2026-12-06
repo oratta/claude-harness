@@ -117,3 +117,66 @@ sheet() {
   grep -q '通ることを許す' "$BATS_TEST_TMPDIR/head"
   grep -q '塞ぎ切ることを完了条件にしない' "$BATS_TEST_TMPDIR/head"
 }
+
+# --- 2 段の目次（issue #2000）---
+
+# 2 段の目次: 1 行目が # 仕様の目次 ちょうど
+index2() { printf '# 仕様の目次\n\n説明。\n\n' > "$ROOT/specs/index.md"; printf '%s\n' "$@" >> "$ROOT/specs/index.md"; }
+
+@test "spec-sheets-lint: a two-level index with sheets and a no-sheet line passes" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  mv "$ROOT/specs/area.md" "$ROOT/specs/x-area.md"
+  index2 '- x — plugins/x/' '  - [領域](x-area.md)' '- y — plugins/y/' '  - 仕様書はまだない'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 0 ]
+}
+
+@test "spec-sheets-lint: a two-level index ignores hand-written sheets not named after an area" {
+  index2 '- x — plugins/x/' '  - 仕様書はまだない'
+  printf '# 手書き\n' > "$ROOT/specs/notes.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 0 ]
+}
+
+@test "spec-sheets-lint: a two-level index without areas passes with hand-written sheets" {
+  index2
+  printf '# 手書き\n' > "$ROOT/specs/api.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 0 ]
+}
+
+@test "spec-sheets-lint: a two-level index still checks unpointed sheets named after an area" {
+  index2 '- x — plugins/x/' '  - 仕様書はまだない'
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  mv "$ROOT/specs/area.md" "$ROOT/specs/x-area.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'specs/x-area.md'
+}
+
+@test "spec-sheets-lint: two sheets with the same entry file fail" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  cp "$ROOT/specs/area.md" "$ROOT/specs/other.md"
+  printf -- '- [別](other.md) — plugins/x/SKILL.md\n' >> "$ROOT/specs/index.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -F 'plugins/x/SKILL.md' | grep -F 'specs/area.md' | grep -qF 'specs/other.md'
+}
+
+@test "spec-sheets-lint: an entry line is compared by its path before a note" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  sed 's|^- plugins/x/SKILL.md$|- plugins/x/SKILL.md（Step B）|' "$ROOT/specs/area.md" > "$ROOT/specs/other.md"
+  printf -- '- [別](other.md) — plugins/x/SKILL.md\n' >> "$ROOT/specs/index.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qF '同じ入口のファイル'
+}
+
+@test "spec-sheets-lint: the harness index is two-level and CLAUDE.md and AGENTS.md point to it" {
+  head -1 "$REPO_ROOT/specs/index.md" | grep -qx '# 仕様の目次'
+  run bash "$SCRIPT" "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  local line='仕様（壊してはいけない決まりとそれを確かめるテスト）は `specs/index.md`（目次）からたどる。'
+  grep -qxF "$line" "$REPO_ROOT/CLAUDE.md"
+  grep -qxF "$line" "$REPO_ROOT/AGENTS.md"
+}

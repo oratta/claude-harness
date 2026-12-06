@@ -38,4 +38,3 @@ develop で回した作業の最後の PR がマージされるたびに、そ�
 - plugins/dev-workflow/skills/develop/SKILL.md
 - plugins/dev-workflow/skills/develop/references/epic-loop.md
 - plugins/dev-workflow/skills/develop/references/epic-subagent.md
-- plugins/dev-workflow/skills/develop/references/epic-granularity.md
