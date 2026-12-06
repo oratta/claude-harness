@@ -1,6 +1,23 @@
-# 仕様の地図
+# 仕様の目次
 
-領域ごとの紙を指す。紙には、その領域で壊してはいけない決まりと、それを確かめるテストだけを書く。シナリオの流れ（develop の `references/spec-decision.md` Step B）の変更は、仕上げで決まりをここから辿れる紙に足す。`openspec/specs/` はいままでの流れの変更だけが更新する（`openspec/specs/README.md`）。
+分野ごとに、その分野の仕様書を指す。仕様書には、その機能で壊してはいけない決まりと、それを確かめるテストだけを書く。分野はリポジトリの境目（パッケージ、無ければソースのある最上位のディレクトリ）から develop の `spec-setup.sh` が決め、仕様書の名前は `spec-setup.sh --name <入口のファイル>` が `specs/<分野>-<機能>.md` に決める。
 
-- [dev-workflow の仕様の流れ](dev-workflow-spec-flow.md) — plugins/dev-workflow/skills/develop/references/spec-decision.md
-- [dev-workflow の関係するテストの選び方](dev-workflow-related-tests.md) — plugins/dev-workflow/scripts/related-tests.sh
+- capability-registry — plugins/capability-registry/
+  - 仕様書はまだない
+- casting — plugins/casting/
+  - 仕様書はまだない
+- cost-ledger — plugins/cost-ledger/
+  - 仕様書はまだない
+- dev-workflow — plugins/dev-workflow/
+  - [dev-workflow の仕様の流れ](dev-workflow-spec-flow.md)
+  - [dev-workflow の関係するテストの選び方](dev-workflow-related-tests.md)
+- infra — plugins/infra/
+  - 仕様書はまだない
+- product-handover — plugins/product-handover/
+  - 仕様書はまだない
+- statusline — plugins/statusline/
+  - 仕様書はまだない
+- tool-defer — plugins/tool-defer/
+  - 仕様書はまだない
+- worktree — plugins/worktree/
+  - 仕様書はまだない
