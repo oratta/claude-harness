@@ -36,7 +36,7 @@
 | 対象 HEAD の CI | 結果の欄 |
 |---|---|
 | 成功 | ✅ と run の URL |
-| 結論がまだ無い（実行中、または Draft のため未実行） | 状態（と run があればその URL）と、合格後の CI の見張り（`plugins/dev-workflow/references/ci-watch.md`）で結論を確かめること。このまま手順 5 へ進んでよい |
+| 結論がまだ無い（実行中、または Draft のため未実行） | 状態（と run があればその URL）と、合格後の CI の見張り（[ci-watch.md](../../../references/ci-watch.md)）で結論を確かめること。このまま手順 5 へ進んでよい |
 | 既に失敗 | 成功の印を付けず、失敗した run の URL と、合格後の CI の見張りで直しに回すこと。合格処理は止めない |
 
 結論の無い CI や失敗した CI を成功として書かない。関係するテストと lint の結果は、作業者が PR に載せた証拠（コマンドと exit code）を使ってよい（その場合、結果の欄にはその証拠があるコメントの URL とコマンド・exit code を写し、自分で動かした形に書かない）。
@@ -201,10 +201,10 @@ gh api repos/$R/pulls/$N --jq .draft              # 実測確認（Draft）
 
 **合格後の CI の見張り**（上の実測確認が済んでから。手順 6 で合格しなかった PR には始めない）:
 
-- ゲートをメインセッションで回している場合: `plugins/dev-workflow/references/ci-watch.md` の手順で、`scripts/ci-watch.sh wait` を Bash ツールの [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で起動して見張りを始める
+- ゲートをメインセッションで回している場合: [ci-watch.md](../../../references/ci-watch.md) の手順で、`scripts/ci-watch.sh wait` を Bash ツールの [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で起動して見張りを始める
 - ゲートをサブエージェント（develop の G など）が回している場合: 見張りを始めずに `passed` を return し、呼び出し側の本体に見張りを任せる（サブエージェントは背景タスクの完了で起こされない）
 
-待ち方・`--unrelated` の基準・一手ごとの動き・直し方は `references/ci-watch.md` が正本で、ここには再掲しない。直しで commit が積まれたら、`agent-review:passed` を外したまま見張りを続けて CI のやり直し・再度の直しを済ませ、`ready` になってから、この PR のゲートを手順 1 から取り直す。取り直したゲートに合格するまでマージ待ち・マージ依頼に進まない。
+待ち方・`--unrelated` の基準・一手ごとの動き・直し方は [ci-watch.md](../../../references/ci-watch.md) が正本で、ここには再掲しない。直しで commit が積まれたら、`agent-review:passed` を外したまま見張りを続けて CI のやり直し・再度の直しを済ませ、`ready` になってから、この PR のゲートを手順 1 から取り直す。取り直したゲートに合格するまでマージ待ち・マージ依頼に進まない。
 
 ## G として動くとき（develop）
 
@@ -216,7 +216,7 @@ gh api repos/$R/pulls/$N --jq .draft              # 実測確認（Draft）
 
 ```markdown
 ### passed のとき
-G は CI の見張りを始めずに `passed` を return する（背景タスクの完了で起こされないため。見張りは本体が `references/ci-watch.md` で行う）。
+G は CI の見張りを始めずに `passed` を return する（背景タスクの完了で起こされないため。見張りは本体が [ci-watch.md](../../../references/ci-watch.md) で行う）。
 - 付与ラベル: agent-review:passed（手順 5 の API 実測の結果）
 - Ready 化: 実施した | 対象外（元から非 Draft）（手順 5 で `draft` が `false` になったことを実測した結果）
 - コメント URL: リスク宣言 / 仕様宣言 / 動作確認証拠

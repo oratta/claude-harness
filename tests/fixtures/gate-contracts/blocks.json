@@ -139,7 +139,7 @@
     {
       "source": "skills/pr-review-gate/stages/pass.md",
       "line": 295,
-      "text": "```markdown\n### passed のとき\nG は CI の見張りを始めずに `passed` を return する（背景タスクの完了で起こされないため。見張りは本体が `references/ci-watch.md` で行う）。\n- 付与ラベル: agent-review:passed（手順 5 の API 実測の結果）\n- Ready 化: 実施した | 対象外（元から非 Draft）（手順 5 で `draft` が `false` になったことを実測した結果）\n- コメント URL: リスク宣言 / 仕様宣言 / 動作確認証拠\n- issue で承認済み: <宣言コメントの URL> / <当たった分類> / 「<引用した issue の文>」（issue で承認済みで合格したときだけ書く。無ければ行ごと省く）\n```"
+      "text": "```markdown\n### passed のとき\nG は CI の見張りを始めずに `passed` を return する（背景タスクの完了で起こされないため。見張りは本体が [ci-watch.md](../../../references/ci-watch.md) で行う）。\n- 付与ラベル: agent-review:passed（手順 5 の API 実測の結果）\n- Ready 化: 実施した | 対象外（元から非 Draft）（手順 5 で `draft` が `false` になったことを実測した結果）\n- コメント URL: リスク宣言 / 仕様宣言 / 動作確認証拠\n- issue で承認済み: <宣言コメントの URL> / <当たった分類> / 「<引用した issue の文>」（issue で承認済みで合格したときだけ書く。無ければ行ごと省く）\n```"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
