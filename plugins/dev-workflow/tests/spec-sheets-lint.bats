@@ -171,3 +171,12 @@ index2() { printf '# 仕様の目次\n\n説明。\n\n' > "$ROOT/specs/index.md";
   [ "$status" -eq 1 ]
   printf '%s\n' "$output" | grep -qF '同じ入口のファイル'
 }
+
+@test "spec-sheets-lint: the harness index is two-level and CLAUDE.md and AGENTS.md point to it" {
+  head -1 "$REPO_ROOT/specs/index.md" | grep -qx '# 仕様の目次'
+  run bash "$SCRIPT" "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  local line='仕様（壊してはいけない決まりとそれを確かめるテスト）は `specs/index.md`（目次）からたどる。'
+  grep -qxF "$line" "$REPO_ROOT/CLAUDE.md"
+  grep -qxF "$line" "$REPO_ROOT/AGENTS.md"
+}
