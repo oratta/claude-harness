@@ -172,6 +172,8 @@ Claude Code プラグイン（コマンド・スキル・エージェント・�
 
 このファイルは `CLAUDE.md` と同内容で、Codex CLI などの他コーディングエージェントから参照される。両ファイルを同期して保つこと。
 
+仕様（壊してはいけない決まりとそれを確かめるテスト）は `specs/index.md`（目次）からたどる。
+
 ## 開発場所
 
 - 開発用 clone は marketplace dir の外に置く。場所は PC ごとに違うのでパスを文書やスクリプトに固定で書かず、環境変数 **`CLAUDE_HARNESS_DEV_DIR`**（`~/.claude/settings.json` の `env`）で解決する。worktree はその clone から生やす
