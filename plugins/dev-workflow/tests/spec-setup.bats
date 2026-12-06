@@ -62,7 +62,7 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   [ "$status" -eq 0 ]
   ( cd "$ROOT" && shasum openspec/specs/foo/spec.md specs/api.md docs/spec.md src/a.py ) > "$BATS_TEST_TMPDIR/after"
   cmp "$BATS_TEST_TMPDIR/before" "$BATS_TEST_TMPDIR/after"
-  ! grep -q 'api.md\|spec.md' "$ROOT/specs/index.md"
+  ! grep -q 'api.md\|spec.md' "$ROOT/specs/index.md" || return 1
   [ "$(git -C "$ROOT" status --porcelain | grep -v '^A ')" = '?? specs/index.md' ]
 }
 
@@ -106,7 +106,7 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   run "$SCRIPT" "$ROOT"
   [ "$status" -eq 0 ]
   [ "$(head -1 "$ROOT/specs/index.md")" = '# 仕様の目次' ]
-  ! grep -qE '^- ' "$ROOT/specs/index.md"
+  ! grep -qE '^- ' "$ROOT/specs/index.md" || return 1
   run bash "$LINT" "$ROOT"
   [ "$status" -eq 0 ]
 }
