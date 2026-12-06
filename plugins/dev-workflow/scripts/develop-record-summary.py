@@ -26,6 +26,7 @@ import math
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
 
@@ -155,7 +156,7 @@ def collect(lines, wanted_repos, since, until, skipped, force_repo=None):
         if key in seen:
             continue
         seen.add(key)
-        day = rec["merged_at"][:10]
+        day = utc_day(rec["merged_at"])
         if since and day < since:
             continue
         if until and day > until:
@@ -164,6 +165,17 @@ def collect(lines, wanted_repos, since, until, skipped, force_repo=None):
         rec["_repo"] = repo
         out.append(rec)
     return out
+
+
+def utc_day(merged_at):
+    """merged_at の UTC の日付（YYYY-MM-DD）。時差の無い時刻は UTC とみなし、読めなければ先頭 10 字。"""
+    try:
+        t = datetime.fromisoformat(merged_at.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return merged_at[:10]
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(timezone.utc).date().isoformat()
 
 
 def with_missing(value, missing):

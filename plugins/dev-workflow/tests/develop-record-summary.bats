@@ -64,6 +64,16 @@ has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
   has '## o/r（記録 1 件）'
 }
 
+@test "summary: merged_at with a time zone offset is compared by its UTC date" {
+  sed 's/"merged_at":"2026-12-03T23:59:59Z"/"merged_at":"2026-12-04T08:00:00+09:00"/' "${FIX}/records.txt" > "${WORK}/r.txt"
+  grep -qF '"merged_at":"2026-12-04T08:00:00+09:00"' "${WORK}/r.txt"
+  run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}" --until 2026-12-03
+  [ "$status" -eq 0 ]
+  has '## o/r（記録 3 件）'
+  run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}" --since 2026-12-04
+  [[ "$output" != *'（記録 1 件）'* ]]
+}
+
 @test "summary: bad lines are skipped and counted by reason on stderr" {
   {
     cat "${FIX}/records.txt"
