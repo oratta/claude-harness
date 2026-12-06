@@ -2388,3 +2388,39 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -qF '`論点なしの止まり` ならリスク許容の止まりと聖域の変更・破壊的な git 操作の止まりに効き' <<<"$item"
   grep -qF '最新の停止の記録の作成日時が `MATCH:` の timestamp より後であることを子が確かめ' <<<"$item"
 }
+
+@test "ci-watch.md references under skills resolve from the document location (#1917)" {
+  run python3 -B - "$PLUGIN_DIR" <<'PY'
+import re, sys
+from pathlib import Path
+plugin = Path(sys.argv[1]).resolve()
+root = plugin.parent.parent
+pat = re.compile(r'(?:\]\(|`)([^`()\s]*/ci-watch\.md)(?:#[^`)\s]*)?(?:\)|`)')
+bad = []
+for doc in sorted((plugin / 'skills').rglob('*.md')):
+    for n, line in enumerate(doc.read_text().splitlines(), 1):
+        for ref in pat.findall(line):
+            if not (doc.parent / ref).is_file():
+                bad.append(f'{doc.relative_to(root)}:{n}: {ref}')
+print('\n'.join(bad))
+sys.exit(1 if bad else 0)
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "Codex body watches CI after gate pass and collects wait in the same turn (#1917)" {
+  local codex="$PLUGIN_DIR/references/develop-providers/codex.md"
+  local nested cw
+  nested="$(sed -n '/^## nested の子の通常ターン$/,/^## op:role-start$/p' "$codex")"
+  grep -qF '](../ci-watch.md' <<<"$nested"
+  grep -qF '`ready`' <<<"$nested"
+  cw="$(sed -n '/^## CI の見張りの待ち方$/,/^## op:role-start$/p' "$codex")"
+  [ -n "$cw" ]
+  grep -qF 'ci-watch.sh wait' <<<"$cw"
+  grep -qF '実行 handle' <<<"$cw"
+  grep -qF '同じターン' <<<"$cw"
+  grep -qF 'CI 見張り終了:' <<<"$cw"
+  grep -qF '](../ci-watch.md' <<<"$cw"
+  grep -qF 'develop-providers/codex.md' "$PLUGIN_DIR/references/ci-watch.md"
+}

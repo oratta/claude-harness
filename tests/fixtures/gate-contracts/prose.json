@@ -298,7 +298,7 @@
     {
       "source": "skills/pr-review-gate/stages/pass.md",
       "line": 39,
-      "text": "| 結論がまだ無い（実行中、または Draft のため未実行） | 状態（と run があればその URL）と、合格後の CI の見張り（`plugins/dev-workflow/references/ci-watch.md`）で結論を確かめること。このまま手順 5 へ進んでよい |"
+      "text": "| 結論がまだ無い（実行中、または Draft のため未実行） | 状態（と run があればその URL）と、合格後の CI の見張り（[ci-watch.md](../../../references/ci-watch.md)）で結論を確かめること。このまま手順 5 へ進んでよい |"
     },
     {
       "source": "skills/pr-review-gate/stages/pass.md",
@@ -503,7 +503,7 @@
     {
       "source": "skills/pr-review-gate/stages/pass.md",
       "line": 285,
-      "text": "待ち方・`--unrelated` の基準・一手ごとの動き・直し方は `references/ci-watch.md` が正本で、ここには再掲しない。直しで commit が積まれたら、`agent-review:passed` を外したまま見張りを続けて CI のやり直し・再度の直しを済ませ、`ready` になってから、この PR のゲートを手順 1 から取り直す。取り直したゲートに合格するまでマージ待ち・マージ依頼に進まない。"
+      "text": "待ち方・`--unrelated` の基準・一手ごとの動き・直し方は [ci-watch.md](../../../references/ci-watch.md) が正本で、ここには再掲しない。直しで commit が積まれたら、`agent-review:passed` を外したまま見張りを続けて CI のやり直し・再度の直しを済ませ、`ready` になってから、この PR のゲートを手順 1 から取り直す。取り直したゲートに合格するまでマージ待ち・マージ依頼に進まない。"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
