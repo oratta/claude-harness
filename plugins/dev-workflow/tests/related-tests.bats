@@ -48,6 +48,21 @@ all_bats() { printf 't/a.bats\nt/b.bats\nt/c.bats\n'; }
   [ "$output" = "t/c.bats" ]
 }
 
+@test "a deleted bats is not printed and falls back to all bats" {
+  git rm -q t/c.bats
+  run --separate-stderr sh "$SCRIPT" t/c.bats
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 't/a.bats\nt/b.bats')" ]
+  [[ "$stderr" == *'全件'* ]] || return 1
+}
+
+@test "a bats deleted only from the working tree is left out of all bats" {
+  rm t/c.bats
+  run --separate-stderr sh "$SCRIPT" t/c.bats
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 't/a.bats\nt/b.bats')" ]
+}
+
 @test "a changed bats joins the union with a named file" {
   run --separate-stderr sh "$SCRIPT" t/c.bats scripts/foo.sh
   [ "$status" -eq 0 ]
@@ -58,7 +73,7 @@ all_bats() { printf 't/a.bats\nt/b.bats\nt/c.bats\n'; }
   run --separate-stderr sh "$SCRIPT" scripts/orphan.sh
   [ "$status" -eq 0 ]
   [ "$output" = "$(all_bats)" ]
-  [[ "$stderr" == *'全件'* && "$stderr" == *'orphan.sh'* ]]
+  [[ "$stderr" == *'全件'* && "$stderr" == *'orphan.sh'* ]] || return 1
 }
 
 @test "one unresolved file makes it all even with a changed bats in the list" {
@@ -68,7 +83,7 @@ all_bats() { printf 't/a.bats\nt/b.bats\nt/c.bats\n'; }
 
 @test "all bats exclude _longruns" {
   run --separate-stderr sh "$SCRIPT" scripts/orphan.sh
-  [[ "$output" != *_longruns* ]]
+  [[ "$output" != *_longruns* ]] || return 1
 }
 
 @test "a common file falls back to all even when a bats names it" {
@@ -76,9 +91,18 @@ all_bats() { printf 't/a.bats\nt/b.bats\nt/c.bats\n'; }
   git add -A
   run --separate-stderr sh "$SCRIPT" scripts/test.sh
   [ "$output" = "$(all_bats)" ]
+}
+
+@test "a CI config falls back to all even when a bats names it" {
+  # .github/* をファイルシステムで展開させない回帰テスト（PR #1995 の F1）。
+  # ci.yml を本文に持つ bats を置き、名前の検索では c.bats だけに絞れる状態にする
+  echo 'reads ci.yml' >> t/c.bats
   echo y > .github/workflows/ci.yml
+  git add -A
   run --separate-stderr sh "$SCRIPT" .github/workflows/ci.yml
+  [ "$status" -eq 0 ]
   [ "$output" = "$(all_bats)" ]
+  [[ "$stderr" == *'共通の補助か CI の設定'* ]] || return 1
 }
 
 @test "an empty list prints nothing and exits 0" {

@@ -12,7 +12,7 @@
 #
 # 判定の順（変えたファイルごとに 1〜4、5 は一覧全体）:
 #   1. 変更記録（plugins/*/changes/*.md）は飛ばす
-#   2. .bats は、名前の検索を待たず選ぶ集合に入れる
+#   2. 実在する .bats は、名前の検索を待たず選ぶ集合に入れる（削除した .bats は 3・4 に回す）
 #   3. COMMON_PATHS に当たるものがあれば全件に倒す（名前で引けても全件）
 #   4. 残りは、他の bats の本文にファイル名が出るかを検索して選ぶ。1 つも出なければ全件に倒す
 #   5. 全件に倒れていなければ、選ぶ集合を出す
@@ -42,7 +42,10 @@ fi
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "git のリポジトリの中で実行してください" >&2; exit 1; }
 cd "$ROOT" || exit 1
 
-ALL=$(git ls-files -- '*.bats' ':(exclude)_longruns/')
+# 追跡下でも作業ツリーから消したものは除く
+ALL=$(git ls-files -- '*.bats' ':(exclude)_longruns/' | while IFS= read -r t; do
+  [ -f "$t" ] && echo "$t"
+done)
 
 print_all() {
   echo "全件: $1" >&2
@@ -50,19 +53,20 @@ print_all() {
   exit 0
 }
 
+# パターンをファイルシステムで展開させない（set -f）。展開させると `.github/*` が
+# 実在のディレクトリ名に化け、`.github/workflows/ci.yml` が当たらなくなる（PR #1995 の F1）
 is_common() {
   _oldifs=$IFS
   IFS='
 '
+  set -f
   for _pat in $COMMON_PATHS; do
-    IFS=$_oldifs
     # shellcheck disable=SC2254
     case "$1" in
-      $_pat) return 0 ;;
+      $_pat) set +f; IFS=$_oldifs; return 0 ;;
     esac
-    IFS='
-'
   done
+  set +f
   IFS=$_oldifs
   return 1
 }
@@ -72,8 +76,10 @@ for f in "$@"; do
   [ -n "$f" ] || continue
   case "$f" in
     plugins/*/changes/*.md) continue ;;
-    *.bats) SELECTED="$SELECTED
-$f"; continue ;;
+    *.bats)
+      # 削除した .bats は選ばない（無いパスを test.sh に渡すと非 0 になる）。名前の検索に回す
+      if [ -f "$f" ]; then SELECTED="$SELECTED
+$f"; continue; fi ;;
   esac
   is_common "$f" && print_all "共通の補助か CI の設定を変えた: $f"
   base=${f##*/}
