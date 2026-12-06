@@ -2,13 +2,17 @@
   "boundaries": [
     "different_experience",
     "different_repo",
-    "approval_wait_singleton"
+    "approval_wait_singleton",
+    "device_check_wait"
   ],
   "coefficient_source": "https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012",
-  "coefficient_version": "1799-v1-policy-0.8",
+  "coefficient_version": "1939-v2-policy-0.8",
   "coefficients": {
     "guard_basis": "停止例の実測/見積もりの中央値。信頼区間ではない",
     "guard_multiplier": 1.6,
+    "merge_line_limit": 500,
+    "merge_line_limit_basis": "同じファイルを編集する子をまとめるときの、実装の見積もり行数の合計の上限。見積もりは実際の 0.7〜2.8 倍に外れるので実際は 350〜1,400 行になり、実測のある範囲（1,600 行まで）に収まる。政策値で、実績での決め直しは #1964",
+    "merge_line_limit_source": "https://github.com/oratta/claude-harness/issues/1959#issuecomment-7428155548",
     "planning_basis": "0.8 は本 change の政策値（20% の余裕）。測定結果ではない",
     "planning_fraction": 0.8,
     "record_intercept": 8200000,
@@ -17,7 +21,7 @@
     "total_intercept": 9900000,
     "total_per_token": 49.9,
     "uncertainty": "累計回帰は停止しなかった件からの外挿。実測/見積もりは0.9〜4.2倍。実時間・実消費・精度を保証しない。既存の実測停止判定を維持する",
-    "version": "1799-v1-policy-0.8"
+    "version": "1939-v2-policy-0.8"
   },
   "context": {
     "reserve_tokens": 10000,
@@ -38,6 +42,7 @@
       "depends_on": [
         "G002"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1264",
@@ -45,10 +50,12 @@
       "item_ids": [
         "1264-decision"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 34880000,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1264"
       ]
@@ -63,6 +70,7 @@
       "approval_wait": false,
       "context_margin": 37607,
       "depends_on": [],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1388",
@@ -72,29 +80,33 @@
         "1388-pr1746-02",
         "1388-pr1746-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 9754720,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1388"
       ]
     },
     {
-      "C": 68360,
-      "E": 11109400,
-      "F": 18360,
-      "L": 156,
-      "S": 17775040,
-      "T": 10816164,
+      "C": 83464,
+      "E": 13440650,
+      "F": 33464,
+      "L": 281,
+      "S": 21505040,
+      "T": 11569854,
       "approval_wait": false,
-      "context_margin": 51640,
+      "context_margin": 36536,
       "depends_on": [
         "G004",
         "G005",
+        "G007",
         "G009",
         "G010"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1545",
@@ -102,14 +114,49 @@
       "item_ids": [
         "1545-pr1790-01",
         "1545-pr1790-02",
-        "1545-pr1790-03"
+        "1545-pr1790-03",
+        "1761-pr1764-01",
+        "1761-pr1764-02",
+        "1761-pr1764-03",
+        "1773-pr1795-01",
+        "1773-pr1795-02"
+      ],
+      "merged_from": [
+        {
+          "experience": "issue-1545",
+          "item_ids": [
+            "1545-pr1790-01",
+            "1545-pr1790-02",
+            "1545-pr1790-03"
+          ]
+        },
+        {
+          "experience": "issue-1761",
+          "item_ids": [
+            "1761-pr1764-01",
+            "1761-pr1764-02",
+            "1761-pr1764-03"
+          ]
+        },
+        {
+          "experience": "issue-1773",
+          "item_ids": [
+            "1773-pr1795-01",
+            "1773-pr1795-02"
+          ]
+        }
       ],
       "minor_items": [],
-      "record_margin": 30224960,
+      "record_margin": 26494960,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [
+        "plugins/dev-workflow/tests/epic-dispatch.bats"
+      ],
       "source_issues": [
-        "https://github.com/oratta/claude-harness/issues/1545"
+        "https://github.com/oratta/claude-harness/issues/1545",
+        "https://github.com/oratta/claude-harness/issues/1761",
+        "https://github.com/oratta/claude-harness/issues/1773"
       ]
     },
     {
@@ -122,6 +169,7 @@
       "approval_wait": false,
       "context_margin": -10576,
       "depends_on": [],
+      "device_check_after": [],
       "expected_cap_checks": 1,
       "expected_handoffs": 1,
       "experience": "issue-1670",
@@ -133,10 +181,12 @@
         "1670-pr1751-04",
         "1670-pr1751-05"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": -7671840,
       "repo": "oratta/claude-harness",
       "sanctuary": true,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1670"
       ]
@@ -151,6 +201,7 @@
       "approval_wait": false,
       "context_margin": 397,
       "depends_on": [],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1728",
@@ -160,10 +211,12 @@
         "1728-pr1749-02",
         "1728-pr1749-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 4353680,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1728"
       ]
@@ -178,6 +231,7 @@
       "approval_wait": false,
       "context_margin": 64512,
       "depends_on": [],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1729",
@@ -185,10 +239,12 @@
       "item_ids": [
         "1729-decision"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 34880000,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1729"
       ]
@@ -205,6 +261,7 @@
       "depends_on": [
         "G004"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1742",
@@ -214,10 +271,12 @@
         "1742-pr1768-02",
         "1742-pr1768-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 20407600,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1742"
       ]
@@ -234,6 +293,7 @@
       "depends_on": [
         "G004"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1743",
@@ -242,10 +302,12 @@
         "1743-pr1770-01",
         "1743-pr1770-02"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 12082240,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1743"
       ]
@@ -261,8 +323,9 @@
       "context_margin": -96480,
       "depends_on": [
         "G004",
-        "G018"
+        "G015"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 1,
       "expected_handoffs": 2,
       "experience": "issue-1744",
@@ -274,10 +337,12 @@
         "1744-pr1769-04",
         "1744-pr1769-05"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": -31305120,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1744"
       ]
@@ -294,6 +359,7 @@
       "depends_on": [
         "G009"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1745",
@@ -303,10 +369,12 @@
         "1745-pr1788-02",
         "1745-pr1788-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 22764960,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1745"
       ]
@@ -323,6 +391,7 @@
       "depends_on": [
         "G005"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1752",
@@ -332,26 +401,30 @@
         "1752-pr1778-02",
         "1752-pr1778-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 20646320,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1752"
       ]
     },
     {
-      "C": 77405,
-      "E": 15622700,
-      "F": 27405,
-      "L": 398,
-      "S": 24996320,
-      "T": 11267510,
+      "C": 87402,
+      "E": 16872250,
+      "F": 37402,
+      "L": 465,
+      "S": 26995600,
+      "T": 11766360,
       "approval_wait": false,
-      "context_margin": 42595,
+      "context_margin": 32598,
       "depends_on": [
-        "G004"
+        "G004",
+        "G013"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1754",
@@ -359,42 +432,46 @@
       "item_ids": [
         "1754-pr1762-01",
         "1754-pr1762-02",
-        "1754-pr1762-03"
+        "1754-pr1762-03",
+        "1755-pr1763-01",
+        "1755-pr1763-02",
+        "1784-pr1786-01"
+      ],
+      "merged_from": [
+        {
+          "experience": "issue-1754",
+          "item_ids": [
+            "1754-pr1762-01",
+            "1754-pr1762-02",
+            "1754-pr1762-03"
+          ]
+        },
+        {
+          "experience": "issue-1755",
+          "item_ids": [
+            "1755-pr1763-01",
+            "1755-pr1763-02"
+          ]
+        },
+        {
+          "experience": "issue-1784",
+          "item_ids": [
+            "1784-pr1786-01"
+          ]
+        }
       ],
       "minor_items": [],
-      "record_margin": 23003680,
+      "record_margin": 21004400,
       "repo": "oratta/claude-harness",
       "sanctuary": true,
-      "source_issues": [
-        "https://github.com/oratta/claude-harness/issues/1754"
-      ]
-    },
-    {
-      "C": 57059,
-      "E": 8852750,
-      "F": 7059,
-      "L": 35,
-      "S": 14164400,
-      "T": 10252245,
-      "approval_wait": false,
-      "context_margin": 62941,
-      "depends_on": [
-        "G004"
+      "shared_files": [
+        "openspec/specs/dev-workflow-epic-state/spec.md",
+        "plugins/dev-workflow/tests/epic-child-state.bats"
       ],
-      "expected_cap_checks": 0,
-      "expected_handoffs": 0,
-      "experience": "issue-1755",
-      "id": "G013",
-      "item_ids": [
-        "1755-pr1763-01",
-        "1755-pr1763-02"
-      ],
-      "minor_items": [],
-      "record_margin": 33835600,
-      "repo": "oratta/claude-harness",
-      "sanctuary": false,
       "source_issues": [
-        "https://github.com/oratta/claude-harness/issues/1755"
+        "https://github.com/oratta/claude-harness/issues/1754",
+        "https://github.com/oratta/claude-harness/issues/1755",
+        "https://github.com/oratta/claude-harness/issues/1784"
       ]
     },
     {
@@ -409,19 +486,22 @@
       "depends_on": [
         "G004"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 1,
       "experience": "issue-1756",
-      "id": "G014",
+      "id": "G013",
       "item_ids": [
         "1756-pr1766-01",
         "1756-pr1766-02",
         "1756-pr1766-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 11246720,
       "repo": "oratta/claude-harness",
       "sanctuary": true,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1756"
       ]
@@ -438,75 +518,23 @@
       "depends_on": [
         "G009"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1760",
-      "id": "G015",
+      "id": "G014",
       "item_ids": [
         "1760-pr1787-01",
         "1760-pr1787-02"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 29598320,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1760"
-      ]
-    },
-    {
-      "C": 58947,
-      "E": 9747950,
-      "F": 8947,
-      "L": 83,
-      "S": 15596720,
-      "T": 10346456,
-      "approval_wait": false,
-      "context_margin": 61053,
-      "depends_on": [],
-      "expected_cap_checks": 0,
-      "expected_handoffs": 0,
-      "experience": "issue-1761",
-      "id": "G016",
-      "item_ids": [
-        "1761-pr1764-01",
-        "1761-pr1764-02",
-        "1761-pr1764-03"
-      ],
-      "minor_items": [],
-      "record_margin": 32403280,
-      "repo": "oratta/claude-harness",
-      "sanctuary": false,
-      "source_issues": [
-        "https://github.com/oratta/claude-harness/issues/1761"
-      ]
-    },
-    {
-      "C": 57899,
-      "E": 8983300,
-      "F": 7899,
-      "L": 42,
-      "S": 14373280,
-      "T": 10294161,
-      "approval_wait": false,
-      "context_margin": 62101,
-      "depends_on": [
-        "G007"
-      ],
-      "expected_cap_checks": 0,
-      "expected_handoffs": 0,
-      "experience": "issue-1773",
-      "id": "G017",
-      "item_ids": [
-        "1773-pr1795-01",
-        "1773-pr1795-02"
-      ],
-      "minor_items": [],
-      "record_margin": 33626720,
-      "repo": "oratta/claude-harness",
-      "sanctuary": false,
-      "source_issues": [
-        "https://github.com/oratta/claude-harness/issues/1773"
       ]
     },
     {
@@ -521,19 +549,22 @@
       "depends_on": [
         "G004"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1775",
-      "id": "G018",
+      "id": "G015",
       "item_ids": [
         "1775-pr1780-01",
         "1775-pr1780-02",
         "1775-pr1780-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 21989120,
       "repo": "oratta/claude-harness",
       "sanctuary": true,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1775"
       ]
@@ -552,20 +583,23 @@
         "G008",
         "G009",
         "G011",
-        "G021",
-        "G024"
+        "G018",
+        "G020"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1777",
-      "id": "G019",
+      "id": "G016",
       "item_ids": [
         "1777-pr1801-01"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 11187040,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
       ]
@@ -584,20 +618,23 @@
         "G008",
         "G009",
         "G011",
-        "G021",
-        "G024"
+        "G018",
+        "G020"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1777",
-      "id": "G020",
+      "id": "G017",
       "item_ids": [
         "1777-pr1801-02"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 28912000,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
       ]
@@ -616,19 +653,22 @@
         "G008",
         "G009",
         "G011",
-        "G024"
+        "G020"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1777",
-      "id": "G021",
+      "id": "G018",
       "item_ids": [
         "1777-pr1801-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 28643440,
       "repo": "oratta/claude-harness",
       "sanctuary": true,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
       ]
@@ -647,49 +687,25 @@
         "G008",
         "G009",
         "G011",
-        "G021",
-        "G024"
+        "G018",
+        "G020"
       ],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1777",
-      "id": "G022",
+      "id": "G019",
       "item_ids": [
         "1777-pr1801-04"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 16170320,
       "repo": "oratta/claude-harness",
       "sanctuary": false,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1777"
-      ]
-    },
-    {
-      "C": 54680,
-      "E": 8796800,
-      "F": 4680,
-      "L": 32,
-      "S": 14074880,
-      "T": 10133532,
-      "approval_wait": false,
-      "context_margin": 65320,
-      "depends_on": [
-        "G014"
-      ],
-      "expected_cap_checks": 0,
-      "expected_handoffs": 0,
-      "experience": "issue-1784",
-      "id": "G023",
-      "item_ids": [
-        "1784-pr1786-01"
-      ],
-      "minor_items": [],
-      "record_margin": 33925120,
-      "repo": "oratta/claude-harness",
-      "sanctuary": false,
-      "source_issues": [
-        "https://github.com/oratta/claude-harness/issues/1784"
       ]
     },
     {
@@ -702,19 +718,22 @@
       "approval_wait": false,
       "context_margin": 23124,
       "depends_on": [],
+      "device_check_after": [],
       "expected_cap_checks": 0,
       "expected_handoffs": 0,
       "experience": "issue-1792",
-      "id": "G024",
+      "id": "G020",
       "item_ids": [
         "1792-pr1794-01",
         "1792-pr1794-02",
         "1792-pr1794-03"
       ],
+      "merged_from": [],
       "minor_items": [],
       "record_margin": 18885760,
       "repo": "oratta/claude-harness",
       "sanctuary": true,
+      "shared_files": [],
       "source_issues": [
         "https://github.com/oratta/claude-harness/issues/1792"
       ]
@@ -733,10 +752,15 @@
     "E_S": "本体を除くClaudeサブエージェント＋Codex",
     "T": "本体＋Claudeサブエージェント"
   },
+  "merge_line_limit": {
+    "basis": "同じファイルを編集する子をまとめるときの、実装の見積もり行数の合計の上限。見積もりは実際の 0.7〜2.8 倍に外れるので実際は 350〜1,400 行になり、実測のある範囲（1,600 行まで）に収まる。政策値で、実績での決め直しは #1964",
+    "source": "https://github.com/oratta/claude-harness/issues/1959#issuecomment-7428155548",
+    "value": 500
+  },
   "schema_version": 2,
   "split_comparison": {
-    "difference": 188600000,
-    "groups_E_total": 423472100,
+    "difference": 155800000,
+    "groups_E_total": 390672100,
     "single_E": 234872100
   },
   "status": "planned",

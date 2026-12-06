@@ -237,7 +237,8 @@ class PlannerTests(unittest.TestCase):
         self.assertLess(r['groups'][0]['context_margin'], 0)
         self.assertLess(r['groups'][0]['record_margin'], 0)
         self.assertEqual((r['schema_version'], r['status']), (2, 'planned'))
-        self.assertEqual(r['boundaries'], ['different_experience', 'different_repo', 'approval_wait_singleton'])
+        self.assertEqual(r['boundaries'], ['different_experience', 'different_repo', 'approval_wait_singleton',
+                                           'device_check_wait'])
         for key in ['unplaced', 'merge_reasons', 'parallel_comparison']:
             self.assertNotIn(key, r)
         for g in r['groups']:
@@ -245,12 +246,23 @@ class PlannerTests(unittest.TestCase):
         self.assertNotIn('makespan', json.dumps(r))
 
     def test_different_experiences_stay_apart(self):
-        # Dependency, capability and edited file are shared, and there is plenty of room.
+        # Dependency, capability and edited file are shared: within the limit they are combined.
         b = item('B', experience='Y', depends_on=['A'])
         b['files'] = copy.deepcopy(item()['files'])
         r = self.plan(payload(item(), b))
-        self.assertEqual([(g['item_ids'], g['experience'], g['depends_on']) for g in r['groups']],
-                         [(['A'], 'X', []), (['B'], 'Y', ['G001'])])
+        g, = r['groups']
+        self.assertEqual((g['item_ids'], g['experience'], g['depends_on']), (['A', 'B'], 'X', []))
+        self.assertEqual(g['merged_from'], [dict(experience='X', item_ids=['A']), dict(experience='Y', item_ids=['B'])])
+        self.assertEqual(g['shared_files'], ['A.py'])
+        # Over the limit they stay apart, and a single experience over the limit is not split.
+        b['estimated_changed_lines'] = 451
+        r = self.plan(payload(item(), b, item('B2', experience='Y', estimated_changed_lines=0)))
+        self.assertEqual([(g['item_ids'], g['experience'], g['depends_on'], g['merged_from']) for g in r['groups']],
+                         [(['A'], 'X', [], []), (['B', 'B2'], 'Y', ['G001'], [])])
+        b['estimated_changed_lines'] = 450
+        self.assertEqual([g['item_ids'] for g in self.plan(payload(item(), b))['groups']], [['A', 'B']])
+        g, = self.plan(payload(item(estimated_changed_lines=900)))['groups']
+        self.assertEqual(g['L'], 900)
 
     def test_minor_items_join_the_related_experience(self):
         c = item('C', experience='Z', minor_of='X', minor_reason='20-line wording fix')
@@ -413,7 +425,7 @@ class PlannerTests(unittest.TestCase):
                 self.assertTrue(url.startswith('https://github.com/example/app/issues/'), url)
 
     def test_historical_fixtures(self):
-        for epic, count in [(1701, 3), (1732, 24)]:
+        for epic, count in [(1701, 3), (1732, 20)]:
             with self.subTest(epic=epic):
                 data, expected = self.fixture(f'epic-{epic}')
                 r = self.plan(data)
@@ -438,12 +450,136 @@ class PlannerTests(unittest.TestCase):
                 for g in r['groups']:
                     visit(g['id'], set())
                     members = [lookup[i] for i in g['item_ids']]
-                    self.assertEqual(len({(i['repo'], i['experience']) for i in members}), 1)
+                    parts = [p['item_ids'] for p in g['merged_from']] or [g['item_ids']]
+                    self.assertEqual(sorted(i for p in parts for i in p), g['item_ids'])
+                    for part in parts:
+                        self.assertEqual(len({(lookup[i]['repo'], lookup[i]['experience']) for i in part}), 1)
+                    if g['merged_from']:
+                        self.assertLessEqual(g['L'], 500)
                     if any(i['approval_wait'] for i in members):
                         self.assertEqual(len(members), 1)
                     self.assertGreaterEqual(g['expected_handoffs'], 0)
                     self.assertGreaterEqual(g['expected_cap_checks'], 0)
 
+
+    def shared(self, name, experience, lines=100, **kwargs):
+        value = item(name, experience=experience, estimated_changed_lines=lines, **kwargs)
+        value['files'] = copy.deepcopy(item()['files'])
+        return value
+
+    def test_device_check_after_separates_stages(self):
+        b = self.shared('B', 'Y', device_check_after=['A'])
+        r = self.plan(payload(item(), b))
+        self.assertEqual([(g['item_ids'], g['depends_on'], g['device_check_after']) for g in r['groups']],
+                         [(['A'], [], []), (['B'], ['G001'], ['G001'])])
+        # Without the relation the same input is combined.
+        del b['device_check_after']
+        self.assertEqual([g['item_ids'] for g in self.plan(payload(item(), b))['groups']], [['A', 'B']])
+
+    def test_device_check_after_errors(self):
+        z = dict(experience='Z', minor_of='X', minor_reason='small')
+        cases = [
+            (item('B', experience='Y', device_check_after='A'), 'device_check_after'),
+            (item('B', experience='Y', device_check_after=['missing']), 'missing'),
+            (item('B', experience='Y', device_check_after=['B']), 'device_check_after'),
+            (item('B', device_check_after=['A']), 'experience'),
+            (item('B', device_check_after=['A'], **z), 'experience'),
+        ]
+        for b, term in cases:
+            with self.subTest(b=b):
+                code, result, err = self.run_cli(payload(item(), b))
+                self.assertEqual(code, 1)
+                self.assertIn('items[B].device_check_after', err)
+                self.assertIn(term, err)
+                self.assertEqual(result['status'], 'invalid')
+        # Another repo may share the experience name.
+        r = self.plan(payload(item(), item('B', repo='other/repo', device_check_after=['A'])))
+        self.assertEqual([g['device_check_after'] for g in r['groups']], [[], ['G001']])
+
+    def test_merge_order_and_tie_break(self):
+        items = [self.shared('A', 'X', 200), self.shared('B', 'Y', 200), self.shared('C', 'Z', 200)]
+        data = payload(*items)
+        r = self.plan(data)
+        self.assertEqual([g['item_ids'] for g in r['groups']], [['A', 'B'], ['C']])
+        data['items'].reverse()
+        self.assertEqual(self.plan(data), r)
+        # The smallest total goes first even if its ids sort later.
+        items = [self.shared('A', 'X', 300), self.shared('B', 'Y', 150), self.shared('C', 'Z', 100)]
+        self.assertEqual([g['item_ids'] for g in self.plan(payload(*items))['groups']], [['A'], ['B', 'C']])
+        # Repeated until nothing can be combined.
+        items = [self.shared(n, n.lower(), 100) for n in 'ABCDEF']
+        self.assertEqual([g['item_ids'] for g in self.plan(payload(*items))['groups']],
+                         [['A', 'B', 'C', 'D'], ['E', 'F']])
+
+    def test_what_is_not_combined(self):
+        a = item()
+        read_only = item('B', experience='Y', files=[dict(a['files'][0], access='read')])
+        cases = [self.shared('B', 'Y', approval_wait=True), self.shared('B', 'Y', repo='other/repo'),
+                 read_only, item('B', experience='Y'), self.shared('B', 'Y', 451)]
+        for b in cases:
+            with self.subTest(b=b):
+                r = self.plan(payload(a, b))
+                self.assertEqual(len(r['groups']), 2)
+                for g in r['groups']:
+                    self.assertEqual((g['merged_from'], g['shared_files'], g['device_check_after']), ([], [], []))
+        # Combining A and C would make a cycle through B.
+        b = item('B', experience='Y', depends_on=['A'])
+        c = self.shared('C', 'Z', depends_on=['B'])
+        self.assertEqual([g['item_ids'] for g in self.plan(payload(a, b, c))['groups']], [['A'], ['B'], ['C']])
+
+    def test_merge_line_limit_config(self):
+        r = self.plan(payload())
+        cfg = json.loads(CONFIG.read_text())
+        self.assertEqual(cfg['merge_line_limit'], 500)
+        self.assertEqual(r['merge_line_limit'], dict(value=500, source=cfg['merge_line_limit_source'],
+                                                     basis=cfg['merge_line_limit_basis']))
+        self.assertTrue(cfg['merge_line_limit_source'].startswith('https://'))
+        cfg['merge_line_limit'] = 100
+        b = self.shared('B', 'Y', 50)
+        self.assertEqual(len(self.plan(payload(item(), b), cfg)['groups']), 1)
+        b['estimated_changed_lines'] = 51
+        self.assertEqual(len(self.plan(payload(item(), b), cfg)['groups']), 2)
+        for key, value in [('merge_line_limit', None), ('merge_line_limit', 0), ('merge_line_limit', 1.5),
+                           ('merge_line_limit', True), ('merge_line_limit_source', None),
+                           ('merge_line_limit_source', 'http://x'), ('merge_line_limit_basis', None),
+                           ('merge_line_limit_basis', ' ')]:
+            bad = json.loads(CONFIG.read_text())
+            if value is None:
+                del bad[key]
+            else:
+                bad[key] = value
+            with self.subTest(key=key, value=value):
+                code, _, err = self.run_cli(payload(), bad)
+                self.assertEqual(code, 1)
+                self.assertIn('config.' + key, err)
+
+    def test_four_stage_fixture(self):
+        data = json.loads((ROOT / 'tests/fixtures/epic-granularity/stages-1917.json').read_text())
+        r = self.plan(data)
+        self.assertEqual([(g['item_ids'], g['depends_on']) for g in r['groups']],
+                         [(['stage1'], []), (['stage2'], ['G001']), (['stage3'], ['G002']), (['stage4'], ['G003'])])
+        self.assertLessEqual(sum(g['L'] for g in r['groups']), 500)
+        for i in data['items']:
+            i.pop('device_check_after', None)
+        g, = self.plan(data)['groups']
+        self.assertEqual(len(g['merged_from']), 4)
+
+    def test_epic_2476_fixture(self):
+        path = ROOT / 'tests/fixtures/epic-granularity/epic-2476-anonymous.json'
+        text = path.read_text()
+        for word in ['genetta', 'flatmate']:
+            self.assertNotIn(word, text.lower())
+        data = json.loads(text)
+        self.assertEqual(len(data['items']), 26)
+        r = self.plan(data)
+        over = [g for g in r['groups'] if g['L'] > 500]
+        self.assertEqual([(len(g['item_ids']), g['L'], g['merged_from']) for g in over], [(1, 600, [])])
+        self.assertTrue(any(g['merged_from'] for g in r['groups']))
+        for g in r['groups']:
+            if g['merged_from']:
+                self.assertLessEqual(g['L'], 500)
+        data['items'].reverse()
+        self.assertEqual(self.plan(data), r)
 
 if __name__ == '__main__':
     unittest.main()

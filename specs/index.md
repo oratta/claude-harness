@@ -11,6 +11,7 @@
 - dev-workflow — plugins/dev-workflow/
   - [dev-workflow の仕様の流れ](dev-workflow-spec-flow.md)
   - [dev-workflow の関係するテストの選び方](dev-workflow-related-tests.md)
+  - [dev-workflow の子の分け方（段とまとめ）](dev-workflow-epic-granularity.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
