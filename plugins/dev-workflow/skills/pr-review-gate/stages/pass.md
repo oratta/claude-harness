@@ -188,7 +188,7 @@ gh api repos/$R/pulls/$N --jq .draft              # 実測確認（Draft）
 - ゲートをメインセッションで回している場合: `plugins/dev-workflow/references/ci-watch.md` の手順で、`scripts/ci-watch.sh wait` を Bash ツールの [op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動 で起動して見張りを始める
 - ゲートをサブエージェント（develop の G など）が回している場合: 見張りを始めずに `passed` を return し、呼び出し側の本体に見張りを任せる（サブエージェントは背景タスクの完了で起こされない）
 
-待ち方・`--unrelated` の基準・一手ごとの動き・直し方は `references/ci-watch.md` が正本で、ここには再掲しない。直しで commit が積まれたら、`agent-review:passed` を外したまま見張りを続けて CI のやり直し・再度の直しを済ませ、`ready` になってから、この PR のゲートを手順 1 から取り直す。取り直したゲートに合格するまでマージ待ち・マージ依頼に進まない。
+待ち方・`--unrelated` の基準・一手ごとの動き・直し方は [ci-watch.md](../../../references/ci-watch.md) が正本で、ここには再掲しない。直しで commit が積まれたら、`agent-review:passed` を外したまま見張りを続けて CI のやり直し・再度の直しを済ませ、`ready` になってから、この PR のゲートを手順 1 から取り直す。取り直したゲートに合格するまでマージ待ち・マージ依頼に進まない。
 
 ## G として動くとき（develop）
 
@@ -200,7 +200,7 @@ gh api repos/$R/pulls/$N --jq .draft              # 実測確認（Draft）
 
 ```markdown
 ### passed のとき
-G は CI の見張りを始めずに `passed` を return する（背景タスクの完了で起こされないため。見張りは本体が `references/ci-watch.md` で行う）。
+G は CI の見張りを始めずに `passed` を return する（背景タスクの完了で起こされないため。見張りは本体が [ci-watch.md](../../../references/ci-watch.md) で行う）。
 - 付与ラベル: agent-review:passed（手順 5 の API 実測の結果）
 - Ready 化: 実施した | 対象外（元から非 Draft）（手順 5 で `draft` が `false` になったことを実測した結果）
 - コメント URL: リスク宣言 / 仕様宣言 / 動作確認証拠
