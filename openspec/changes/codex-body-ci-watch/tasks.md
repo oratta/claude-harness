@@ -23,8 +23,8 @@
 
 ## 5. 検証
 
-- [ ] 5.1 変えた文を照合している既存の検査を通す: `bats plugins/dev-workflow/tests/develop-skill.bats plugins/dev-workflow/tests/develop-operations.bats plugins/dev-workflow/tests/child-background-wait.bats plugins/dev-workflow/tests/epic-dispatch.bats plugins/dev-workflow/tests/develop-trivial-light-path.bats tests/develop-worker-ci-checks.bats tests/owner-question-style.bats`、`python3 -m pytest plugins/dev-workflow/tests/test_codex_worktree_docs.py`、`bats tests/injection-budget.bats`。確認: すべて終了コード 0。触る範囲: なし（実行のみ）
-- [ ] 5.2 `openspec validate codex-body-ci-watch --type change --strict` が通る。触る範囲: なし（実行のみ）
+- [x] 5.1 変えた文を照合している既存の検査を通す: `bats plugins/dev-workflow/tests/develop-skill.bats plugins/dev-workflow/tests/develop-operations.bats plugins/dev-workflow/tests/child-background-wait.bats plugins/dev-workflow/tests/epic-dispatch.bats plugins/dev-workflow/tests/develop-trivial-light-path.bats tests/develop-worker-ci-checks.bats tests/owner-question-style.bats`、`python3 -m pytest plugins/dev-workflow/tests/test_codex_worktree_docs.py`、`bats tests/injection-budget.bats`。確認: すべて終了コード 0。触る範囲: なし（実行のみ）
+- [x] 5.2 `openspec validate codex-body-ci-watch --type change --strict` が通る。触る範囲: なし（実行のみ）
 
 ## Workflow follow-up
 
