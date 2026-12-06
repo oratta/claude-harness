@@ -2389,7 +2389,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -qF '最新の停止の記録の作成日時が `MATCH:` の timestamp より後であることを子が確かめ' <<<"$item"
 }
 
-@test "ci-watch.md references under skills resolve from the document or repo root (#1917)" {
+@test "ci-watch.md references under skills resolve from the document location (#1917)" {
   run python3 -B - "$PLUGIN_DIR" <<'PY'
 import re, sys
 from pathlib import Path
@@ -2400,7 +2400,7 @@ bad = []
 for doc in sorted((plugin / 'skills').rglob('*.md')):
     for n, line in enumerate(doc.read_text().splitlines(), 1):
         for ref in pat.findall(line):
-            if not ((doc.parent / ref).is_file() or (root / ref).is_file()):
+            if not (doc.parent / ref).is_file():
                 bad.append(f'{doc.relative_to(root)}:{n}: {ref}')
 print('\n'.join(bad))
 sys.exit(1 if bad else 0)

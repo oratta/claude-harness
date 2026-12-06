@@ -10,9 +10,9 @@ Status の処理前に読む。以下の references/ は skills/develop/ が基�
 
 ## passed
 
-passed → 本体が `plugins/dev-workflow/references/ci-watch.md` の手順で CI の見張りを始める（G は見張りを始めない）。
+passed → 本体が [ci-watch.md](../../../references/ci-watch.md) の手順で CI の見張りを始める（G は見張りを始めない）。
 G の return に `issue で承認済み:` があれば、CI の見張りの前に主へその行（宣言 URL・分類・引用）を1回伝える（pr-review-gate `stages/issue-approved.md`）。
-見張り・修正担当の引き継ぎ・`stopped` / `killed` 通知は、開始前に `plugins/dev-workflow/references/ci-watch.md` 全文を必ず Read して従う。同正本の7が `references/handover.md`「CI 見張りの修正担当の引き継ぎ」へ接続する。
+見張り・修正担当の引き継ぎ・`stopped` / `killed` 通知は、開始前に [ci-watch.md](../../../references/ci-watch.md) 全文を必ず Read して従う。同正本の7が `references/handover.md`「CI 見張りの修正担当の引き継ぎ」へ接続する。
 `fix` の担当と段は `references/light-path.md`「CI 見張りの fix からの戻し方」を必ず Read する。通常経路のゲート取り直しは前提確認と重さ判定の新しい G から。unmanned は (4) を回さないので対象外。
 
 
