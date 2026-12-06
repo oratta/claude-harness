@@ -264,7 +264,7 @@ PY2
   [ "$status" -eq 0 ]
   printf '%s' "$stderr" | grep -qF 'https://github.com/evil/big/pull/200'
   [ "$(val prs)" = '["https://github.com/o/r/pull/201"]' ]
-  ! grep -qF 'repos/evil/big' "${STUB}/calls"
+  ! grep -qF 'repos/evil/big' "${STUB}/calls" || return 1
 }
 
 @test "write: PR URLs and repo names outside the GitHub name characters or with dot segments are rejected" {

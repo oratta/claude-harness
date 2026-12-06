@@ -71,7 +71,7 @@ has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
   [ "$status" -eq 0 ]
   has '## o/r（記録 3 件）'
   run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}" --since 2026-12-04
-  [[ "$output" != *'（記録 1 件）'* ]]
+  [[ "$output" != *'（記録 1 件）'* ]] || return 1
 }
 
 @test "summary: bad lines are skipped and counted by reason on stderr" {
@@ -116,7 +116,7 @@ has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
   has '## 全部（o/r, x/y。記録 4 件）'
   run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}" --repo x/y
   has '## x/y（記録 1 件）'
-  ! printf '%s\n' "$output" | grep -qF '## 全部'
+  ! printf '%s\n' "$output" | grep -qF '## 全部' || return 1
 }
 
 @test "summary: reads the record lines from repository comments through gh and never writes" {
