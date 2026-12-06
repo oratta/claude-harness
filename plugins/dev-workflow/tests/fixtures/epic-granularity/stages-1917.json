@@ -1,0 +1,171 @@
+{
+ "schema_version": 2,
+ "limits": {
+  "context_cap": 150000,
+  "context_cap_source": "subagent-context.sh default cap",
+  "record_cap": 30000000,
+  "record_cap_source": "pr-token-budget.sh default cap"
+ },
+ "context": {
+  "startup_tokens": 40000,
+  "startup_tokens_source": "example estimate",
+  "reserve_tokens": 10000,
+  "reserve_tokens_source": "policy reserve"
+ },
+ "worker_slots": {
+  "max_parallel": 2,
+  "occupied": 0,
+  "source": "example snapshot"
+ },
+ "items": [
+  {
+   "id": "stage1",
+   "repo": "oratta/claude-harness",
+   "experience": "Codex を本体にして、単発の develop を回す",
+   "capabilities": [
+    "codex-develop"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "plugins/dev-workflow/scripts/codex-develop.py",
+     "access": "edit",
+     "read_id": "codex-develop",
+     "read_scope": "fixed-rev:plugins/dev-workflow/scripts/codex-develop.py:planned excerpt",
+     "tokens": 8000,
+     "source": "example estimate for the fixture"
+    },
+    {
+     "path": "plugins/dev-workflow/skills/develop/SKILL.md",
+     "access": "edit",
+     "read_id": "develop-skill",
+     "read_scope": "fixed-rev:plugins/dev-workflow/skills/develop/SKILL.md:planned excerpt",
+     "tokens": 6000,
+     "source": "example estimate for the fixture"
+    }
+   ],
+   "estimated_changed_lines": 100,
+   "context_extra_tokens": 5000,
+   "estimate_source": "example estimate: 100 lines per stage",
+   "source_issues": [
+    "https://github.com/oratta/claude-harness/issues/1917"
+   ]
+  },
+  {
+   "id": "stage2",
+   "repo": "oratta/claude-harness",
+   "experience": "Orca・tmux から Codex の子のセッションを起こす",
+   "capabilities": [
+    "codex-develop"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "plugins/dev-workflow/scripts/codex-develop.py",
+     "access": "edit",
+     "read_id": "codex-develop",
+     "read_scope": "fixed-rev:plugins/dev-workflow/scripts/codex-develop.py:planned excerpt",
+     "tokens": 8000,
+     "source": "example estimate for the fixture"
+    },
+    {
+     "path": "plugins/dev-workflow/skills/develop/SKILL.md",
+     "access": "edit",
+     "read_id": "develop-skill",
+     "read_scope": "fixed-rev:plugins/dev-workflow/skills/develop/SKILL.md:planned excerpt",
+     "tokens": 6000,
+     "source": "example estimate for the fixture"
+    }
+   ],
+   "estimated_changed_lines": 100,
+   "context_extra_tokens": 5000,
+   "estimate_source": "example estimate: 100 lines per stage",
+   "source_issues": [
+    "https://github.com/oratta/claude-harness/issues/1917"
+   ],
+   "device_check_after": [
+    "stage1"
+   ]
+  },
+  {
+   "id": "stage3",
+   "repo": "oratta/claude-harness",
+   "experience": "Codex を親にして、エピックを回す",
+   "capabilities": [
+    "codex-develop"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "plugins/dev-workflow/scripts/codex-develop.py",
+     "access": "edit",
+     "read_id": "codex-develop",
+     "read_scope": "fixed-rev:plugins/dev-workflow/scripts/codex-develop.py:planned excerpt",
+     "tokens": 8000,
+     "source": "example estimate for the fixture"
+    },
+    {
+     "path": "plugins/dev-workflow/skills/develop/SKILL.md",
+     "access": "edit",
+     "read_id": "develop-skill",
+     "read_scope": "fixed-rev:plugins/dev-workflow/skills/develop/SKILL.md:planned excerpt",
+     "tokens": 6000,
+     "source": "example estimate for the fixture"
+    }
+   ],
+   "estimated_changed_lines": 100,
+   "context_extra_tokens": 5000,
+   "estimate_source": "example estimate: 100 lines per stage",
+   "source_issues": [
+    "https://github.com/oratta/claude-harness/issues/1917"
+   ],
+   "device_check_after": [
+    "stage2"
+   ]
+  },
+  {
+   "id": "stage4",
+   "repo": "oratta/claude-harness",
+   "experience": "複数のアカウントから、余裕のある方を選んで起動する",
+   "capabilities": [
+    "codex-develop"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "plugins/dev-workflow/scripts/codex-develop.py",
+     "access": "edit",
+     "read_id": "codex-develop",
+     "read_scope": "fixed-rev:plugins/dev-workflow/scripts/codex-develop.py:planned excerpt",
+     "tokens": 8000,
+     "source": "example estimate for the fixture"
+    },
+    {
+     "path": "plugins/dev-workflow/skills/develop/SKILL.md",
+     "access": "edit",
+     "read_id": "develop-skill",
+     "read_scope": "fixed-rev:plugins/dev-workflow/skills/develop/SKILL.md:planned excerpt",
+     "tokens": 6000,
+     "source": "example estimate for the fixture"
+    }
+   ],
+   "estimated_changed_lines": 100,
+   "context_extra_tokens": 5000,
+   "estimate_source": "example estimate: 100 lines per stage",
+   "source_issues": [
+    "https://github.com/oratta/claude-harness/issues/1917"
+   ],
+   "device_check_after": [
+    "stage3"
+   ]
+  }
+ ]
+}

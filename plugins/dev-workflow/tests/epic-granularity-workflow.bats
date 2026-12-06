@@ -57,11 +57,14 @@ ref = (p/'skills/develop/references/epic-granularity.md').read_text()
 assert ref.count('<!-- unit-criteria -->') == 1
 table = ref.split('<!-- unit-criteria -->', 1)[1].split('\n\n', 1)[0]
 rows = [l for l in table.splitlines() if l.startswith('|')][2:]
-assert len(rows) == 4, rows
+assert len(rows) == 6, rows
 for row, terms in zip(rows, [['単独で取り消せて', 'ユーザー体験の変更 1 つ', '別リポジトリ', '承認待ち'],
                              ['単独で取り消す見込みが薄い', 'まとめる'],
+                             ['| 段 |', '実機の確認待ち', '同じファイルを触っても別の子', 'エージェントが自分で実機で確かめられる関係は当たらない'],
+                             ['| まとめ |', '同じファイルを触る子', '実装の見積もりの合計が上限以下', 'merge_line_limit', '途中の合流も同じ上限'],
                              ['実装役を交代', 'PR は増やさない'],
-                             ['文脈の量', 'PR トークンの上限', 'ファイルや受け入れ条件の数', '聖域', '理由にしない']]):
+                             ['文脈の量', 'PR トークンの上限', 'ファイルや受け入れ条件の数', '聖域', '理由にしない',
+                              'まとめるのを止めるときだけ効き、分ける理由にはならない']]):
     for t in terms:
         assert t in row, (t, row)
 for file in ['skills/develop/references/epic.md', 'skills/develop/references/spec-decision.md',
@@ -73,22 +76,49 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "merge fixtures: exactly four cases with fixed destinations" {
-  run python3 - "$REF/epic-granularity.md" <<'PY'
+@test "merge fixtures: exactly six cases with fixed destinations" {
+  run python3 - "$REF/epic-granularity.md" "$PLUGIN/references/epic-granularity-coefficients.json" <<'PY'
 import json
 from pathlib import Path
 import sys
 s = Path(sys.argv[1]).read_text()
+limit = json.loads(Path(sys.argv[2]).read_text())['merge_line_limit']
 assert s.count('<!-- merge-fixtures -->') == 1
 cases = json.loads(s.split('<!-- merge-fixtures -->\n```json\n', 1)[1].split('```', 1)[0])
 assert {c['case']: c['destination'] for c in cases} == {
     'same_experience_unlaunched': 'merge', 'same_experience_unlaunched_added_midway': 'merge',
-    'same_experience_in_progress': 'new_child', 'different_experience': 'new_child'}
-assert len(cases) == 4
+    'same_experience_in_progress': 'new_child', 'different_experience': 'new_child',
+    'same_experience_unlaunched_over_limit': 'new_child', 'merged_child_second_experience': 'merge'}
+assert len(cases) == 6
 for c in cases:
-    same = c['problem_experience'] == c['child']['experience']
-    assert (c['destination'] == 'merge') == (same and not c['child']['in_progress'])
+    assert isinstance(c['child']['experiences'], list) and 'experience' not in c['child']
+    same = c['problem_experience'] in c['child']['experiences']
+    within = c['child']['estimated_lines'] + c['problem_lines'] <= limit
+    assert (c['destination'] == 'merge') == (same and within and not c['child']['in_progress'])
+over = next(c for c in cases if c['case'] == 'same_experience_unlaunched_over_limit')
+assert over['child']['estimated_lines'] + over['problem_lines'] > limit
+second = next(c for c in cases if c['case'] == 'merged_child_second_experience')
+assert len(second['child']['experiences']) == 2 and second['problem_experience'] == second['child']['experiences'][1]
 assert [c['child']['added_midway'] for c in cases].count(True) == 1
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "stages, combining and child body lines have explicit instructions" {
+  run python3 - "$REF/epic-granularity.md" <<'PY'
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text()
+for term in ['`device_check_after`', '依存の辺にも数える', '同じ repo で同じ実効の体験',
+             '循環を避けるために違う体験をまとめることはしない', 'L の合計が最も小さい組',
+             '昇順に並べた列', '読むだけの共有ではまとめない', '`merged_from`', '`shared_files`', 'device_check_wait',
+             '`体験: <体験>`', '`実装の見積もり: <group の L> 行`', '`実機の確認待ち: <前の段の子の URL>',
+             '子を作る本体（親）が前の段の体験から書く', '`体験:` の行に並べた体験すべて',
+             '`実装の見積もり:` の値を合計に直す', '`実装の見積もり:` の行が無い子は今までどおり体験だけで決める',
+             '指摘を直す差分の追加＋削除を見積もって出し', '申告のまま通す', 'この検査の完了条件ではない']:
+    assert term in s, term
+for old in ['計算器は違う体験を併合して循環を避けない', 'group は repo と実効 experience（minor_of があればその値）の組ごとに 1 つ。']:
+    assert old not in s, old
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

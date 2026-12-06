@@ -4,3 +4,4 @@
 
 - [dev-workflow の仕様の流れ](dev-workflow-spec-flow.md) — plugins/dev-workflow/skills/develop/references/spec-decision.md
 - [dev-workflow の関係するテストの選び方](dev-workflow-related-tests.md) — plugins/dev-workflow/scripts/related-tests.sh
+- [dev-workflow の子の分け方（段とまとめ）](dev-workflow-epic-granularity.md) — plugins/dev-workflow/scripts/epic-granularity.py
