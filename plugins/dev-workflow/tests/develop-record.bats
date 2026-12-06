@@ -295,6 +295,13 @@ PY2
   printf '%s' "$step4" | grep -qF 'develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>'
 }
 
+@test "procedure: the subagent epic parent records a merged child" {
+  f="${PLUGIN_DIR}/skills/develop/references/epic-subagent.md"
+  line="$(grep -F '子 #N マージ → 残り k 件' "$f")"
+  printf '%s' "$line" | grep -qF 'develop-record.py write --repo <owner/repo> --record <N> --pr <子を閉じた PR の URL>'
+  printf '%s' "$line" | grep -qF 'exit 1'
+}
+
 @test "procedure: epic-granularity.md says how to revisit the two numbers" {
   f="${PLUGIN_DIR}/skills/develop/references/epic-granularity.md"
   sec="$(awk '/^### 2 つの数字を決め直す/{p=1;next} /^##/{p=0} p' "$f")"
