@@ -223,3 +223,31 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
   v="$(awk '/^version:/{print $2; exit}' "$SKILL")"
   [ "$(printf '1.3.0\n%s\n' "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "1.3.0" ]
 }
+
+# spec: split-pr-on-growth（ゲートは区切りの PR を写した受け入れ条件だけで判定する）
+@test "split PR: prepare judges only the copied criteria and fails criteria not in the original" {
+  P="${PLUGIN_DIR}/skills/pr-review-gate/stages/prepare.md"
+  grep -qF '本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR' "$P" || return 1
+  grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$P" || return 1
+  grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$P" || return 1
+  grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$P" || return 1
+}
+
+@test "split PR: the unarchived declaration form is accepted only for Refs PRs" {
+  step3 | grep -qF '`仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）`' || return 1
+  step3 | grep -qF 'この形は区切りの PR にだけ認め、最初の参照が `Closes`／`Fixes` の PR がこの形で宣言しても手順5は合格させない' || return 1
+  step5 | grep -qF '区切りの PR）だけ、仕様宣言の `（未 archive。区切りの PR）` の形を認める' || return 1
+  step5 | grep -qF '`openspec/` の差分が無くても、宣言が指す change が base に未 archive で在れば' || return 1
+  step5 | grep -qF '最初の参照が `Closes`／`Fixes` の PR がこの形で宣言していたら合格しない' || return 1
+}
+
+# spec: dev-workflow-pr-split（ゲートは区切りの PR を写した受け入れ条件だけで判定する。PR #1981 のゲートの指摘 P5-F3）
+@test "split PR: reviewer brief and triage use only the copied criteria" {
+  grep -qF '区切りの PR（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR）では、起こす側は節に写した条件だけを受け入れ条件として依頼文に入れ、記録先のほかの条件は区画の対象外として扱わせる' "$REVIEWER_BRIEF" || return 1
+  stop="$(grep -F '**マージを止めるかの判定（全周共通）**' "$TRIAGE")"
+  printf '%s\n' "$stop" | grep -qF '区切りの PR（`stages/prepare.md` 手順 3）では、根拠の引用元が節 `## この PR で満たす受け入れ条件` に写した条件のときだけ受け入れ条件の中とする' || return 1
+  row2="$(grep -E '^\| 2 \|' "$TRIAGE")"
+  printf '%s\n' "$row2" | grep -qF '区切りの PR では、根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' || return 1
+  SPEC="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-split/spec.md"
+  grep -qF '`stages/reviewer-brief.md` のレビュアーの依頼文では節に写した条件だけを受け入れ条件として渡し、`stages/triage.md` の止める判定と止める指摘の仕分け表の順 2 では根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' "$SPEC" || return 1
+}

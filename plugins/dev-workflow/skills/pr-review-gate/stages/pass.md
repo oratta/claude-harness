@@ -143,6 +143,8 @@ echo "$WAY"; printf '%s\n' "$FIXES"
 
 **シナリオの流れの合格判定の守備範囲**: 想定する入力は記録先と PR のコメントで、W・R1・G が書く。拾いたい誤りは、R1 の APPROVE か今の HEAD の `変えるテストの確認: 一致` が無いまま通すこと。通ることを許す入力は、`足す決まりなし` の理由の妥当性と、宣言の紙の一覧と実際の差分の一致で、これらはレビュアーが読む。穴を塞ぎ切ることを完了条件にしない。
 
+**区切りの PR の仕様宣言。** 最初の参照の語は `gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | cut -d' ' -f1` で取る。それが `Refs`（大文字小文字不問）で、本文に `## この PR で満たす受け入れ条件` の行がある PR（区切りの PR）だけ、仕様宣言の `（未 archive。区切りの PR）` の形を認める。このとき「`仕様化判断: する`（行なし）」の行の仕様の差分の条件は、`openspec/` の差分が無くても、宣言が指す change が base に未 archive で在れば（`git cat-file -e origin/<base>:openspec/changes/<change-name>/proposal.md`）満たすとする。`仕様レビュー: APPROVE` の条件は変わらない。最初の参照が `Closes`／`Fixes` の PR がこの形で宣言していたら合格しない（宣言を出し直させる）。
+
 **`needs-approval` が付いていないことを、Ready 化より前に確認する。** auto-merge は `needs-approval` を
 BLOCKING_LABELS に含むため無審査マージにはならないが、**passed と併存すると
 「合格済みなのに永久にマージされないスタック」**になり、Ready 化だけ済ませると保留中の PR が Draft でなくなる。

@@ -2369,6 +2369,114 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -F 'epic-worker-slots.md' "$R/epic-subagent.md" | grep -qF '触るファイルの重なりの判定'
 }
 
+# #1958: 動いている時の PR の区切り（SKILL.md は読む場所だけを指し、詳細は epic-granularity.md）
+split_section() { awk '/^### 動いている時の PR の区切り/{f=1} /^## /{f=0} f' "${SKILL_DIR}/references/epic-granularity.md"; }
+
+@test "pr split (#1958): SKILL.md points to the four triggers and the check" {
+  grep -F '`区切り:` の行があるか' "$SKILL" | grep -F 'epic-granularity.md' | grep -qF '4 つのきっかけと `pr-split-check.sh`'
+  s="$(split_section)"
+  for k in '1. 待ち' '2. 実装の差分' '3. main の変更' '4. PR トークン上限' 'bash scripts/pr-split-check.sh' \
+    '`head_is_boundary` が true' '切れる区切りが無いときだけ' '`段の切れ目` があれば'; do
+    printf '%s' "$s$(grep -F '計画の記録と増分' -A4 "${SKILL_DIR}/references/epic-granularity.md")" | grep -qF "$k" || { echo "missing: $k"; return 1; }
+  done
+}
+
+@test "pr split (#1958): the first split is recorded on the record" {
+  split_section | grep -F '`PR の区切り: <k> 本目`' | grep -F '`PR: <URL>`' | grep -F '`きっかけ: <待ち|実装の差分|main の変更|PR トークン上限|段の切れ目>`' \
+    | grep -F '`区切りの commit: <40 桁>`' | grep -qF '最後の PR には書かない'
+}
+
+@test "pr split (#1958): ask the owner to merge with a handover and a go-on signal" {
+  l="$(split_section | grep -F '6. マージを待って止まるとき')"
+  for k in 'エピックの子が親のマージ判断を待つとき' '待ち理由 `区切りの PR のマージ`' 'ラベルの付け先 `なし`' '`段: implement`' \
+    'マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ'; do
+    printf '%s' "$l" | grep -qF "$k" || { echo "missing: $k"; return 1; }
+  done
+}
+
+@test "pr split (#1958): ship finished items before waiting, not on screen check alone" {
+  l="$(split_section | grep -F '1. 待ち:')"
+  printf '%s' "$l" | grep -qF '主に問う前に区切りの PR を出す'
+  printf '%s' "$l" | grep -qF '`画面確認: 要る` だけでは区切らない'
+}
+
+@test "pr split (#1958): go-on in the same session takes the same branch" {
+  grep -F '区切りの PR のマージを頼むとき' "$SKILL" | grep -qF '同じセッションの「続けて」も `references/handover.md` の区切りの PR のマージの分岐を通す'
+  split_section | grep -qF '同じセッションで「続けて」と打たれたときも、handover.md の区切りの PR のマージの分岐'
+}
+
+@test "pr split (#1958): loop end does not mark on a split PR merge and asks for the signal" {
+  s="$(section 'ループの終わり')"
+  printf '%s' "$s" | grep -qF '記録先を閉じる PR（本文の最初の参照が `Closes` か `Fixes`）がマージ済みなら'
+  printf '%s' "$s" | grep -qF '区切りの PR（最初の参照が `Refs`）のマージでも呼ばず、残りの項目へ進む'
+  printf '%s' "$s" | grep -F '区切りの PR のマージを頼むときはこの決まりを当てず' | grep -qF '「マージしたら、このタブで『続けて』と打つ」と頼む'
+}
+
+# #1958: 区切りで PR トークン上限の基準を移す
+budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
+
+@test "pr split budget (#1958): the second PR uses the same width" {
+  b="$(awk '/^\*\*区切りで基準を移す\*\*/{f=1} /^\*\*記録先がエピックの子のとき\*\*/{f=0} f' "${SKILL_DIR}/references/pr-token-budget.md")"
+  for k in '`--cap <基準＋幅>`' '幅は直前の上限から直前の基準を引いた値で、広げない' '`PR トークン上限: 61000000`・`基準: 31000000`・`幅: 30000000`' \
+    'PR トークン上限: <基準＋幅>' '決めた人: 区切りの PR を出した本体（幅は変えない）' '基準: <区切りの時点の合計>' '幅: <幅>' '区切り: <PR の区切りのコメントの URL>'; do
+    printf '%s' "$b" | grep -qF -e "$k" || { echo "missing: $k"; return 1; }
+  done
+}
+
+@test "pr split budget (#1958): base after a cap comment without base line" {
+  budget_doc | grep -F '**区切りで基準を移す**' | grep -F '直前の上限は直前の計測で上限に使った値（出力の `cap`）' \
+    | grep -F '`基準:` の行を持つ `PR トークン上限:` のコメントのうち最新の 1 件' | grep -qF '無ければ 0'
+}
+
+@test "pr split budget (#1958): a child whose moved cap exceeds the permission asks the owner" {
+  budget_doc | grep -F '区切りで基準を移しても、権限は今までどおり記録先の累計' | grep -qF '親の権限で上限を上げず主に問う'
+  grep -F '**PR トークン上限の子**' "${SKILL_DIR}/references/epic-stop.md" | grep -qF '基準を移すことは上限を上げることに数えず、権限は記録先の累計に掛ける'
+}
+
+@test "pr split budget (#1958): split without asking when a boundary exists, ask otherwise" {
+  l="$(budget_doc | grep -F '**exit 2（上限超）**')"
+  printf '%s' "$l" | grep -qF 'pr-split-check.sh'
+  printf '%s' "$l" | grep -qF 'あれば主に問わず'
+  printf '%s' "$l" | grep -qF '無いときだけ次のとおり問う'
+  printf '%s' "$l" | grep -qF '「続けるか、範囲外として閉じるか」'
+  printf '%s' "$l" | grep -qF '容量を理由に分割する選択肢・推奨を置かない'
+}
+
+# #1958: 区切りの PR が開いているあいだと、マージのあと
+@test "pr split gate (#1958): W is not resumed while the split PR is open" {
+  p="$(section passed "${SKILL_DIR}/references/gate-result.md")"
+  printf '%s' "$p" | grep -F '区切りの PR' | grep -qF 'マージされるか閉じられるまで W を残りの項目へ再開しない'
+  printf '%s' "$p" | grep -F '区切りの PR' | grep -qF 'そのあいだの直しの push はその区切りの PR の直しだけ'
+  grep -F '区切りの PR では、マージされるか閉じられるまで' "${PLUGIN_DIR}/references/ci-watch.md" | grep -qF 'W を残りの項目へ再開せず'
+}
+
+@test "pr split gate (#1958): after the merge is seen, go on to the rest" {
+  section passed "${SKILL_DIR}/references/gate-result.md" | grep -F '`--until-merged` でマージを見届けたらループを終えず' | grep -qF 'W を `段: implement` で再開'
+  grep -F '区切りの PR では、マージされるか閉じられるまで' "${PLUGIN_DIR}/references/ci-watch.md" | grep -qF 'ループを終えず'
+}
+
+@test "pr split gate (#1958): ci-watch asks for the go-on signal for a split PR" {
+  l="$(grep -F 'マージしたらこのタブは放っておいてよい' "${PLUGIN_DIR}/references/ci-watch.md")"
+  printf '%s' "$l" | grep -qF '区切りの PR（本文の最初の参照が `Refs`）は例外'
+  printf '%s' "$l" | grep -qF '「マージしたら、このタブで『続けて』と打つ」と頼む'
+}
+
+@test "pr split gate (#1958): a child waiting for the parent merge judgement also writes a handover" {
+  grep -F 'オーナーに直接頼まず、親の判断を待つ' "${PLUGIN_DIR}/references/ci-watch.md" \
+    | grep -F 'PR が区切りの PR' | grep -F '待ち理由 `区切りの PR のマージ`' | grep -qF '主への依頼 `なし（親のマージ判断待ち）`'
+}
+
+@test "pr split gate (#1958): parent reporting a split PR it did not pass asks for the go-on signal in the child tab" {
+  grep -F '**マージ待ちの子**' "${SKILL_DIR}/references/epic-merge-wait.md" | grep -F '最初の参照が `Refs`' | grep -qF '「マージしたら、子 #N のタブで『続けて』と打つ」'
+}
+
+@test "pr split epic (#1958): a split PR merge is not counted as the child done" {
+  l="$(grep -F '子の PR のマージ通知・主の「マージした」' "${SKILL_DIR}/references/epic-loop.md")"
+  printf '%s' "$l" | grep -qF '`子 #N マージ → 残り k 件` を書かない'
+  printf '%s' "$l" | grep -qF 'issue の closed（completed）で 1 回だけ数える'
+  grep -F '`closed <N>...` で起こされたら' "${SKILL_DIR}/references/epic-loop.md" | grep -qF '子の区切りの PR のマージではこの行を書かない'
+}
+
 # --- #1955: 論点なしの止まりにもきっかけの形がある ---
 
 @test "delegation trigger (#1955): the no-point record has a six-line trigger form and the trigger line is the sixth" {

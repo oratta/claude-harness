@@ -40,20 +40,23 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   handover_section | grep -qF 'W の名前は書かない'
 }
 
-@test "handover: one format for the four hold scenes" {
+@test "handover: one format for the five hold scenes" {
   s="$(handover_section)"
-  for k in 'pr-review-gate の保留' 'exit 2' '2 周キャップ超え' '仕様レビューの条件の問い'; do
+  for k in 'pr-review-gate の保留' 'exit 2' '2 周キャップ超え' '仕様レビューの条件の問い' '区切りの PR のマージ'; do
     printf '%s' "$s" | grep -qF "$k"
   done
   printf '%s' "$s" | grep -qF '場面ごとに別の書式を作らない'
   printf '%s' "$s" | grep -qF '`条件の問い`'
-  printf '%s' "$s" | grep -qF 'の 4 つで'
+  printf '%s' "$s" | grep -qF 'の 5 つで'
   # 条件の問いの引き継ぎはモードによらない（#1121）
   printf '%s' "$s" | grep -qF '仕様レビューの条件の問い（`条件の問い:` を主に聞くとき）'
-  # 読むときの文（冒頭）と SKILL.md の案内も同じ 4 場面を数える（#1121）
-  head -3 "$HANDOVER" | grep -qF '引き継ぎを書く 4 つの場面'
+  # 読むときの文（冒頭）と SKILL.md の案内も同じ 5 場面を数える（#1121, #1958）
+  head -3 "$HANDOVER" | grep -qF '引き継ぎを書く 5 つの場面'
   head -3 "$HANDOVER" | grep -qF '仕様レビューの条件の問い'
-  grep -F '引き継ぎを書く 4 つの場面' "$SKILL" | grep -qF '仕様レビューの条件の問い'
+  head -3 "$HANDOVER" | grep -qF '区切りの PR のマージ'
+  grep -F '引き継ぎを書く 5 つの場面' "$SKILL" | grep -qF '仕様レビューの条件の問い'
+  grep -F '引き継ぎを書く 5 つの場面' "$SKILL" | grep -qF '区切りの PR のマージ'
+  ! grep -qF '引き継ぎを書く 4 つの場面' "$SKILL" "$HANDOVER" || return 1
 }
 
 @test "handover (#1121): the condition question is posted by the main agent before the handover" {
@@ -187,4 +190,44 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
 @test "resend: the gate hold line in the loop points at the resend rule" {
   body="$(develop_procedures)"
   grep -F '保留 → needs-approval のまま' <<<"$body" | grep -qF '依頼の出し直し'
+}
+
+# #1958: 区切りの PR のマージを待つ引き継ぎと、PR の state で分ける再開
+@test "handover (#1958): split PR merge is a wait reason with no label" {
+  s="$(handover_section)"
+  printf '%s' "$s" | grep -F '| 待ち理由 |' | grep -qF '`区切りの PR のマージ`'
+  printf '%s' "$s" | grep -F '| ラベルの付け先 |' | grep -qF '待ち理由が `区切りの PR のマージ` なら `なし`'
+  printf '%s' "$s" | grep -F '投稿の順序' | grep -qF '`なし（親のマージ判断待ち）` と区切りの PR の URL'
+  printf '%s' "$s" | grep -F '主への案内' | grep -qF 'マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ'
+}
+
+@test "handover (#1958): resume from a new session goes on to the rest after merge" {
+  grep -F '1. 記録先の最新の引き継ぎのコメントを読む。' "$HANDOVER" | grep -qF '待ち理由が `区切りの PR のマージ` なら手順 2・3 を飛ばし'
+  b="$(awk '/^\*\*区切りの PR のマージの分岐\*\*/{f=1} /^\*\*守備範囲\*\*/{f=0} f' "$HANDOVER")"
+  [ -n "$b" ]
+  printf '%s' "$b" | grep -qF 'gh pr view <P> --json state,mergeCommit'
+  printf '%s' "$b" | grep -qF '同じセッションで主が「続けて」と打ったときもこの分岐を通す'
+  printf '%s' "$b" | grep -F -e '- MERGED:' | grep -qF 'git merge origin/main'
+  printf '%s' "$b" | grep -F -e '- MERGED:' | grep -qF '`段: implement` で残りの項目へ起こし'
+  printf '%s' "$b" | grep -F -e '- CLOSED:' | grep -qF '経緯'
+}
+
+@test "handover (#1958): not merged yet shows the request again and does not wake W" {
+  b="$(awk '/^\*\*区切りの PR のマージの分岐\*\*/{f=1} /^\*\*守備範囲\*\*/{f=0} f' "$HANDOVER")"
+  l="$(printf '%s' "$b" | grep -F -e '- OPEN:')"
+  printf '%s' "$l" | grep -qF 'W を起こさず'
+  printf '%s' "$l" | grep -qF '「主への依頼」を主に見せ直す'
+  printf '%s' "$l" | grep -qF '`なし（親のマージ判断待ち）` なら、区切りの PR の URL と、親の判断か主のマージを待っていることを主に報告する'
+}
+
+@test "handover (#1958): merge commit already in HEAD does not resume twice" {
+  b="$(awk '/^\*\*区切りの PR のマージの分岐\*\*/{f=1} /^\*\*守備範囲\*\*/{f=0} f' "$HANDOVER")"
+  l="$(printf '%s' "$b" | grep -F -e '- MERGED:')"
+  printf '%s' "$l" | grep -qF 'git merge-base --is-ancestor'
+  printf '%s' "$l" | grep -qF 'W を起こさず、記録先のコメントから今の状態を組み立て直して主に報告する'
+  g="$(grep -F '**守備範囲**: 読む入力は記録先のコメント' "$HANDOVER")"
+  for k in 'state,mergeCommit' 'ローカルの作業ブランチの HEAD' '区切りの PR が開いているのに W を残りの項目へ再開すること' \
+    '古い引き継ぎから二重に再開すること' '主の返事と、HEAD が引き継ぎと同じかを確かめないことを通してよい' 'この分岐の穴をすべて塞ぐことを完了条件にしない'; do
+    printf '%s' "$g" | grep -qF "$k" || { echo "missing: $k"; return 1; }
+  done
 }

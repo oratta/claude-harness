@@ -14,6 +14,7 @@ passed → 本体が [ci-watch.md](../../../references/ci-watch.md) の手順で
 G の return に `issue で承認済み:` があれば、CI の見張りの前に主へその行（宣言 URL・分類・引用）を1回伝える（pr-review-gate `stages/issue-approved.md`）。
 見張り・修正担当の引き継ぎ・`stopped` / `killed` 通知は、開始前に [ci-watch.md](../../../references/ci-watch.md) 全文を必ず Read して従う。同正本の7が `references/handover.md`「CI 見張りの修正担当の引き継ぎ」へ接続する。
 `fix` の担当と段は `references/light-path.md`「CI 見張りの fix からの戻し方」を必ず Read する。通常経路のゲート取り直しは前提確認と重さ判定の新しい G から。unmanned は (4) を回さないので対象外。
+区切りの PR（最初の参照が `Refs` で `## この PR で満たす受け入れ条件` の節がある）も CI の見張り・マージ待ち・親のマージ判断をそのまま通し、マージされるか閉じられるまで W を残りの項目へ再開しない（そのあいだの直しの push はその区切りの PR の直しだけ）。`--until-merged` でマージを見届けたらループを終えず、`references/epic-granularity.md`「動いている時の PR の区切り」の手順 5（`git fetch origin` → `git merge origin/main` → W を `段: implement` で再開）に戻る。
 
 
 ## needs-reviewer

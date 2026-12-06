@@ -36,6 +36,7 @@
    ISSUE=$(gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | grep -oE '[0-9]+')
    if [ -n "$ISSUE" ]; then gh api repos/$R/issues/$ISSUE --jq '.body'; else gh api repos/$R/pulls/$N --jq '.body'; fi
    ```
+   **区切りの PR**（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR。develop が同じ issue を複数の PR に分けるときの先の PR）は、節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する。節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする。写していない条件の未達では落とさない（最後の PR が全部で判定する）。最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する。
 4. `git fetch origin` → `origin/main` をブランチへマージ（rebase + force-push は禁止）。コンフリクトが実装判断を要する規模なら `agent-review:failed` にして終了。
 5. **対象 HEAD を固定する**（main 追従の push を済ませた**後**に取る。マージすると HEAD が動くため）:
    ```bash
