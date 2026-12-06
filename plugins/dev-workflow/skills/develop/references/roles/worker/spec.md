@@ -35,10 +35,11 @@ issue が記録先のときはこの節は不要（PR は (3) で作る）。
 
 ## 仕様化判断（opsx / openspec の要否）と記録
 
-**判断を投稿する前に、流れを決める。** `bash <plugin>/scripts/spec-flow.sh <owner/repo> <記録先番号>` を走らせ、出力の `FLOW=` を見る（`FLOW=scenario|openspec` と `REASON=`。終了コード 1 は取得失敗なので、流れを決めずに本体へ return する）。`FLOW=scenario` で「する」と判定したら、判断のコメントの 2 行目以降に正規表現 `^通し方: シナリオ$` に完全一致する 1 行を置き、下の「シナリオの流れの場合（(1) の終わり）」で進める（openspec CLI は使わないので、次の `openspec --version` の確認は要らない）。`FLOW=openspec` なら `通し方: シナリオ` の行を置かず、これまでどおり進める。判断の基準（する・しない）は流れによらず同じ。
+**判断を投稿する前に、流れを決める。** `bash <plugin>/scripts/spec-flow.sh <owner/repo> <記録先番号>` を走らせ、出力の `FLOW=` を見る（`FLOW=scenario|openspec` と `REASON=`。終了コード 1 は取得失敗なので、流れを決めずに本体へ return する）。`FLOW=scenario` で「する」と判定したら、判断のコメントの 2 行目以降に正規表現 `^通し方: シナリオ$` に完全一致する 1 行を置き、下の「シナリオの流れの場合（(1) の終わり）」で進める（openspec CLI は使わないので、次の `openspec --version` の確認は要らない）。`FLOW=scenario` で「する」と判定し、出力に `SETUP=要る`（目次 `specs/index.md` が無い）があれば、仕様化判断を投稿する前に `bash <plugin>/scripts/spec-setup.sh` を作業ツリーの根で走らせて目次を作り、`specs/index.md` だけを commit する（「しない」ならセットアップしない）。`FLOW=openspec` なら `通し方: シナリオ` の行を置かず、これまでどおり進める。判断の基準（する・しない）は流れによらず同じ。
 
 ```bash
-bash <plugin>/scripts/spec-flow.sh <owner>/<repo> <記録先番号>   # FLOW=scenario|openspec / REASON=…
+bash <plugin>/scripts/spec-flow.sh <owner>/<repo> <記録先番号>   # FLOW=scenario|openspec / REASON=… / SETUP=要る|不要
+bash <plugin>/scripts/spec-setup.sh && git add specs/index.md && git commit -m '…'   # 「する」で SETUP=要る のとき
 gh issue comment <issue番号> --body "$(printf '仕様化判断: する\n理由: …\n通し方: シナリオ')"   # FLOW=scenario のとき
 ```
 
