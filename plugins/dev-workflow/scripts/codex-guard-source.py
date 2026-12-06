@@ -26,6 +26,27 @@ def bytecode_cache(path):
             and not path.is_symlink() and path.is_file())
 
 
+def migrated_command_skill(directory, tracked, workflow):
+    # Codex writes source-command-<name>/SKILL.md from commands/<name>.md when it installs a
+    # local plugin. Its wording follows the Codex version and no hook depends on it.
+    match = re.fullmatch(r'source-command-(.+)', directory.name)
+    skill = directory/'SKILL.md'
+    return (match is not None and not directory.is_symlink()
+            and workflow/'commands'/(match[1] + '.md') in tracked
+            and os.listdir(directory) == ['SKILL.md']
+            and not skill.is_symlink() and skill.is_file())
+
+
+
+def migrated_entry(plugin, path, tracked, workflow):
+    # Only files inside a qualifying source-command-<name> directory under the real
+    # .codex-plugin/migrated-command-skills of the cache root are exempt.
+    parts = path.relative_to(plugin).parts
+    parent = plugin/'.codex-plugin'
+    return (len(parts) >= 4 and parts[:2] == ('.codex-plugin', 'migrated-command-skills')
+            and not parent.is_symlink() and not (parent/parts[1]).is_symlink()
+            and migrated_command_skill(plugin.joinpath(*parts[:3]), tracked, workflow))
+
 def fail(reason):
     raise SourceError('hook_runtime_dependency_' + reason)
 
@@ -138,6 +159,7 @@ def cache_source(plugin):
     actual = {path.relative_to(plugin) for path in plugin.rglob('*')
               if (path.is_symlink() or not path.is_dir())
               and not (claude and in_use_entry(plugin, path))
+              and not (not claude and migrated_entry(plugin, path, tracked, workflow))
               and not bytecode_cache(path)}
     if not expected or actual != expected:
         fail('content_mismatch')
