@@ -122,12 +122,26 @@ echo "$WAY"; printf '%s\n' "$FIXES"
 
 | 記録先（issue、無ければ PR 自身）の記録 | 合格に必要な状態 |
 |---|---|
-| `仕様化判断: する`（`通し方: 文言合わせ` の行なし） | PR の変更ファイルに `openspec/` が含まれる、**または**宣言が指す change が base で archive 済み（`openspec/changes/archive/*-<change-name>/` の実在を実測。スタック PR で仕様が先行 PR に入っている場合）。**かつ** 記録先の最新の `仕様レビュー:` コメントが `APPROVE`（古い APPROVE の後に REQUEST_CHANGES があれば不可）。仕様宣言は「更新した」形 |
+| `仕様化判断: する`（`通し方:` の行なし） | PR の変更ファイルに `openspec/` が含まれる、**または**宣言が指す change が base で archive 済み（`openspec/changes/archive/*-<change-name>/` の実在を実測。スタック PR で仕様が先行 PR に入っている場合）。**かつ** 記録先の最新の `仕様レビュー:` コメントが `APPROVE`（古い APPROVE の後に REQUEST_CHANGES があれば不可）。仕様宣言は「更新した」形 |
 | `仕様化判断: する`＋`通し方: 文言合わせ` の行あり | `stages/pass-wording.md` の専用 3 コマンドと 4 点の照合を行う |
+| `仕様化判断: する`＋`通し方: シナリオ` の行あり | シナリオの流れ。`openspec/` の差分の有無は見ない（変更フォルダを作らない）。記録先の最新の `仕様レビュー:` コメントが `APPROVE`、仕様宣言がシナリオの形（`declarations.md` 3-b）、今の HEAD（40 桁）を `対象 HEAD:` に持つ最新の `変えるテストの確認: 一致` の PR コメントがあること。下のコマンドで確かめる |
 | `仕様化判断: しない` | 仕様宣言は「変更なし＋理由」形。PR に `openspec/` 差分が**無い**こと（差分があれば「しない」と矛盾＝合格しない。判断を「する」に取り直すか差分を外す）。`spec-touch-check.sh` が終了コード 2 なら、理由に規範パス接触への言及があること |
 | 記録なし | **合格しない**。今から判断して記録先に `仕様化判断:` を投稿する（「する」なら仕様化・仕様レビューからやり直す）。issue が無い PR に限り PR 自身のコメントに同書式で記録してよい（`gh api -X POST repos/$R/issues/$REC/comments`） |
 
-最新の仕様化判断のコメントに `通し方: 文言合わせ` の行が無い PR は、仕様宣言が `仕様レビュー: 省いた` の形でも「行なし」の行で照合する（`仕様レビュー: APPROVE` を求める）。
+最新の仕様化判断のコメントに `通し方: 文言合わせ` の行が無い PR は、仕様宣言が `仕様レビュー: 省いた` の形でも「行なし」の行で照合する（`仕様レビュー: APPROVE` を求める）。ただし `通し方: シナリオ` の行がある PR は「行なし」の行ではなくシナリオの行で照合する（こちらも `仕様レビュー: APPROVE` を求める）。
+
+シナリオの流れの判定と確認は、上の照合のコマンドとは別に次で行う（`SCN` が 1 以上ならシナリオの行で照合する）:
+
+    SCN=$(printf '%s\n' "$DEC" | grep -cx '通し方: シナリオ')
+    FLOW=$(bash <plugin>/scripts/spec-flow.sh $R $REC | sed -n 's/^FLOW=//p')
+    bash <plugin>/scripts/spec-touch-check.sh $R $N --flow $FLOW   # scenario なら SPEC_FLOW=scenario と SHEET_DIFF=yes|no を出し、終了コード 2 を返さない
+    HEAD_NOW=$(gh api repos/$R/pulls/$N --jq '.head.sha')
+    gh api --paginate --slurp repos/$R/issues/$N/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^変えるテストの確認: (一致|漏れあり)$"))] | last | .body' | head -2
+    echo "SCN=$SCN FLOW=$FLOW HEAD_NOW=$HEAD_NOW"
+
+最後のコメントの 1 行目が `変えるテストの確認: 一致`、2 行目が `対象 HEAD: $HEAD_NOW` と一致しなければ合格しない（確認は `stages/prepare-scenario.md` が投稿する。HEAD が動いたら前提確認からやり直す）。`SHEET_DIFF=no` は、仕様宣言が `足す決まりなし — 理由:` の形のときだけ通す。
+
+**シナリオの流れの合格判定の守備範囲**: 想定する入力は記録先と PR のコメントで、W・R1・G が書く。拾いたい誤りは、R1 の APPROVE か今の HEAD の `変えるテストの確認: 一致` が無いまま通すこと。通ることを許す入力は、`足す決まりなし` の理由の妥当性と、宣言の紙の一覧と実際の差分の一致で、これらはレビュアーが読む。穴を塞ぎ切ることを完了条件にしない。
 
 **`needs-approval` が付いていないことを、Ready 化より前に確認する。** auto-merge は `needs-approval` を
 BLOCKING_LABELS に含むため無審査マージにはならないが、**passed と併存すると

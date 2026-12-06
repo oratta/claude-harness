@@ -31,11 +31,18 @@ issue が記録先のときはこの節は不要（PR は (3) で作る）。
 
 ## CI fix から起きた場合の先行確認
 
-軽い通し方の `ci-fail` による fix から起きた新しい W は、次節へ入る前に `skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」に従い、仕様化判断の再投稿より先に共有手順の関係確認を行う。無関係なら次節の判断記録の一般手順へ進まず、チェック名と根拠を本体へ返す。関係がある／無関係と判断できない場合や `conflict` は、正本どおり次節から通常復帰する。
+軽い通し方の `ci-fail` による fix から起きた新しい W は、次節へ入る前に `skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」に従い、仕様化判断の再投稿より先に共有手順の関係確認を行う。無関係なら次節の判断記録の一般手順へ進まず、チェック名と根拠を本体へ返す。関係がある／無関係と判断できない場合や `conflict` は、正本どおり次節から通常復帰する。通常復帰で判断を投稿し直す前にも、次節の `spec-flow.sh` で流れを決め、`FLOW=scenario` で「する」なら `通し方: シナリオ` の行を置く。正本と既存の要件が求める「`通し方:` の行の無い仕様化判断」は、ここでは「`通し方: 軽い` と `通し方: 文言合わせ` の行の無い仕様化判断」と読み替える（記録先には `しない`＋`通し方: 軽い` しか無いので、地図があれば `scenario` になる）。
 
 ## 仕様化判断（opsx / openspec の要否）と記録
 
-まず `openspec --version` で CLI の有無を確認する。opsx コマンドがあっても openspec CLI が無ければ仕様化経路は発生せず、理由に「openspec 不在」と書いてコード直行する。
+**判断を投稿する前に、流れを決める。** `bash <plugin>/scripts/spec-flow.sh <owner/repo> <記録先番号>` を走らせ、出力の `FLOW=` を見る（`FLOW=scenario|openspec` と `REASON=`。終了コード 1 は取得失敗なので、流れを決めずに本体へ return する）。`FLOW=scenario` で「する」と判定したら、判断のコメントの 2 行目以降に正規表現 `^通し方: シナリオ$` に完全一致する 1 行を置き、下の「シナリオの流れの場合（(1) の終わり）」で進める（openspec CLI は使わないので、次の `openspec --version` の確認は要らない）。`FLOW=openspec` なら `通し方: シナリオ` の行を置かず、これまでどおり進める。判断の基準（する・しない）は流れによらず同じ。
+
+```bash
+bash <plugin>/scripts/spec-flow.sh <owner>/<repo> <記録先番号>   # FLOW=scenario|openspec / REASON=…
+gh issue comment <issue番号> --body "$(printf '仕様化判断: する\n理由: …\n通し方: シナリオ')"   # FLOW=scenario のとき
+```
+
+`FLOW=openspec` のときは、まず `openspec --version` で CLI の有無を確認する。opsx コマンドがあっても openspec CLI が無ければ仕様化経路は発生せず、理由に「openspec 不在」と書いてコード直行する。
 
 ```bash
 openspec --version
@@ -85,3 +92,14 @@ openspec CLI で artifact を作る場合は `openspec new change <change-name>`
 R1 が記録先にコメントした仕様レビュー結果（書式は `worker/common.md`「実装に入る前の確認」）が `REQUEST_CHANGES` なら、本体からの再開指示を受けて artifact を直し、修正箇所を列挙して return する（再レビューは差分限定。周回と続行は本体が develop の `references/fix-check.md` の節「レビューの周を主に聞かずに続ける（直し方の判定）」で決める）。
 
 **文言合わせの通し方を当てた場合**（仕様化判断のコメントに `通し方: 文言合わせ` の行を書いた場合）は、上の 2 段落の代わりに次のとおり進める。分割判定は行わない（対象が 1 つの capability の 1 ファイルに限られる）。`openspec new change <change-name>` のあと `openspec/changes/<change-name>/specs/<capability>/spec.md` の 1 ファイルだけを書き（中身は `## MODIFIED Requirements` だけ。見出しは既存の要件名と一致させる）、proposal・design・tasks を作らない（`openspec new change` が作る `.openspec.yaml` は成果物に数えない）。`openspec validate <change-name> --type change --strict` を通す（`--type change` を付けない形の結果は openspec の版で変わり、change を見つけられず `Unknown item` で終了コード 1 になる版もある。付ければ版によらず change として検証される）。`tasks.md` が無いので、文言合わせの通し方では作業項目と項目ごとの `触る範囲: <パス>:<開始行>-<終了行>` を return に書く（「仕様化しない」と判定したときと同じ置き場）。R1 のレビューは受けず、本体の再開指示を待つ（本体は記録先のコメントで `通し方: 文言合わせ` の行を確かめてから W を再開する）。書く途中で対象から外れると分かったら（新しい要件が要る・設計の選択が出た・2 つ以上の capability に広がった）、手を止めて return し、`通し方:` の行の無い仕様化判断を投稿し直してから artifact 一式を作り、R1 のレビューを受ける。R1 を一度起こした change は、あとから文言合わせの通し方に切り替えない。
+
+## シナリオの流れの場合（(1) の終わり）
+
+仕様化判断のコメントに `通し方: シナリオ` の行を書いた場合（`spec-flow.sh` が `FLOW=scenario`）は、上の「仕様化する場合（(1) の終わり）」の代わりに次のとおり進める。
+
+- `openspec new change` を実行しない。`openspec/changes/` にファイルを作らない（proposal・design・tasks・delta spec を書かない）
+- 1 行目が `仕様シナリオ` ちょうど（正規表現 `^仕様シナリオ$`）のコメントを記録先に投稿する。中身は、変わるシナリオごとに見出し `### <シナリオ名>` と `- WHEN …` / `- THEN …` の行。既存のテストを書き換えるなら、1 件 1 行で `変えるテスト: <テストファイルのリポジトリ相対パス>「<テスト名>」— <振る舞いがどう変わるか>` の行を書く（テスト名は bats の `@test` の名前か python の `def test_…` の関数名。テストの外の行（`setup` や helper）を変えるならテスト名を `共通部分` にする。ファイルの削除・リネームは旧ファイルの全テストを書く）。紙に足す予定の決まりがあれば `足す決まり: <紙のパス> — <決まり>` の行、設計の選択があれば `決めたこと: <選んだもの>（他の案: …）` の行を置いてよい（マージ後に読まれない前提で短く書く）
+- `変えるテスト:` の行が無い既存テストの書き換えは、ゲートの突き合わせ（`scripts/changed-tests-check.py`）で `原因: 変えるテストの記録漏れ` として戻される
+- 作業項目と項目ごとの `触る範囲:` の行（`触る範囲: <パス>:<開始行>-<終了行>`）は `tasks.md` が無いので return に書く（「仕様化しない」と判定したときと同じ置き場）。分割判定はこれまでどおり行う
+- 投稿したら本体に return し、R1 の仕様レビューを受ける（R1 の入力と観点は `references/roles/spec-reviewer.md`「シナリオの流れのとき」）
+- R1 の `REQUEST_CHANGES` で直すとき、ゲートから戻されたときは、直した全文を新しい `仕様シナリオ` のコメントとして投稿し直す（差分だけを投稿しない。照合は最新の 1 件だけを読む）。ゲートが `原因: 変えるテストの記録漏れ` で戻したときは、`変えるテストの確認: 漏れあり` の PR コメントの `漏れ:` の行を `変えるテスト:` の行に足し（受け入れ条件から書き換えが必要と言えないなら、書き換えを戻す）、全文を投稿し直して return する（R1 は足した行だけを見る）

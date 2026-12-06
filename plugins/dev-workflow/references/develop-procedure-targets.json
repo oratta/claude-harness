@@ -360,6 +360,10 @@
     "kind": "common"
   },
   {
+    "path": "skills/pr-review-gate/stages/prepare-scenario.md",
+    "kind": "common"
+  },
+  {
     "path": "skills/pr-review-gate/stages/prepare.md",
     "kind": "common"
   },

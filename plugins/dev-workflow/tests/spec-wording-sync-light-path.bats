@@ -197,9 +197,10 @@ step5() { LC_ALL=C awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{
 
 table5() { step5 | grep '^| '; }
 
-@test "step 5: consistency table has four rows" {
-  [ "$(table5 | grep -c '^| `仕様化判断: する`（`通し方: 文言合わせ` の行なし） |')" -eq 1 ]
+@test "step 5: consistency table has five rows" {
+  [ "$(table5 | grep -c '^| `仕様化判断: する`（`通し方:` の行なし） |')" -eq 1 ]
   [ "$(table5 | grep -c '^| `仕様化判断: する`＋`通し方: 文言合わせ` の行あり |')" -eq 1 ]
+  [ "$(table5 | grep -c '^| `仕様化判断: する`＋`通し方: シナリオ` の行あり |')" -eq 1 ]
   [ "$(table5 | grep -c '^| `仕様化判断: しない` |')" -eq 1 ]
   [ "$(table5 | grep -c '^| 記録なし |')" -eq 1 ]
 }
@@ -220,7 +221,7 @@ table5() { step5 | grep '^| '; }
 }
 
 @test "step 5: plain 'yes' row still demands the APPROVE review" {
-  table5 | grep '^| `仕様化判断: する`（`通し方: 文言合わせ` の行なし） |' | grep -q 'APPROVE'
+  table5 | grep '^| `仕様化判断: する`（`通し方:` の行なし） |' | grep -q 'APPROVE'
 }
 
 @test "step 5: a PR without the wording-sync line cannot pass with the skipped form" {
@@ -370,7 +371,7 @@ DELTA_OK='## MODIFIED Requirements
   run_light
   echo "$output" | grep -qx 'WAY=0'
   # 従来の「する」の行は仕様レビューの APPROVE を求める
-  table5 | grep '^| `仕様化判断: する`（`通し方: 文言合わせ` の行なし） |' | grep -q '仕様レビュー:` コメントが `APPROVE`'
+  table5 | grep '^| `仕様化判断: する`（`通し方:` の行なし） |' | grep -q '仕様レビュー:` コメントが `APPROVE`'
 }
 
 # --- Requirement: W の仕様化経路は openspec CLI だけで進める（design.md D4 の実測） ---

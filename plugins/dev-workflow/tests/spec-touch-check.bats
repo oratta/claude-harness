@@ -78,3 +78,36 @@ setup() {
   SPEC_TOUCH_FILES='lib/a.ts' run /bin/bash "$SCRIPT" owner/repo 1
   [ "$status" -eq 0 ]
 }
+
+# --- シナリオの流れ（issue #1977）。spec: dev-workflow-scenario-flow「シナリオの流れの PR は openspec の差分が無いことで落とさない」
+
+@test "--flow scenario: no exit 2 and reports SPEC_FLOW and SHEET_DIFF=no" {
+  SPEC_TOUCH_FILES='scripts/a.sh' run "$SCRIPT" owner/repo 1 --flow scenario
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx 'SPEC_FLOW=scenario'
+  printf '%s\n' "$output" | grep -qx 'SHEET_DIFF=no'
+  printf '%s\n' "$output" | grep -qx 'SPEC_TOUCH=yes'
+}
+
+@test "--flow scenario: a change under specs/ reports SHEET_DIFF=yes" {
+  SPEC_TOUCH_FILES=$'scripts/a.sh\nspecs/dev-workflow-spec-flow.md' run "$SCRIPT" owner/repo 1 --flow scenario
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx 'SHEET_DIFF=yes'
+}
+
+@test "--flow omitted: same as before (OPENSPEC_DIFF=no and exit 2)" {
+  SPEC_TOUCH_FILES='scripts/a.sh' run "$SCRIPT" owner/repo 1
+  [ "$status" -eq 2 ]
+  printf '%s\n' "$output" | grep -qx 'OPENSPEC_DIFF=no'
+  ! printf '%s\n' "$output" | grep -q 'SPEC_FLOW=' || return 1
+}
+
+@test "--flow openspec: same as before (exit 2)" {
+  SPEC_TOUCH_FILES='scripts/a.sh' run "$SCRIPT" owner/repo 1 --flow openspec
+  [ "$status" -eq 2 ]
+}
+
+@test "--flow with an unknown value -> exit 1" {
+  SPEC_TOUCH_FILES='scripts/a.sh' run "$SCRIPT" owner/repo 1 --flow other
+  [ "$status" -eq 1 ]
+}

@@ -1,0 +1,119 @@
+#!/usr/bin/env bats
+#
+# spec-sheets-lint.sh（issue #1977）— 地図 specs/index.md と領域ごとの紙 specs/<領域>.md の形を確かめる。
+# spec: dev-workflow-scenario-flow「地図と紙の形を lint で確かめる」「地図と紙の lint の守備範囲」
+
+setup() {
+  PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  REPO_ROOT="$(cd "$PLUGIN_DIR/../.." && pwd)"
+  SCRIPT="${PLUGIN_DIR}/scripts/spec-sheets-lint.sh"
+  ROOT="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$ROOT/specs" "$ROOT/t"
+  # bats は本文の @test の行を書き換えるので、printf の引数で書く
+  printf '%s "a rule holds" {\n  true\n}\n' '@test' > "$ROOT/t/a.bats"
+  printf 'def test_py_rule():\n    assert True\n' > "$ROOT/t/test_a.py"
+  printf '# 地図\n\n- [領域](area.md) — plugins/x/SKILL.md\n' > "$ROOT/specs/index.md"
+}
+
+sheet() {
+  {
+    printf '# 領域\n\n## 目的\n\nx\n\n## 壊してはいけない決まり\n\n'
+    printf '%s\n' "$@"
+    printf '\n## 守らないもの\n\n- なし\n\n## 入口\n\n- plugins/x/SKILL.md\n'
+  } > "$ROOT/specs/area.md"
+}
+
+@test "spec-sheets-lint: a well-formed map and sheet pass" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」' '- 決まり 2。テスト: t/test_a.py「test_py_rule」'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 0 ]
+}
+
+@test "spec-sheets-lint: a sheet over 200 lines fails" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  for _ in $(seq 1 200); do printf 'x\n' >> "$ROOT/specs/area.md"; done
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'specs/area.md'
+  printf '%s\n' "$output" | grep -q '200 行'
+}
+
+@test "spec-sheets-lint: a map over 200 lines fails" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  for _ in $(seq 1 200); do printf '\n' >> "$ROOT/specs/index.md"; done
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'specs/index.md'
+}
+
+@test "spec-sheets-lint: a rule pointing at a missing test name fails" {
+  sheet '- 決まり 1。テスト: t/a.bats「no such test」'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'no such test'
+}
+
+@test "spec-sheets-lint: a rule pointing at a missing file fails" {
+  sheet '- 決まり 1。テスト: t/none.bats「a rule holds」'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 't/none.bats'
+}
+
+@test "spec-sheets-lint: a rule pointing at an unsupported file type fails" {
+  printf 'x\n' > "$ROOT/t/a.txt"
+  sheet '- 決まり 1。テスト: t/a.txt「x」'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+}
+
+@test "spec-sheets-lint: a rule without a test reference fails" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」' '- テストの無い決まり'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'テストの無い決まり'
+}
+
+@test "spec-sheets-lint: a sheet the map does not point to fails" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  cp "$ROOT/specs/area.md" "$ROOT/specs/other.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'specs/other.md'
+}
+
+@test "spec-sheets-lint: a sheet the map points to but missing fails" {
+  sheet '- 決まり 1。テスト: t/a.bats「a rule holds」'
+  printf -- '- [別](gone.md) — x\n' >> "$ROOT/specs/index.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'gone.md'
+}
+
+@test "spec-sheets-lint: a sheet missing one of the four sections fails" {
+  printf '# 領域\n\n## 目的\n\n## 壊してはいけない決まり\n\n- 決まり。テスト: t/a.bats「a rule holds」\n\n## 入口\n' > "$ROOT/specs/area.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q '守らないもの'
+}
+
+@test "spec-sheets-lint: a repository without the map is skipped" {
+  rm "$ROOT/specs/index.md"
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -q '地図なし（検査を飛ばした）'
+}
+
+@test "spec-sheets-lint: lint.sh runs it without a filter and reflects its failure" {
+  grep -q 'spec-sheets-lint.sh' "$REPO_ROOT/scripts/lint.sh"
+  grep -q 'src=' "$REPO_ROOT/scripts/lint.sh"
+  grep -qE '\[ "\$src" -eq 0 \]' "$REPO_ROOT/scripts/lint.sh"
+}
+
+@test "spec-sheets-lint: the header comment states the scope in four points" {
+  head -30 "$SCRIPT" > "$BATS_TEST_TMPDIR/head"
+  grep -q '入力' "$BATS_TEST_TMPDIR/head"
+  grep -q '拾いたい誤り' "$BATS_TEST_TMPDIR/head"
+  grep -q '通ることを許す' "$BATS_TEST_TMPDIR/head"
+  grep -q '塞ぎ切ることを完了条件にしない' "$BATS_TEST_TMPDIR/head"
+}
