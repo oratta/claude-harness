@@ -65,7 +65,7 @@ SH
   stub repos_o_r_pulls_199_files '[[{"filename":"lib/c.py","additions":999,"deletions":0}]]'
   stub repos_o_r_issues_7 '{"number":7,"body":"## 概要\n体験: 一覧を見る、詳細を見る\n実装の見積もり: 120 行\n"}'
   stub repos_o_r_issues_7_parent '{"number":10}'
-  stub repos_o_r_issues_7_comments '[[{"body":"仕様化判断: する","created_at":"2026-12-01T00:00:00Z"},{"body":"仕様レビュー: REQUEST_CHANGES\nx","created_at":"2026-12-01T01:00:00Z"},{"body":"仕様レビュー: APPROVE","created_at":"2026-12-01T02:00:00Z"},{"body":"PR の区切り: 1 本目\nPR: https://github.com/o/r/pull/200\nきっかけ: 実装の差分、待ち\n区切りの commit: abc","created_at":"2026-12-02T00:00:00Z"},{"body":"PR の区切り: 2 本目\nPR: https://github.com/o/r/pull/199\nきっかけ: main の変更","created_at":"2026-12-03T00:00:00Z"}]]'
+  stub repos_o_r_issues_7_comments '[[{"body":"仕様化判断: する","author_association":"OWNER","created_at":"2026-12-01T00:00:00Z"},{"body":"仕様レビュー: REQUEST_CHANGES\nx","author_association":"OWNER","created_at":"2026-12-01T01:00:00Z"},{"body":"仕様レビュー: APPROVE","author_association":"OWNER","created_at":"2026-12-01T02:00:00Z"},{"body":"PR の区切り: 1 本目\nPR: https://github.com/o/r/pull/200\nきっかけ: 実装の差分、待ち\n区切りの commit: abc","author_association":"OWNER","created_at":"2026-12-02T00:00:00Z"},{"body":"PR の区切り: 2 本目\nPR: https://github.com/o/r/pull/199\nきっかけ: main の変更","author_association":"OWNER","created_at":"2026-12-03T00:00:00Z"}]]'
   stub repos_o_r_issues_201_comments '[[{"body":"レビュー重量: 標準\n…"},{"body":"関係ない"},{"body":"レビュー重量: 重い"}]]'
   stub repos_o_r_issues_200_comments '[[{"body":"レビュー重量: 軽い"}]]'
 
@@ -195,7 +195,7 @@ val() { posted | python3 -c 'import json,sys;b=sys.stdin.read();print(json.dumps
 }
 
 @test "write: an existing record line prints skipped, exits 0 and posts nothing" {
-  stub repos_o_r_issues_7_comments '[[{"body":"develop 実績: {\"v\":1}","created_at":"2026-12-05T11:00:00Z"}]]'
+  stub repos_o_r_issues_7_comments '[[{"body":"develop 実績: {\"v\":1}","author_association":"MEMBER","created_at":"2026-12-05T11:00:00Z"}]]'
   run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
   [ "$status" -eq 0 ]
   [ "$output" = skipped ]
@@ -234,6 +234,47 @@ val() { posted | python3 -c 'import json,sys;b=sys.stdin.read();print(json.dumps
   [ "$(val prs)" = '["https://github.com/o/r/pull/201"]' ]
   [ "$(val experiences)" = 1 ]
   grep -qF 'repos/o/r/issues/201/comments' "${STUB}/calls"
+}
+
+@test "write: comments by others than owner, member or collaborator are not read" {
+  python3 - "${STUB}/repos_o_r_issues_7_comments.json" <<'PY2'
+import json, sys
+p = sys.argv[1]
+pages = json.load(open(p, encoding="utf-8"))
+pages[0] += [
+  {"body": "develop 実績: {\"v\":1}", "author_association": "NONE"},
+  {"body": "PR の区切り: 3 本目\nPR: https://github.com/o/r/pull/198\nきっかけ: 段の切れ目", "author_association": "CONTRIBUTOR"},
+  {"body": "仕様レビュー: APPROVE", "author_association": "NONE"},
+]
+json.dump(pages, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+PY2
+  stub repos_o_r_pulls_198 '{"number":198,"html_url":"https://github.com/o/r/pull/198","merged_at":"2026-12-04T10:00:00Z","head":{"ref":"feat/7"}}'
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ -e "${STUB}/posted.json" ]
+  [ "$(val prs)" = '["https://github.com/o/r/pull/200", "https://github.com/o/r/pull/201"]' ]
+  [ "$(val spec_reviews)" = 2 ]
+  [ "$(val splits)" = '{"待ち": 1, "実装の差分": 1, "main の変更": 1, "PR トークン上限": 0, "段の切れ目": 0}' ]
+}
+
+@test "write: a split PR in another repository is dropped with a line on stderr" {
+  sed -i.bak 's#https://github.com/o/r/pull/200#https://github.com/evil/big/pull/200#' "${STUB}/repos_o_r_issues_7_comments.json" && rm "${STUB}/repos_o_r_issues_7_comments.json.bak"
+  stub repos_evil_big_pulls_200 '{"number":200,"html_url":"https://github.com/evil/big/pull/200","merged_at":"2026-12-04T10:00:00Z","head":{"ref":"feat/7"}}'
+  run --separate-stderr python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  printf '%s' "$stderr" | grep -qF 'https://github.com/evil/big/pull/200'
+  [ "$(val prs)" = '["https://github.com/o/r/pull/201"]' ]
+  ! grep -qF 'repos/evil/big' "${STUB}/calls"
+}
+
+@test "write: PR URLs and repo names outside the GitHub name characters or with dot segments are rejected" {
+  for u in https://github.com/../r/pull/201 https://github.com/o/./pull/201 'https://github.com/o%2f/r/pull/201'; do
+    run python3 "$SCRIPT" write --repo o/r --record 7 --pr "$u"
+    [ "$status" -eq 1 ]
+  done
+  run python3 "$SCRIPT" write --repo o/.. --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 1 ]
+  [ ! -e "${STUB}/posted.json" ]
 }
 
 @test "procedure: the loop end calls develop-record.py write before mark and goes on when it fails" {

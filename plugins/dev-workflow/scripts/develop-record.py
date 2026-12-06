@@ -39,7 +39,9 @@ IDLE_GAP = 600
 SPLIT_WORDS = ["待ち", "実装の差分", "main の変更", "PR トークン上限", "段の切れ目"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 THRESHOLDS = os.path.join(HERE, "..", "references", "pr-split-thresholds.json")
-PR_URL = re.compile(r"^https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)/?$")
+NAME = r"(?!\.\.?/)[A-Za-z0-9_.-]+"
+PR_URL = re.compile(rf"^https://github\.com/({NAME}/(?!\.\.?/)[A-Za-z0-9_.-]+)/pull/(\d+)/?$")
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 
 
 class GhError(Exception):
@@ -69,6 +71,11 @@ def first_line(body):
 
 def comments(repo, number):
     return [c for c in gh(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True) if isinstance(c, dict)]
+
+
+def trusted(cs):
+    """書き手が OWNER・MEMBER・COLLABORATOR のコメントだけ（公開 issue には誰でも書けるため）。"""
+    return [c for c in cs if c.get("author_association") in TRUSTED]
 
 
 def has_record(cs):
@@ -208,12 +215,12 @@ def write(a):
     if not m:
         print(f"develop-record: --pr is not a pull request URL: {a.pr}", file=sys.stderr)
         return 1
-    if not re.match(r"^[^/\s]+/[^/\s]+$", a.repo):
+    if not re.match(rf"^{NAME}/(?!\.\.?$)[A-Za-z0-9_.-]+$", a.repo):
         print(f"develop-record: --repo needs <owner>/<repo>: {a.repo}", file=sys.stderr)
         return 1
     repo, record = a.repo, a.record
     try:
-        cs = comments(repo, record)
+        cs = trusted(comments(repo, record))
     except GhError as e:
         print(f"develop-record: cannot read the comments of {repo}#{record}: {e}", file=sys.stderr)
         return 1
@@ -252,6 +259,9 @@ def write(a):
     for u in split_urls:
         sm = PR_URL.match(u)
         if not sm or u.rstrip("/") == last_url:
+            continue
+        if sm.group(1).lower() != repo.lower():
+            print(f"develop-record: 別のリポジトリの区切りの PR を捨てた: {u}", file=sys.stderr)
             continue
         try:
             sp = gh(f"repos/{sm.group(1)}/pulls/{sm.group(2)}")
@@ -339,7 +349,7 @@ def write(a):
 
     # 投稿の直前にもう一度確かめる（親と子が同時に書くのを防ぐ。短い競合は集計が早い 1 件だけを使う）
     try:
-        if has_record(comments(repo, record)):
+        if has_record(trusted(comments(repo, record))):
             print("skipped")
             return 0
     except GhError as e:
