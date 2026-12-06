@@ -89,7 +89,7 @@ all_bats() { printf 't/a.bats\nt/b.bats\nt/c.bats\n'; }
 @test "a common file falls back to all even when a bats names it" {
   echo 'uses scripts/test.sh' >> t/b.bats
   git add -A
-  run --separate-stderr sh "$SCRIPT" scripts/test.sh
+  run --separate-stderr env -u TEST_SHARD sh "$SCRIPT" scripts/test.sh
   [ "$output" = "$(all_bats)" ]
 }
 
