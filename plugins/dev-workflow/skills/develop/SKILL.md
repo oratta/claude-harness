@@ -56,7 +56,7 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 | **[op:role-start](../../references/develop-operations.md#op-role-start)** | 先頭の役割表・「本体の役割」「worktree の用意」に従って起動する | 本体になれない。親セッションに return する |
 | **[op:role-resume](../../references/develop-operations.md#op-role-resume)** | 名前付きで起こした W の再開（コンテキストを引き継いだまま次の工程を指示する）。G は再開しない（段ごとに新しく起こし、レビュー要約は起動指示で渡す） | 再開できないので、前任を手渡してよい状態のときだけ新しい W を spawn し、前回の return 全文をプロンプトに渡す。条件は `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」が正本で、満たさないなら spawn せず親に返す（前任が動いたまま後任を起こさない） |
 | **`gh`** | 記録先（issue / PR）へのコメントとラベル操作、Draft PR の作成、エピックの子の依存（`gh api repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by`、issue dependencies API） | 記録先を作れないので開始しない（記録なしで実装に進まない） |
-| **openspec CLI** | W は `openspec --version` で経路の有無を決め、`openspec new change` → R1 → TDD → `openspec validate --strict` → `openspec archive` と進める。opsx コマンドは本体や主の対話用 | 仕様化経路が発生しない（W は `仕様化判断: しない` の理由に「openspec 不在」と書き、コード直行する） |
+| **openspec CLI** | W は `openspec --version` で経路の有無を決め、`openspec new change` → R1 → TDD → `openspec validate --strict` → `openspec archive` と進める。opsx コマンドは本体や主の対話用。`openspec --version` の規則は `FLOW=openspec` の変更にだけ当てる（シナリオの流れは CLI を使わない） | 仕様化経路が発生しない（W は `仕様化判断: しない` の理由に「openspec 不在」と書き、コード直行する） |
 | **`orca`** または **`tmux`** | エピックの子を、Orca の子ワークツリーか tmux のウィンドウで独立した Claude Code セッションとして起動する（`scripts/epic-dispatch.sh launch`。`references/epic-loop.md` の別セッション方式。`tmux` は本体が tmux の中にいる場合） | エピックはサブエージェント方式で回す。`orca` はあっても本体が Orca 管理外のワークツリーにいて tmux の中にもいないときも同じ（`route` が `subagent` を返す） |
 | **Codex CLI** | adapter 経路（develop の本体が起こす G）では G は full でも `needs-reviewer` を返し、本体が phase `review` で投げ先を選び直す（Codex が選ばれればそこで使う）。従来経路（develop の本体以外の呼び出し元が起こす G）では G が full レビューを Bash から `codex exec` / `codex-companion.mjs` で実行する | G が `needs-reviewer` を return し、本体が別のレビュアーを spawn して要約を G に渡す（gate-runner.md） |
 
@@ -124,6 +124,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       文言合わせの通し方なら W は仕様の差分 1 ファイルだけを書いて return（正本: `references/spec-decision.md` Step B・`references/roles/worker/spec.md`）。
            return の文面ではなく記録先の最新の判断に `通し方: 文言合わせ` があれば R1 の工程を飛ばして `段: implement` で再開。
            行が無ければ `段: spec` で判断を投稿し直させ R1 の工程を通す
+      シナリオの流れ（`spec-flow.sh` が `FLOW=scenario` で「する」、判断に `通し方: シナリオ` の行）は R1 に `仕様シナリオ` を渡し、(3a)(3b) は W の指示書の同名の段落
 (2) R1 を spawn（model: `request` が返した `model`。既定 opus。マージ条件・層間契約・課金/法務に触れれば `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider） として spawn する。聖域パスだけでは上げない）:
       references/roles/spec-reviewer.md に従って別コンテキストで仕様レビュー → 結果を記録先にコメント → return
       dev-workflow:decider で起こした R1 は gh を実行できないので投稿せず return し、本体が同じ書式で代理投稿する
@@ -153,6 +154,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       (3a) の return に `区切り:` の行があるか、`pr-token-measure.sh` が exit 2 なら、`references/epic-granularity.md`「動いている時の PR の区切り」を Read して、4 つのきっかけと `pr-split-check.sh` で区切りの PR を出すかを決める。
 (4) G を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`） で段ごとに名前付き spawn（model: `request` が返した `model`。既定 sonnet。G の仕事は照合・ラベル操作で、欠陥探索は needs-reviewer で本体が起こすレビュアー（従来経路では Codex）が担う）:
       文言合わせ: G を起こす前に最新の判断の `直す文:` と archive 済みの差分の要件名を照合。不一致なら W を `段: spec` で再開して再投稿（`references/roles/worker/spec.md`）
+      `原因: 変えるテストの記録漏れ` は W を `段: spec` で再開、R1 は足した `変えるテスト:` の行だけ、G はゲートの開始として起こす
       段ごとに新しい G を起こす（段は 前提確認と重さ判定・照合と振り分け・合格処理・保留の解除 の 4 つ。1 体は 1 段だけを担当する。
            起こす時点と渡すものの表は gate-runner.md「段ごとの起動と入力」）。名前は `G-<PR>-<prepare|triage|pass|hold>-<n>`（n はその PR・その段で
            起こした回数）、description は `G: <段> for PR #N (#issue)`（先頭の `G:` を残す。役割別集計がこの接頭辞で判定する）

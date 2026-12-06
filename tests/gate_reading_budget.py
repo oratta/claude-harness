@@ -30,7 +30,7 @@ BASE = {
 # Each condition is a union: multiple references to the same file count once.
 CONDITIONS = {
     'prepare': {
-        'light': ['prepare-light'], 'partitions': ['prepare-partitions'],
+        'light': ['prepare-light'], 'scenario': ['prepare-scenario'], 'partitions': ['prepare-partitions'],
         'reviewer': ['prepare-reviewer'], 'rereview': ['triage-convergence'],
         'approval-wait': ['hold', 'hold-categories'],
     },
