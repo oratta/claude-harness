@@ -287,3 +287,30 @@ deleg_sec() { awk -v h="## $1" '/^## /{f=($0 == h)} f' "$DELEG"; }
   scope="$(awk '/^## /{f=($0 == "## 守備範囲")} f' "$MERGE")"
   grep -qF '親が確かめて足す `## 聖域の委任の確認` の節' <<<"$scope"
 }
+
+@test "sanctuary record issue: the gate judges each sanctuary file, including rename sources, and unknown means outside" {
+  s="$(awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$DECL")"
+  grep -qF 'PR の変更ファイル（rename 元を含む）' <<<"$s"
+  grep -qF '聖域のファイルごとに' <<<"$s"
+  grep -qF '受け入れ条件か触るファイルにそのファイルが名指しされ、変更の中身が受け入れ条件の文から外れないときだけ内側。それ以外と判断できないときは外側' <<<"$s"
+}
+
+@test "sanctuary record issue: an owner's direct reply checked by the direct match also leaves the individually-allowed line" {
+  # 子のタブ（エピックの子）でも本体のタブ（エピックの外）でも、主の直接の返事を直接の照合で確かめたら同じ形の行を残す
+  c="$(grep -F -- '- **記録を残す止まり**' "$CHILD")"
+  grep -qF '`owner-reply-check.sh <セッション ID> <原文>`' <<<"$c"
+  grep -qF '`主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>`' <<<"$c"
+  sk="$(grep -F '本体・W・G が主に聞くのは' "$SKILL")"
+  grep -qF '`owner-reply-check.sh <セッション ID> <原文>`' <<<"$sk"
+  grep -qF '`主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>`' <<<"$sk"
+  # ゲートは親経由の行と直接の行の両方を数える
+  s="$(awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$DECL")"
+  grep -qF -- '--relayed' <<<"$s"
+  grep -qF '主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>' <<<"$s"
+  grep -qF '`owner-reply-check.sh <ID> <原文>`' <<<"$s"
+}
+
+@test "parent merge: the inside comment counts only from an OWNER, MEMBER or COLLABORATOR, the latest on the current HEAD" {
+  p="$(grep -F '**聖域の委任の確認**' "$MERGE")"
+  grep -qF '今の HEAD の `聖域の範囲:` のコメントのうち、投稿者の `author_association` が OWNER・MEMBER・COLLABORATOR の最新のものが `受け入れ条件の内側`' <<<"$p"
+}
