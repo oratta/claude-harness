@@ -60,14 +60,14 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 | W: 仕様化判断・仕様作成・仕様差戻し | spec | spec-write |
 | R1: 独立仕様レビュー・再レビュー | spec-review | spec-review（read-only） |
 | W: 実装・TDD・verify・修正 | implement | implement |
-| W: archive・Draft PR・仕様宣言 | finish | implement |
+| W: Draft PR・仕様宣言 | finish | implement |
 | G: ゲートの照合・記録 | gate | implement |
 | G が必要とする独立 PR レビュー | review | impl-review（砂場なし・対象編集禁止） |
 | 判断側の修正方針 | decider | decider（read-only） |
 
 ## 品質と transport 差分
 
-- 仕様要否、review、必須検査、archive、差戻し、次工程への進行は develop と roles の正本で管理する。adapter に別の承認台帳や品質 gate を置かない。phase は role 指示選択ラベルであり、工程順を強制しない。
+- 仕様要否、review、必須検査、差戻し、次工程への進行は develop と roles の正本で管理する。adapter に別の承認台帳や品質 gate を置かない。phase は role 指示選択ラベルであり、工程順を強制しない。
 - reviewer は GitHub 書き込み禁止。本体の代理投稿成功後に進む。write role は親環境で GitHub 読み書き・commit・push・Draft PR 作成まで完了する。read-only の強制は spec-review / decider / explore / summarize に維持し、review / impl-review は砂場なし・対象編集禁止と自己再実行の専用契約に従う。認証固定・実行失敗の扱いは維持する。
 - completed は transport 完了だけを表す。本体は PR レビューの exit 0 / completed / error_kind=null / review_integrity.valid=true を確認してから G へ渡す。比較欠落・無効は更新版 worker で取り直し、G も無効結果を合格にしない。自己再実行不能は未完了。仕様承認・テスト証拠・独立 review・gate を省略せず、merge / auto-merge は禁止する。
 - Claude hooks は Codex に自動適用されない。対象 repo の必須検査を指示と結果に明記し、実行不能を合格扱いしない。read-only policy 以外に sandbox 保証を推定しない。
@@ -78,7 +78,6 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 - `needs-reviewer` の補足要求と terminal `review-incomplete` は、処理前に `skills/develop/references/gate-result.md` の該当 Status を必ず Read して従う。
 - burn 接続、全 account の配分、使用量集計は別 issue の範囲とする。
 - Codex が選ばれたことを理由に仕様を必須化しない。正本どおり W が理由付きで「仕様化判断: しない」を返した場合、本体は実装工程へ進む。仕様が必要な場合は正本の R1 承認条件を適用する。
-- 仕様化が必要な場合、opsx Skill 操作は対象 repo の openspec CLI 相当へ変換し、正本の仕様フォーマットを別テンプレートへ写さない。CLI 不在時の判断も既存 develop 正本に従う。
 - G には操作結果の証拠を渡し、照合させる。
 
 同じ worktree に2本の job を同時に投げてはならない。これは本体の責任である。前景経路は同時実行の枠管理も作業ディレクトリの排他も行わない。

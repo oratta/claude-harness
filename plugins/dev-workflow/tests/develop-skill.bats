@@ -205,8 +205,9 @@ refute() {
 @test "loop: W does spec decision, split judgement and openspec new change, then R1 reviews before apply" {
   loop="$(develop_procedures)"
   grep -q '仕様化判断' <<<"$loop"
-  grep -q 'openspec new change' <<<"$loop"
-  ff="$(echo "$loop" | grep -n 'openspec new change' | awk 'NR == 1 {print}' | cut -d: -f1)"
+  grep -q '仕様シナリオを投稿' <<<"$loop"
+  if grep -qF 'openspec new change' <<<"$loop"; then echo "loop still runs openspec new change"; return 1; fi
+  ff="$(echo "$loop" | grep -n '仕様シナリオを投稿' | awk 'NR == 1 {print}' | cut -d: -f1)"
   rev="$(echo "$loop" | grep -n '仕様レビュー' | awk 'NR == 1 {print}' | cut -d: -f1)"
   apply="$(echo "$loop" | grep -n 'apply' | awk 'NR == 1 {print}' | cut -d: -f1)"
   [ "$ff" -lt "$rev" ] && [ "$rev" -lt "$apply" ]
@@ -483,8 +484,7 @@ refute() {
   grep -qF 'op:role-resume' <<<"$p"
   grep -q '`gh`' <<<"$p"
   grep -q 'dependencies' <<<"$p"
-  grep -q 'opsx' <<<"$p"
-  grep -q 'openspec' <<<"$p"
+  if section '前提' | grep -qE 'opsx|openspec'; then echo "prerequisites still list opsx/openspec"; return 1; fi
   grep -q 'Codex' <<<"$p"
   grep -q 'needs-reviewer' <<<"$p"
 }

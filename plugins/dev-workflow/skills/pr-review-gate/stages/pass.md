@@ -100,7 +100,7 @@ gh api repos/$R/issues/$N/comments --jq \
 出力に**リスク宣言・仕様宣言・動作確認の 3 見出しがすべて**現れることを確認する。
 1 つでも欠けていれば**合格処理をしない**（コメントを出し直してから再確認する）。
 
-**仕様宣言は記録先の記録と突き合わせる。** 記録先は PR 本文で最初に現れる `Closes #N` / `Fixes #N` / `Refs #N`（大文字小文字不問）が指す元 issue で、**issue 参照が無い PR では PR 自身**（`$REC` を PR 番号に切り替える。PR のコメントも `issues/<番号>/comments` で読める）。そこから最新の `仕様化判断:` コメント（1 行目が `^仕様化判断: (する|しない)$`）を取る。このコメントは 1 行目だけでなく、2 行目以降の `通し方:` の行と `直す文:` の行も読む（文言合わせの通し方で仕様レビューを省いた PR を見分けるため）。PR コメントへの記録が許されるのは **PR 本文に issue 参照が無い場合に限る**（issue 参照があれば issue 側が正。issue 側に記録が無ければ issue に投稿する）。`$ISSUE` が空のまま `issues/$ISSUE/comments` を叩くと `issues//comments` で 404 になるので、必ず `$REC` を経由する:
+**仕様宣言は記録先の記録と突き合わせる。** 記録先は PR 本文で最初に現れる `Closes #N` / `Fixes #N` / `Refs #N`（大文字小文字不問）が指す元 issue で、**issue 参照が無い PR では PR 自身**（`$REC` を PR 番号に切り替える。PR のコメントも `issues/<番号>/comments` で読める）。そこから最新の `仕様化判断:` コメント（1 行目が `^仕様化判断: (する|しない)$`）を取る。PR コメントへの記録が許されるのは **PR 本文に issue 参照が無い場合に限る**（issue 参照があれば issue 側が正。issue 側に記録が無ければ issue に投稿する）。`$ISSUE` が空のまま `issues/$ISSUE/comments` を叩くと `issues//comments` で 404 になるので、必ず `$REC` を経由する:
 
 ```bash
 ISSUE=$(gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | grep -oE '[0-9]+')
@@ -110,40 +110,26 @@ REC=${ISSUE:-$N}   # 記録先の番号: issue 参照があればその issue、
 gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様化判断: (する|しない)$"))] | last | .body | split("\n")[0]'
 gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様レビュー: (APPROVE|REQUEST_CHANGES)$"))] | last | .body | split("\n")[0]'
 # 2 つ目の出力が「仕様レビュー: APPROVE」ちょうどであること（最新のレビュー結果が正。古い APPROVE の後に REQUEST_CHANGES が出ていれば不合格）
-bash <plugin>/scripts/spec-touch-check.sh $R $N   # SPEC_TOUCH / OPENSPEC_DIFF / 触れた規範パス。終了コード 2 = 規範パスに触れて openspec 差分なし
-# 文言合わせの通し方かどうかは、同じ最新の仕様化判断のコメントの本文（2 行目以降）で見分ける
+bash <plugin>/scripts/spec-touch-check.sh $R $N   # SPEC_TOUCH / OPENSPEC_DIFF / SHEET_DIFF / 触れた規範パス。終了コード 2 = 規範パスに触れて openspec 差分なし（「しない」の照合に使う）
 DEC=$(gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様化判断: (する|しない)$"))] | last | .body')
-WAY=$(printf '%s\n' "$DEC" | grep -cx '通し方: 文言合わせ')   # 1 以上なら文言合わせの通し方。0 件のとき grep の終了コードは 1 になるので、終了コードではなく出力の値で判定する
-FIXES=$(printf '%s\n' "$DEC" | grep '^直す文: ')             # 直す要件ごとに 1 行
-echo "$WAY"; printf '%s\n' "$FIXES"
 ```
-
-同じ最新の仕様化判断に `通し方: 文言合わせ` があるときだけ `stages/pass-wording.md` を読む。
 
 | 記録先（issue、無ければ PR 自身）の記録 | 合格に必要な状態 |
 |---|---|
-| `仕様化判断: する`（`通し方:` の行なし） | PR の変更ファイルに `openspec/` が含まれる、**または**宣言が指す change が base で archive 済み（`openspec/changes/archive/*-<change-name>/` の実在を実測。スタック PR で仕様が先行 PR に入っている場合）。**かつ** 記録先の最新の `仕様レビュー:` コメントが `APPROVE`（古い APPROVE の後に REQUEST_CHANGES があれば不可）。仕様宣言は「更新した」形 |
-| `仕様化判断: する`＋`通し方: 文言合わせ` の行あり | `stages/pass-wording.md` の専用 3 コマンドと 4 点の照合を行う |
-| `仕様化判断: する`＋`通し方: シナリオ` の行あり | シナリオの流れ。`openspec/` の差分の有無は見ない（変更フォルダを作らない）。記録先の最新の `仕様レビュー:` コメントが `APPROVE`、仕様宣言がシナリオの形（`declarations.md` 3-b）、今の HEAD（40 桁）を `対象 HEAD:` に持つ最新の `変えるテストの確認: 一致` の PR コメントがあること。下のコマンドで確かめる |
+| `仕様化判断: する` | シナリオの流れ。`openspec/` の差分の有無は見ない（変更フォルダを作らない）。記録先の最新の `仕様レビュー:` コメントが `APPROVE`（古い APPROVE の後に REQUEST_CHANGES があれば不可）、仕様宣言がシナリオの形（`declarations.md` 3-b）、今の HEAD（40 桁）を `対象 HEAD:` に持つ最新の `変えるテストの確認: 一致` の PR コメントがあること。下のコマンドで確かめる |
 | `仕様化判断: しない` | 仕様宣言は「変更なし＋理由」形。PR に `openspec/` 差分が**無い**こと（差分があれば「しない」と矛盾＝合格しない。判断を「する」に取り直すか差分を外す）。`spec-touch-check.sh` が終了コード 2 なら、理由に規範パス接触への言及があること |
 | 記録なし | **合格しない**。今から判断して記録先に `仕様化判断:` を投稿する（「する」なら仕様化・仕様レビューからやり直す）。issue が無い PR に限り PR 自身のコメントに同書式で記録してよい（`gh api -X POST repos/$R/issues/$REC/comments`） |
 
-最新の仕様化判断のコメントに `通し方: 文言合わせ` の行が無い PR は、仕様宣言が `仕様レビュー: 省いた` の形でも「行なし」の行で照合する（`仕様レビュー: APPROVE` を求める）。ただし `通し方: シナリオ` の行がある PR は「行なし」の行ではなくシナリオの行で照合する（こちらも `仕様レビュー: APPROVE` を求める）。
+シナリオの流れの判定と確認は、上の照合のコマンドとは別に次で行う（`SCN` が 1 以上なら `仕様化判断: する` の行で照合する）:
 
-シナリオの流れの判定と確認は、上の照合のコマンドとは別に次で行う（`SCN` が 1 以上ならシナリオの行で照合する）:
-
-    SCN=$(printf '%s\n' "$DEC" | grep -cx '通し方: シナリオ')
-    FLOW=$(bash <plugin>/scripts/spec-flow.sh $R $REC | sed -n 's/^FLOW=//p')
-    bash <plugin>/scripts/spec-touch-check.sh $R $N --flow $FLOW   # scenario なら SPEC_FLOW=scenario と SHEET_DIFF=yes|no を出し、終了コード 2 を返さない
+    SCN=$(printf '%s\n' "$DEC" | head -1 | grep -cx '仕様化判断: する')
     HEAD_NOW=$(gh api repos/$R/pulls/$N --jq '.head.sha')
     gh api --paginate --slurp repos/$R/issues/$N/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^変えるテストの確認: (一致|漏れあり)$"))] | last | .body' | head -2
-    echo "SCN=$SCN FLOW=$FLOW HEAD_NOW=$HEAD_NOW"
+    echo "SCN=$SCN HEAD_NOW=$HEAD_NOW"
 
 最後のコメントの 1 行目が `変えるテストの確認: 一致`、2 行目が `対象 HEAD: $HEAD_NOW` と一致しなければ合格しない（確認は `stages/prepare-scenario.md` が投稿する。HEAD が動いたら前提確認からやり直す）。`SHEET_DIFF=no` は、仕様宣言が `足す決まりなし — 理由:` の形のときだけ通す。
 
 **シナリオの流れの合格判定の守備範囲**: 想定する入力は記録先と PR のコメントで、W・R1・G が書く。拾いたい誤りは、R1 の APPROVE か今の HEAD の `変えるテストの確認: 一致` が無いまま通すこと。通ることを許す入力は、`足す決まりなし` の理由の妥当性と、宣言の紙の一覧と実際の差分の一致で、これらはレビュアーが読む。穴を塞ぎ切ることを完了条件にしない。
-
-**区切りの PR の仕様宣言。** 最初の参照の語は `gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | cut -d' ' -f1` で取る。それが `Refs`（大文字小文字不問）で、本文に `## この PR で満たす受け入れ条件` の行がある PR（区切りの PR）だけ、仕様宣言の `（未 archive。区切りの PR）` の形を認める。このとき「`仕様化判断: する`（行なし）」の行の仕様の差分の条件は、`openspec/` の差分が無くても、宣言が指す change が base に未 archive で在れば（`git cat-file -e origin/<base>:openspec/changes/<change-name>/proposal.md`）満たすとする。`仕様レビュー: APPROVE` の条件は変わらない。最初の参照が `Closes`／`Fixes` の PR がこの形で宣言していたら合格しない（宣言を出し直させる）。
 
 **`needs-approval` が付いていないことを、Ready 化より前に確認する。** auto-merge は `needs-approval` を
 BLOCKING_LABELS に含むため無審査マージにはならないが、**passed と併存すると

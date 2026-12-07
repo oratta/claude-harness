@@ -42,7 +42,6 @@ claude/legacy-pass-risk-conversation 173827
 claude/legacy-pass-risk-delegated 206520
 claude/legacy-pass-risk-link 169450
 claude/legacy-pass-risk-relayed 174931
-claude/legacy-pass-wording 170595
 claude/legacy-prepare-approval-wait 170223
 claude/legacy-prepare-light 174599
 claude/legacy-prepare-partitions 169077
@@ -78,7 +77,6 @@ claude/pass-risk-conversation 91793
 claude/pass-risk-delegated 124486
 claude/pass-risk-link 87416
 claude/pass-risk-relayed 92897
-claude/pass-wording 77032
 claude/prepare 47173
 claude/prepare-approval-wait 60875
 claude/prepare-light 53722
@@ -146,7 +144,6 @@ codex/legacy-pass-risk-conversation 183085
 codex/legacy-pass-risk-delegated 215778
 codex/legacy-pass-risk-link 178708
 codex/legacy-pass-risk-relayed 184189
-codex/legacy-pass-wording 179853
 codex/legacy-prepare-approval-wait 179481
 codex/legacy-prepare-light 183857
 codex/legacy-prepare-partitions 178335
@@ -182,7 +179,6 @@ codex/pass-risk-conversation 94222
 codex/pass-risk-delegated 126915
 codex/pass-risk-link 89845
 codex/pass-risk-relayed 95326
-codex/pass-wording 79461
 codex/prepare 49491
 codex/prepare-approval-wait 63193
 codex/prepare-light 56040
