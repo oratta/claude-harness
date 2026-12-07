@@ -8,7 +8,7 @@ worktree セットアップ済み / `gh pr list` で過去 PR あり / PR テン
 
 | 運用 | どこまで自律実行してよいか | 明示承認が要るもの |
 |---|---|---|
-| PR 運用 | 作業完了＋archive（`/opsx:archive` / `/wt-clean` 完了 = テスト・lint 済みのシグナル）後、feature branch への push と `gh pr create` まで | マージ（`gh pr merge` / main 更新） |
+| PR 運用 | 作業完了（テスト・lint 済み。worktree なら `/wt-clean` 完了）後、feature branch への push と `gh pr create` まで | マージ（`gh pr merge` / main 更新） |
 | ローカル main 運用 | feature branch での commit まで。PR は作らない | feature → main のマージと `git push origin main` |
 
 ## PR を作成したら pr-review-gate を必ず通す

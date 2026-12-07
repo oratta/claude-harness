@@ -68,7 +68,7 @@ export CLD_DEFAULT_ARGS="--dangerously-skip-permissions --remote-control"   # �
 - 本体は Edit でコードを書かず、レビューを代行しない。別コンテキストを要する工程（仕様レビュー・PR レビュー）はすべて本体が起こす
 - エピック（単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで複数に分かれる依頼）は子 issue ごとに 1 ループを並列に回す（`orca` があり本体が Orca 管理のワークツリーにいれば Orca の子ワークツリーの独立セッション、それ以外と unmanned は `isolation: "worktree"` のサブエージェント。`plugins/dev-workflow/scripts/epic-dispatch.sh`）。Orca 経路では、子が「用が済んだ」の印を付けたワークツリーを親セッションが片付ける
 - loop-dev-agent の無人サイクル（憲法は各リポの `docs/agent-loop.md`。flatmate が保守）では、憲法のメインが develop の本体を務める（`--unmanned`）
-- 上流の壁打ち（`/opsx:explore`）は呼ばない（issue 化前の壁打ちとは切り分ける）
+- 上流の壁打ち（issue の体裁になる前の構想の整理）は呼ばない。先に issue（受け入れ条件付き）にしてから入る
 - `references/`（プラグイン直下）に他プラグインと共有する契約を置く: 自己検証の共通原則・PR / issue 本文の型・Workflow 実行のロール別ティア・Workflow 実行の型。`issueify` スキルはタスクメモを受け入れ条件付き issue に変換する
 
 詳細は `plugins/dev-workflow/skills/develop/SKILL.md` を参照。
