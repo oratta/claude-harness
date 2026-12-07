@@ -192,7 +192,7 @@ gh api repos/$R/pulls/$N --jq .draft              # 実測確認（Draft）
 | passed は付いたが auto-merge が判定を取り逃がした（`draft` が `false`、passed あり、マージされない） | `docs/auto-merge.md` の手動実行（`workflow_dispatch` の `pr` 入力）で再判定する |
 | `draft` が `true` のまま passed が付いている（旧手順や手動操作の残骸） | passed を外し、`gh pr ready` で Ready にしてから passed を付け直す（付け直しで新しい labeled が起きる） |
 
-聖域パス（auto-merge workflow の SACRED 定義。例: `.github/workflows/` `CLAUDE.md` `.claude/` 憲法 doc）に
+聖域パス（auto-merge workflow の SACRED 定義。例: マージの条件・ガードの hooks とスクリプト・権限の設定・常時注入の予算ファイル）に
 触れる PR は passed でも auto-merge されず人間マージになる — 判定の正本は auto-merge workflow 側。
 触れている自覚があればコメントに1行書き添える。auto-merge 未配備のリポでは、合格処理の後に
 「マージは人間の操作待ち」であることを PR コメントに1行残す。対象 HEAD の CI が失敗か未決着のときは、

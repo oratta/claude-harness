@@ -18,7 +18,7 @@ setup() {
 }
 
 # epic-delegation.md の `## 禁止の一覧の委任` の節（次の `## ` の見出しの手前まで）
-denylist_sec() { awk '/^## /{f=($0=="## 禁止の一覧の委任")} f' "$DELEG"; }
+denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELEG"; }
 
 @test "denylist record: both forms have the fixed lines and are told apart by the period line" {
   s="$(denylist_sec)"
@@ -95,8 +95,8 @@ denylist_sec() { awk '/^## /{f=($0=="## 禁止の一覧の委任")} f' "$DELEG";
   p="$(grep -F -- '- **禁止の一覧の委任**' "$STOP")"
   [ -n "$p" ]
   grep -qF '委任で送った: 子 #<N> <停止の記録の URL> 委任の記録: <URL>' <<<"$p"
-  grep -qF '`理由:`' <<<"$p"
-  grep -qF '`--as parent`' <<<"$p"
+  grep -qF '`理由: ' <<<"$p"
+  grep -qF 'reply --as parent' <<<"$p"
   grep -F '`## 主と決めたこと`' <<<"$p" | grep -qF '日時'
   grep -qF 'references/epic-delegation.md' <<<"$p"
 }
@@ -105,7 +105,7 @@ denylist_sec() { awk '/^## /{f=($0=="## 禁止の一覧の委任")} f' "$DELEG";
   l="$(grep -F '委任で起動した:' "$REF/epic.md")"
   [ -n "$l" ]
   grep -qF '`委任で起動した: 子 #<N> 委任の記録: <URL>`' <<<"$l"
-  grep -qF '`理由:`' <<<"$l"
+  grep -qF '`理由: ' <<<"$l"
   grep -qF '`主の委任: 禁止の一覧`' <<<"$l"
   # 既存の文は残す
   grep -qF '回している途中で足された子（範囲外の問題・ゲートの仕分け・子の停止から起票）は起票と依存の紐付けまでで止め' "$REF/epic.md"
@@ -122,8 +122,8 @@ denylist_sec() { awk '/^## /{f=($0=="## 禁止の一覧の委任")} f' "$DELEG";
   item="$(grep -F -- '- **禁止の一覧の委任の返事**' "$CHILD")"
   [ -n "$item" ]
   grep -qF '`主の委任: 禁止の一覧`' <<<"$item"
-  grep -F '6 行目' <<<"$item" | grep -qF '`--delegated-trigger`'
-  grep -qF '`--delegated`' <<<"$item"
+  grep -F '6 行目' <<<"$item" | grep -qF '`--delegated-trigger <ID>'
+  grep -qF '`--delegated <ID>' <<<"$item"
   grep -qF '論点ありのリスク許容' <<<"$item"
   grep -qF '停止の記録に書いた操作だけ' <<<"$item"
 }
@@ -156,7 +156,7 @@ denylist_sec() { awk '/^## /{f=($0=="## 禁止の一覧の委任")} f' "$DELEG";
   [ -n "$p" ]
   grep -qF '`PR のリスク許容: `' <<<"$p"
   grep -qF 'exit 1' <<<"$p"
-  s="$(awk '/^## /{f=($0=="## 守備範囲")} f' "$PASS")"
+  s="$(awk '/^## /{f=($0 ~ /^## 守備範囲$/)} f' "$PASS")"
   grep -qF '`PR のリスク許容: ` で始まる止まりを自動の判断が通すこと' <<<"$s"
   grep -qF '子が接頭辞を書き忘れた記録' <<<"$s"
 }
