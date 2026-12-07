@@ -975,7 +975,11 @@ GRANT_NESTED = ("$(", "`", "<(", ">(", "$'")
 # （zsh の repeat 1 cd /x・noglob cd /x・{ true } always { cd /x }・if [[ … ]] cd /x のように先頭以外に来る）
 GRANT_CWD_CMDS = {"cd", "pushd", "popd", "chdir"}
 # 同じコマンド行でシェルの環境を書き換えるもの（export GIT_DIR=… のあとの git は、判定した作業ツリーと違う所で動く）
-GRANT_ENV_CMDS = {"export", "declare", "typeset", "set", "source", ".", "readonly", "local", "unset"}
+# 変数に値を読み込む組み込み（read HOME・printf -v HOME・zsh の integer HOME=1 など）も同じ扱いにする
+GRANT_ENV_CMDS = {"export", "declare", "typeset", "set", "source", ".", "readonly", "local", "unset",
+                  "read", "mapfile", "readarray", "getopts", "let", "vared", "zparseopts", "integer", "float"}
+# -v で変数に書き込む出力の組み込み（bash の printf -v、zsh の print -v / printf -v）
+GRANT_PRINT_CMDS = {"printf", "print"}
 # hook 自身の環境にあっても行き先・設定を変えない git の変数。これ以外の GIT_* があれば決められないとして止める
 # （外して判定すると、同じ環境で動く実行の時点の行き先とずれる）
 GRANT_SAFE_GIT_ENV = {"GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT"}
@@ -989,6 +993,17 @@ GRANT_RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done
                   "for", "select", "in",
                   # zsh の予約語と前置きの修飾子
                   "repeat", "always", "foreach", "end", "coproc", "noglob", "nocorrect", "-"}
+# 予約語のうち、続く語を変数に代入するもの（for HOME in /x・coproc HOME { … }）。読み飛ばさずに止める
+GRANT_LOOP_WORDS = {"for", "select", "foreach", "coproc"}
+# 許可の経路だけの代入の判定。+= も代入にする（HOME+=/x）。判定本体の ASSIGN は変えない
+GRANT_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+# 引用の外に書いてよい文字。これ以外（$ ` \ ( ) [ ] * ? < > ' " と単独でない { } !）が 1 つでもあれば止める。
+# 危ない書き方を数え上げずに通す側を小さく数え上げる（zsh の {cd /x}・&!cd・*(e:…:)・$[…] などを個別に追わない）
+GRANT_SAFE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \t\n_./:@%+,-=~^#;&|")
+# { } ! は単独の語（予約語）のときと、git の @{…}（HEAD@{1}・@{-1}・@{upstream}）のときだけ通す
+# （, と .. は波括弧の展開になるので入れない）
+GRANT_REFLOG = re.compile(r"@\{(?:[A-Za-z0-9_:+-]|\.(?!\.))*\}")
+GRANT_WORD_SPLIT = re.compile(r"[ \t\n;&|]+")
 REPO_NAME = re.compile(r"^[a-z0-9-]+/[a-z0-9._-]+$")
 GITHUB_PREFIXES = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
 
@@ -1036,13 +1051,15 @@ class GrantOps:
         if any(w in GRANT_CWD_CMDS or w in ("eval", "trap") for w in cmd):
             raise Undecided()
         i = 0
-        while i < len(cmd) and ASSIGN.match(cmd[i]):
+        while i < len(cmd) and GRANT_ASSIGN.match(cmd[i]):
             i += 1
         if i >= len(cmd):
             if i > 0:
                 raise Undecided()  # 代入だけの単純コマンド（GIT_DIR=/x; git …）
             return
         while i < len(cmd) and (cmd[i] in GRANT_RESERVED or cmd[i] == "function" or cmd[i].endswith("()")):
+            if cmd[i] in GRANT_LOOP_WORDS:
+                raise Undecided()  # ループの変数・coproc の名前への代入（for HOME in /x）
             if cmd[i] == "function":
                 i += 1  # function の次は関数の名前
             i += 1
@@ -1050,13 +1067,15 @@ class GrantOps:
             i += 1
         if i >= len(cmd):
             return
-        if all(ASSIGN.match(w) for w in cmd[i:]):
+        if all(GRANT_ASSIGN.match(w) for w in cmd[i:]):
             raise Undecided()  # 予約語や関数定義のあとの代入だけの単純コマンド（{ HOME=/x; }）
         head = cmd[i]
         base = os.path.basename(head)
         # trap は今のシェルで後からコードを走らせる（trap 'cd /x' DEBUG）。eval と同じく中身を読めない
         if (head in WRAPPERS or base in SHELLS or head in ("eval", "trap") or head in GRANT_CWD_CMDS
-                or head in GRANT_ENV_CMDS):
+                or head in GRANT_ENV_CMDS
+                or (base in GRANT_PRINT_CMDS and any(w.startswith("-") and not w.startswith("--") and "v" in w
+                                                     for w in cmd[i + 1:]))):
             raise Undecided()
         if base != "git":
             return
@@ -1122,6 +1141,32 @@ def grant_urls(root, sub, rest):
     return [target]
 
 
+def grant_safe_chars(s):
+    """引用の外に安全な文字しか無いか。単一引用は除き、二重引用は中に $ ` \\ が無いときだけ除く（除いた所は英字 1 文字に
+    する。{"cd" を {q にして、波括弧が語にくっついていることを失わない）。リダイレクトの複製と /dev/null への捨ては除いて見る。"""
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch in "'\"":
+            j = s.find(ch, i + 1)
+            if j < 0:
+                return False
+            if ch == '"' and any(c in s[i + 1:j] for c in "$`\\"):
+                return False
+            out.append("q")
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    rest = GRANT_REDIRECT_OK.sub(" ", "".join(out))
+    for word in GRANT_WORD_SPLIT.split(rest):
+        if word in ("{", "}", "!"):
+            continue
+        if any(c not in GRANT_SAFE_CHARS for c in GRANT_REFLOG.sub("@", word)):
+            return False
+    return True
+
+
 def granted():
     raw_repos = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS") or ""
     raw_wd = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR") or ""
@@ -1138,6 +1183,8 @@ def granted():
         return False
     if ">" in GRANT_REDIRECT_OK.sub("", command):
         return False  # 出力のリダイレクト（.git/config などを同じ行で書き換えうる）。引用の中の > でも止める側に倒す
+    if not grant_safe_chars(command):
+        return False
     wd = os.path.realpath(raw_wd)
     try:
         collector = GrantOps()

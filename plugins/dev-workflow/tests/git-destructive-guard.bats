@@ -2954,3 +2954,64 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   # 引用の中の > も止める側に倒す（字句を読まずに文字列で見る）
   granted_stop "${GRANT[@]}" -- 'git commit -m "a>b" && git push --force origin feat' "$APP"
 }
+
+@test "grant: only a safe character set outside quotes passes" {
+  grant_setup
+  local c
+  for c in \
+    '{cd /tmp}; git reset --hard' \
+    '(){cd /tmp}; git reset --hard' \
+    'repeat 1 {cd /tmp}; git reset --hard' \
+    '{ true } always {cd /tmp}; git reset --hard' \
+    'for x in 1; {cd /tmp}; git reset --hard' \
+    '{cd}; git reset --hard' \
+    '{chdir /tmp}; git reset --hard' \
+    '{trap "cd /tmp" DEBUG}; git reset --hard' \
+    '{HOME=/tmp/h }; git push --force origin feat' \
+    '{export HOME=/tmp/h }; git push --force origin feat' \
+    'true &!cd /tmp; git reset --hard' \
+    'HOME+=/x; git push --force origin feat' \
+    'for HOME in /x; do :; done; git push --force origin feat' \
+    'integer HOME=1; git push --force origin feat' \
+    'a[HOME=1]=x; git push --force origin feat' \
+    '[[ 1 -eq HOME=1 ]]; git push --force origin feat' \
+    'true $[HOME=1]; git push --force origin feat' \
+    "true *(e:'cd /tmp':); git reset --hard" \
+    'true {HOME}>/dev/null; git push --force origin feat'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  for c in \
+    'if true; then echo ok; fi; git reset --hard' \
+    'npm test && git push --force origin feat' \
+    'git add -A && git commit -m x && git push --force origin feat' \
+    'git commit -m "{wip}" && git push --force origin feat' \
+    'git reset --hard HEAD@{1}' \
+    'git push --force origin feat 2>&1' \
+    'git reset --hard >/dev/null 2>&1'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- "git -C \"$APP\" reset --hard" "$BATS_TEST_TMPDIR"
+}
+
+@test "grant: builtins that set variables in the same command line are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'read HOME <<< /tmp/h; git push --force origin feat' \
+    'printf -v HOME %s /tmp/h; git push --force origin feat' \
+    ': ${HOME::=/tmp/h}; git push --force origin feat' \
+    'print -v HOME /tmp/h; git push --force origin feat' \
+    'for HOME in /tmp/h; do :; done; git push --force origin feat' \
+    'read HOME; git push --force origin feat' \
+    'let HOME=1; git push --force origin feat' \
+    'getopts a HOME; git push --force origin feat' \
+    'mapfile HOME; git push --force origin feat' \
+    'readarray HOME; git push --force origin feat' \
+    'vared HOME; git push --force origin feat' \
+    'zparseopts -A HOME a; git push --force origin feat' \
+    'float HOME=1; git push --force origin feat' \
+    'print -rv HOME /tmp/h; git push --force origin feat'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'printf x; git push --force origin feat' "$APP"
+}
