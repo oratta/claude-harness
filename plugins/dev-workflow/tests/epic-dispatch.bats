@@ -578,6 +578,14 @@ dispatch_nojq() {
   PATH="$STUB_BIN:$d" "$SCRIPT" "$@" 2>"$BATS_TEST_TMPDIR/stderr"
 }
 
+# 区切りの PR（本文の最初の参照が Refs #11）だけがマージ済み、を gh pr list のスタブに置く。
+# 子の記録に split_wait は無いので、epic-dispatch.sh はこれを読まない（#1993）
+split_pr_merged_11() {
+  printf '%s\n' '[{"number":501,"state":"MERGED","body":"Refs #11","headRefName":"oratta/issue-11"}]' > "$STUB_CFG/pr_out"
+  cp "$STUB_CFG/pr_out" "$STUB_CFG/pr_all_out"
+  cp "$STUB_CFG/pr_out" "$STUB_CFG/pr_search_out"
+}
+
 # 子 N の gh の返り値の並びを置く（1 引数 1 呼び出し）
 gh_seq() { local n="$1"; shift; printf '%s\n' "$@" > "$STUB_CFG/gh_$n"; }
 
@@ -1622,9 +1630,11 @@ launch_ignores_idle_compact() {
   set_current 400
   put_record 11
   gh_seq 11 open
+  split_pr_merged_11
   EPIC_DISPATCH_MAX_PARALLEL=1 run dispatch launch 400 12
   [ "$status" -eq 0 ]
   [ "$output" = "deferred 12" ]
+  [ "$(calls '^gh pr')" -eq 0 ]
 }
 
 @test "launch: records of another parent worktree are not counted, records of another epic under this parent are" {
@@ -2616,17 +2626,21 @@ in_child() { echo "$BATS_TEST_TMPDIR/work/issue-$1" > "$STUB_CFG/toplevel"; }
 # 最後の PR（Closes #11）のマージで issue が閉じたら closed を 1 回だけ出す
 @test "wait: a child whose split PR alone is merged is not reported closed while the issue is open" {
   gh_seq 11 open
+  split_pr_merged_11
   run dispatch wait --interval 0 --timeout 0 11
   [ "$status" -eq 2 ]
   [[ "$output" != *"closed 11"* ]] || return 1
+  [ "$(calls '^gh pr')" -eq 0 ]
 }
 
 @test "wait: the final PR closing the child issue reports closed exactly once" {
   gh_seq 11 open open closed
+  split_pr_merged_11
   run dispatch wait --interval 0 --timeout 60 11
   [ "$status" -eq 0 ]
   [ "$output" = "closed 11" ]
   [ "$(grep -c 'closed 11' <<<"$output")" -eq 1 ]
+  [ "$(calls '^gh pr')" -eq 0 ]
 }
 
 @test "wait: all open with --timeout 0 ends with timeout after one poll" {
