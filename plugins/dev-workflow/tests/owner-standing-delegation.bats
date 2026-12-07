@@ -42,7 +42,7 @@ add_ci() {
   cd "$T/cwd"
   run bash "$SCRIPT" add --kind 'CI の止まり' --said 'x' --where 'セッション s / uuid u' --source 'https://e/1'
   [ "$status" -eq 3 ]
-  [[ "$output" == *'置き場が未設定: DEV_WORKFLOW_STANDING_DELEGATION_FILE'* ]]
+  [[ "$output" == *'置き場が未設定: DEV_WORKFLOW_STANDING_DELEGATION_FILE'* ]] || return 1
   [ -z "$(find "$T/cwd" "$HOME" "$T/store" -type f)" ]
   DEV_WORKFLOW_STANDING_DELEGATION_FILE='' run bash "$SCRIPT" add --kind 'CI の止まり' --said 'x' --where 'w' --source 's'
   [ "$status" -eq 3 ]
@@ -100,8 +100,8 @@ add_ci() {
   add_ci
   DEV_WORKFLOW_STANDING_DELEGATION_FILE="$STORE" run bash "$SCRIPT" match 'CI の止まり'
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"id":1'* ]]
-  [[ "$output" == *'https://github.com/o/r/issues/100'* ]]
+  [[ "$output" == *'"id":1'* ]] || return 1
+  [[ "$output" == *'https://github.com/o/r/issues/100'* ]] || return 1
   DEV_WORKFLOW_STANDING_DELEGATION_FILE="$STORE" run bash "$SCRIPT" match \
     'CI の止まり（https://github.com/o/r/pull/7 / test / abc123）: 落ちたチェックを無関係として扱ってよいか'
   [ "$status" -eq 0 ]
@@ -127,11 +127,11 @@ add_ci() {
   DEV_WORKFLOW_STANDING_DELEGATION_FILE="$STORE" run bash "$SCRIPT" list
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 1 ]
-  [[ "${lines[0]}" == 1$'\t'* ]]
-  [[ "${lines[0]}" == *'CI の止まり'* ]]
-  [[ "${lines[0]}" == *'https://github.com/o/r/issues/100'* ]]
-  [[ "${lines[0]}" == *'セッション s1 / uuid u1'* ]]
-  [[ "${lines[0]}" == *'一行目 二行目'* ]]
+  [[ "${lines[0]}" == 1$'\t'* ]] || return 1
+  [[ "${lines[0]}" == *'CI の止まり'* ]] || return 1
+  [[ "${lines[0]}" == *'https://github.com/o/r/issues/100'* ]] || return 1
+  [[ "${lines[0]}" == *'セッション s1 / uuid u1'* ]] || return 1
+  [[ "${lines[0]}" == *'一行目 二行目'* ]] || return 1
   run bash "$SCRIPT" list
   [ "$status" -eq 3 ]
 }
