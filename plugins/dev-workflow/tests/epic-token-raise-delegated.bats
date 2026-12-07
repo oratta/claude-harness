@@ -298,22 +298,32 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
 
 # --- 手順書 ---
 
-@test "pr-token-budget.md: the delegated paragraph and its scope" {
+@test "pr-token-budget.md: the delegated paragraph points to pr-token-delegated.md and keeps its scope" {
   f="${PLUGIN_DIR}/skills/develop/references/pr-token-budget.md"
   p="$(grep -F '**委任中の子**' "$f")"
   [ -n "$p" ]
-  grep -qF 'epic-cap-raise.sh --delegated' <<<"$p"
-  grep -qF '親の見積もり直し:' <<<"$p"
-  grep -qF '止まった回数とずれる' <<<"$p"
-  grep -qF 'depleted' <<<"$p"
+  grep -qF 'references/pr-token-delegated.md' <<<"$p"
+  grep -qF '(a)(b)' <<<"$p"
   s="$(grep -F '**委任中の引き上げの守備範囲**' "$f")"
   grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
   grep -qF '2 回目以降を 1 回目として呼ぶ' <<<"$s"
 }
 
-@test "epic-stop.md: the delegated token cap paragraph" {
-  f="${PLUGIN_DIR}/skills/develop/references/epic-stop.md"
-  p="$(grep -F '**委任中の PR トークン上限の子**' "$f")"
+@test "pr-token-delegated.md: the script checks, the count and the 6-line cap comment" {
+  f="${PLUGIN_DIR}/skills/develop/references/pr-token-delegated.md"
+  p="$(grep -F '**スクリプトの検査と数え方**' "$f")"
+  [ -n "$p" ]
+  grep -qF 'epic-cap-raise.sh --delegated' <<<"$p"
+  grep -qF '親の見積もり直し:' <<<"$p"
+  grep -qF '止まった回数とずれる' <<<"$p"
+  grep -qF 'depleted' <<<"$p"
+  grep -qxF '決めた人: 親エピック #<E> の判断（主の委任の内。主の承認ではない）' "$f"
+  grep -qxF '委任: <委任の記録の URL>' "$f"
+}
+
+@test "pr-token-delegated.md: the parent's delegated token cap procedure" {
+  f="${PLUGIN_DIR}/skills/develop/references/pr-token-delegated.md"
+  p="$(grep -F '**親の手順**' "$f")"
   [ -n "$p" ]
   grep -qF '続ける。新しい上限 <見込み>（主の委任。<上限のコメントの URL>）' <<<"$p"
   grep -qF '範囲外として閉じる。残りは <新しい issue の URL> に切り出した' <<<"$p"
@@ -322,16 +332,21 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   grep -F 'exit 3' <<<"$p" | grep -qF '主に上げる'
 }
 
-@test "epic-delegation.md: the token cap stop is handled by the delegated paragraph" {
-  f="${PLUGIN_DIR}/skills/develop/references/epic-delegation.md"
-  ! grep -qF 'PR トークン上限の止まりは今の手順のまま' "$f" || return 1
-  grep -F '実機操作の止まりは禁止の一覧の 5 に当たる' "$f" | grep -qF '**委任中の PR トークン上限の子**'
+@test "epic-stop.md, epic-delegation.md and epic-child-stop.md point to pr-token-delegated.md" {
+  r="${PLUGIN_DIR}/skills/develop/references"
+  grep -F '**委任中の PR トークン上限の子**' "$r/epic-stop.md" | grep -qF 'references/pr-token-delegated.md'
+  ! grep -qF 'PR トークン上限の止まりは今の手順のまま' "$r/epic-delegation.md" || return 1
+  grep -F '実機操作の止まりは禁止の一覧の 5 に当たる' "$r/epic-delegation.md" | grep -qF 'references/pr-token-delegated.md'
+  grep -F '続ける。新しい上限 <X>（主の委任。<上限のコメントの URL>）' "$r/epic-child-stop.md" | grep -qF 'references/pr-token-delegated.md'
 }
 
-@test "epic-child-stop.md: the child accepts the delegated raise reply" {
-  f="${PLUGIN_DIR}/skills/develop/references/epic-child-stop.md"
-  grep -qF '続ける。新しい上限 <X>（主の委任。<上限のコメントの URL>）' "$f"
-  grep -F '主の委任。' "$f" | grep -qF '`委任:` の行'
+@test "pr-token-delegated.md: the child accepts the delegated raise reply" {
+  f="${PLUGIN_DIR}/skills/develop/references/pr-token-delegated.md"
+  p="$(grep -F '**子の受け方**' "$f")"
+  [ -n "$p" ]
+  grep -qF '続ける。新しい上限 <X>（主の委任。<上限のコメントの URL>）' <<<"$p"
+  grep -qF '`委任:` の行' <<<"$p"
+  grep -qF '範囲外として閉じる' <<<"$p"
 }
 
 @test "epic-loop.md: the parent checks the scope and tells the child to split out" {
