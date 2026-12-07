@@ -227,7 +227,8 @@ for k in ['1. 待ち', '2. 実装の差分', '3. main の変更', '4. PR トー�
           '同じセッションで「続けて」と打たれたときも']:
     assert k in sec, k
 rule = [l for l in sec.splitlines() if l.startswith('**区切らない記録先**')][0]
-for k in ['`通し方: 文言合わせ`', '軽い通し方', '記録先が Draft PR', 'きっかけが `待ち` なら今までどおり主に問い',
+assert '文言合わせ' not in rule
+for k in ['軽い通し方', '記録先が Draft PR', 'きっかけが `待ち` なら今までどおり主に問い',
           'それ以外なら W を残りの項目へ進める']:
     assert k in rule, k
 PY
