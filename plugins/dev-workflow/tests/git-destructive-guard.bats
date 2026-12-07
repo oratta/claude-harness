@@ -2739,6 +2739,8 @@ granted_stop() {
     'eval git reset --hard' \
     'echo $(git reset --hard)' \
     'echo `git reset --hard`' \
+    'cat <(echo x); git reset --hard' \
+    'git reset --hard; echo x > >(cat)' \
     'cd . && git reset --hard' \
     'pushd . && git reset --hard' \
     'git reset --hard "x' \
@@ -2822,6 +2824,13 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   gcall "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
   [ "$(decision)" = ask ]
   [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  # 片方だけでも git を起動しない
+  gcall "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  gcall "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
   # 2 つが揃うと git で確かめる（偽の git は失敗するので止める側）
   gcall "${GRANT[@]}" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
   [ "$(decision)" = ask ]
@@ -2841,7 +2850,10 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     'readonly GIT_DIR=/x; git reset --hard' \
     'local GIT_DIR=/x; git reset --hard' \
     'unset HOME; git reset --hard' \
-    'GIT_DIR=/x; git reset --hard'; do
+    'GIT_DIR=/x; git reset --hard' \
+    '{ HOME=/x; }; git reset --hard' \
+    'if true; then HOME=/x; fi; git push --force origin feat' \
+    'f() { HOME=/x; }; f; git push --force origin feat'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
 }
@@ -2879,7 +2891,9 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     'git push --force $R feat' \
     'git push --force ~/r feat' \
     'git push --force orig* feat' \
-    'git push --force {origin,other} feat'; do
+    'git push --force {origin,other} feat' \
+    "git -C \$'app' reset --hard" \
+    "git push --force \$'origin' feat"; do
     granted_stop "${GRANT[@]}" -- "$c" "$JOB"
   done
   granted_pass "${GRANT[@]}" -- 'git -C app push --force origin feat' "$JOB"
@@ -2904,6 +2918,23 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
   granted_pass "${GRANT[@]}" -- 'if true; then echo ok; fi; git reset --hard' "$APP"
+}
+
+@test "grant: zsh chdir and cd behind zsh syntax are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'chdir /tmp; git reset --hard' \
+    'repeat 1 cd /tmp; git reset --hard' \
+    'noglob cd /tmp; git reset --hard' \
+    'nocorrect cd /tmp; git reset --hard' \
+    '{ true } always { cd /tmp }; git reset --hard' \
+    'if [[ -d x ]] cd /tmp; git reset --hard' \
+    'repeat 1 eval x; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # cd ではない語の . は止めない
+  granted_pass "${GRANT[@]}" -- 'git checkout .' "$APP"
 }
 
 @test "grant: only exact fd duplications and /dev/null discards are allowed as redirects" {

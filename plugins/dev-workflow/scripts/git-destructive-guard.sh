@@ -968,9 +968,12 @@ guard_base = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-git-
 GRANT_KINDS = {"checkout", "restore", "reset", "clean", "push-main", "push-force", "branch"}
 # 同じコマンドにあると、判定の時点と実行の時点で行き先や作業ツリーがずれうる git のサブコマンド
 GRANT_REWRITE_SUBS = {"remote", "config", "clone", "init", "worktree", "submodule"}
-# 入れ子（置換・バッククォート・プロセス置換）の中の操作は決められないものとして扱う
-GRANT_NESTED = ("$(", "`", "<(", ">(")
-GRANT_CWD_CMDS = {"cd", "pushd", "popd"}
+# 入れ子（置換・バッククォート・プロセス置換）の中の操作は決められないものとして扱う。
+# $'…' は字句読みがエスケープを解かないので、字面とシェルの展開がずれる（$'\x2e\x2e/v' は ../v）
+GRANT_NESTED = ("$(", "`", "<(", ">(", "$'")
+# 作業ディレクトリを変える語（chdir は zsh の cd と同じ組み込み）。単純コマンドのどこにあっても止める
+# （zsh の repeat 1 cd /x・noglob cd /x・{ true } always { cd /x }・if [[ … ]] cd /x のように先頭以外に来る）
+GRANT_CWD_CMDS = {"cd", "pushd", "popd", "chdir"}
 # 同じコマンド行でシェルの環境を書き換えるもの（export GIT_DIR=… のあとの git は、判定した作業ツリーと違う所で動く）
 GRANT_ENV_CMDS = {"export", "declare", "typeset", "set", "source", ".", "readonly", "local", "unset"}
 # hook 自身の環境にあっても行き先・設定を変えない git の変数。これ以外の GIT_* があれば決められないとして止める
@@ -983,7 +986,9 @@ GRANT_EXPAND_CHARS = set("$*?[{`")
 GRANT_REDIRECT_OK = re.compile(r"[0-9]*>&(?:[0-9]+|-)(?=$|[\s;&|)])|[0-9]*>>?\s*/dev/null(?=$|[\s;&|)])")
 # 単純コマンドの先頭に来る予約語。読み飛ばしてから先頭の語を見る（{ cd /x; } や then cd /x の cd を見落とさない）
 GRANT_RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until", "case", "esac",
-                  "for", "select", "in"}
+                  "for", "select", "in",
+                  # zsh の予約語と前置きの修飾子
+                  "repeat", "always", "foreach", "end", "coproc", "noglob", "nocorrect", "-"}
 REPO_NAME = re.compile(r"^[a-z0-9-]+/[a-z0-9._-]+$")
 GITHUB_PREFIXES = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
 
@@ -1027,6 +1032,9 @@ class GrantOps:
         self.ops = []
 
     def append(self, cmd):
+        # cd 系・eval・trap は単純コマンドのどこにあっても止める（zsh の構文では先頭以外に来る）
+        if any(w in GRANT_CWD_CMDS or w in ("eval", "trap") for w in cmd):
+            raise Undecided()
         i = 0
         while i < len(cmd) and ASSIGN.match(cmd[i]):
             i += 1
@@ -1042,6 +1050,8 @@ class GrantOps:
             i += 1
         if i >= len(cmd):
             return
+        if all(ASSIGN.match(w) for w in cmd[i:]):
+            raise Undecided()  # 予約語や関数定義のあとの代入だけの単純コマンド（{ HOME=/x; }）
         head = cmd[i]
         base = os.path.basename(head)
         # trap は今のシェルで後からコードを走らせる（trap 'cd /x' DEBUG）。eval と同じく中身を読めない
