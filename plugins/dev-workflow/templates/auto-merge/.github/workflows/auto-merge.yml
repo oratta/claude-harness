@@ -166,6 +166,8 @@ jobs:
           # 手順書は普通のファイルとして通す。
           # 【展開時に差し替え】リポ固有の権限・マージの条件を決めるファイルがあればここに足す（例: ガードのスクリプト）。
           # 足したら scripts/test-auto-merge-workflow.sh の must-match リストにも同じパスを足すこと。
+          # 判定は大文字小文字を区別しない（grep -i）。大文字小文字を区別しないファイルシステムでは `.Claude/Settings.json` も
+          # `.claude/settings.json` として読まれるため。
           # >>> sacred-paths
           SACRED='^\.github/workflows/|^\.claude/(settings[^/]*\.json$|hooks/)'
           # <<< sacred-paths
@@ -231,8 +233,8 @@ jobs:
                 return 0
               fi
             done
-            printf '%s\n' "$pj_files" | grep -qE "$SACRED" || return 0
-            if printf '%s\n' "$pj_files" | grep -qE "$MERGE_CONDITION"; then
+            printf '%s\n' "$pj_files" | grep -qiE "$SACRED" || return 0
+            if printf '%s\n' "$pj_files" | grep -qiE "$MERGE_CONDITION"; then
               return 0
             fi
             pj_json=$(gh api "repos/$REPO/issues/$pj_n/comments?per_page=100" --paginate --slurp 2>/dev/null) || { echo "親の判断の印: コメントの取得に失敗（印は無いものとして扱う）"; return 0; }
@@ -359,7 +361,7 @@ jobs:
             fi
 
             # ── 聖域判定（停止変数と無関係に必ず通る経路。変更ファイルは上で取った一覧）──
-            TOUCHED_SACRED=$(printf '%s\n' "$DIFF_FILES" | grep -E "$SACRED" || true)
+            TOUCHED_SACRED=$(printf '%s\n' "$DIFF_FILES" | grep -iE "$SACRED" || true)
             if [ -n "$TOUCHED_SACRED" ]; then
               SACRED_LIST=$(printf '%s' "$TOUCHED_SACRED" | tr '\n' ' ')
               if [ "$PARENT_OK" = "true" ]; then

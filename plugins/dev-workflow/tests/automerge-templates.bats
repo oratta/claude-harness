@@ -594,14 +594,14 @@ parent-merge-approved'
   # 指示文・手順書だけの差分は聖域に一致しない（自動マージに乗る）
   for p in CLAUDE.md plugins/dev-workflow/CLAUDE.md rules/perspective-casting.md docs/agent-loop.md \
     .claude/skills/openspec-explore/SKILL.md .claude/commands/opsx/apply.md .claude/casting/project.md; do
-    if printf '%s\n' "$p" | grep -qE "$sacred"; then echo "unexpected sacred: $p"; return 1; fi
+    if printf '%s\n' "$p" | grep -qiE "$sacred"; then echo "unexpected sacred: $p"; return 1; fi
   done
   # エージェントの権限とマージの条件を決めるファイルは聖域に一致する
   for p in .github/workflows/auto-merge.yml plugins/dev-workflow/scripts/git-destructive-guard.sh \
-    .claude/settings.json .claude/settings.local.json .claude/hooks/guard.sh \
+    .claude/settings.json .claude/settings.local.json .claude/hooks/guard.sh .claude/Settings.json .Claude/hooks/x.sh \
     plugins/dev-workflow/hooks/hooks.json plugins/dev-workflow/skills/pr-review-gate/SKILL.md \
     plugins/dev-workflow/templates/auto-merge/README.md tests/injection-budget.txt; do
-    printf '%s\n' "$p" | grep -qE "$sacred" || { echo "not sacred: $p"; return 1; }
+    printf '%s\n' "$p" | grep -qiE "$sacred" || { echo "not sacred: $p"; return 1; }
   done
 }
 

@@ -96,6 +96,8 @@ else
     ".github/workflows/nested/deploy.yml" \
     ".claude/settings.json" \
     ".claude/settings.local.json" \
+    ".claude/Settings.json" \
+    ".Claude/hooks/x.sh" \
     ".claude/hooks/guard.sh" \
     "plugins/worktree/hooks/post-checkout.sh" \
     "plugins/dev-workflow/hooks/hooks.json" \
@@ -107,7 +109,7 @@ else
     "plugins/capability-registry/scripts/secret-guard.py" \
     "plugins/worktree/scripts/wt-create-hook.sh" \
     "tests/injection-budget.txt"; do
-    if printf '%s\n' "$p" | grep -qE "$SACRED"; then
+    if printf '%s\n' "$p" | grep -qiE "$SACRED"; then
       ok "聖域と判定される: $p"
     else
       ng "聖域と判定されない（自動マージされてしまう）: $p"
@@ -138,7 +140,7 @@ else
     "plugins/worktree/skills/wt-clean/SKILL.md" \
     "plugins/dev-workflow/scripts/ci-watch.sh" \
     "plugins/dev-workflow/scripts/epic-dispatch.sh"; do
-    if printf '%s\n' "$p" | grep -qE "$SACRED"; then
+    if printf '%s\n' "$p" | grep -qiE "$SACRED"; then
       ng "聖域と誤判定される（人間マージに落ちてしまう）: $p"
     else
       ok "聖域ではないと判定される: $p"
@@ -164,12 +166,12 @@ else
     "plugins/dev-workflow/skills/pr-review-gate/SKILL.md" \
     "plugins/dev-workflow/templates/auto-merge/README.md" \
     "plugins/dev-workflow/templates/auto-merge/.github/workflows/auto-merge.yml"; do
-    if printf '%s\n' "$p" | grep -qE "$MERGE_CONDITION"; then
+    if printf '%s\n' "$p" | grep -qiE "$MERGE_CONDITION"; then
       ok "マージ条件そのものと判定される: $p"
     else
       ng "マージ条件そのものと判定されない（親の判断でマージされてしまう）: $p"
     fi
-    if [ -n "$SACRED" ] && printf '%s\n' "$p" | grep -qE "$SACRED"; then
+    if [ -n "$SACRED" ] && printf '%s\n' "$p" | grep -qiE "$SACRED"; then
       ok "マージ条件のパスが聖域にも含まれる: $p"
     else
       ng "マージ条件のパスが聖域に含まれない（MERGE_CONDITION が SACRED の部分集合でない）: $p"
@@ -189,13 +191,28 @@ else
     "tests/injection-budget.txt" \
     "scripts/test-auto-merge-workflow.sh" \
     "docs/auto-merge.md"; do
-    if printf '%s\n' "$p" | grep -qE "$MERGE_CONDITION"; then
+    if printf '%s\n' "$p" | grep -qiE "$MERGE_CONDITION"; then
       ng "マージ条件そのものと誤判定される（親の判断でも外れなくなる）: $p"
     else
       ok "マージ条件そのものではないと判定される: $p"
     fi
   done
 fi
+
+# ── (1-c) 聖域とマージ条件の判定が大文字小文字を区別しない ──────────
+# 大文字小文字を区別しないファイルシステムでは .Claude/Settings.json も .claude/settings.json として
+# 読まれる。上の検査は grep -i で当てているので、workflow 側の grep が -i を落とすとすり抜ける。
+# workflow の中で "$SACRED" / "$MERGE_CONDITION" を当てる grep がすべて -i を持つことを確かめる。
+for v in SACRED MERGE_CONDITION; do
+  grep -vE '^ *#' "$WF" | grep -E "grep [^|]*\"\\\$$v\"" > "$TMPD/case-$v.txt" || true
+  if [ ! -s "$TMPD/case-$v.txt" ]; then
+    ng "workflow の中に \$$v を当てる grep が見つからない"
+  elif grep -vE "grep -[a-zA-Z]*i[a-zA-Z]* +\"\\\$$v\"" "$TMPD/case-$v.txt" | grep -q .; then
+    ng "\$$v を大文字小文字を区別して当てる grep がある（-i を付ける）: $(grep -vE "grep -[a-zA-Z]*i[a-zA-Z]* +\"\\\$$v\"" "$TMPD/case-$v.txt" | head -1 | sed 's/^ *//')"
+  else
+    ok "\$$v の判定は大文字小文字を区別しない（grep -i）"
+  fi
+done
 
 # ── (1-h) hooks.json が指すスクリプトがすべて聖域に一致する（claude-harness 固有）──
 # SACRED は hook の本体（plugins/<name>/scripts/ のうち hooks.json が呼ぶもの）をファイル名
@@ -229,7 +246,7 @@ if [ -n "$SACRED" ]; then
   done
   sort -u "$TMPD/hook-cmds.txt" > "$TMPD/hook-paths.txt"
   while IFS= read -r p; do
-    printf '%s\n' "$p" | grep -qE "$SACRED" \
+    printf '%s\n' "$p" | grep -qiE "$SACRED" \
       || printf '%s\n' "hooks.json が呼ぶスクリプトが聖域に無い（SACRED に足す）: $p" >> "$TMPD/hook-ng.txt"
   done < "$TMPD/hook-paths.txt"
   HOOK_N=$(wc -l < "$TMPD/hook-paths.txt" | tr -d ' ')
@@ -270,13 +287,13 @@ JSON
   fi
 
   # 攻撃そのものの再現: 変更後の名前だけでは聖域に当たらない（＝防御が要る証明）
-  if printf '%s\n' "docs/innocuous-notes.md" | grep -qE "$SACRED"; then
+  if printf '%s\n' "docs/innocuous-notes.md" | grep -qiE "$SACRED"; then
     ng "fixture の rename 先が偶然に聖域一致している（テストとして無効）"
   else
     ok "攻撃再現: rename 後の名前だけでは聖域に一致しない"
   fi
 
-  if grep -E "$SACRED" "$TMPD/paths.txt" >/dev/null; then
+  if grep -iE "$SACRED" "$TMPD/paths.txt" >/dev/null; then
     ok "rename fixture 全体では聖域判定が発火する（迂回が塞がれている）"
   else
     ng "rename fixture で聖域判定が発火しない（迂回可能）"
@@ -285,14 +302,14 @@ JSON
   # rename の行だけで聖域判定が発火する（削除の行に頼らずに rename 迂回の防ぎを確かめる）
   jq '[.[] | select(.status == "renamed")]' "$TMPD/files.json" > "$TMPD/rename-only.json" 2>/dev/null || true
   jq -r "$FILES_JQ" "$TMPD/rename-only.json" > "$TMPD/rename-paths.txt" 2>/dev/null || true
-  if grep -E "$SACRED" "$TMPD/rename-paths.txt" >/dev/null; then
+  if grep -iE "$SACRED" "$TMPD/rename-paths.txt" >/dev/null; then
     ok "rename の行だけで聖域判定が発火する（rename 元が聖域）"
   else
     ng "rename の行だけでは聖域判定が発火しない（rename 迂回の防ぎを確かめられていない）"
   fi
 
   # 削除も聖域: .github/workflows/ci.yml を消す PR は human-merge に落ちる
-  if printf '%s\n' ".github/workflows/ci.yml" | grep -qE "$SACRED"; then
+  if printf '%s\n' ".github/workflows/ci.yml" | grep -qiE "$SACRED"; then
     ok "聖域ファイルの削除（status=removed）も聖域判定に当たる"
   else
     ng "聖域ファイルの削除が聖域判定に当たらない"
