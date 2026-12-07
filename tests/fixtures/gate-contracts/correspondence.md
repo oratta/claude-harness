@@ -532,3 +532,17 @@ Each fenced template is one expectation holding the whole fence (indentation and
 | skills/pr-review-gate/stages/pass.md:226–230 | skills/pr-review-gate/stages/pass.md | stop-condition paragraph added as one prose block (lines already listed one by one stay) |
 | skills/pr-review-gate/stages/pass.md:232–239 | skills/pr-review-gate/stages/pass.md | stop-condition paragraph added as one prose block (lines already listed one by one stay) |
 | skills/pr-review-gate/stages/hold.md:142–144 | skills/pr-review-gate/stages/hold-resume.md | stop-condition paragraph added as one prose block (lines already listed one by one stay) |
+
+## Wording follow-up after #2030 (#2043)
+
+#2031 restored the five entries below with the wording of its base, and #2030 (merged right after it) rewrote the same sentences in the procedures, so they no longer matched. The entries now hold the current wording. Only the words #2030 replaced differ; every other part of each entry, and the normalized `stages/triage.md` reference in triage.md:15, is unchanged.
+
+| Fixed source:line | Current location | Words replaced by #2030 |
+|---|---|---|
+| skills/pr-review-gate/stages/reviewer-brief.md:25 (fence) | skills/pr-review-gate/stages/reviewer-brief.md | `根拠:` line: openspec spec → 仕様（仕様シナリオか紙）; sheet path `specs/<分野>-<機能>.md` → 地図 `specs/index.md` が指す紙。`受け入れ条件の要否:` line: delta spec の要件名 / 要件 → 仕様シナリオの名前 / シナリオ |
+| skills/pr-review-gate/stages/triage.md:15 | skills/pr-review-gate/stages/triage.md | openspec の spec（change の delta spec を含む） → 仕様（最新の `仕様シナリオ` のコメントのシナリオと紙）; sheet path as above |
+| skills/pr-review-gate/stages/triage.md:26 | skills/pr-review-gate/stages/triage.md | この PR の change の delta spec → この PR が触れる仕様 |
+| skills/pr-review-gate/stages/triage.md:34 | skills/pr-review-gate/stages/triage-convergence.md | openspec の spec（change の delta spec を含む） → 仕様（仕様シナリオと紙）; sheet path as above; change の artifact → 仕様シナリオ |
+| skills/pr-review-gate/stages/triage.md:136 | skills/pr-review-gate/stages/triage-convergence.md | openspec の spec（change の delta spec を含む） → 仕様（仕様シナリオと紙）; sheet path as above |
+
+Why the contract does not change. The only source the new wording drops is "an openspec spec the PR touches, including a change's delta spec". Since #2001 that source cannot decide a gate result: the scenario flow creates no change folder (`specs/dev-workflow-spec-flow.md`, rules on the single flow and on not failing for a missing `openspec/` diff), `openspec/specs/` is not updated in this flow (same sheet, 守らないもの), and a `仕様化判断: しない` PR with an `openspec/` diff does not pass (`stages/pass.md` consistency table). The citation sources that remain (acceptance conditions, the latest `仕様シナリオ` comment, the sheet's `## 壊してはいけない決まり`) are the ones already listed in the same sentences before #2030, and #2030 wrote them down as a sheet rule (`specs/dev-workflow-spec-flow.md`, citation sources). The sheet path wording names the same sheets: the map `specs/index.md` points to every `specs/<分野>-<機能>.md` sheet, plus one-level index sheets. The one PR expected to touch `openspec/specs/` is the migration to sheets (#1979); there the moved rule can still be cited from the sheet it moves to. So the procedures stay as #2030 left them.
