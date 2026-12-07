@@ -170,6 +170,7 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -qF '住人への自動配布' <<<"$p"
   grep -qF '`論点なしの確認: 通す`' <<<"$p"
   grep -qF '「リスクなし」' <<<"$p"
+  grep -qF '宣言が論点ありで同じ HEAD の主の許容（委任で親を通して受けたものを含む）があるか' <<<"$p"
 }
 
 @test "gate: the delegated authenticity check reads the denylist record" {
