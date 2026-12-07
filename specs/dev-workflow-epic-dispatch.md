@@ -15,11 +15,13 @@
 - 親の返事待ちの子は `状態: 主の返事待ち — …` で終え、親が直接送るときも本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする。そのターンの止まりは `stopped` になり、`reply` で送れる。テスト: plugins/dev-workflow/tests/develop-skill.bats「parent wait state line (#1953): a child waiting for the parent ends with the owner-wait state line」 テスト: plugins/dev-workflow/tests/develop-skill.bats「parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「parent-started waiting (#1953, #1998): a parent's reply or direct send ending in owner-wait is stopped and repliable」
 - 主が子のタブで打ったターンの止まりは `stopped` にせず、`owner-away` で知らせるだけにする。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped」
 - 止まっていない子への `notify-closed` の送信の失敗は `skipped <N> busy`（exit 0）で、止まっている子への失敗は `failed <N> <段>` のまま。どちらもエピックに投稿しない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「notify-closed: a failing send to a child that is not stopped is skipped busy and nothing is posted」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「notify-closed: a failing send to a stopped child stays failed」
+- 別セッション方式の親は、子の `stopped` か `split-merged` で起こされたとき、子の PR の変更ファイルの名前かゲートの最新の仕分けのコメントで「この PR で直す」に回った指摘が子 issue の受け入れ条件と `## 触るファイル` の外にあれば、差分のコードを読まずに `範囲外:` で始まる返事で別 issue への切り出しを指示し、エピックに `範囲外の指示:` の行を残す。判断できないときは指示しない。テスト: plugins/dev-workflow/tests/epic-token-raise-delegated.bats「epic-loop.md: the parent checks the scope and tells the child to split out」
 
 ## 守らないもの
 
 - 子が `mark split-wait` に書く URL は子の申告で、偽の URL を書く子は守らない
 - 親が見張っていないあいだにマージされた PR・子が止まる前にマージされた PR・主が子のタブで打ったターンの `split_wait` は、続きを送ってよい入力として通す
+- 親の範囲外の判定。入力は子の PR の変更ファイルの名前（`gh pr view --json files`）、ゲートの最新の仕分けのコメント（1 行目から先頭の `## ` を除いた文字列が `仕分け` で始まる最新の PR コメント）、子 issue の受け入れ条件と `## 触るファイル`（親が書いた本文）。拾いたい誤りは、範囲外のファイルの変更や範囲外の指摘の直しを子の PR に混ぜたまま進めること。触るファイルの中で起きる範囲外の変更（差分のコードを読まないため）、純粋な timeout か closed で起こされたときの広がり、まだ PR が無い子の広がり、触るファイルに無いが受け入れ条件を満たすのに要ると読めるファイル、1 行目が `仕分け` で始まらないゲートのコメントは通ることを許す。塞ぎ切ることを完了条件にしない
 - 穴が見つかるたびに塞ぎ切ることは完了条件にしない
 
 ## 入口
