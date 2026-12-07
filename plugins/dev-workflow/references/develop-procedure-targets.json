@@ -340,10 +340,6 @@
     "kind": "common"
   },
   {
-    "path": "skills/pr-review-gate/stages/pass-wording.md",
-    "kind": "common"
-  },
-  {
     "path": "skills/pr-review-gate/stages/pass.md",
     "kind": "common"
   },

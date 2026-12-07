@@ -126,7 +126,8 @@ light_ci_worker() {
 }
 @test "ci fix: new worker records a normal decision before implementation and always writes tests" {
   section="$(ci_reentry)"
-  for phrase in '実装前に同じ記録先' '通し方:` の行の無い仕様化判断' 'する」か「しない」かは W' 'artifact 一式' 'R1 の APPROVE' 'どちらの判断でもテスト' '同じ PR' '以後は通常の通し方' '通し方: 軽い` を投稿し直さない'; do
+  if printf '%s\n' "$section" | grep -qF 'artifact 一式'; then echo "ci fix still names artifact 一式"; return 1; fi
+  for phrase in '実装前に同じ記録先' '通し方:` の行の無い仕様化判断' 'する」か「しない」かは W' '仕様シナリオ' 'R1 の APPROVE' 'どちらの判断でもテスト' '同じ PR' '以後は通常の通し方' '通し方: 軽い` を投稿し直さない'; do
     printf '%s\n' "$section" | grep -qF "$phrase"
   done
 }

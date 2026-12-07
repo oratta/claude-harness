@@ -68,8 +68,9 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 # --- Requirement: 書いた仕様は実装前に別コンテキストがレビューする ---
 
 @test "loop: R1 review sits between W's openspec new change and W's apply" {
-  loop_sec | grep -q 'openspec new change'
-  ff="$(loop_sec | grep -n 'openspec new change' | head -1 | cut -d: -f1)"
+  loop_sec | grep -q '仕様シナリオを投稿'
+  if loop_sec | grep -qF 'openspec new change'; then echo "loop still runs openspec new change"; return 1; fi
+  ff="$(loop_sec | grep -n '仕様シナリオを投稿' | head -1 | cut -d: -f1)"
   rev="$(loop_sec | grep -n '仕様レビュー' | head -1 | cut -d: -f1)"
   apply="$(loop_sec | grep -n 'apply' | head -1 | cut -d: -f1)"
   [ -n "$ff" ] && [ -n "$rev" ] && [ -n "$apply" ]
@@ -83,8 +84,8 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 }
 
 @test "worker: degraded path (openspec CLI only) also returns for the review" {
-  grep -A3 'openspec CLI で artifact を作る場合' "$WORKER" | grep -q '仕様レビュー'
-  grep -A3 'openspec CLI で artifact を作る場合' "$WORKER" | grep -q 'return'
+  if grep -qF 'openspec CLI' "$WORKER"; then echo "worker/spec.md still has the openspec CLI path"; return 1; fi
+  grep -F '投稿したら本体に return し' "$WORKER" | grep -q '仕様レビュー'
 }
 
 @test "loop: interactive multi-change handling reviews each change" {
@@ -94,13 +95,11 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 # --- Requirement: 仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む ---
 
 @test "references: six review criteria are listed" {
-  grep -q '一意' "$REF"
-  grep -q '守備範囲' "$REF"
-  grep -qE '既存.*openspec/specs' "$REF"
+  for k in '1. **受け入れ条件の一意性**' '2. **固有値の直書き**' '3. **前提の明記**' '4. **守備範囲の明記**' '5. **変えるテストの要否**'; do
+    grep -qF -- "$k" "$REF" || { echo "lacks: $k"; return 1; }
+  done
   grep -qE 'config|引数' "$REF"
-  grep -qE '前提' "$REF"
-  grep -qE 'proposal.*specs.*design.*tasks' "$REF"
-  grep -qE 'spec.*パス.*要件名|要件名.*パス' "$REF"
+  if grep -qE '既存.*openspec/specs|proposal.*specs.*design.*tasks' "$REF"; then echo "still reviews openspec artifacts"; return 1; fi
 }
 
 @test "references: read-only reviewer and grep-first" {
@@ -156,7 +155,8 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 @test "condition stage (#1121): evidence is limited and artifact assumptions are not evidence" {
   s="$(cond_sec)"
   echo "$s" | grep -qF 'エピックと記録先の本文、受け入れ条件、コード、本文の節 `## 条件の答え` の行に限る'
-  echo "$s" | grep -qF 'change の artifact に書かれた想定は主の答えではないので、根拠にしない'
+  echo "$s" | grep -qF '仕様シナリオに書かれた想定は主の答えではないので、根拠にしない'
+  if echo "$s" | grep -qF 'artifact'; then echo "condition stage still names artifact"; return 1; fi
   echo "$s" | grep -qF '問いを付け直さず「いまの範囲で成り立つ」に当てる'
   # 節はエピックの子どうしで共有するので、別の条件の行があるだけでは問いを止めない
   echo "$s" | grep -qF '節にその条件への答えの行があるのに条件が決まらないときは'
@@ -181,10 +181,13 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   s="$(cond_sec)"
   line="$(echo "$s" | grep -F '文書そのものの欠陥')"
   [ -n "$line" ]
-  for k in '観点 1' '観点 2' '観点 4' '観点 5' '観点 6' '「いまの範囲で成り立つ」に当たる' 'この列挙は網羅' '観点 3 の指摘は条件' \
-    'テストできない' '衝突・重複する' 'tasks に漏れがある' \
+  for k in '観点 1' '観点 3' '観点 4' '観点 5' '「いまの範囲で成り立つ」に当たる' 'この列挙は網羅' '観点 2 の指摘は条件' \
+    'テストできない' \
     '特定の運用の条件でだけ通る場面を書いているなら、文書の欠陥に当てず、その条件を表に通す'; do
     echo "$line" | grep -qF "$k" || { echo "lacks: $k"; return 1; }
+  done
+  for k in '衝突・重複する' 'tasks に漏れがある' 'artifact' '観点 6'; do
+    if echo "$line" | grep -qF "$k"; then echo "still has: $k"; return 1; fi
   done
 }
 

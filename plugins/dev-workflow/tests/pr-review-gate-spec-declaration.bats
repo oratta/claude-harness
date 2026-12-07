@@ -40,11 +40,11 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
 }
 
 @test "step 3: both forms (updated / no-change with reason) are templated" {
-  step3 | grep -q '仕様: 更新した'
+  step3 | grep -q '仕様: シナリオの流れ — 紙'
   step3 | grep -q '仕様: 変更なし'
-  step3 | grep -q 'archive 済み'
   step3 | grep -q '仕様レビュー: APPROVE'
   step3 | grep -qE '変更なし.*理由'
+  if step3 | grep -qE '仕様: 更新した|archive 済み'; then echo "step 3 still has the updated-change form"; return 1; fi
 }
 
 @test "step 3: declaration is mandatory (not writing is not an option)" {
@@ -63,9 +63,10 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
   step5 | grep -q '仕様化判断: する'
   step5 | grep -q '仕様化判断: しない'
   step5 | grep -q '記録なし'
-  step5 | grep -qE 'archive.*実測|実測.*archive'
   step5 | grep -qE 'しない.*openspec.*(差分|矛盾)|差分.*しない.*矛盾'
   step5 | grep -q '仕様レビュー: APPROVE'
+  step5 | grep -E '^\| `仕様化判断: する`' | grep -qF '`変えるテストの確認: 一致`'
+  if step5 | grep -qE 'archive.*実測|実測.*archive'; then echo "step 5 still measures archive"; return 1; fi
 }
 
 @test "step 5: issue is resolved from Closes/Fixes/Refs and issue side wins" {
@@ -233,11 +234,10 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
 }
 
 @test "split PR: the unarchived declaration form is accepted only for Refs PRs" {
-  step3 | grep -qF '`仕様: 更新した — change <change-name>（未 archive。区切りの PR）／仕様レビュー: APPROVE（<URL>）`' || return 1
-  step3 | grep -qF 'この形は区切りの PR にだけ認め、最初の参照が `Closes`／`Fixes` の PR がこの形で宣言しても手順5は合格させない' || return 1
-  step5 | grep -qF '区切りの PR）だけ、仕様宣言の `（未 archive。区切りの PR）` の形を認める' || return 1
-  step5 | grep -qF '`openspec/` の差分が無くても、宣言が指す change が base に未 archive で在れば' || return 1
-  step5 | grep -qF '最初の参照が `Closes`／`Fixes` の PR がこの形で宣言していたら合格しない' || return 1
+  # 区切りの PR もシナリオの形の宣言を使い、未 archive の形は無い
+  if step3 | grep -qF '未 archive'; then echo "step 3 still has the unarchived form"; return 1; fi
+  if step5 | grep -qF '未 archive'; then echo "step 5 still has the unarchived form"; return 1; fi
+  step3 | grep -qF '区切りの PR も同じ形' || return 1
 }
 
 # spec: dev-workflow-pr-split（ゲートは区切りの PR を写した受け入れ条件だけで判定する。PR #1981 のゲートの指摘 P5-F3）

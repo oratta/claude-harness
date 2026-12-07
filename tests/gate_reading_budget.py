@@ -57,7 +57,6 @@ CONDITIONS = {
         'risk-conversation': ['hold', 'authenticity', 'authenticity-conversation'],
         'risk-relayed': ['hold', 'authenticity', 'authenticity-relayed'],
         'risk-delegated': ['hold', 'authenticity', 'authenticity-relayed', 'authenticity-delegated', *EXTERNAL],
-        'wording': ['pass-wording'],
     },
     'hold': {
         'carryover': ['carryover', 'authenticity'],
@@ -257,7 +256,6 @@ def fixtures(root):
         runner_text = runner.read_text()
         row = next(line for line in runner_text.splitlines() if line.startswith('| ' + STAGES['pass']))
         for changed in [
-            row.replace('`stages/pass.md`', '`stages/pass.md` と `stages/pass-wording.md`', 1),
             row.replace('`declarations.md` と `stages/pass.md`（', '`declarations.md`（`stages/pass.md`、', 1),
             row.replace('`stages/carryover.md`', '`stages/carryover.md`・`stages/unknown-detail.md`', 1),
         ]:
