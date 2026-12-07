@@ -977,7 +977,10 @@ GRANT_CWD_CMDS = {"cd", "pushd", "popd", "chdir"}
 # 同じコマンド行でシェルの環境を書き換えるもの（export GIT_DIR=… のあとの git は、判定した作業ツリーと違う所で動く）
 # 変数に値を読み込む組み込み（read HOME・printf -v HOME・zsh の integer HOME=1 など）も同じ扱いにする
 GRANT_ENV_CMDS = {"export", "declare", "typeset", "set", "source", ".", "readonly", "local", "unset",
-                  "read", "mapfile", "readarray", "getopts", "let", "vared", "zparseopts", "integer", "float"}
+                  "read", "mapfile", "readarray", "getopts", "let", "vared", "zparseopts", "integer", "float",
+                  # 後の git の解決や挙動を変える組み込み（alias git=…・hash -p /x git・setopt autocd など）
+                  "alias", "unalias", "hash", "setopt", "unsetopt", "shopt", "emulate", "enable", "disable",
+                  "functions", "autoload", "zmodload"}
 # -v で変数に書き込む出力の組み込み（bash の printf -v、zsh の print -v / printf -v）
 GRANT_PRINT_CMDS = {"printf", "print"}
 # hook 自身の環境にあっても行き先・設定を変えない git の変数。これ以外の GIT_* があれば決められないとして止める

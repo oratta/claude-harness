@@ -3015,3 +3015,25 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   done
   granted_pass "${GRANT[@]}" -- 'printf x; git push --force origin feat' "$APP"
 }
+
+@test "grant: builtins that change how later commands resolve are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'alias git=true; git reset --hard' \
+    'unalias git; git reset --hard' \
+    'hash -p /tmp/x git; git reset --hard' \
+    'setopt autocd; git reset --hard' \
+    'unsetopt autocd; git reset --hard' \
+    'shopt -s expand_aliases; git reset --hard' \
+    'emulate sh; git reset --hard' \
+    'enable -n cd; git reset --hard' \
+    'disable cd; git reset --hard' \
+    'functions -c true git; git reset --hard' \
+    'autoload -U git; git reset --hard' \
+    'zmodload zsh/files; git reset --hard' \
+    'builtin alias git=true; git reset --hard' \
+    'if true; then alias git=true; fi; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
