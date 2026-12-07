@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # 禁止の一覧の委任（#2018）。主がエピックの止まりや判断を全体として任せたとき、禁止の一覧に当たらない
 # 止まりを親が決め、当たる止まりは主に上げる。あわせて PR のリスク許容の止まりを自動の判断が通さない歯止め（#2009）と、
-# 聖域の列挙を新しい定義に揃えること、エピックの `## 主と決めたこと` を判断の根拠にすること（#1395 の 1・2）を確かめる。
+# 禁止の一覧の 6 項目めが今の聖域の列挙（auto-merge 設定の `SACRED` の全体。`CLAUDE.md`・`rules/` を含む）を読み、
+# 4 ファイルの聖域の列挙と例示を main の文のまま残すこと、エピックの `## 主と決めたこと` を判断の根拠にすること（#1395 の 1・2）を確かめる。
 #
 # 手順書は要の語句があるかを確かめ、stop-judge.sh と parent-merge-inputs.sh は gh・git・claude を PATH 上のスタブにして
 # 振る舞いを確かめる（スタブは stop-judge.bats と parent-merge-inputs.bats のやり方を写したもの）。
@@ -50,12 +51,26 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -qF '当たるか判断できないときも当たる側に読む' <<<"$s"
 }
 
-@test "denylist sanctuary: only files deciding agent permissions and merge conditions, not CLAUDE.md or rules" {
+@test "denylist sanctuary: item 6 reads the current sanctuary list, whole SACRED with CLAUDE.md and rules" {
   s="$(denylist_sec)"
-  grep -qF 'マージの条件・ガードの hooks とスクリプト・権限の設定・常時注入の予算ファイル' <<<"$s"
-  grep -qF '`SACRED`' <<<"$s"
-  grep -F 'CLAUDE.md' <<<"$s" | grep -qF '普通のファイル'
+  item6="$(grep -F -- '- 6 聖域の変更' <<<"$s")"
+  [ -n "$item6" ]
+  grep -qF '今の聖域の列挙のまま' <<<"$item6"
+  grep -qF '`CLAUDE.md`・`rules/`・hooks・権限設定・常時注入の予算ファイルなど' <<<"$item6"
+  grep -qF '`SACRED` の全体で、一部に絞らない' <<<"$item6"
+  grep -qF '#2021' <<<"$item6"
+  grep -qF '`--no-verify` / `--no-gpg-sign`' <<<"$item6"
+  # 聖域を狭める文を残さない
+  ! grep -qF '普通のファイル' <<<"$s"
+  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$s"
+  # 効く止まり: 聖域の変更の承認の止まりは 6 に当たり主に上がる
+  b="$(grep -F -- '- 聖域の変更・破壊的な git 操作の止まり' <<<"$s")"
+  grep -F '`聖域の変更の承認: `' <<<"$b" | grep -F '6 に当たり' | grep -qF '主に上がる'
   grep -F '住人に自動配布' <<<"$s" | grep -qF '書かれていないリポジトリでは当たる側に読む'
+  # マージ待ちの印も聖域を SACRED の全体で読む
+  m="$(grep -F '**委任で印を付ける（禁止の一覧）**' "$MERGE")"
+  grep -qF '禁止の一覧の聖域（auto-merge 設定の `SACRED` の全体。`CLAUDE.md`・`rules/` を含む）' <<<"$m"
+  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$m"
 }
 
 @test "denylist: decided in a separate paragraph and old records keep their written scope" {
@@ -128,21 +143,26 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -qF '停止の記録に書いた操作だけ' <<<"$item"
 }
 
-@test "sanctuary lists name only permission and merge-condition files" {
-  ! grep -qF '聖域（`CLAUDE.md`・hooks・権限設定など）' "$CHILD"
+@test "sanctuary lists in the four files keep main's wording" {
+  grep -qF '聖域（`CLAUDE.md`・hooks・権限設定など）の変更や破壊的な操作の承認として扱わない' "$CHILD"
   row="$(grep -F '| 聖域でない |' "$PASS")"
-  ! grep -qF 'CLAUDE.md' <<<"$row"
-  ! grep -qF '`rules/`' <<<"$row"
-  grep -qF 'マージの条件・ガードの hooks とスクリプト・権限の設定・常時注入の予算ファイル' <<<"$row"
+  grep -qF '自己統治物件（`CLAUDE.md`・hooks・権限設定・`rules/`・常時注入の予算ファイル）' <<<"$row"
   ex="$(grep -F -- '- 聖域のファイルの変更' "$PASS")"
-  [ -n "$ex" ]
-  ! grep -qF 'CLAUDE.md' <<<"$ex"
+  [ "$ex" = '- 聖域のファイルの変更（`CLAUDE.md`・hooks・権限設定・`rules/`・常時注入の予算ファイル）' ]
   pre="$(grep -F '| 聖域パス |' "$REF/pre-classification.md")"
-  ! grep -qF 'CLAUDE.md' <<<"$pre"
-  grep -qF 'マージの条件' <<<"$pre"
-  gp="$(grep -F '聖域パス（auto-merge workflow の SACRED 定義' "$GATE/stages/pass.md")"
-  ! grep -qF 'CLAUDE.md' <<<"$gp"
-  grep -qF 'マージの条件' <<<"$gp"
+  grep -qF 'auto-merge の SACRED 定義に含まれるもの（`.github/workflows/` / `CLAUDE.md` / `.claude/` 配下 / 憲法 doc）' <<<"$pre"
+  grep -qF '聖域パス（auto-merge workflow の SACRED 定義。例: `.github/workflows/` `CLAUDE.md` `.claude/` 憲法 doc）に' "$GATE/stages/pass.md"
+  for f in "$CHILD" "$PASS" "$REF/pre-classification.md" "$GATE/stages/pass.md"; do
+    ! grep -qF 'マージの条件・ガードの hooks とスクリプト' "$f" || { echo "narrowed list left in $f"; return 1; }
+  done
+}
+
+@test "epic-stop: under a denylist delegation, sanctuary-change approval stops go to the owner" {
+  p="$(grep -F -- '- **禁止の一覧の委任**' "$STOP")"
+  [ -n "$p" ]
+  grep -F '`聖域の変更の承認: `' <<<"$p" | grep -F '6 に当たり' | grep -qF '主に上げる'
+  ! grep -qF '聖域の変更・破壊的な git 操作の止まりなら上の `進める` の返事' <<<"$p"
+  grep -qF '破壊的な git 操作の止まりなら上の `進める` の返事' <<<"$p"
 }
 
 @test "pass criteria: decided-with-owner section may ground a decision" {
