@@ -3037,3 +3037,33 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
 }
+
+@test "grant: environment rewrites and other gits behind repeat, always and function are stopped" {
+  grant_setup
+  local out c
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  # repeat の回数の語・function -T のオプションと名前・function の 2 つ目以降の名前・} のあとの always を
+  # 先頭の語と取り違えると、後ろの export や git を見落とす
+  for c in \
+    'repeat 1 export GIT_DIR=/tmp/x/.git; git reset --hard' \
+    "repeat 1 git -C $out reset --hard; git reset --hard" \
+    'repeat 2 alias git=true; git reset --hard' \
+    'function -T f { export GIT_DIR=/tmp/x/.git; }; f; git reset --hard' \
+    "function -T f { git -C $out reset --hard; }; f; git reset --hard" \
+    'function f g { export GIT_DIR=/tmp/x/.git; }; g; git reset --hard' \
+    "function f g { git -C $out reset --hard; }; g; git reset --hard" \
+    '{ true } always { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    "{ true } always { git -C $out reset --hard }; git reset --hard" \
+    '{ true; } always { export GIT_DIR=/tmp/x/.git; }; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # 許可の 2 変数が無ければ今までどおり止まる
+  for c in \
+    'repeat 1 export GIT_DIR=/tmp/x/.git; git reset --hard' \
+    "function -T f { git -C $out reset --hard; }; f; git reset --hard"; do
+    granted_stop -- "$c" "$APP"
+  done
+  # 語を含まない許可の経路は今までどおり通る
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+}

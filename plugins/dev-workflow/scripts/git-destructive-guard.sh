@@ -974,6 +974,8 @@ GRANT_NESTED = ("$(", "`", "<(", ">(", "$'")
 # 作業ディレクトリを変える語（chdir は zsh の cd と同じ組み込み）。単純コマンドのどこにあっても止める
 # （zsh の repeat 1 cd /x・noglob cd /x・{ true } always { cd /x }・if [[ … ]] cd /x のように先頭以外に来る）
 GRANT_CWD_CMDS = {"cd", "pushd", "popd", "chdir"}
+# 単純コマンドのどこにあっても止める語（中身を読めない eval・trap と、後ろの語を数で読み分けられない zsh の構文）
+GRANT_STOP_WORDS = {"eval", "trap", "repeat", "always", "function"}
 # 同じコマンド行でシェルの環境を書き換えるもの（export GIT_DIR=… のあとの git は、判定した作業ツリーと違う所で動く）
 # 変数に値を読み込む組み込み（read HOME・printf -v HOME・zsh の integer HOME=1 など）も同じ扱いにする
 GRANT_ENV_CMDS = {"export", "declare", "typeset", "set", "source", ".", "readonly", "local", "unset",
@@ -1050,8 +1052,10 @@ class GrantOps:
         self.ops = []
 
     def append(self, cmd):
-        # cd 系・eval・trap は単純コマンドのどこにあっても止める（zsh の構文では先頭以外に来る）
-        if any(w in GRANT_CWD_CMDS or w in ("eval", "trap") for w in cmd):
+        # cd 系・eval・trap は単純コマンドのどこにあっても止める（zsh の構文では先頭以外に来る）。
+        # zsh の repeat・always・function も語があれば止める。後ろの語のどれが先頭の語かを読み分けない
+        # （repeat N の回数・function -T f のオプションと名前・function f g の 2 つ目以降の名前・} のあとの always）
+        if any(w in GRANT_CWD_CMDS or w in GRANT_STOP_WORDS for w in cmd):
             raise Undecided()
         i = 0
         while i < len(cmd) and GRANT_ASSIGN.match(cmd[i]):
@@ -1060,11 +1064,9 @@ class GrantOps:
             if i > 0:
                 raise Undecided()  # 代入だけの単純コマンド（GIT_DIR=/x; git …）
             return
-        while i < len(cmd) and (cmd[i] in GRANT_RESERVED or cmd[i] == "function" or cmd[i].endswith("()")):
+        while i < len(cmd) and (cmd[i] in GRANT_RESERVED or cmd[i].endswith("()")):
             if cmd[i] in GRANT_LOOP_WORDS:
                 raise Undecided()  # ループの変数・coproc の名前への代入（for HOME in /x）
-            if cmd[i] == "function":
-                i += 1  # function の次は関数の名前
             i += 1
         if i < len(cmd) and cmd[i] == "()":
             i += 1
