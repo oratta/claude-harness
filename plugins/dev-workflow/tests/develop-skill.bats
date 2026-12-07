@@ -2364,7 +2364,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   R="${SKILL_DIR}/references"
   grep -qF '枠を使っている W（レビュー待ち・マージ待ちを含む）と主の返事待ちで保留中の W の予定と差分' "$R/epic-worker-slots.md"
   grep -F '保留中の W' "$R/epic-worker-slots.md" | grep -F '予定と差分' | grep -qF '読めないなら'
-  grep -qF '粒度計算の group の `files`、無ければその change の tasks.md の `触る範囲`、どちらも無ければ子 issue の欄' "$R/epic-worker-slots.md"
+  grep -qF '粒度計算の group の `files`、無ければ W の (1) の return の `触る範囲:` の行、どちらも無ければ子 issue の欄' "$R/epic-worker-slots.md"
   grep -qF '候補を直接待っている' "$R/epic-worker-slots.md"
   grep -F 'epic-worker-slots.md' "$R/epic-subagent.md" | grep -qF '触るファイルの重なりの判定'
 }

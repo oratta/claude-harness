@@ -290,7 +290,7 @@ no_flow_rule() {
 
 @test "scenario-flow: triage-convergence.md counts the scenario and the sheet as citation sources" {
   f="$GATE/stages/triage-convergence.md"
-  sentence='記録先の最新の `仕様シナリオ` のコメントのシナリオと、PR が触れる分野の紙（`specs/<分野>-<機能>.md`）の `## 壊してはいけない決まり` も引用元に数える。'
+  sentence='記録先の最新の `仕様シナリオ` のコメントのシナリオと、PR が触れる分野の紙（地図 `specs/index.md` が指す紙。1 段の目次の紙を含む）の `## 壊してはいけない決まり` も引用元に数える。'
   has "$GATE/stages/triage.md" "$sentence"
   # 周の終わりの止める指摘の条件（閉じない指摘）と、2周目の終わりの引用元の両方
   grep -F '**周の終わりの止める指摘の条件**' "$f" | grep -qF -- "$sentence"

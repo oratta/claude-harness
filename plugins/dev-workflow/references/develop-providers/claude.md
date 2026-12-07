@@ -60,7 +60,7 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 | W: 仕様化判断・仕様作成・仕様差戻し | spec | spec-write |
 | R1: 独立仕様レビュー・再レビュー | spec-review | spec-review（read-only） |
 | W: 実装・TDD・verify・修正 | implement | implement |
-| W: Draft PR・仕様宣言 | finish | implement |
+| W: 紙に決まりを足す・Draft PR・仕様宣言 | finish | implement |
 | G: ゲートの照合・記録 | gate | implement |
 | G が必要とする独立 PR レビュー | review | impl-review（砂場なし・対象編集禁止） |
 | 判断側の修正方針 | decider | decider（read-only） |

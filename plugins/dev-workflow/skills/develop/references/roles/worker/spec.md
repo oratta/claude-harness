@@ -50,8 +50,8 @@ gh pr comment <PR番号> --body "$(printf '仕様化判断: しない\n理由: �
 
 ```bash
 bash <plugin>/scripts/spec-setup.sh   # 「する」のとき。目次があれば何もしない
-git status --short specs/index.md     # 出たら目次ができたので commit する
-git add specs/index.md && git commit -m '…'
+git status --short specs/index.md     # 出たときだけ（目次ができたとき）add・commit する。出なければ何もしない
+git add specs/index.md && git commit -m '…'   # 上で出たときだけ（目次が既にあると commit する物が無く exit 1 になる）
 ```
 
 判定をやり直したら同じ書式で投稿し直す（照合側は最新 1 件を正とする。契約の正本は `references/roles/spec-reviewer.md`「判断記録の契約」）。**記録する前に分割判定へ進まない**（実装へ進まない規則は `worker/common.md`「実装に入る前の確認」）。
