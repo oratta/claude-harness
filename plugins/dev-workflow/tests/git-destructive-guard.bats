@@ -2854,6 +2854,7 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   done
   # 行き先を変えない表示用の変数は止めない
   granted_pass "${GRANT[@]}" GIT_EDITOR=true GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" GIT_SEQUENCE_EDITOR=true -- 'git reset --hard' "$APP"
 }
 
 @test "grant: output redirects in the same command line are stopped" {
@@ -2897,7 +2898,9 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     'function f { cd /tmp; }; f; git reset --hard' \
     'if true; then eval x; fi; git reset --hard' \
     '{ bash -c x; }; git reset --hard' \
-    'trap "cd /tmp" DEBUG; git reset --hard'; do
+    'trap "cd /tmp" DEBUG; git reset --hard' \
+    'if git diff --quiet; then echo same; fi; git reset --hard' \
+    '{ git status; }; git reset --hard'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
   granted_pass "${GRANT[@]}" -- 'if true; then echo ok; fi; git reset --hard' "$APP"
@@ -2916,4 +2919,7 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   granted_pass "${GRANT[@]}" -- 'git reset --hard 2>&1' "$APP"
   granted_pass "${GRANT[@]}" -- 'git reset --hard >&- ; git clean -fd 1>&2' "$APP"
   granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>/dev/null' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >>/dev/null' "$APP"
+  # 引用の中の > も止める側に倒す（字句を読まずに文字列で見る）
+  granted_stop "${GRANT[@]}" -- 'git commit -m "a>b" && git push --force origin feat' "$APP"
 }
