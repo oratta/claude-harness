@@ -11106,6 +11106,34 @@ stop_at_sleep() {
   [ "$(calls '^orca terminal ')" -eq 0 ]
 }
 
+@test "wait fast check: the short checks add no gh or orca call at all (the total equals a run without slicing that has the same number of full passes)" {
+  make_stub orca
+  hook_sleep
+  put_record 11
+  put_turn 11 owner 作業報告
+  stop_at_sleep 11 25
+  gh_seq 11 open
+  : > "$STUB_LOG"
+  run dispatch wait --watch-stopped --timeout 100000 --interval 400 11
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+  [ "$(calls '^sleep 15$')" -eq 25 ]
+  fast_gh="$(calls '^gh ')"; fast_orca="$(calls '^orca ')"
+  # 全体の確認は 2 回（初めと、止まりを出した回）。刻まない run（FAST_INTERVAL=0）は、止まりを 1 回目の待ちのあとに出して同じ 2 回にする
+  rm -f "$STUB_CFG"/sleep_hook_* "$STUB_CFG/sleepn"
+  put_turn 11 owner 主の返事待ち
+  put_record 11
+  put_turn 11 owner 作業報告
+  stop_at_sleep 11 1
+  gh_seq 11 open
+  : > "$STUB_LOG"
+  EPIC_DISPATCH_FAST_INTERVAL=0 run dispatch wait --watch-stopped --timeout 100000 --interval 400 11
+  [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+  [ "$(calls '^sleep 15$')" -eq 0 ]
+  [ "$fast_gh" -gt 0 ]
+  [ "$(calls '^gh ')" -eq "$fast_gh" ]
+  [ "$(calls '^orca ')" -eq "$fast_orca" ]
+}
+
 @test "wait fast check: a child that keeps matching but reports nothing does not cut the interval, a new stopped child does" {
   make_stub orca
   hook_sleep
