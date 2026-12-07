@@ -64,8 +64,8 @@
 #   cd / pushd・remote を書かない push と --repo・URL への push で insteadOf がある・同じコマンドに git remote / config /
 #   clone / init / worktree / submodule がある・同じ行に export / declare / typeset / set / source / . / readonly /
 #   local / unset か代入だけの単純コマンドがある・hook の環境に行き先を変えうる GIT_* がある（GIT_EDITOR /
-#   GIT_SEQUENCE_EDITOR / GIT_PAGER / GIT_TERMINAL_PROMPT は除く）・出力のリダイレクトがある（2>&1 のような複製と
-#   /dev/null への捨ては除く）・-C の値か push の行き先に $・先頭の ~・* ? [ {・バッククォートがある・
+#   GIT_SEQUENCE_EDITOR / GIT_PAGER / GIT_TERMINAL_PROMPT は除く）・出力のリダイレクトがある（行き先が数字か - だけの
+#   複製と /dev/null への捨ては除く）・予約語（{ if then do ! など）や関数定義のあとに上の止める語がある・trap がある・-C の値か push の行き先に $・先頭の ~・* ? [ {・バッククォートがある・
 #   読み切れない）は通さず、今までの判定に進む。判定はマーカー付き役の
 #   deny のあと、子の分岐（許可の使用・回数・記録）と NO_ASK・UNATTENDED・FORCE の前に置く。git は GIT_* を外して呼ぶ。
 #   2 つが揃わなければ git を起動せず、振る舞いは今までと変わらない。
@@ -979,7 +979,11 @@ GRANT_SAFE_GIT_ENV = {"GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_TER
 # -C の値と push の行き先の語に、実行の時点でシェルが展開しうる文字があれば、字面で判定した行き先とずれる
 GRANT_EXPAND_CHARS = set("$*?[{`")
 # 出力のリダイレクト。記述子の複製（2>&1）と /dev/null への捨ては除いて数える
-GRANT_REDIRECT_OK = re.compile(r"[0-9]*>>?&[0-9-]+|[0-9]*>>?\s*/dev/null(?![^\s;&|)])")
+# 複製は行き先の語全体が数字か - のときだけ（>&1x や 2>&1.git はファイルへの書き込みになる。>>& は bash の文法に無い）
+GRANT_REDIRECT_OK = re.compile(r"[0-9]*>&(?:[0-9]+|-)(?=$|[\s;&|)])|[0-9]*>>?\s*/dev/null(?=$|[\s;&|)])")
+# 単純コマンドの先頭に来る予約語。読み飛ばしてから先頭の語を見る（{ cd /x; } や then cd /x の cd を見落とさない）
+GRANT_RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until", "case", "esac",
+                  "for", "select", "in"}
 REPO_NAME = re.compile(r"^[a-z0-9-]+/[a-z0-9._-]+$")
 GITHUB_PREFIXES = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
 
@@ -1030,9 +1034,18 @@ class GrantOps:
             if i > 0:
                 raise Undecided()  # 代入だけの単純コマンド（GIT_DIR=/x; git …）
             return
+        while i < len(cmd) and (cmd[i] in GRANT_RESERVED or cmd[i] == "function" or cmd[i].endswith("()")):
+            if cmd[i] == "function":
+                i += 1  # function の次は関数の名前
+            i += 1
+        if i < len(cmd) and cmd[i] == "()":
+            i += 1
+        if i >= len(cmd):
+            return
         head = cmd[i]
         base = os.path.basename(head)
-        if (head in WRAPPERS or base in SHELLS or head == "eval" or head in GRANT_CWD_CMDS
+        # trap は今のシェルで後からコードを走らせる（trap 'cd /x' DEBUG）。eval と同じく中身を読めない
+        if (head in WRAPPERS or base in SHELLS or head in ("eval", "trap") or head in GRANT_CWD_CMDS
                 or head in GRANT_ENV_CMDS):
             raise Undecided()
         if base != "git":

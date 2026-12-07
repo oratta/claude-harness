@@ -2883,3 +2883,37 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   done
   granted_pass "${GRANT[@]}" -- 'git -C app push --force origin feat' "$JOB"
 }
+
+@test "grant: cd, eval and shells after reserved words are still stopped" {
+  grant_setup
+  local c
+  for c in \
+    '{ cd /tmp; }; git reset --hard' \
+    'if true; then cd /tmp; fi; git reset --hard' \
+    'while false; do :; done; until true; do pushd /tmp; done; git reset --hard' \
+    '! cd /tmp; git reset --hard' \
+    'for d in a; do cd /tmp; done; git reset --hard' \
+    'f() { cd /tmp; }; f; git reset --hard' \
+    'function f { cd /tmp; }; f; git reset --hard' \
+    'if true; then eval x; fi; git reset --hard' \
+    '{ bash -c x; }; git reset --hard' \
+    'trap "cd /tmp" DEBUG; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'if true; then echo ok; fi; git reset --hard' "$APP"
+}
+
+@test "grant: only exact fd duplications and /dev/null discards are allowed as redirects" {
+  grant_setup
+  local c
+  for c in \
+    'git reset --hard >&1x' \
+    'git reset --hard 2>&1.git' \
+    'git reset --hard >>&2' \
+    'git reset --hard >&-x'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'git reset --hard 2>&1' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >&- ; git clean -fd 1>&2' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>/dev/null' "$APP"
+}
