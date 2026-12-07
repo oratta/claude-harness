@@ -10,8 +10,6 @@ The parent-fetch paragraph at triage:106 is preserved as three original fragment
 | fence | skills/pr-review-gate/declarations.md:39 | skills/pr-review-gate/declarations.md |
 | fence | skills/pr-review-gate/declarations.md:48 | skills/pr-review-gate/declarations.md |
 | fence | skills/pr-review-gate/declarations.md:111 | skills/pr-review-gate/stages/issue-approved.md |
-| fence | skills/pr-review-gate/declarations.md:129 | skills/pr-review-gate/declarations.md |
-| fence | skills/pr-review-gate/declarations.md:137 | skills/pr-review-gate/declarations.md |
 | fence | skills/pr-review-gate/declarations.md:147 | skills/pr-review-gate/declarations.md |
 | fence | skills/pr-review-gate/stages/hold.md:27 | skills/pr-review-gate/stages/carryover.md |
 | fence | skills/pr-review-gate/stages/hold.md:56 | skills/pr-review-gate/stages/carryover.md |
@@ -387,7 +385,6 @@ Additional negative/exit constraints (しない・禁止・不可・失敗・戻
 | prose | skills/pr-review-gate/stages/pass.md:184 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:193 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:195 | skills/pr-review-gate/stages/pass.md |
-| prose | skills/pr-review-gate/stages/pass.md:219 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:221 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:222 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:229 | skills/pr-review-gate/stages/pass.md |
