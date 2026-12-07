@@ -189,7 +189,8 @@
 #   `親の判断: 子 #<child> 通した — 記録先が completed で閉じたので、完了報告と mark done を促した <URL>`（記録に stop_uuid があれば URL の前に `発言 <uuid> ` を足す）を投稿して
 #   `notified <child>`（投稿に失敗したら `unrecorded <child>` と stderr に投稿し直しのコマンド）。--relaunch は送る直前の
 #   止まりの確かめで止まっていると決まった子にだけ効き、止まっていない子は端末を閉じず今の端末に送る。skipped / notified /
-#   unrecorded は exit 0、送信の失敗は `failed <child> <段>` で exit 1。skipped のときはどこにも投稿しない
+#   unrecorded は exit 0、送信の失敗は `failed <child> <段>` で exit 1。ただし止まっていない子への送信の段（send）の
+#   失敗は、ターンの途中で入力が待ち行列に入ったものとして `skipped <child> busy`（exit 0）にする。skipped のときはどこにも投稿しない
 # mark: stopped / resumed は更新前の版の子のために受け続けるだけで、子の義務ではない（止まりは wait が会話ログで検知する）。
 #   今のワークツリーを worktree に持つ自分の記録の number（<owner>/<repo>#<N> なら repo も）が <issue> の
 #   ときだけ、排他つきで done / waiting は status を done / waiting に、stopped は stop を stopped に、resumed は
@@ -350,7 +351,8 @@ notify-closed [--relaunch] <epic> <child>
   notified <N>        子に送り、エピックに「親の判断」の 1 行を残した
   unrecorded <N>      子には届いたが、エピックへの 1 行を残せなかった（stderr に投稿し直しのコマンド）
   skipped <N> <理由>  何も送らない（not-closed・not-completed・no-worktree・already-done）。止まった印の有無によらず、
-                      完了の印の無い子に送る（--relaunch は止まっている子にだけ効く）
+                      完了の印の無い子に送る（--relaunch は止まっている子にだけ効く）。busy は止まっていない子への
+                      送信が失敗した（ターンの途中で入力が待ち行列に入った。エピックに投稿しない）
   failed <N> <段>     送れなかった（stderr に送り直しか作り直しのコマンド）
 
 wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
@@ -1458,10 +1460,11 @@ cmd_retry_start() (
 # 送る直前の止まりの確かめ（stop の値・stop_turn・会話ログの進み）で止まっていないと決まっても skipped にせず、
 # relaunch を 0 にして送り続ける（完了の促しは止まった印の有無によらず要る）。止まっていない子はターンの途中か
 # 主が子のタブで会話中でありうるので、--relaunch を当てて端末を閉じ起動し直すと作業と会話を失わせる。
-# relaunch が 0 なら deliver は端末があれば子のセッションの端末に送るだけで閉じない（0 個なら作る）
+# relaunch が 0 なら deliver は端末があれば子のセッションの端末に送るだけで閉じない（0 個なら作る）。
+# そうして止まっていない子に送り、送信の段（send）だけが失敗したら `skipped <child> busy` を出して 2 を返す（#1841）
 deliver_reply() {
   local relaunch="$1" as="$2" epic="$3" n="$4" text="$5"
-  local msg rec path res prompt json erefs=" " xrepo_epic="" expected="${6-}" closed_notify="${7-}"
+  local msg rec path res prompt json erefs=" " xrepo_epic="" expected="${6-}" closed_notify="${7-}" not_stopped=0
   child_record "$PARENT_TOP" "$n"
   case $? in
     0) ;;
@@ -1480,7 +1483,7 @@ deliver_reply() {
   # closed_notify が 1 なら、止まっていない子は skipped にせず relaunch を 0 にして送る
   case "$(es_get "$rec" stop)" in
     stopped|stopped-seen) ;;
-    *) if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi ;;
+    *) if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi ;;
   esac
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
   # stop_turn の無い旧記録と --as owner は今までどおり。
@@ -1488,7 +1491,7 @@ deliver_reply() {
     expected="$(es_read "$rec" 2>/dev/null | jq -ce '.stop_turn | select(type == "object")' 2>/dev/null)" || expected=""
     if [ -n "$expected" ]; then
       if ! wait_received "$rec" "$expected" >/dev/null; then
-        if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+        if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
       fi
     fi
   fi
@@ -1499,13 +1502,13 @@ deliver_reply() {
     && ! received_dependency_stop "$rec"; then
     json="$(record_log_json "$rec")" || json=""
     if [ -n "$json" ] && log_moved "$json" "$(es_get "$rec" stop_uuid)"; then
-      if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+      if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
   if [ "$child_cli" = codex ]; then
     json="$(record_log_json "$rec")" || { echo "failed $n state-unreadable"; return 1; }
     if ! jq -e '.turn_ended' <<< "$json" >/dev/null; then
-      if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+      if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
   if [ "$relaunch" = auto ]; then
@@ -1539,7 +1542,7 @@ deliver_reply() {
   # 部品がセッションの一覧を 1 回だけ読み、子のセッションへ送るか、閉じて起動し直すかを決める
   # （出力は sent / relaunched <session> / failed <理由> の 1 行）
   if [ -n "$expected" ] && ! wait_received "$rec" "$expected" >/dev/null; then
-    if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+    if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
   fi
   if [ "$child_cli" = codex ]; then
     local codex_home codex_thread codex_handle codex_turn
@@ -1574,8 +1577,13 @@ deliver_reply() {
           --arg old "$codex_handle" --arg thread "$codex_thread" \
           --arg s "${reason#* }" --arg stage "${reason%% *}" >/dev/null || true
       fi
+      # 止まっていない子への完了の促しで送信の段だけが失敗したら、ターンの途中で待ち行列に入ったもの（#1841）。
+      # 文面はターンが終われば届くので失敗にしない
+      if [ "$not_stopped" = 1 ] && [ "$reason" = send ]; then echo "skipped $n busy"; return 2; fi
       echo "failed $n $reason"; return 1 ;;
-    *) echo "failed $n send"; return 1 ;;
+    *)
+      if [ "$not_stopped" = 1 ]; then echo "skipped $n busy"; return 2; fi
+      echo "failed $n send"; return 1 ;;
   esac
 }
 
@@ -1607,7 +1615,8 @@ cmd_reply() {
 }
 
 # 完了の印の無いまま completed で閉じた子に（止まった印の有無によらず）、完了報告と mark done を促す返事を送り、
-# エピックに 1 行残す。止まっていない子に --relaunch を当てないのは deliver_reply（closed_notify）が決める。stdout に notified / unrecorded / skipped <理由> / failed <段> の 1 行
+# エピックに 1 行残す。止まっていない子に --relaunch を当てないのは deliver_reply（closed_notify）が決める。stdout に notified / unrecorded / skipped <理由> / failed <段> の 1 行。
+# 止まっていない子への送信の段の失敗は skipped <child> busy（exit 0。エピックに投稿しない）
 cmd_notify_closed() {
   local relaunch=0
   while [ "$#" -gt 0 ]; do
@@ -1660,6 +1669,7 @@ cmd_notify_closed() {
   res="$(deliver_reply "$relaunch" parent "$epic" "$n" "$text" "" 1)"
   case "$res" in
     "sent $n"|"relaunched $n") ;;
+    "skipped $n busy") echo "$res"; exit 0 ;;
     *) echo "$res"; exit 1 ;;
   esac
   # エピックへの記録は送れたあとに残す（送る前に残すと、送れなかったときに送っていない判断が残る）

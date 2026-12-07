@@ -6249,6 +6249,37 @@ notified_in_place() {
   [ "$(calls '^gh issue comment')" -eq 0 ]
 }
 
+# #1841: ターンの途中の子に送ると orca terminal send は turn_started を返さず、deliver は failed send になる
+# （文面は待ち行列に入り、ターンが終われば届く）。止まっていない子への send の失敗は skipped busy（exit 0）にし、
+# エピックに何も投稿しない。止まっている子と send 以外の段の失敗は今までどおり failed（exit 1）
+@test "notify-closed: a failing send to a child that is not stopped is skipped busy and nothing is posted" {
+  for kind in empty resumed turn; do
+    : > "$STUB_LOG"; rm -f "$STUB_CFG"/comment_* "$STUB_CFG"/sent_* "$STUB_CFG"/ghcount_* "$STUB_CFG"/listcount "$STUB_CFG"/send_exit_*
+    case "$kind" in
+      empty) closed_ready "" running ;;
+      resumed) closed_ready resumed ;;
+      turn) closed_ready stopped-seen; stale_stop_turn ;;
+    esac
+    echo 1 > "$STUB_CFG/send_exit_term-a-11"
+    run dispatch notify-closed 400 11
+    [ "$status" -eq 0 ] || { echo "kind=$kind status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+    [ "$output" = "skipped 11 busy" ] || { echo "kind=$kind output=$output"; false; }
+    [ "$(calls '^gh issue comment')" -eq 0 ]
+  done
+}
+
+@test "notify-closed: a failing send to a stopped child stays failed" {
+  for mark in stopped stopped-seen; do
+    : > "$STUB_LOG"; rm -f "$STUB_CFG"/comment_* "$STUB_CFG"/sent_* "$STUB_CFG"/ghcount_* "$STUB_CFG"/listcount "$STUB_CFG"/send_exit_*
+    closed_ready "$mark"
+    echo 1 > "$STUB_CFG/send_exit_term-a-11"
+    run dispatch notify-closed 400 11
+    [ "$status" -eq 1 ] || { echo "mark=$mark status=$status output=$output"; false; }
+    [ "$output" = "failed 11 send" ]
+    [ "$(calls '^gh issue comment')" -eq 0 ]
+  done
+}
+
 @test "notify-closed: wrong arguments print usage and call neither orca nor gh" {
   make_stub orca
   for args in "400 abc" "400" "abc 11" "400 11 12" "--force 400 11" ""; do
