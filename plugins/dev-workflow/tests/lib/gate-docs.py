@@ -12,7 +12,7 @@ stages = gate / 'stages'
 groups = {
     'PREPARE': ('stages/prepare.md', ['prepare-light', 'prepare-partitions', 'prepare-reviewer']),
     'TRIAGE': ('stages/triage.md', ['triage-row3', 'triage-nonblocking', 'triage-epic', 'triage-convergence', 'triage-escalation', 'comment-parts']),
-    'PASS_STAGE': ('stages/pass.md', ['authenticity', 'authenticity-conversation', 'authenticity-relayed', 'authenticity-delegated', 'issue-approved', 'pass-wording']),
+    'PASS_STAGE': ('stages/pass.md', ['authenticity', 'authenticity-conversation', 'authenticity-relayed', 'authenticity-delegated', 'issue-approved']),
     'HOLD': ('stages/hold.md', ['carryover', 'carryover-judge', 'no-point-check', 'hold-resume', 'hold-categories']),
     'DECLARATIONS': ('declarations.md', ['issue-approved', 'no-point-check']),
 }

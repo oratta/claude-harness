@@ -157,9 +157,9 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
 
 @test "spec-setup: worker/spec.md runs the setup before posting when the setup is needed" {
   f="$REF/roles/worker/spec.md"
-  grep -qF 'SETUP=要る' "$f"
   grep -qF 'spec-setup.sh' "$f"
-  grep -qF '仕様化判断を投稿する前に' "$f"
+  grep -qF '目次 `specs/index.md` があれば何もしない' "$f"
+  grep -qF '判断を投稿する前に' "$f"
 }
 
 @test "spec-setup: worker/finish.md names the sheet with --name and adds it under the area" {
@@ -172,6 +172,7 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
 
 @test "spec-setup: spec-decision.md says a repository without the index is set up first" {
   f="$REF/spec-decision.md"
-  grep -qF 'SETUP=要る' "$f"
   grep -qF 'spec-setup.sh' "$f"
+  grep -qF '目次（`specs/index.md`）' "$f"
+  grep -qF '目次があれば何もしない' "$f"
 }

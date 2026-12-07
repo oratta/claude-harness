@@ -31,7 +31,6 @@ The parent-fetch paragraph at triage:106 is preserved as three original fragment
 | fence | skills/pr-review-gate/stages/pass.md:172 | skills/pr-review-gate/stages/issue-approved.md |
 | fence | skills/pr-review-gate/stages/pass.md:186 | skills/pr-review-gate/stages/pass.md |
 | fence | skills/pr-review-gate/stages/pass.md:197 | skills/pr-review-gate/stages/pass.md |
-| fence | skills/pr-review-gate/stages/pass.md:211 | skills/pr-review-gate/stages/pass-wording.md |
 | fence | skills/pr-review-gate/stages/pass.md:241 | skills/pr-review-gate/stages/pass.md |
 | fence | skills/pr-review-gate/stages/pass.md:295 | skills/pr-review-gate/stages/pass.md |
 | fence | skills/pr-review-gate/stages/prepare.md:28 | skills/pr-review-gate/stages/prepare.md |
@@ -389,7 +388,6 @@ Additional negative/exit constraints (しない・禁止・不可・失敗・戻
 | prose | skills/pr-review-gate/stages/pass.md:193 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:195 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:219 | skills/pr-review-gate/stages/pass.md |
-| prose | skills/pr-review-gate/stages/pass.md:220 | skills/pr-review-gate/stages/pass-wording.md |
 | prose | skills/pr-review-gate/stages/pass.md:221 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:222 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:229 | skills/pr-review-gate/stages/pass.md |
@@ -533,7 +531,6 @@ Each fenced template is one expectation holding the whole fence (indentation and
 | skills/pr-review-gate/stages/prepare.md:131 | skills/pr-review-gate/stages/prepare.md | per-line entries merged into one whole-fence block |
 | skills/pr-review-gate/stages/triage.md:166 | skills/pr-review-gate/stages/triage-escalation.md | per-line entries merged into one whole-fence block |
 | skills/pr-review-gate/stages/triage.md:235 | skills/pr-review-gate/stages/comment-parts.md | per-line entries merged into one whole-fence block |
-| skills/pr-review-gate/stages/pass.md:197 | skills/pr-review-gate/stages/pass.md (lines 197–210 of the fixed fence), skills/pr-review-gate/stages/pass-wording.md (lines 211–215) | intended split: the record/spec checks stay in pass.md, the wording-sync checks move to pass-wording.md; each contiguous part is one block |
 | skills/pr-review-gate/stages/prepare.md:22–27 | skills/pr-review-gate/stages/prepare.md | stop-condition paragraph added as one prose block (lines already listed one by one stay) |
 | skills/pr-review-gate/stages/pass.md:226–230 | skills/pr-review-gate/stages/pass.md | stop-condition paragraph added as one prose block (lines already listed one by one stay) |
 | skills/pr-review-gate/stages/pass.md:232–239 | skills/pr-review-gate/stages/pass.md | stop-condition paragraph added as one prose block (lines already listed one by one stay) |
