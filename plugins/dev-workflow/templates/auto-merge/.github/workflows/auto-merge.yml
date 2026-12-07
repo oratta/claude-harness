@@ -161,11 +161,15 @@ jobs:
           # ── 聖域パス（常に人間マージ）: パスベース判定。機械/LLM の意味判定に委ねない ──
           # ディレクトリは**プレフィックス**で丸ごと聖域にする（個別ファイル名を列挙しない。
           # 列挙式だと新規ファイル追加＝ci.yml の隣に別の workflow を置く等で素通りできる）。
-          # docs/agent-loop* は将来ディレクトリに割れても効くよう `.md` とサブディレクトリの両方を見る。
-          # 【展開時に差し替え】リポ固有の憲法 doc があればここに足す（例: `|^docs/burn-mode(\.md$|/)`）。
+          # 聖域は「エージェントの権限とマージの条件を決めるファイル」だけ。既定は .github/workflows/ と
+          # .claude/ のうち権限の設定（settings*.json）とガードの hooks（.claude/hooks/）。CLAUDE.md・スキル・
+          # 手順書は普通のファイルとして通す。
+          # 【展開時に差し替え】リポ固有の権限・マージの条件を決めるファイルがあればここに足す（例: ガードのスクリプト）。
           # 足したら scripts/test-auto-merge-workflow.sh の must-match リストにも同じパスを足すこと。
+          # 判定は大文字小文字を区別しない（grep -i）。大文字小文字を区別しないファイルシステムでは `.Claude/Settings.json` も
+          # `.claude/settings.json` として読まれるため。
           # >>> sacred-paths
-          SACRED='^\.github/workflows/|^\.claude/|(^|/)CLAUDE\.md$|^docs/agent-loop[^/]*(\.md$|/)'
+          SACRED='^\.github/workflows/|^\.claude/(settings[^/]*\.json$|hooks/)'
           # <<< sacred-paths
 
           # ── マージ条件そのもののパス（SACRED の部分集合）──
@@ -229,8 +233,8 @@ jobs:
                 return 0
               fi
             done
-            printf '%s\n' "$pj_files" | grep -qE "$SACRED" || return 0
-            if printf '%s\n' "$pj_files" | grep -qE "$MERGE_CONDITION"; then
+            printf '%s\n' "$pj_files" | grep -qiE "$SACRED" || return 0
+            if printf '%s\n' "$pj_files" | grep -qiE "$MERGE_CONDITION"; then
               return 0
             fi
             pj_json=$(gh api "repos/$REPO/issues/$pj_n/comments?per_page=100" --paginate --slurp 2>/dev/null) || { echo "親の判断の印: コメントの取得に失敗（印は無いものとして扱う）"; return 0; }
@@ -357,7 +361,7 @@ jobs:
             fi
 
             # ── 聖域判定（停止変数と無関係に必ず通る経路。変更ファイルは上で取った一覧）──
-            TOUCHED_SACRED=$(printf '%s\n' "$DIFF_FILES" | grep -E "$SACRED" || true)
+            TOUCHED_SACRED=$(printf '%s\n' "$DIFF_FILES" | grep -iE "$SACRED" || true)
             if [ -n "$TOUCHED_SACRED" ]; then
               SACRED_LIST=$(printf '%s' "$TOUCHED_SACRED" | tr '\n' ' ')
               if [ "$PARENT_OK" = "true" ]; then
@@ -371,7 +375,7 @@ jobs:
                   continue
                 fi
                 gh api "repos/$REPO/issues/$N/labels" -f "labels[]=human-merge" >/dev/null
-                gh pr comment "$N" --repo "$REPO" --body "🔒 **auto-merge 対象外（聖域パス接触）**: 憲法・判定ルール側のファイルに変更が含まれるため、人間のマージ判断が必要です（\`human-merge\` を付与）。対象: ${SACRED_LIST}（条件の一覧: docs/auto-merge.md）"
+                gh pr comment "$N" --repo "$REPO" --body "🔒 **auto-merge 対象外（聖域パス接触）**: エージェントの権限・マージの条件を決めるファイルに変更が含まれるため、人間のマージ判断が必要です（\`human-merge\` を付与）。対象: ${SACRED_LIST}（条件の一覧: docs/auto-merge.md）"
                 echo "聖域接触: human-merge を付与してスキップ（${SACRED_LIST}）"
                 continue
               fi

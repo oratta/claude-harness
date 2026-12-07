@@ -500,6 +500,14 @@ case "${2-}" in
       cat "$STUB_CFG/comments_$issue" 2>/dev/null || echo "[]"
       exit 0
     fi ;;
+  */pulls/[0-9]*)
+    # wait の区切りの PR の確かめ（#2011。gh api repos/<o>/<r>/pulls/<P>）。pull_<P> を返し、pull_fail_<P> で失敗する
+    if [ "$#" -eq 2 ] && [ "$1" = api ]; then
+      pn="${2##*/}"
+      [ ! -e "$STUB_CFG/pull_fail_$pn" ] || { echo "gh: mock failure for pull $pn" >&2; exit 1; }
+      cat "$STUB_CFG/pull_$pn" 2>/dev/null || echo "{\"merged\":false,\"state\":\"open\"}"
+      exit 0
+    fi ;;
   */issues/[0-9]*)
     # wait の判断し直しが版を読む呼び出し（gh api <issue>、--jq なし）。issue_<N> を返し、
     # issue_fail_<N> があれば失敗する。状態のポーリング（--jq .state）の並びは消費しない
@@ -576,6 +584,14 @@ dispatch_nojq() {
   ln -sf "$(command -v bash)" "$d/bash"
   ln -sf "$(command -v cat)" "$d/cat"
   PATH="$STUB_BIN:$d" "$SCRIPT" "$@" 2>"$BATS_TEST_TMPDIR/stderr"
+}
+
+# 区切りの PR（本文の最初の参照が Refs #11）だけがマージ済み、を gh pr list のスタブに置く。
+# 子の記録に split_wait は無いので、epic-dispatch.sh はこれを読まない（#1993）
+split_pr_merged_11() {
+  printf '%s\n' '[{"number":501,"state":"MERGED","body":"Refs #11","headRefName":"oratta/issue-11"}]' > "$STUB_CFG/pr_out"
+  cp "$STUB_CFG/pr_out" "$STUB_CFG/pr_all_out"
+  cp "$STUB_CFG/pr_out" "$STUB_CFG/pr_search_out"
 }
 
 # 子 N の gh の返り値の並びを置く（1 引数 1 呼び出し）
@@ -1622,9 +1638,11 @@ launch_ignores_idle_compact() {
   set_current 400
   put_record 11
   gh_seq 11 open
+  split_pr_merged_11
   EPIC_DISPATCH_MAX_PARALLEL=1 run dispatch launch 400 12
   [ "$status" -eq 0 ]
   [ "$output" = "deferred 12" ]
+  [ "$(calls '^gh pr')" -eq 0 ]
 }
 
 @test "launch: records of another parent worktree are not counted, records of another epic under this parent are" {
@@ -2616,17 +2634,21 @@ in_child() { echo "$BATS_TEST_TMPDIR/work/issue-$1" > "$STUB_CFG/toplevel"; }
 # 最後の PR（Closes #11）のマージで issue が閉じたら closed を 1 回だけ出す
 @test "wait: a child whose split PR alone is merged is not reported closed while the issue is open" {
   gh_seq 11 open
+  split_pr_merged_11
   run dispatch wait --interval 0 --timeout 0 11
   [ "$status" -eq 2 ]
   [[ "$output" != *"closed 11"* ]] || return 1
+  [ "$(calls '^gh pr')" -eq 0 ]
 }
 
 @test "wait: the final PR closing the child issue reports closed exactly once" {
   gh_seq 11 open open closed
+  split_pr_merged_11
   run dispatch wait --interval 0 --timeout 60 11
   [ "$status" -eq 0 ]
   [ "$output" = "closed 11" ]
   [ "$(grep -c 'closed 11' <<<"$output")" -eq 1 ]
+  [ "$(calls '^gh pr')" -eq 0 ]
 }
 
 @test "wait: all open with --timeout 0 ends with timeout after one poll" {
@@ -6233,6 +6255,37 @@ notified_in_place() {
   [ "$status" -eq 1 ]
   [ "$output" = "failed 11 send" ]
   [ "$(calls '^gh issue comment')" -eq 0 ]
+}
+
+# #1841: ターンの途中の子に送ると orca terminal send は turn_started を返さず、deliver は failed send になる
+# （文面は待ち行列に入り、ターンが終われば届く）。止まっていない子への send の失敗は skipped busy（exit 0）にし、
+# エピックに何も投稿しない。止まっている子と send 以外の段の失敗は今までどおり failed（exit 1）
+@test "notify-closed: a failing send to a child that is not stopped is skipped busy and nothing is posted" {
+  for kind in empty resumed turn; do
+    : > "$STUB_LOG"; rm -f "$STUB_CFG"/comment_* "$STUB_CFG"/sent_* "$STUB_CFG"/ghcount_* "$STUB_CFG"/listcount "$STUB_CFG"/send_exit_*
+    case "$kind" in
+      empty) closed_ready "" running ;;
+      resumed) closed_ready resumed ;;
+      turn) closed_ready stopped-seen; stale_stop_turn ;;
+    esac
+    echo 1 > "$STUB_CFG/send_exit_term-a-11"
+    run dispatch notify-closed 400 11
+    [ "$status" -eq 0 ] || { echo "kind=$kind status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+    [ "$output" = "skipped 11 busy" ] || { echo "kind=$kind output=$output"; false; }
+    [ "$(calls '^gh issue comment')" -eq 0 ]
+  done
+}
+
+@test "notify-closed: a failing send to a stopped child stays failed" {
+  for mark in stopped stopped-seen; do
+    : > "$STUB_LOG"; rm -f "$STUB_CFG"/comment_* "$STUB_CFG"/sent_* "$STUB_CFG"/ghcount_* "$STUB_CFG"/listcount "$STUB_CFG"/send_exit_*
+    closed_ready "$mark"
+    echo 1 > "$STUB_CFG/send_exit_term-a-11"
+    run dispatch notify-closed 400 11
+    [ "$status" -eq 1 ] || { echo "mark=$mark status=$status output=$output"; false; }
+    [ "$output" = "failed 11 send" ]
+    [ "$(calls '^gh issue comment')" -eq 0 ]
+  done
 }
 
 @test "notify-closed: wrong arguments print usage and call neither orca nor gh" {
@@ -13256,4 +13309,212 @@ codex_ready_retry() {
     [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
   done
   [ "$(calls '^orca terminal send ')" -eq 4 ]
+}
+
+# #1953 / #1998: 親が送った入力（reply --as parent の本文、または reply を通さず端末へ直接送った同じ頭の本文）から
+# 始まったターンが `状態: 主の返事待ち — …` で終わると、wait --watch-stopped は stopped を返し、そのあとの
+# reply --as parent / --as owner は not-stopped にならない。主が子のタブで打ったターンの止まりは stopped にしない
+parent_turn_hook() {
+  local wt="$1" log="$2" prompt="$3" text="$4" payload
+  payload="$(jq -cn --arg w "$wt" --arg l "$log" --arg p "$prompt" '{hook_event_name:"UserPromptSubmit",cwd:$w,
+    session_id:"s1",transcript_path:$l,prompt:$p}')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh" || return 1
+  jq -cn --arg text "$text" '{type:"assistant",sessionId:"s1",message:{role:"assistant",content:$text}}' >> "$log"
+  payload="$(printf '%s' "$payload" | jq -c --arg text "$text" '.hook_event_name="Stop" | .last_assistant_message=$text | del(.prompt)')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh"
+}
+
+parent_wait_ready() {
+  make_stub orca
+  set_current 400
+  put_record 11
+  set_terms 11 term-a-11
+  WT="$BATS_TEST_TMPDIR/work/issue-11"; LOG="$BATS_TEST_TMPDIR/child.jsonl"
+  git init -q "$WT"
+  WT="$(cd "$WT" && pwd -P)"
+  local f; f="$(rec_of 1122 11)"
+  jq --arg w "$WT" '.worktree=$w' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  : > "$LOG"
+  local payload
+  payload="$(jq -cn --arg w "$WT" --arg l "$LOG" '{hook_event_name:"UserPromptSubmit",cwd:$w,
+    session_id:"s1",transcript_path:$l,prompt:"/develop #11 （エピック #1122 の子。親ワークツリー /parent から Orca で起動）"}')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh"
+}
+
+@test "parent-started waiting (#1953, #1998): a parent's reply or direct send ending in owner-wait is stopped and repliable" {
+  local how as
+  for how in reply direct; do
+    for as in parent owner; do
+      : > "$STUB_LOG"; rm -rf "$EPIC_STATE_ROOT"; rm -rf "$BATS_TEST_TMPDIR/work"
+      parent_wait_ready
+      [ "$(rec_get 11 turn_input.sender)" = startup ]
+      # reply が送る本文と、直接送るときに epic-stop.md が求める本文は同じ頭で始まる
+      case "$how" in
+        reply) prompt='親エピック #400 の判断（主の承認ではない）: 通した。ゲートの取り直しは親の指示を待つ' ;;
+        direct) prompt='親エピック #400 の判断（主の承認ではない）: 直接送った。次のゲートの取り直しは親の指示を待つ' ;;
+      esac
+      parent_turn_hook "$WT" "$LOG" "$prompt" "$(printf '受け取った。\n状態: 主の返事待ち — 次のゲートの取り直しの指示')"
+      [ "$(rec_get 11 turn_input.sender)" = parent ] || { echo "how=$how sender=$(rec_get 11 turn_input.sender)"; false; }
+      [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
+      gh_seq 11 open
+      run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+      [ "$status" -eq 0 ] && [ "$output" = 'stopped 11' ] || { echo "how=$how as=$as status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+      run dispatch reply --as "$as" 400 11 'ゲートを取り直す'
+      [ "$status" -eq 0 ] || { echo "how=$how as=$as status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+      case "$output" in "sent 11"|"relaunched 11") ;; *) echo "how=$how as=$as output=$output"; false ;; esac
+    done
+  done
+}
+
+@test "owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped" {
+  parent_wait_ready
+  parent_turn_hook "$WT" "$LOG" 'どうなってる？' "$(printf '説明した。\n状態: 主の返事待ち — どちらにするか')"
+  [ "$(rec_get 11 turn_input.sender)" = owner ]
+  gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  run dispatch reply --as parent 400 11 '続ける'
+  [ "$output" = 'skipped 11 not-stopped' ]
+}
+
+# --- 区切りの PR のマージ待ち（#2011） ---
+
+SPLIT_URL='https://github.com/oratta/claude-harness/pull/501'
+
+# 区切りの PR 501 を置く（<merged true|false> [<head の branch>] [<base の repo>]）
+put_pull() {
+  jq -cn --argjson m "$1" --arg h "${2:-oratta/issue-11}" --arg r "${3:-oratta/claude-harness}" \
+    '{merged:$m, state:(if $m then "closed" else "open" end), head:{ref:$h}, base:{repo:{full_name:$r}}}' > "$STUB_CFG/pull_501"
+}
+
+# 子 11 が今のターンで mark split-wait を呼んだ記録にする（<送り手> [<状態>]）
+split_waiting() {
+  make_stub orca
+  set_current 400
+  put_record 11
+  set_terms 11 term-a-11
+  put_turn 11 "$1" "${2:-主の返事待ち}"
+  in_child 11
+  run dispatch mark split-wait 11 "$SPLIT_URL"
+  [ "$status" -eq 0 ]; [ "$output" = 'marked 11 split-wait' ]
+  echo /work/parent > "$STUB_CFG/toplevel"
+}
+
+@test "mark split-wait: writes the PR URL and the current turn whoever sent the turn" {
+  for sender in owner parent startup; do
+    rm -rf "$EPIC_STATE_ROOT"
+    split_waiting "$sender"
+    [ "$(rec_get 11 split_wait.url)" = "$SPLIT_URL" ]
+    [ "$(jq -c '.split_wait.turn' "$(rec_of 1122 11)")" = '{"generation":1,"session_id":"s1"}' ]
+    # Orca の印には写さない
+    [ "$(calls '^orca worktree set')" -eq 0 ]
+  done
+}
+
+@test "mark split-wait: no turn yet is skipped, a URL that is not a PR is a usage error" {
+  make_stub orca
+  put_record 11; in_child 11
+  run dispatch mark split-wait 11 "$SPLIT_URL"
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 no-turn' ]
+  [ "$(jq -c '.split_wait' "$(rec_of 1122 11)")" = null ]
+  for bad in 'https://github.com/oratta/claude-harness/issues/501' 'not-a-url' ''; do
+    run dispatch mark split-wait 11 "$bad"
+    [ "$status" -eq 1 ] || { echo "bad=$bad status=$status"; false; }
+  done
+  run dispatch mark split-wait 11
+  [ "$status" -eq 1 ]
+}
+
+@test "wait split-merged: a merged split PR of the current turn wakes the parent and reply --as parent is sent" {
+  for sender in owner parent; do
+    : > "$STUB_LOG"; rm -rf "$EPIC_STATE_ROOT"; rm -f "$STUB_CFG"/sent_* "$STUB_CFG"/ghcount_*
+    split_waiting "$sender"
+    put_pull true
+    gh_seq 11 open
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 0 ] || { echo "sender=$sender status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+    # 新しい止まりでもある（送り手 parent）ときも split-merged だけを出す
+    [ "$output" = 'split-merged 11' ] || { echo "sender=$sender output=$output"; false; }
+    # 親が続きの文に入れる PR の URL は stderr に出る
+    grep -qxF "split-merged 11 $SPLIT_URL" "$BATS_TEST_TMPDIR/stderr"
+    [ "$(rec_get 11 stop)" = stopped-seen ]
+    [ "$(jq -c '.stop_turn' "$(rec_of 1122 11)")" = '{"generation":1,"session_id":"s1"}' ]
+    # 次のポーリングで stopped も split-merged も出し直さない
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+    run dispatch reply --as parent 400 11 "$SPLIT_URL がマージされた。handover.md の区切りの PR のマージの分岐から続ける"
+    [ "$status" -eq 0 ] || { echo "sender=$sender output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+    case "$output" in "sent 11"|"relaunched 11") ;; *) echo "sender=$sender output=$output"; false ;; esac
+  done
+}
+
+@test "wait split-merged: comes after done, stopped and owner-away, and a received stop is not repeated" {
+  split_waiting parent
+  put_pull true
+  # 親が既に受けて主に伝えた止まり（stopped-seen、同じ組）でも、マージを見たら split-merged で起こす
+  local f; f="$(rec_of 1122 11)"
+  jq -c '.stop="stopped-seen" | .stop_turn={generation:1,session_id:"s1"} | .stop_uuid="u1"' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  put_record 12 status=done
+  gh_seq 11 open
+  gh_seq 12 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped --watch-done 12 11
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = 'done 12' ]
+  [ "${lines[1]}" = 'split-merged 11' ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "$(rec_get 11 stop_uuid)" = u1 ]
+}
+
+@test "wait split-merged: an open or unmerged split PR sends nothing and leaves the record" {
+  for pr in open closed-unmerged; do
+    rm -rf "$EPIC_STATE_ROOT"
+    split_waiting owner
+    put_pull false
+    if [ "$pr" != open ]; then
+      jq -c '.state="closed"' "$STUB_CFG/pull_501" > "$STUB_CFG/p.tmp" && mv "$STUB_CFG/p.tmp" "$STUB_CFG/pull_501"
+    fi
+    gh_seq 11 open
+    local before; before="$(jq -c '{stop,stop_turn,split_wait}' "$(rec_of 1122 11)")"
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+    [ "$(jq -c '{stop,stop_turn,split_wait}' "$(rec_of 1122 11)")" = "$before" ]
+    [ "$(calls '^orca terminal send')" -eq 0 ]
+  done
+}
+
+@test "wait split-merged: a split wait of an older turn does not read the PR" {
+  split_waiting owner
+  put_pull true
+  # 主が子のタブで打って子が先へ進んだ（新しい組）
+  put_turn 11 owner 作業報告 2
+  gh_seq 11 open
+  : > "$STUB_LOG"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  [ "$(calls 'pulls/')" -eq 0 ]
+}
+
+@test "wait split-merged: a PR of another repository or another branch is not taken" {
+  for kind in repo branch; do
+    rm -rf "$EPIC_STATE_ROOT"
+    split_waiting owner
+    case "$kind" in
+      repo) put_pull true oratta/issue-11 other/repo ;;
+      branch) put_pull true oratta/issue-99 ;;
+    esac
+    gh_seq 11 open
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 2 ] || { echo "kind=$kind output=$output"; false; }
+    [ "$output" = 'timeout 11' ]
+  done
+  # 記録の repo と違うリポジトリの URL は PR を読まない
+  rm -rf "$EPIC_STATE_ROOT"
+  make_stub orca; put_record 11; put_turn 11 owner; in_child 11
+  run dispatch mark split-wait 11 'https://github.com/other/repo/pull/501'
+  [ "$status" -eq 0 ]
+  echo /work/parent > "$STUB_CFG/toplevel"
+  : > "$STUB_LOG"; gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'timeout 11' ]
+  [ "$(calls 'pulls/')" -eq 0 ]
 }

@@ -4,7 +4,7 @@
 # パスを除く）と、触っているファイルへの main 側の変更と、HEAD が区切りの commit かを測り、
 # 区切りのきっかけに当たったら exit 2 を返す（develop の作業役が項目の区切りで、本体が確かめに呼ぶ）。
 #
-# spec: openspec/changes/split-pr-on-growth（dev-workflow-pr-split）
+# spec: openspec/specs/dev-workflow-pr-split
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -209,8 +209,11 @@ commit_all() {
   [ -n "$limit" ] && [ "$limit" != null ]
   files=("$plugin/skills/develop/SKILL.md" "$plugin/templates/escalation-tripwires.md")
   while IFS= read -r f; do files+=("$f"); done < <(find "$plugin/skills/develop/references" -name '*.md')
-  # 区切りのきっかけの文脈（区切り・pr-split を含む行）にその数値が無い
-  hits="$(grep -HnE '区切り|pr-split' "${files[@]}" | grep -E "(^|[^0-9,])${limit}([^0-9,]|$)" || true)"
+  # 区切りのきっかけの文脈（区切り・pr-split・実装の差分・きっかけ・impl_lines を含む行）にその数値が無い。
+  # grep -n の行番号に当たらないよう、行番号と本文を分けて本文だけから数値を探す
+  hits="$(grep -HnE '区切り|pr-split|実装の差分|きっかけ|impl_lines' "${files[@]}" \
+    | awk -v lim="$limit" '{ n = index($0, ":"); m = index(substr($0, n + 1), ":"); body = substr($0, n + m + 1)
+        if (body ~ ("(^|[^0-9,])" lim "([^0-9,]|$)")) print }' || true)"
   [ -z "$hits" ] || { echo "limit in docs: $hits"; return 1; }
   grep -qF 'pr-split-thresholds.json' "$plugin/skills/develop/references/epic-granularity.md"
 }

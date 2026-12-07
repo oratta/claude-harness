@@ -549,7 +549,7 @@ human-merge
 parent-merge-approved'
 
 @test "parent judgment: sacred-only PR with label and OWNER mark -> PARENT_OK true with the mark URL" {
-  run_parent_judgment ok "$LBL_OK" "CLAUDE.md" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
+  run_parent_judgment ok "$LBL_OK" ".claude/settings.json" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=true'
   printf '%s\n' "$output" | grep -qx 'URL=https://example.test/o/r/pull/7#issuecomment-1'
@@ -557,18 +557,18 @@ parent-merge-approved'
 
 @test "parent judgment: MEMBER and COLLABORATOR marks are accepted" {
   for a in MEMBER COLLABORATOR; do
-    run_parent_judgment "assoc-$a" "$LBL_OK" "CLAUDE.md" "[$(pj_mark "$a" "$PJ_HEAD")]"
+    run_parent_judgment "assoc-$a" "$LBL_OK" ".claude/settings.json" "[$(pj_mark "$a" "$PJ_HEAD")]"
     printf '%s\n' "$output" | grep -qx 'PARENT_OK=true'
   done
 }
 
 @test "parent judgment: a mark posted from the Web UI (CRLF line breaks) still counts" {
-  run_parent_judgment crlf "$LBL_OK" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_HEAD" '\r\n')]"
+  run_parent_judgment crlf "$LBL_OK" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD" '\r\n')]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=true'
 }
 
 @test "parent judgment: touching the merge condition itself (incl. rename source) -> false" {
-  run_parent_judgment mc1 "$LBL_OK" "$(printf 'CLAUDE.md\n.github/workflows/ci.yml')" "[$(pj_mark OWNER "$PJ_HEAD")]"
+  run_parent_judgment mc1 "$LBL_OK" "$(printf '.claude/settings.json\n.github/workflows/ci.yml')" "[$(pj_mark OWNER "$PJ_HEAD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
   # rename 元も含む一覧として渡されれば止まる（一覧に rename 元が入ることは e2e mc-rename と test script 1-b が確かめる）
   run_parent_judgment mc2 "$LBL_OK" "$(printf 'docs/new.yml\n.github/workflows/old.yml')" "[$(pj_mark OWNER "$PJ_HEAD")]"
@@ -578,7 +578,7 @@ parent-merge-approved'
 @test "parent judgment: deployed workflow treats pr-review-gate as the merge condition" {
   local dep="$PLUGIN_DIR/../../.github/workflows/auto-merge.yml"
   [ -f "$dep" ] || skip "not in the claude-harness tree"
-  PJ_WF="$dep" run_parent_judgment dep-ok "$LBL_OK" "rules/example.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
+  PJ_WF="$dep" run_parent_judgment dep-ok "$LBL_OK" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=true'
   PJ_WF="$dep" run_parent_judgment dep-mc "$LBL_OK" "plugins/dev-workflow/skills/pr-review-gate/SKILL.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
@@ -586,8 +586,27 @@ parent-merge-approved'
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=true'
 }
 
+@test "sacred: deployed workflow matches only agent-authority and merge-condition paths" {
+  local dep="$PLUGIN_DIR/../../.github/workflows/auto-merge.yml" sacred p
+  [ -f "$dep" ] || skip "not in the claude-harness tree"
+  sacred=$(sed -n '/# >>> sacred-paths$/,/# <<< sacred-paths$/p' "$dep" | grep "SACRED='" | sed "s/^ *SACRED='//; s/'\$//")
+  [ -n "$sacred" ]
+  # 指示文・手順書だけの差分は聖域に一致しない（自動マージに乗る）
+  for p in CLAUDE.md plugins/dev-workflow/CLAUDE.md rules/perspective-casting.md docs/agent-loop.md \
+    .claude/skills/openspec-explore/SKILL.md .claude/commands/opsx/apply.md .claude/casting/project.md; do
+    if printf '%s\n' "$p" | grep -qiE "$sacred"; then echo "unexpected sacred: $p"; return 1; fi
+  done
+  # エージェントの権限とマージの条件を決めるファイルは聖域に一致する
+  for p in .github/workflows/auto-merge.yml plugins/dev-workflow/scripts/git-destructive-guard.sh \
+    .claude/settings.json .claude/settings.local.json .claude/hooks/guard.sh .claude/Settings.json .Claude/hooks/x.sh \
+    plugins/dev-workflow/hooks/hooks.json plugins/dev-workflow/skills/pr-review-gate/SKILL.md \
+    plugins/dev-workflow/templates/auto-merge/README.md tests/injection-budget.txt tests/injection-budget.bats; do
+    printf '%s\n' "$p" | grep -qiE "$sacred" || { echo "not sacred: $p"; return 1; }
+  done
+}
+
 @test "parent judgment: mark for an older HEAD -> false" {
-  run_parent_judgment stale "$LBL_OK" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_OLD")]"
+  run_parent_judgment stale "$LBL_OK" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_OLD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
 }
 
@@ -596,7 +615,7 @@ parent-merge-approved'
   blk="$(sed -n "/BLOCKING_LABELS='/,/'\$/p" "$WF" | sed "s/^ *BLOCKING_LABELS='//; s/'\$//; s/^ *//" | grep -v '^$' | grep -vx human-merge)"
   [ "$(printf '%s\n' "$blk" | wc -l)" -ge 3 ]
   for L in $blk; do
-    run_parent_judgment "blk-$L" "$(printf '%s\n%s' "$LBL_OK" "$L")" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
+    run_parent_judgment "blk-$L" "$(printf '%s\n%s' "$LBL_OK" "$L")" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD")]"
     printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
   done
 }
@@ -607,12 +626,12 @@ parent-merge-approved'
 }
 
 @test "parent judgment: label only / comment only / outside author -> false" {
-  run_parent_judgment labelonly "$LBL_OK" "CLAUDE.md" "[$(pj_passed)]"
+  run_parent_judgment labelonly "$LBL_OK" ".claude/settings.json" "[$(pj_passed)]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
-  run_parent_judgment commentonly "$(printf 'agent-review:passed\nhuman-merge')" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
+  run_parent_judgment commentonly "$(printf 'agent-review:passed\nhuman-merge')" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
   for a in NONE CONTRIBUTOR; do
-    run_parent_judgment "outside-$a" "$LBL_OK" "CLAUDE.md" "[$(pj_mark "$a" "$PJ_HEAD")]"
+    run_parent_judgment "outside-$a" "$LBL_OK" ".claude/settings.json" "[$(pj_mark "$a" "$PJ_HEAD")]"
     printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
   done
 }
@@ -620,21 +639,21 @@ parent-merge-approved'
 @test "parent judgment: first line must be exactly the mark" {
   local c
   c='{"author_association":"OWNER","html_url":"u","body":"前置き\n親のマージ判断: 可\n親が見た HEAD: '"$PJ_HEAD"'"}'
-  run_parent_judgment firstline "$LBL_OK" "CLAUDE.md" "[$c]"
+  run_parent_judgment firstline "$LBL_OK" ".claude/settings.json" "[$c]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
 }
 
 @test "parent judgment: mark before human-merge -> false first, true once human-merge is on" {
-  run_parent_judgment early1 "$(printf 'agent-review:passed\nparent-merge-approved')" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
+  run_parent_judgment early1 "$(printf 'agent-review:passed\nparent-merge-approved')" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
-  run_parent_judgment early2 "$LBL_OK" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
+  run_parent_judgment early2 "$LBL_OK" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=true'
 }
 
 @test "parent judgment: comment fetch failure or malformed HEAD -> false (fail-closed)" {
-  FAIL_COMMENTS=1 run_parent_judgment fetchfail "$LBL_OK" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
+  FAIL_COMMENTS=1 run_parent_judgment fetchfail "$LBL_OK" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD")]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
-  PJ_HEAD_IN=abc123 run_parent_judgment badhead "$LBL_OK" "CLAUDE.md" "[$(pj_mark OWNER abc123)]"
+  PJ_HEAD_IN=abc123 run_parent_judgment badhead "$LBL_OK" ".claude/settings.json" "[$(pj_mark OWNER abc123)]"
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
 }
 
@@ -708,7 +727,7 @@ EOF
 
 @test "e2e: sacred-only PR with the parent mark merges, and the merge comment names the mark" {
   command -v jq >/dev/null || skip "jq not installed"
-  run_automerge_e2e merge "$LBL_OK" "$LBL_OK" "CLAUDE.md" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
+  run_automerge_e2e merge "$LBL_OK" "$LBL_OK" ".claude/settings.json" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
   echo "$output"
   [ "$status" -eq 0 ]
   [ -f "$E2E_DIR/merged" ]
@@ -720,7 +739,7 @@ EOF
 
 @test "e2e: without the mark a sacred PR gets human-merge and does not merge" {
   command -v jq >/dev/null || skip "jq not installed"
-  run_automerge_e2e nomark "agent-review:passed" "agent-review:passed" "CLAUDE.md" "[$(pj_passed)]"
+  run_automerge_e2e nomark "agent-review:passed" "agent-review:passed" ".claude/settings.json" "[$(pj_passed)]"
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
   [ -f "$E2E_DIR/human-merge-added" ]
@@ -728,14 +747,14 @@ EOF
 
 @test "e2e: merge-condition PR with the mark does not merge" {
   command -v jq >/dev/null || skip "jq not installed"
-  run_automerge_e2e mc "$LBL_OK" "$LBL_OK" "$(printf 'CLAUDE.md\n.github/workflows/ci.yml')" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
+  run_automerge_e2e mc "$LBL_OK" "$LBL_OK" "$(printf '.claude/settings.json\n.github/workflows/ci.yml')" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
 }
 
 @test "e2e: the mark label removed before the pre-merge recheck -> no merge" {
   command -v jq >/dev/null || skip "jq not installed"
-  run_automerge_e2e recheck "$LBL_OK" "$(printf 'agent-review:passed\nhuman-merge')" "CLAUDE.md" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
+  run_automerge_e2e recheck "$LBL_OK" "$(printf 'agent-review:passed\nhuman-merge')" ".claude/settings.json" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
   echo "$output"
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
@@ -749,7 +768,7 @@ EOF
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
   # 聖域に触れていても、判定の関数に渡る一覧に rename 元が無ければ親の印でマージされてしまう
-  E2E_FILES_JSON='[{"filename":"CLAUDE.md","status":"modified"},{"filename":"docs/new.yml","previous_filename":".github/workflows/old.yml","status":"renamed"}]' \
+  E2E_FILES_JSON='[{"filename":".claude/settings.json","status":"modified"},{"filename":"docs/new.yml","previous_filename":".github/workflows/old.yml","status":"renamed"}]' \
     run_automerge_e2e mc-rename2 "$LBL_OK" "$LBL_OK" "" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
@@ -757,7 +776,7 @@ EOF
 
 @test "e2e: the mark comment deleted before the pre-merge recheck -> no merge" {
   command -v jq >/dev/null || skip "jq not installed"
-  run_automerge_e2e recheck3 "$LBL_OK" "$LBL_OK" "CLAUDE.md" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]" "[$(pj_passed)]"
+  run_automerge_e2e recheck3 "$LBL_OK" "$LBL_OK" ".claude/settings.json" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]" "[$(pj_passed)]"
   echo "$output"
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
@@ -769,14 +788,14 @@ EOF
 
 @test "e2e: human-merge removed by hand before the recheck still blocks a sacred PR" {
   command -v jq >/dev/null || skip "jq not installed"
-  run_automerge_e2e recheck2 "$LBL_OK" "$(printf 'agent-review:passed\nparent-merge-approved')" "CLAUDE.md" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
+  run_automerge_e2e recheck2 "$LBL_OK" "$(printf 'agent-review:passed\nparent-merge-approved')" ".claude/settings.json" "[$(pj_passed),$(pj_mark OWNER "$PJ_HEAD")]"
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
 }
 
 @test "e2e: mark alone is not the passed-HEAD binding" {
   command -v jq >/dev/null || skip "jq not installed"
-  run_automerge_e2e nobinding "$LBL_OK" "$LBL_OK" "CLAUDE.md" "[$(pj_mark OWNER "$PJ_HEAD")]"
+  run_automerge_e2e nobinding "$LBL_OK" "$LBL_OK" ".claude/settings.json" "[$(pj_mark OWNER "$PJ_HEAD")]"
   [ "$status" -eq 0 ]
   [ ! -f "$E2E_DIR/merged" ]
   printf '%s\n' "$output" | grep -qF '対象 HEAD'
