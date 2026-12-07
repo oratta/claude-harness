@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # 禁止の一覧の委任（#2018）。主がエピックの止まりや判断を全体として任せたとき、禁止の一覧に当たらない
 # 止まりを親が決め、当たる止まりは主に上げる。あわせて PR のリスク許容の止まりを自動の判断が通さない歯止め（#2009）と、
-# 禁止の一覧の 6 項目めが今の聖域の列挙（auto-merge 設定の `SACRED` の全体。`CLAUDE.md`・`rules/` を含む）を読み、
+# 禁止の一覧の 6 項目めが今の聖域の列挙（auto-merge 設定の `SACRED` の全体）を狭めも広げもせずに読み、
 # 4 ファイルの聖域の列挙と例示を main の文のまま残すこと、エピックの `## 主と決めたこと` を判断の根拠にすること（#1395 の 1・2）を確かめる。
 #
 # 手順書は要の語句があるかを確かめ、stop-judge.sh と parent-merge-inputs.sh は gh・git・claude を PATH 上のスタブにして
@@ -51,14 +51,19 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -qF '当たるか判断できないときも当たる側に読む' <<<"$s"
 }
 
-@test "denylist sanctuary: item 6 reads the current sanctuary list, whole SACRED with CLAUDE.md and rules" {
+@test "denylist sanctuary: item 6 reads the current sanctuary list, the whole SACRED, neither narrowed nor widened" {
   s="$(denylist_sec)"
   item6="$(grep -F -- '- 6 聖域の変更' <<<"$s")"
   [ -n "$item6" ]
   grep -qF '今の聖域の列挙のまま' <<<"$item6"
-  grep -qF '`CLAUDE.md`・`rules/`・hooks・権限設定・常時注入の予算ファイルなど' <<<"$item6"
+  grep -qF 'エージェントの権限とマージの条件を決めるファイル' <<<"$item6"
   grep -qF '`SACRED` の全体で、一部に絞らない' <<<"$item6"
-  grep -qF '#2021' <<<"$item6"
+  grep -qF '狭めも広げもしない' <<<"$item6"
+  grep -qF '新しい列挙をそのまま読む' <<<"$item6"
+  # 聖域の中身を具体的なファイル名で足さない（列挙の正本は SACRED）
+  ! grep -qF '`CLAUDE.md`' <<<"$item6"
+  ! grep -qF '`rules/`' <<<"$item6"
+  ! grep -F '聖域（' <<<"$s" | grep -qF '`CLAUDE.md`'
   grep -qF '`--no-verify` / `--no-gpg-sign`' <<<"$item6"
   # 聖域を狭める文を残さない
   ! grep -qF '普通のファイル' <<<"$s"
@@ -69,7 +74,7 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -F '住人に自動配布' <<<"$s" | grep -qF '書かれていないリポジトリでは当たる側に読む'
   # マージ待ちの印も聖域を SACRED の全体で読む
   m="$(grep -F '**委任で印を付ける（禁止の一覧）**' "$MERGE")"
-  grep -qF '禁止の一覧の聖域（auto-merge 設定の `SACRED` の全体。`CLAUDE.md`・`rules/` を含む）' <<<"$m"
+  grep -qF '禁止の一覧の聖域（今の聖域の列挙のまま。auto-merge 設定の `SACRED` の全体で、狭めも広げもしない）' <<<"$m"
   ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$m"
 }
 
