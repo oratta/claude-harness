@@ -148,7 +148,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   fi
   # (3b): archive 以降。PR 番号と仕様宣言のコメント URL を return に載せる
   grep -qF '工程完了: archive＋PR＋仕様宣言' <<<"$b"
-  grep -qF '`openspec archive` を実行しない' <<<"$b"
+  grep -qF 'archive はしない（変更フォルダを作らず移さない）' <<<"$b"
   if grep -qF 'openspec archive <' <<<"$b"; then echo "(3b) still runs openspec archive" >&2; return 1; fi
   grep -q 'PR #' <<<"$b"
   grep -q '仕様宣言のコメント URL' <<<"$b"
@@ -1205,7 +1205,7 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
 # --yes は未完了タスクの確認も飛ばす（openspec 1.2.0 実測）。finish.md の手順で補う。
 @test "worker/finish.md guards archive: no archive with open tasks, verify the move (#596)" {
   F="${ROLES}/worker/finish.md"
-  grep -qF '`openspec archive` を実行しない' "$F" || return 1
+  grep -qF 'archive はしない（変更フォルダを作らず移さない）' "$F" || return 1
   if grep -qE 'openspec/changes|tasks\.md|--yes' "$F"; then echo "finish.md still guards an archive" >&2; return 1; fi
 }
 

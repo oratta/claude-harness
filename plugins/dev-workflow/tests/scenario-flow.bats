@@ -144,7 +144,7 @@ no_flow_rule() {
   f="$REF/roles/worker/finish.md"
   has "$f" '紙に決まりを足す'
   has "$f" 'spec-sheets-lint.sh'
-  has "$f" '`openspec archive` を実行しない'
+  has "$f" 'archive はしない（変更フォルダを作らず移さない）'
   has "$f" '仕様: シナリオの流れ — 紙'
   has "$f" '`specs/<分野>-<機能>.md`'
   for k in '**シナリオの流れの場合**' '<領域>' '文言合わせ' 'openspec archive <change-name>'; do
