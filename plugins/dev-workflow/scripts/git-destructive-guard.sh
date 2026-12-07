@@ -1074,6 +1074,10 @@ class GrantOps:
             return
         if all(GRANT_ASSIGN.match(w) for w in cmd[i:]):
             raise Undecided()  # 予約語や関数定義のあとの代入だけの単純コマンド（{ HOME=/x; }）
+        # 判定する語の後ろに波括弧があれば止める。zsh の if { true } git …・while { true } { export … } のように、
+        # 波括弧の後ろに別のコマンドが続く（語にくっついた {true} や true} は grant_safe_chars が先に止める）
+        if any(w in ("{", "}") for w in cmd[i + 1:]):
+            raise Undecided()
         head = cmd[i]
         base = os.path.basename(head)
         # trap は今のシェルで後からコードを走らせる（trap 'cd /x' DEBUG）。eval と同じく中身を読めない

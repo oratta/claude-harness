@@ -3067,3 +3067,29 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   # 語を含まない許可の経路は今までどおり通る
   granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
 }
+
+@test "grant: environment rewrites and other gits behind a brace list after if, while, until, elif and else are stopped" {
+  grant_setup
+  local out c
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  # zsh の { list } を条件にした短い形で、予約語のあとの true を先頭の語と取り違えると、後ろの export や git を見落とす。
+  # 判定する語の後ろに波括弧があれば決められない扱いで止める（個別の変形を数え上げない）
+  for c in \
+    "if { true } git -C $out reset --hard; git reset --hard" \
+    'if { true } { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'if { false } { true } else { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'if { false } { true } elif { true } { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'while { true } { export GIT_DIR=/tmp/x/.git; break }; git reset --hard' \
+    "until { false } { git -C $out reset --hard; break }; git reset --hard" \
+    'if { true } { alias git=true }; git reset --hard' \
+    'if { true } { GIT_DIR=/tmp/x/.git }; git reset --hard'; do
+    gcall "${GRANT[@]}" -- "$c" "$APP"
+    [ "$status" -eq 0 ] || { echo "status=$status: $c"; return 1; }
+    [ "$(decision)" = ask ] || { echo "not asked: $c -> [$output]"; return 1; }
+  done
+  # 波括弧を含まない許可の経路と、{ …; } で囲んだ git は今までどおり通る
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" -- '{ git reset --hard; }' "$APP"
+  granted_pass "${GRANT[@]}" -- 'if true; then git reset --hard; fi' "$APP"
+}
