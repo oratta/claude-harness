@@ -13,6 +13,7 @@
   - [dev-workflow の関係するテストの選び方](dev-workflow-related-tests.md)
   - [dev-workflow の子の分け方（段とまとめ）](dev-workflow-epic-granularity.md)
   - [dev-workflow の実績の記録と集計](dev-workflow-develop-record.md)
+  - [dev-workflow の破壊的 git 操作の hook が、ジョブに渡したリポジトリへの操作を通すこと](dev-workflow-git-destructive-guard.md)
   - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow のエピックの委任（禁止の一覧）](dev-workflow-epic-delegation.md)
