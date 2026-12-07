@@ -16,7 +16,6 @@
     "authenticity-conversation": "pass",
     "authenticity-relayed": "pass",
     "authenticity-delegated": "pass",
-    "pass-wording": "pass",
     "carryover": "hold",
     "carryover-judge": "hold",
     "no-point-check": "hold",

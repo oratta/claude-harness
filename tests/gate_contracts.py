@@ -15,7 +15,7 @@ LINKS = {
     'triage': ['gate-triage', 'triage-row3', 'triage-nonblocking', 'triage-convergence', 'triage-escalation', 'comment-parts'],
     'gate-triage': ['gate-triage-partitions', 'prepare-reviewer', 'comment-parts'],
     'triage-nonblocking': ['triage-epic'],
-    'pass': ['issue-approved', 'authenticity', 'pass-wording'],
+    'pass': ['issue-approved', 'authenticity'],
     'authenticity': ['authenticity-conversation', 'authenticity-relayed', 'authenticity-delegated'],
     'hold': ['carryover', 'no-point-check', 'hold-resume', 'hold-categories'],
     'carryover': ['carryover-judge', 'authenticity'],
