@@ -351,8 +351,11 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
 
 @test "epic-loop.md: the parent checks the scope and tells the child to split out" {
   f="${PLUGIN_DIR}/skills/develop/references/epic-loop.md"
-  p="$(grep -F '**範囲の広がり**' "$f")"
+  p="$(grep '^\*\*範囲の広がり\*\*' "$f")"
   [ -n "$p" ]
+  grep -qF '（差分のコードは読まない）' <<<"$p"
+  grep -qF '範囲外か判断できないとき（触るファイルに無いが受け入れ条件に要ると読めるファイルを含む）は指示しない' <<<"$p"
+  grep -F '手順 8 を読む（その前に下の **範囲の広がり** を見る）' "$f" | grep -qF '依存待ちは'
   grep -qF "範囲外: <何が>（<根拠の URL>）。別 issue に切り出し、この PR は受け入れ条件の範囲に戻す" <<<"$p"
   grep -qF '範囲外の指示: 子 #<N> <何が>' <<<"$p"
   grep -qF 'gh pr view' <<<"$p"
