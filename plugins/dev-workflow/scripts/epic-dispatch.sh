@@ -98,6 +98,10 @@
 #   `error gh <N>...`（失敗したポーリングが 3 回続いた。3 回目で失敗した子）exit 1
 #   失敗したポーリング = 1 件以上の子が失敗（gh が非 0、または出力が open / closed 以外）し、
 #   閉じた子が 1 件も無いポーリング。失敗の無いポーリングで数え直す。
+#   --watch-stopped のときは、間隔の待ちを EPIC_DISPATCH_FAST_INTERVAL 秒（既定 15。0 なら刻まない。間隔以上でも刻まない）
+#   に刻み、刻みの間に子の記録だけを読む短い確認をする（gh・会話ログ・--resolve の判断・orca・keepalive は呼ばず、
+#   何も書かない）。待ちの初めに無かった子が、新しい止まり・owner-away の条件・--watch-done の子の done の印に当たったら、
+#   残りの待ちを打ち切って通常の確認（上の全部）を 1 回する。出力と記録の書き換えは通常の確認だけが行う（#2010）。
 #   間隔・上限は秒。間隔の既定は 300（EPIC_DISPATCH_INTERVAL、フラグが優先）。上限は --timeout、なければ
 #   空でない EPIC_DISPATCH_TIMEOUT。どちらも無いときだけ、待つ前に親のワークツリーの会話キャッシュの有効期限
 #   （cache_ttl_of）で決める: 5m なら 21600、1h か判定できなければ 3000。このときだけ待つ前に stderr へ
@@ -125,7 +129,7 @@
 #   「止まった子」とする（書けなければ失敗したポーリングに数える）。出力は `closed <N>...`・
 #   `done <N>...`・`stopped <N>...`・`owner-away <N>...` を該当するものだけこの順に（1〜4 行）出して exit 0。
 #   主が子のタブで打った入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
-#   止まりに数えない。turn_state.recorded_at から EPIC_DISPATCH_OWNER_AWAY_SEC（非負整数・既定 3600 秒）以上たち、
+#   止まりに数えない。turn_state.recorded_at から EPIC_DISPATCH_OWNER_AWAY_SEC（非負整数・既定 1800 秒）以上たち、
 #   主の新しい入力が無ければ、排他つきで記録の owner_away_told に今回のターンを書いてから `owner-away <N>...` を
 #   unrecorded の次の行に出して exit 0（同じターンでは二度出さない）。子には何も送らず、端末を閉じず、起動し直さず、
 #   stop・stop_uuid も変えず、--resolve・声かけ・長い待ちにも渡さない（#1745。references/epic-stop.md）。
@@ -356,7 +360,8 @@ wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--wat
   done <N>...        子が完了の印を付けた、または --watch-done の子の完了を推定した。exit 0
   stopped <N>...     子が主の返事待ちで止まった（--watch-stopped）。exit 0
   unrecorded <N>...  --resolve で子には返事を送ったが、エピックへの 1 行を残せなかった。exit 0
-  owner-away <N>...  主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 3600 秒）続いた（--watch-stopped）。子には何も送らない。同じターンでは一度だけ。exit 0
+  owner-away <N>...  主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 1800 秒）続いた（--watch-stopped）。子には何も送らない。同じターンでは一度だけ。exit 0
+  （--watch-stopped の間隔の待ちは EPIC_DISPATCH_FAST_INTERVAL 秒（既定 15。0 で刻まない）に刻み、子の記録だけを読む短い確認で、新しい止まり・owner-away・done の印が出たら通常の確認を早める）
   expired <N>...     主に伝え済みの止まりだけが続き、EPIC_DISPATCH_OWNER_WAIT_SEC（既定 43200 秒）たった。exit 0
   timeout [<N>...]   上限に達した。exit 2。上限は --timeout か EPIC_DISPATCH_TIMEOUT。どちらも無ければ親の会話キャッシュの有効期限から決める
   error gh <N>... / error workspaces  3 回続けて確認に失敗した（stderr に理由）。exit 1
@@ -2623,7 +2628,7 @@ detect_stopped() {
 # 知らせず owner_away_told も書かない（1。書くと古いセッションに戻ったときに知らせが出なくなる）。
 # ログを読めない・値が空なら今までどおり知らせる
 detect_owner_away() {
-  local f="$2" snapshot rc=0 nowsec sec="${EPIC_DISPATCH_OWNER_AWAY_SEC-3600}" json
+  local f="$2" snapshot rc=0 nowsec sec="${EPIC_DISPATCH_OWNER_AWAY_SEC-1800}" json
   nowsec="$(date +%s)"
   snapshot="$(es_read "$f" | jq -ce --argjson now "$nowsec" --argjson sec "$sec" "$WAIT_TURN_DEFS"'
     select(owner_away($now; $sec)) | {turn_input,turn_state}')" || return 1
@@ -2768,6 +2773,47 @@ all_told() {
   done
 }
 
+# wait の短い確認（#2010）。記録（epic-state の JSON）だけを読み、gh・会話ログ・LLM・orca を呼ばず、何も書かない。
+# 通常の確認が拾う候補（位置引数の子の新しい止まり・owner-away の条件・--watch-done の子の done の印）の子を空白区切りで出す。
+# 通常の確認のあと何も出ずに待ちに入る子（新しいセッションで再開した子など）も出るので、呼び側は待ちの初めの組と比べる
+NAP_KIDS=""; NAP_WATCH=""; NAP_STOP=0
+light_hits() {
+  local n out="" now sec="${EPIC_DISPATCH_OWNER_AWAY_SEC-1800}"
+  now="$(date +%s)"
+  for n in $NAP_KIDS; do
+    child_record "$PARENT_TOP" "$n" 2>/dev/null || continue
+    if es_read "$ES_HIT" 2>/dev/null | jq -e --argjson now "$now" --argjson sec "$sec" "$WAIT_TURN_DEFS"'
+        (target and turn_key != .stop_turn) or owner_away($now; $sec)' >/dev/null 2>&1; then
+      out="$out $n"
+    fi
+  done
+  for n in $NAP_WATCH; do
+    child_record "$PARENT_TOP" "$n" 2>/dev/null || continue
+    if es_read "$ES_HIT" 2>/dev/null | jq -e '.status == "done"' >/dev/null 2>&1; then out="$out $n"; fi
+  done
+  printf '%s' "$out"
+}
+
+# 通常の間隔を待つ（<秒>）。--watch-stopped のときは EPIC_DISPATCH_FAST_INTERVAL（既定 15 秒）に刻み、
+# 刻みの間に短い確認をして、待ちの初めに無かった子が当たったら残りを打ち切って通常の確認へ戻す。
+# 刻みは経過時間でなく回数で数える（sleep を差し替えるテストでも止まるように）
+nap() {
+  local total="$1" fast="${EPIC_DISPATCH_FAST_INTERVAL-15}" left step base hits n
+  if [ "$NAP_STOP" -ne 1 ] || [ "$fast" -le 0 ] || [ "$total" -le "$fast" ]; then sleep "$total"; return 0; fi
+  base="$(light_hits)"
+  left="$total"
+  while [ "$left" -gt 0 ]; do
+    step="$fast"; [ "$left" -ge "$step" ] || step="$left"
+    sleep "$step"
+    left=$((left - step))
+    [ "$left" -gt 0 ] || break
+    hits="$(light_hits)"
+    for n in $hits; do
+      case " $base " in *" $n "*) ;; *) return 0 ;; esac
+    done
+  done
+}
+
 cmd_wait() {
   # 上限は --timeout か空でない EPIC_DISPATCH_TIMEOUT があればその値。どちらも無ければ（timeout が空のまま）、
   # 待つ前に親の会話キャッシュの有効期限で決める（下の SECONDS=0 の前）
@@ -2815,7 +2861,9 @@ cmd_wait() {
       || { echo "EPIC_DISPATCH_OWNER_WAIT_SEC must be a non-negative integer: $ownerwait" >&2; usage; }
   fi
   if [ "$watchstop" -eq 1 ]; then
-    is_num "${EPIC_DISPATCH_OWNER_AWAY_SEC-3600}" \
+    is_num "${EPIC_DISPATCH_FAST_INTERVAL-15}" \
+      || { echo "EPIC_DISPATCH_FAST_INTERVAL must be a non-negative integer: ${EPIC_DISPATCH_FAST_INTERVAL-}" >&2; usage; }
+    is_num "${EPIC_DISPATCH_OWNER_AWAY_SEC-1800}" \
       || { echo "EPIC_DISPATCH_OWNER_AWAY_SEC must be a non-negative integer: ${EPIC_DISPATCH_OWNER_AWAY_SEC-}" >&2; usage; }
   fi
   # --resolve は --watch-stopped（子 1 件以上）のときだけ働く。返事の送り方の設定は待つ前に確かめる
@@ -2869,6 +2917,7 @@ cmd_wait() {
     is_num "$timeout" || { echo "--timeout must be a non-negative integer: $timeout" >&2; usage; }
     echo "wait limit $timeout (parent cache $ttl)" >&2
   fi
+  NAP_KIDS="$*"; NAP_WATCH="$watch"; NAP_STOP="$watchstop"
   SECONDS=0
   while :; do
     closed=""; failed=""; marked=""; stopped=""; unrecorded=""; away=""; wsfail=0; : > "$errf"
@@ -2981,7 +3030,7 @@ cmd_wait() {
     # （一時の失敗で普通の上限に戻って timeout で起こさないため。続く失敗は上の連続失敗の error で返る）
     if [ -n "$lwstart" ] && [ "$pollfail" -eq 1 ] &&
       { [ "$parent_cli" = claude ] || [ $((SECONDS + interval)) -lt "$timeout" ]; }; then
-      sleep "$interval"
+      nap "$interval"
       continue
     fi
     if [ "$watchstop" -eq 1 ] && [ "$interval" -gt 0 ] && [ "$timeout" -gt 0 ] && [ "$pollfail" -eq 0 ] \
@@ -2999,7 +3048,7 @@ cmd_wait() {
         exit 0
       fi
       for n in "$@"; do keepalive_child "$n"; done
-      sleep "$interval"
+      nap "$interval"
       continue
     fi
     lwstart=""
@@ -3014,7 +3063,7 @@ cmd_wait() {
     if [ "$watchstop" -eq 1 ] && [ "$interval" -gt 0 ] && [ "$timeout" -gt 0 ] && [ "$fails" -eq 0 ]; then
       for n in "$@"; do keepalive_child "$n"; done
     fi
-    sleep "$interval"
+    nap "$interval"
   done
 }
 
