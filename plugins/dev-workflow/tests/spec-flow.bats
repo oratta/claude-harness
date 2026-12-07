@@ -38,12 +38,66 @@ map() { mkdir -p "$ROOT/specs"; printf '# 地図\n' > "$ROOT/specs/index.md"; }
   printf '%s\n' "$output" | grep -qx 'REASON=既存の判断'
 }
 
-@test "spec-flow: a repository without the map stays on the openspec flow" {
+@test "spec-flow: a repository without the index goes to the scenario flow after the setup" {
   comments 'ほかのコメント'
   run "$SCRIPT" owner/repo 1
   [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx 'FLOW=scenario'
+  printf '%s\n' "$output" | grep -qx 'SETUP=要る'
+}
+
+@test "spec-flow: a repository with the index needs no setup" {
+  map
+  comments 'ほかのコメント'
+  run "$SCRIPT" owner/repo 1
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx 'FLOW=scenario'
+  printf '%s\n' "$output" | grep -qx 'SETUP=不要'
+}
+
+@test "spec-flow: an existing plain 'yes' decision keeps the openspec flow without the index" {
+  comments $'仕様化判断: する\n理由: x'
+  run "$SCRIPT" owner/repo 1
+  [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -qx 'FLOW=openspec'
-  printf '%s\n' "$output" | grep -qx 'REASON=地図なし'
+  printf '%s\n' "$output" | grep -qx 'REASON=既存の判断'
+  [ -z "$(printf '%s\n' "$output" | grep '^SETUP=' || true)" ]
+}
+
+# <根> <パス>...: git リポジトリにファイルを作って追跡に足す
+track() {
+  local root="$1"; shift
+  local f
+  for f in "$@"; do
+    mkdir -p "$(dirname "$root/$f")"
+    printf 'x %s\n' "$f" > "$root/$f"
+    git -C "$root" add -- "$f"
+  done
+}
+
+@test "spec-flow: openspec-only, hand-written-only and empty repositories give the same results" {
+  comments 'ほかのコメント'
+  for kind in openspec handwritten empty; do
+    r="$BATS_TEST_TMPDIR/$kind"
+    mkdir -p "$r"; git -C "$r" init -q
+    case "$kind" in
+      openspec) track "$r" openspec/specs/foo/spec.md src/a.py ;;
+      handwritten) track "$r" specs/api.md src/a.py ;;
+      empty) track "$r" README.md ;;
+    esac
+    SPEC_FLOW_ROOT="$r" run "$SCRIPT" owner/repo 1
+    [ "$status" -eq 0 ]
+    printf '%s\n' "$output" | grep -qx 'FLOW=scenario'
+    printf '%s\n' "$output" | grep -qx 'SETUP=要る'
+    run "$PLUGIN_DIR/scripts/spec-setup.sh" "$r"
+    [ "$status" -eq 0 ]
+    SPEC_FLOW_ROOT="$r" run "$SCRIPT" owner/repo 1
+    [ "$status" -eq 0 ]
+    printf '%s\n' "$output" | grep -qx 'FLOW=scenario'
+    printf '%s\n' "$output" | grep -qx 'SETUP=不要'
+    run bash "$PLUGIN_DIR/scripts/spec-sheets-lint.sh" "$r"
+    [ "$status" -eq 0 ]
+  done
 }
 
 @test "spec-flow: no decision and a map gives the scenario flow" {
