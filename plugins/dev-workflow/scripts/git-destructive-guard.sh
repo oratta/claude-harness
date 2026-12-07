@@ -52,6 +52,20 @@
 #   実機確認と bats のための上書き（恒久設定にしない。子には効かない）。
 # マーカー付き役以外は DEV_WORKFLOW_GIT_GUARD=off で全許可（セッションの起動時の環境に入れる。コマンドの前置きでは効かない）。
 #
+# ジョブに渡したリポジトリ（#2015。flatmate の job-run.sh start-child が子セッションの起動時に入れる）:
+#   DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS（ASCII の空白 1 つ区切りの owner/name。形に合わない要素は捨てる）と
+#   DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR（絶対パス 1 つ。realpath にする）が両方あれば、9 種のうち
+#   --no-verify・--no-gpg-sign を除く 7 種だけでできたコマンドを、操作ごとに次をすべて満たすときに限り、何も出さずに
+#   通す: 作業ツリーの根（payload の cwd に -C を順に重ねる）と git rev-parse --git-common-dir の realpath が置き場より
+#   下にある・手元の操作は origin、push は書いた remote 名の get-url --push --all の全部か書いた URL を正規化した
+#   名前が一覧にある。正規化は小文字にし、https://github.com/ ・git@github.com: ・ssh://git@github.com/ の後ろから
+#   末尾の / と .git を除く（flatmate の task-store・start-child と同じ）。github.com 以外は当たらない。
+#   決められないとき（cwd が無い・-C 以外の大域オプション・代入や wrapper を前に置いた git・bash -c / eval / 置換の中・
+#   cd / pushd・remote を書かない push と --repo・URL への push で insteadOf がある・同じコマンドに git remote / config /
+#   clone / init / worktree / submodule がある・読み切れない）は通さず、今までの判定に進む。判定はマーカー付き役の
+#   deny のあと、子の分岐（許可の使用・回数・記録）と NO_ASK・UNATTENDED・FORCE の前に置く。git は GIT_* を外して呼ぶ。
+#   2 つが揃わなければ git を起動せず、振る舞いは今までと変わらない。
+#
 # fail-open: python3 が無い・payload が読めない・Bash 以外・command が文字列でないときは何も出さず exit 0。
 set -uo pipefail
 
@@ -940,6 +954,167 @@ def write_record(common, base, key):
 
 session_id, cwd = str_field("session_id"), str_field("cwd")
 guard_base = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-git-guard")
+
+# --- ジョブに渡したリポジトリへの操作を通す（#2015。flatmate の job-run.sh start-child と共有する取り決め） ---
+# DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS（空白 1 つ区切りの owner/name）と _GRANTED_WORKDIR（絶対パス 1 つ）が
+# 両方あり、見つかった破壊的操作がすべて GRANT_KINDS に入り、操作ごとに作業ツリーの根と共通の git ディレクトリの
+# realpath が置き場より下にあり、origin（push は行き先の全 URL）を正規化した名前が一覧にあるときだけ、何も出さずに
+# 通す（allow は返さず、ふつうの権限判定に任せる）。1 つでも決められなければ通さず、今までの判定に進む。
+# マーカー付き役には効かせない。NO_ASK・UNATTENDED・FORCE・子の拒否（許可の使用・回数・記録）より先に決める。
+GRANT_KINDS = {"checkout", "restore", "reset", "clean", "push-main", "push-force", "branch"}
+# 同じコマンドにあると、判定の時点と実行の時点で行き先や作業ツリーがずれうる git のサブコマンド
+GRANT_REWRITE_SUBS = {"remote", "config", "clone", "init", "worktree", "submodule"}
+# 入れ子（置換・バッククォート・プロセス置換）の中の操作は決められないものとして扱う
+GRANT_NESTED = ("$(", "`", "<(", ">(")
+GRANT_CWD_CMDS = {"cd", "pushd", "popd"}
+REPO_NAME = re.compile(r"^[a-z0-9-]+/[a-z0-9._-]+$")
+GITHUB_PREFIXES = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
+
+
+class Undecided(Exception):
+    """通すかを決められない。今までの判定に進む。"""
+
+
+def normalize_repo(url):
+    """github.com の URL を owner/name にする。当たらなければ None。"""
+    u = url.strip().lower()
+    for prefix in GITHUB_PREFIXES:
+        if u.startswith(prefix):
+            rest = u[len(prefix):]
+            break
+    else:
+        return None
+    if rest.endswith("/"):
+        rest = rest[:-1]
+    if rest.endswith(".git"):
+        rest = rest[:-4]
+    return rest if REPO_NAME.match(rest) else None
+
+
+def grant_git(d, *args):
+    """git の行き先と設定を変える環境変数を外して git -C d を呼ぶ。(終了コード, 行の並び)。起動できなければ Undecided。"""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        p = subprocess.run(["git", "-C", d] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, env=env, timeout=10, universal_newlines=True)
+    except Exception:
+        raise Undecided()
+    return p.returncode, [line for line in p.stdout.splitlines() if line]
+
+
+class GrantOps:
+    """字句読みが読み終えた単純コマンドから、破壊的 git 操作を (種類, -C の並び, サブコマンド, 残りの引数) で集める。"""
+
+    def __init__(self):
+        self.ops = []
+
+    def append(self, cmd):
+        i = 0
+        while i < len(cmd) and ASSIGN.match(cmd[i]):
+            i += 1
+        if i >= len(cmd):
+            return
+        head = cmd[i]
+        base = os.path.basename(head)
+        if head in WRAPPERS or base in SHELLS or head == "eval" or head in GRANT_CWD_CMDS:
+            raise Undecided()
+        if base != "git":
+            return
+        if i > 0:
+            raise Undecided()  # GIT_DIR= などの代入を前に置いた git
+        args = cmd[i + 1:]
+        dirs, j = [], 0
+        while j < len(args) and args[j].startswith("-"):
+            if args[j] == "-C" and j + 1 < len(args):
+                dirs.append(args[j + 1])
+                j += 2
+                continue
+            raise Undecided()  # -C 以外の大域オプション
+        if j >= len(args):
+            return
+        sub = args[j]
+        if sub in GRANT_REWRITE_SUBS:
+            raise Undecided()
+        k = judge_git(args)
+        if not k:
+            return
+        if not k <= GRANT_KINDS:
+            raise Undecided()
+        self.ops.append((k, dirs, sub, args[j + 1:]))
+
+
+def grant_under(wd, p):
+    return p != wd and os.path.commonpath([wd, p]) == wd
+
+
+def grant_urls(root, sub, rest):
+    """操作の行き先の URL の並び。手元の操作は origin、push は書いた remote 名か URL。"""
+    if sub != "push":
+        rc, out = grant_git(root, "remote", "get-url", "origin")
+        if rc != 0:
+            raise Undecided()
+        return out
+    longs, _, positional = parse_opts("push", rest)
+    if "--repo" in longs or not positional:
+        raise Undecided()
+    target = positional[0]
+    rc, remotes = grant_git(root, "remote")
+    if rc != 0:
+        raise Undecided()
+    if target in remotes:
+        rc, out = grant_git(root, "remote", "get-url", "--push", "--all", target)
+        if rc != 0:
+            raise Undecided()
+        return out
+    # URL を直接書いた push。insteadOf で書き換わるなら行き先を決められない
+    rc, out = grant_git(root, "config", "--get-regexp", r"^url\..*\.(push)?insteadof$")
+    if rc != 1:
+        raise Undecided()
+    return [target]
+
+
+def granted():
+    raw_repos = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS") or ""
+    raw_wd = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR") or ""
+    if not raw_repos or not raw_wd:
+        return False
+    if is_role or kinds is None or not kinds or not kinds <= GRANT_KINDS:
+        return False
+    repos = {e for e in raw_repos.split(" ") if REPO_NAME.match(e)}
+    if not repos or not os.path.isabs(raw_wd) or not os.path.isdir(raw_wd):
+        return False
+    if not cwd or not os.path.isabs(cwd) or any(t in command for t in GRANT_NESTED):
+        return False
+    wd = os.path.realpath(raw_wd)
+    try:
+        collector = GrantOps()
+        run(lex(command, cmds=collector))
+        found = set()
+        for k, _, _, _ in collector.ops:
+            found |= k
+        if found != kinds:
+            return False  # 読んだ操作と判定した種類が食い違う
+        for k, dirs, sub, rest in collector.ops:
+            d = cwd
+            for x in dirs:
+                d = os.path.join(d, x)
+            rc, out = grant_git(d, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+            if rc != 0 or len(out) != 2:
+                return False
+            root, common_dir = os.path.realpath(out[0]), os.path.realpath(out[1])
+            if not grant_under(wd, root) or not grant_under(wd, common_dir):
+                return False
+            urls = grant_urls(root, sub, rest)
+            if not urls or any(normalize_repo(u) not in repos for u in urls):
+                return False
+    except (Undecided, Unclosed, TooMuch):
+        return False
+    return True
+
+
+if granted():
+    sys.exit(0)
 
 # 画面を見ている人のいないセッションの印（spec「確認画面が出るモードでだけ ask を返す」）。子の判定のあと、
 # NO_ASK を UNATTENDED より先に、両方とも FORCE より先に見る: FORCE=ask が残った住人のセッションで確認画面を出して止まらないため。
