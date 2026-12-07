@@ -2532,3 +2532,14 @@ PY
   grep -qF '](../ci-watch.md' <<<"$cw"
   grep -qF 'develop-providers/codex.md' "$PLUGIN_DIR/references/ci-watch.md"
 }
+
+@test "parent wait state line (#1953): a child waiting for the parent ends with the owner-wait state line" {
+  grep -qF '親の指示・返事を待って入力欄に戻るとき（例: 親の判断で通した止まりのあと「次のゲートの取り直しは親の指示待ち」）も、最終非空行を `状態: 主の返事待ち — <親に何を求めるか>` にする' "$EPIC_CHILD_STOP" || return 1
+  grep -qF '`状態: 完了` や `状態: 作業報告` で親の指示待ちを書かない' "$EPIC_CHILD_STOP" || return 1
+}
+
+@test "parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head" {
+  f="${SKILL_DIR}/references/epic-stop.md"
+  grep -qF '`reply` を通さずに子の端末へ直接送るとき（`orca terminal send` か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする' "$f" || return 1
+  grep -qF 'この頭の無い本文は主が子のタブで打った入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
+}

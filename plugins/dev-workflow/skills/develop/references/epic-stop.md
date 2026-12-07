@@ -12,6 +12,10 @@
 
 手順 8 の `stopped` の報告後は、上記の現世代の `told <子> <止まりの uuid>` を済ませて、[op:epic-watch](../../../references/develop-operations.md#op-epic-watch) へ戻る。同じ終端の全行を処理してから、停止条件に当たらず対象が残る場合に手順 2 へ進む。
 
+## 親が子の端末へ直接送るとき
+
+`reply` を通さずに子の端末へ直接送るとき（`orca terminal send` か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする（`reply --as parent` と同じ頭。子の入力の受付がこの頭で送り手を parent と記録するので、そのターンの止まりを `wait --watch-stopped` が拾い、`reply` が `not-stopped` にならない）。この頭の無い本文は主が子のタブで打った入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる。
+
 ## 主が子のタブで話している子（`owner-away`）
 
 `wait --watch-stopped` が `owner-away <N>...` で起こしたら、子 `<N>` は主が子のタブで打った入力から始まったターンが `主の返事待ち` のまま `EPIC_DISPATCH_OWNER_AWAY_SEC`（既定 1800 秒）以上たっている。主に「子 #N のタブで問いが残っている」と知らせる（問いは `child-log --last <N>` の `.text`。書き方は `references/epic-loop.md`「主への報告」）。**子に返事を送らず、端末を閉じず、`reply --relaunch` も呼ばず**、手順 8 の判断・委任にも回さない。知らせたら、同じ出力のほかの行を `references/epic-loop.md` の手順どおりに処理し終えてから手順 2 に戻って掛け直す。`owner-away` の行だけなら同じ引数で掛け直す（同じ出力に `closed <N>` や `stopped <N>` が並ぶのに先に掛け直すと、閉じた子を位置引数に残したまま待ちに戻り、その処理が抜ける）。同じターンでは二度出ない。

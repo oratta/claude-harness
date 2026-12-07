@@ -13302,3 +13302,69 @@ codex_ready_retry() {
   done
   [ "$(calls '^orca terminal send ')" -eq 4 ]
 }
+
+# #1953 / #1998: 親が送った入力（reply --as parent の本文、または reply を通さず端末へ直接送った同じ頭の本文）から
+# 始まったターンが `状態: 主の返事待ち — …` で終わると、wait --watch-stopped は stopped を返し、そのあとの
+# reply --as parent / --as owner は not-stopped にならない。主が子のタブで打ったターンの止まりは stopped にしない
+parent_turn_hook() {
+  local wt="$1" log="$2" prompt="$3" text="$4" payload
+  payload="$(jq -cn --arg w "$wt" --arg l "$log" --arg p "$prompt" '{hook_event_name:"UserPromptSubmit",cwd:$w,
+    session_id:"s1",transcript_path:$l,prompt:$p}')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh" || return 1
+  jq -cn --arg text "$text" '{type:"assistant",sessionId:"s1",message:{role:"assistant",content:$text}}' >> "$log"
+  payload="$(printf '%s' "$payload" | jq -c --arg text "$text" '.hook_event_name="Stop" | .last_assistant_message=$text | del(.prompt)')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh"
+}
+
+parent_wait_ready() {
+  make_stub orca
+  set_current 400
+  put_record 11
+  set_terms 11 term-a-11
+  WT="$BATS_TEST_TMPDIR/work/issue-11"; LOG="$BATS_TEST_TMPDIR/child.jsonl"
+  git init -q "$WT"
+  WT="$(cd "$WT" && pwd -P)"
+  local f; f="$(rec_of 1122 11)"
+  jq --arg w "$WT" '.worktree=$w' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  : > "$LOG"
+  local payload
+  payload="$(jq -cn --arg w "$WT" --arg l "$LOG" '{hook_event_name:"UserPromptSubmit",cwd:$w,
+    session_id:"s1",transcript_path:$l,prompt:"/develop #11 （エピック #1122 の子。親ワークツリー /parent から Orca で起動）"}')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh"
+}
+
+@test "parent-started waiting (#1953, #1998): a parent's reply or direct send ending in owner-wait is stopped and repliable" {
+  local how as
+  for how in reply direct; do
+    for as in parent owner; do
+      : > "$STUB_LOG"; rm -rf "$EPIC_STATE_ROOT"; rm -rf "$BATS_TEST_TMPDIR/work"
+      parent_wait_ready
+      [ "$(rec_get 11 turn_input.sender)" = startup ]
+      # reply が送る本文と、直接送るときに epic-stop.md が求める本文は同じ頭で始まる
+      case "$how" in
+        reply) prompt='親エピック #400 の判断（主の承認ではない）: 通した。ゲートの取り直しは親の指示を待つ' ;;
+        direct) prompt='親エピック #400 の判断（主の承認ではない）: 直接送った。次のゲートの取り直しは親の指示を待つ' ;;
+      esac
+      parent_turn_hook "$WT" "$LOG" "$prompt" "$(printf '受け取った。\n状態: 主の返事待ち — 次のゲートの取り直しの指示')"
+      [ "$(rec_get 11 turn_input.sender)" = parent ] || { echo "how=$how sender=$(rec_get 11 turn_input.sender)"; false; }
+      [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
+      gh_seq 11 open
+      run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+      [ "$status" -eq 0 ] && [ "$output" = 'stopped 11' ] || { echo "how=$how as=$as status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+      run dispatch reply --as "$as" 400 11 'ゲートを取り直す'
+      [ "$status" -eq 0 ] || { echo "how=$how as=$as status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+      case "$output" in "sent 11"|"relaunched 11") ;; *) echo "how=$how as=$as output=$output"; false ;; esac
+    done
+  done
+}
+
+@test "owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped" {
+  parent_wait_ready
+  parent_turn_hook "$WT" "$LOG" 'どうなってる？' "$(printf '説明した。\n状態: 主の返事待ち — どちらにするか')"
+  [ "$(rec_get 11 turn_input.sender)" = owner ]
+  gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  run dispatch reply --as parent 400 11 '続ける'
+  [ "$output" = 'skipped 11 not-stopped' ]
+}
