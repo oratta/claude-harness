@@ -103,20 +103,31 @@ REST 読み取りは成功しないため。2026-08-03 実測）。run の寿命
 ## 聖域パス（人間がマージする。例外は下の「親の判断で human-merge を外す」）
 
 **パスベース判定**であり、内容の意味判定（LLM・レビューエージェント）には一切委ねない。
+聖域は**エージェントの権限とマージの条件を決めるファイル**だけ（権限の設定・ガードの hooks・マージの条件）。
+エージェントが自分の縛りを緩める変更を自分でマージに通すことを防ぐのが目的で、`CLAUDE.md`（どの階層でも）・
+`docs/agent-loop*`・`.claude/skills/`・`.claude/commands/` などの指示文・スキル・手順書は普通のファイルとして通す
+（ただし下の表の場所の下にあるものは聖域のまま）。
+スキル・コマンド・エージェント定義・ルールの frontmatter（`allowed-tools`・`tools:`・`hooks:`・`permissionMode`）を
+変える PR も通す側に入る。frontmatter の `hooks:` は hook を足せるだけでガードの hooks を外せず、`allowed-tools`・`tools:`・
+`permissionMode` で広げても `.claude/settings*.json` の `permissions.deny` と PreToolUse のガードの hooks はそれより先に効く。
+縛りの実体である `.claude/settings*.json` と `.claude/hooks/` は聖域に残す。
+指示文の書き換えで振る舞いを変える経路は PR レビューで見て、聖域を足して塞ぎ切ることは目的にしない。
 聖域に触れる PR には `human-merge` ラベルが自動で付き、理由がコメントされ、以後スキップされる（親の判断の印がある PR だけ例外。マージ条件そのもののパスに触れる PR は例外なくスキップされる）。
 
 | パス | なぜ聖域か |
 |---|---|
 | `.github/workflows/`（**ディレクトリ丸ごと**） | **マージ条件そのもの**。判定ルールをエージェントが書き換えて main に入れる経路を塞ぐ（自己参照的な保護）。ci.yml も新規に足した workflow もすべて含む |
-| `CLAUDE.md`（どの階層でも） | 全エージェントに毎ターン効く絶対ルール |
-| `.claude/`（ディレクトリ丸ごと） | スキル・設定・フック。エージェントの振る舞いの実体 |
-| `docs/agent-loop*.md` と `docs/agent-loop*/` | 自律開発ループの憲法（`agent-loop.md` / `agent-loop-steps.md`。将来ディレクトリに割れても効く） |
+| `.claude/settings*.json` | 権限の設定（`permissions.deny` など）。エージェントが使える操作の範囲そのもの |
+| `.claude/hooks/` | ガードの hooks。実行前に操作を止める仕組みの実体 |
 
-リポ固有の憲法 doc があれば `auto-merge.yml` の `SACRED`（`# >>> sacred-paths` マーカーの間）に追記し、
+リポ固有の権限・マージの条件を決めるファイル（ガードのスクリプトなど）があれば `auto-merge.yml` の `SACRED`（`# >>> sacred-paths` マーカーの間）に追記し、
 `scripts/test-auto-merge-workflow.sh` の must-match リストにも代表パスを足す（片方だけだとテストが落ちる）。
 
 ディレクトリは**プレフィックスで丸ごと**聖域にしている（個別ファイル名を列挙すると、
 ci.yml の隣に新しい workflow を置くだけで素通りできてしまうため）。
+
+判定は大文字小文字を区別しない（大文字小文字を区別しないファイルシステムでは `.Claude/Settings.json` も
+`.claude/settings.json` として読まれるため、どちらも聖域として止まる）。
 
 判定は**変更後のパスと rename 元のパスの両方**に当てる。したがって次のどれも聖域として止まる:
 
@@ -191,7 +202,7 @@ ci.yml の隣に新しい workflow を置くだけで素通りできてしまう
 合格ラベルを発行するゲートの定義など、リポ固有のマージ条件があれば `auto-merge.yml` の
 `MERGE_CONDITION`（`# >>> merge-condition-paths` マーカーの間）に足し、
 `scripts/test-auto-merge-workflow.sh` の `MERGE_CONDITION` の must-match リストにも代表パスを足す。
-`CLAUDE.md`・`.claude/`・`docs/agent-loop*` などほかの聖域は、親の判断の印で `human-merge` を外せる。
+`.claude/settings*.json`・`.claude/hooks/` などほかの聖域は、親の判断の印で `human-merge` を外せる。
 
 **親の判断からも外したい PR には `human-only` か `needs-approval` を付ける。** 聖域に触れる PR に
 人が手で付けた `human-merge` は、ロボットが付けたものと区別できないので、印があれば外れる。
@@ -360,7 +371,7 @@ CI green の判定は**チェック名の完全一致**で auto-merge が自前�
 （実マッチャー未実測）。
 
 - 展開先に既存の deny があれば**消さずに足す**（README の jq コマンドは和集合を取る）。
-  deny を減らす変更は `.claude/` が聖域なので `human-merge` になるが、親の判断の印で外れる。主の目を必ず通したいリポは
+  deny を減らす変更は `.claude/settings.json` が聖域なので `human-merge` になるが、親の判断の印で外れる。主の目を必ず通したいリポは
   `auto-merge.yml` の `MERGE_CONDITION` に `|^\.claude/settings\.json$` を足す（足したら `scripts/test-auto-merge-workflow.sh` の must-match にも足す）。
 - `git merge` / `git rebase` そのものは deny しない（feature ブランチでの main 追従に要る）。
 - 無課金 private リポで branch protection が使えない場合、この deny が LLM 側の主防壁になる。

@@ -38,7 +38,7 @@ scripts/test-auto-merge-workflow.sh  # 安全不変条件の攻撃再現テス�
 
    | # | 箇所 | やること |
    |---|---|---|
-   | 1 | `auto-merge.yml` の `SACRED`（`# >>> sacred-paths` マーカーの間） | 展開先リポの聖域（常に人間マージするパス）に合わせる。既定は `.github/workflows/` / `.claude/` / `CLAUDE.md` / `docs/agent-loop*`。**足したら `test-auto-merge-workflow.sh` の must-match リストにも代表パスを足す**（片方だけだとテストが落ちる） |
+   | 1 | `auto-merge.yml` の `SACRED`（`# >>> sacred-paths` マーカーの間） | 展開先リポの聖域（常に人間マージするパス）に合わせる。聖域はエージェントの権限とマージの条件を決めるファイルだけで、既定は `.github/workflows/` / `.claude/settings*.json` / `.claude/hooks/`（`CLAUDE.md`・スキル・手順書は普通のファイルとして通す）。**足したら `test-auto-merge-workflow.sh` の must-match リストにも代表パスを足す**（片方だけだとテストが落ちる） |
    | 2 | `auto-merge.yml` の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間） | 展開先リポの ci.yml のジョブ `name:` と**完全一致**させる（既定: `shellcheck` / `bats suites`）。ズレると永久にマージされない（fail-closed）。一致はテストが CI で機械検証する |
    | 3 | `AUTOMERGE_PAT` | Fine-grained PAT（Contents: RW / Pull requests: RW、対象リポのみ）を発行して リポの Actions secrets に登録する。手順の詳細: `docs/auto-merge.md`。**登録するまで 1 件もマージされない**（dry_run で判定ログだけ確認できる） |
 

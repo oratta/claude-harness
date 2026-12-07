@@ -14,6 +14,8 @@
   - [dev-workflow の子の分け方（段とまとめ）](dev-workflow-epic-granularity.md)
   - [dev-workflow の実績の記録と集計](dev-workflow-develop-record.md)
   - [dev-workflow の破壊的 git 操作の hook が、ジョブに渡したリポジトリへの操作を通すこと](dev-workflow-git-destructive-guard.md)
+  - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
+  - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/

@@ -10,6 +10,10 @@
 #   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
 #   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
 #     （stopped / resumed は更新前の版の子のために受け続けるだけで、子の義務ではない）
+#   epic-dispatch.sh mark split-wait <issue> <PR の URL>
+#     （区切りの PR のマージを主に頼んで止まる子が呼ぶ。記録に split_wait = {url, turn: 今の turn_input の
+#     {generation, session_id}} を書く。turn_input が無ければ `skipped <N> no-turn`。URL は
+#     https://github.com/<owner>/<repo>/pull/<N> の形だけ受ける。#2011）
 #   epic-dispatch.sh reap <child>...
 #   epic-dispatch.sh pending-owner <child>...
 #   epic-dispatch.sh dismiss <child>...
@@ -127,7 +131,13 @@
 #   --watch-stopped（値なし）を付け、位置引数の子が 1 件以上あるときは、閉じていない位置引数の子のうち
 #   記録の stop が stopped のものを排他つきで stopped-seen に書き換え（そのあと Orca の印へ写す）、書けたら
 #   「止まった子」とする（書けなければ失敗したポーリングに数える）。出力は `closed <N>...`・
-#   `done <N>...`・`stopped <N>...`・`owner-away <N>...` を該当するものだけこの順に（1〜4 行）出して exit 0。
+#   `done <N>...`・`stopped <N>...`・`owner-away <N>...` を該当するものだけこの順に（1〜4 行）出し、末尾に `split-merged <N>...` を（該当すれば）足して exit 0。
+#   split-merged: 記録の split_wait の組が今の turn_input の組と同じで、その PR（gh api repos/<o>/<r>/pulls/<P>。
+#   URL の repo が記録の repo と同じときだけ読む）が merged・base の repo が記録の repo・head.ref が記録の branch の
+#   子は、記録を受領済みの止まり（stop を stopped-seen、stop_turn を今の組）にし、split_merged に組を残して
+#   split_wait を消し、stderr に `split-merged <N> <PR の URL>` を出し、stopped・owner-away には出さず
+#   `split-merged <N>...` にだけ出す（#2011）。PR が open・
+#   マージされずに閉じた・組が古い（gh を呼ばない）ときは何もしない。gh の失敗は失敗したポーリングに数える。
 #   主が子のタブで打った入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
 #   止まりに数えない。turn_state.recorded_at から EPIC_DISPATCH_OWNER_AWAY_SEC（非負整数・既定 1800 秒）以上たち、
 #   主の新しい入力が無ければ、排他つきで記録の owner_away_told に今回のターンを書いてから `owner-away <N>...` を
@@ -149,7 +159,7 @@
 #   形の崩れは `親の判断: 判断できなかった`、通すで送信の失敗は `親の判断: 通すが送れなかった` を、2 行目
 #   `止まりの発言: <uuid か 不明>`、3 行目 `停止の記録: <URL か なし か 不明>` 付きで投稿して
 #   `stopped` に残す（投稿に失敗したら stderr に投稿し直しのコマンド）。出力は closed / done / stopped /
-#   unrecorded / owner-away の順の 1〜5 行。--resolve が無ければ判断を呼ばず、unrecorded も出さない。
+#   unrecorded / owner-away の順の 1〜5 行（末尾に split-merged の行が足されることがある）。--resolve が無ければ判断を呼ばず、unrecorded も出さない。
 #   --resolve の値が無い・数字でない、または返事の送り方の環境変数が誤っていれば使い方を出して exit 1
 #   長い待ち: --watch-stopped で間隔と上限が 0 より大きいとき、失敗の無いポーリングで位置引数の子の全員が
 #   主に伝え済みの止まり（記録の stop が stopped-seen・status が done でない・stop_uuid が空でなく、文字列の
@@ -189,12 +199,14 @@
 #   `親の判断: 子 #<child> 通した — 記録先が completed で閉じたので、完了報告と mark done を促した <URL>`（記録に stop_uuid があれば URL の前に `発言 <uuid> ` を足す）を投稿して
 #   `notified <child>`（投稿に失敗したら `unrecorded <child>` と stderr に投稿し直しのコマンド）。--relaunch は送る直前の
 #   止まりの確かめで止まっていると決まった子にだけ効き、止まっていない子は端末を閉じず今の端末に送る。skipped / notified /
-#   unrecorded は exit 0、送信の失敗は `failed <child> <段>` で exit 1。skipped のときはどこにも投稿しない
+#   unrecorded は exit 0、送信の失敗は `failed <child> <段>` で exit 1。ただし止まっていない子への送信の段（send）の
+#   失敗は、ターンの途中で入力が待ち行列に入ったものとして `skipped <child> busy`（exit 0）にする。skipped のときはどこにも投稿しない
 # mark: stopped / resumed は更新前の版の子のために受け続けるだけで、子の義務ではない（止まりは wait が会話ログで検知する）。
 #   今のワークツリーを worktree に持つ自分の記録の number（<owner>/<repo>#<N> なら repo も）が <issue> の
 #   ときだけ、排他つきで done / waiting は status を done / waiting に、stopped は stop を stopped に、resumed は
 #   stop が stopped / stopped-seen のときだけ resumed に書き換え（それ以外は `skipped <issue> not-stopped`）、
-#   書けたら Orca の印（--workspace-status completed / in-review、--comment epic-stopped / epic-resumed）へ写す。
+#   split-wait は split_wait に PR の URL と今の turn_input の組を書き（turn_input が無ければ `skipped <issue> no-turn`。
+#   Orca の印へは写さない）、書けたら Orca の印（--workspace-status completed / in-review、--comment epic-stopped / epic-resumed）へ写す。
 #   stdout は `marked <issue> <kind>`（exit 0）/ `failed <issue>`（書けない・自分の記録が 2 件以上。exit 1）/
 #   `skipped <issue> not-linked`（記録が別の子）/ `skipped <issue> no-workspace`（記録が無い・jq が無い。exit 0）。
 #   EPIC_DISPATCH_PARENT_EPIC は見ない
@@ -258,7 +270,7 @@
 #   両条件は独立し、どちらも真と確認できなければそのまま送る。両閾値は未設定時だけ既定を使い、空か数字でなければ使い方を出して exit 1。
 #   --watch-done があるとき、EPIC_DISPATCH_DONE_IDLE_SEC が空か数字でなければ gh を呼ばずに使い方を出して exit 1
 # 引数の誤り（launch は epic か子が無い、wait は子も --watch-done も 0 件（--watch-stopped だけも含む）、
-#   mark の種別（done / waiting / stopped / resumed 以外）・引数の数、
+#   mark の種別（done / waiting / stopped / resumed / split-wait 以外）・引数の数・split-wait の URL の形、
 #   reap は子が 0 件、番号が数字でない、フラグ値の誤り）は
 #   stderr に使い方を出して exit 1。route は子 0 件でも subagent（エピックの子のセッションなら nested）。
 #
@@ -292,6 +304,7 @@ usage:
   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
+  epic-dispatch.sh mark split-wait <issue> <PR の URL>
   epic-dispatch.sh reap <child>...
   epic-dispatch.sh pending-owner <child>...
   epic-dispatch.sh dismiss <child>...
@@ -350,7 +363,8 @@ notify-closed [--relaunch] <epic> <child>
   notified <N>        子に送り、エピックに「親の判断」の 1 行を残した
   unrecorded <N>      子には届いたが、エピックへの 1 行を残せなかった（stderr に投稿し直しのコマンド）
   skipped <N> <理由>  何も送らない（not-closed・not-completed・no-worktree・already-done）。止まった印の有無によらず、
-                      完了の印の無い子に送る（--relaunch は止まっている子にだけ効く）
+                      完了の印の無い子に送る（--relaunch は止まっている子にだけ効く）。busy は止まっていない子への
+                      送信が失敗した（ターンの途中で入力が待ち行列に入った。エピックに投稿しない）
   failed <N> <段>     送れなかった（stderr に送り直しか作り直しのコマンド）
 
 wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
@@ -362,15 +376,20 @@ wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--wat
   unrecorded <N>...  --resolve で子には返事を送ったが、エピックへの 1 行を残せなかった。exit 0
   owner-away <N>...  主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 1800 秒）続いた（--watch-stopped）。子には何も送らない。同じターンでは一度だけ。exit 0
   （--watch-stopped の間隔の待ちは EPIC_DISPATCH_FAST_INTERVAL 秒（既定 15。0 で刻まない）に刻み、子の記録だけを読む短い確認で、新しい止まり・owner-away・done の印が出たら通常の確認を早める）
+  split-merged <N>... 子が mark split-wait で残した区切りの PR が、同じターンのうちにマージされた（--watch-stopped）。
+                     記録は受領済みの止まりにし、その子は stopped・owner-away に出さない。stderr に split-merged <N> <PR の URL>。
+                     親が reply --as parent で続きを送る。exit 0
   expired <N>...     主に伝え済みの止まりだけが続き、EPIC_DISPATCH_OWNER_WAIT_SEC（既定 43200 秒）たった。exit 0
   timeout [<N>...]   上限に達した。exit 2。上限は --timeout か EPIC_DISPATCH_TIMEOUT。どちらも無ければ親の会話キャッシュの有効期限から決める
   error gh <N>... / error workspaces  3 回続けて確認に失敗した（stderr に理由）。exit 1
   keepalive          出力語ではなく、長い待ちのあいだ止まった子に送る固定の声かけ。結果は子の記録に残る
 
 mark <done|waiting|stopped|resumed> <issue>
+mark split-wait <issue> <PR の URL>
   今いるワークツリーの記録に印を付ける。exit 0、失敗は 1。
+  split-wait は区切りの PR のマージを主に頼んで止まる子が呼び、PR の URL と今のターンの組を記録に書く。
   marked <N> <kind>   印を付けた
-  skipped <N> <理由>  付けない（no-workspace・not-linked・not-stopped）
+  skipped <N> <理由>  付けない（no-workspace・not-linked・not-stopped・no-turn（split-wait でターンの記録が無い））
 
 reap <child>...
   完了の印が付いた子の端末を閉じ、ワークツリーとローカルブランチを消す。子ごとに 1 行。exit 0。
@@ -1458,10 +1477,11 @@ cmd_retry_start() (
 # 送る直前の止まりの確かめ（stop の値・stop_turn・会話ログの進み）で止まっていないと決まっても skipped にせず、
 # relaunch を 0 にして送り続ける（完了の促しは止まった印の有無によらず要る）。止まっていない子はターンの途中か
 # 主が子のタブで会話中でありうるので、--relaunch を当てて端末を閉じ起動し直すと作業と会話を失わせる。
-# relaunch が 0 なら deliver は端末があれば子のセッションの端末に送るだけで閉じない（0 個なら作る）
+# relaunch が 0 なら deliver は端末があれば子のセッションの端末に送るだけで閉じない（0 個なら作る）。
+# そうして止まっていない子に送り、送信の段（send）だけが失敗したら `skipped <child> busy` を出して 2 を返す（#1841）
 deliver_reply() {
   local relaunch="$1" as="$2" epic="$3" n="$4" text="$5"
-  local msg rec path res prompt json erefs=" " xrepo_epic="" expected="${6-}" closed_notify="${7-}"
+  local msg rec path res prompt json erefs=" " xrepo_epic="" expected="${6-}" closed_notify="${7-}" not_stopped=0
   child_record "$PARENT_TOP" "$n"
   case $? in
     0) ;;
@@ -1480,7 +1500,7 @@ deliver_reply() {
   # closed_notify が 1 なら、止まっていない子は skipped にせず relaunch を 0 にして送る
   case "$(es_get "$rec" stop)" in
     stopped|stopped-seen) ;;
-    *) if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi ;;
+    *) if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi ;;
   esac
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
   # stop_turn の無い旧記録と --as owner は今までどおり。
@@ -1488,7 +1508,7 @@ deliver_reply() {
     expected="$(es_read "$rec" 2>/dev/null | jq -ce '.stop_turn | select(type == "object")' 2>/dev/null)" || expected=""
     if [ -n "$expected" ]; then
       if ! wait_received "$rec" "$expected" >/dev/null; then
-        if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+        if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
       fi
     fi
   fi
@@ -1499,13 +1519,13 @@ deliver_reply() {
     && ! received_dependency_stop "$rec"; then
     json="$(record_log_json "$rec")" || json=""
     if [ -n "$json" ] && log_moved "$json" "$(es_get "$rec" stop_uuid)"; then
-      if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+      if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
   if [ "$child_cli" = codex ]; then
     json="$(record_log_json "$rec")" || { echo "failed $n state-unreadable"; return 1; }
     if ! jq -e '.turn_ended' <<< "$json" >/dev/null; then
-      if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+      if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
   if [ "$relaunch" = auto ]; then
@@ -1539,7 +1559,7 @@ deliver_reply() {
   # 部品がセッションの一覧を 1 回だけ読み、子のセッションへ送るか、閉じて起動し直すかを決める
   # （出力は sent / relaunched <session> / failed <理由> の 1 行）
   if [ -n "$expected" ] && ! wait_received "$rec" "$expected" >/dev/null; then
-    if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+    if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
   fi
   if [ "$child_cli" = codex ]; then
     local codex_home codex_thread codex_handle codex_turn
@@ -1574,8 +1594,13 @@ deliver_reply() {
           --arg old "$codex_handle" --arg thread "$codex_thread" \
           --arg s "${reason#* }" --arg stage "${reason%% *}" >/dev/null || true
       fi
+      # 止まっていない子への完了の促しで送信の段だけが失敗したら、ターンの途中で待ち行列に入ったもの（#1841）。
+      # 文面はターンが終われば届くので失敗にしない
+      if [ "$not_stopped" = 1 ] && [ "$reason" = send ]; then echo "skipped $n busy"; return 2; fi
       echo "failed $n $reason"; return 1 ;;
-    *) echo "failed $n send"; return 1 ;;
+    *)
+      if [ "$not_stopped" = 1 ]; then echo "skipped $n busy"; return 2; fi
+      echo "failed $n send"; return 1 ;;
   esac
 }
 
@@ -1607,7 +1632,8 @@ cmd_reply() {
 }
 
 # 完了の印の無いまま completed で閉じた子に（止まった印の有無によらず）、完了報告と mark done を促す返事を送り、
-# エピックに 1 行残す。止まっていない子に --relaunch を当てないのは deliver_reply（closed_notify）が決める。stdout に notified / unrecorded / skipped <理由> / failed <段> の 1 行
+# エピックに 1 行残す。止まっていない子に --relaunch を当てないのは deliver_reply（closed_notify）が決める。stdout に notified / unrecorded / skipped <理由> / failed <段> の 1 行。
+# 止まっていない子への送信の段の失敗は skipped <child> busy（exit 0。エピックに投稿しない）
 cmd_notify_closed() {
   local relaunch=0
   while [ "$#" -gt 0 ]; do
@@ -1660,6 +1686,7 @@ cmd_notify_closed() {
   res="$(deliver_reply "$relaunch" parent "$epic" "$n" "$text" "" 1)"
   case "$res" in
     "sent $n"|"relaunched $n") ;;
+    "skipped $n busy") echo "$res"; exit 0 ;;
     *) echo "$res"; exit 1 ;;
   esac
   # エピックへの記録は送れたあとに残す（送る前に残すと、送れなかったときに送っていない判断が残る）
@@ -1677,9 +1704,20 @@ cmd_notify_closed() {
 # 今いるワークツリーを worktree に持つ自分の記録に印を付ける（done / waiting は status、stopped / resumed は stop）。
 # 記録の number（<owner>/<repo>#<N> で渡したときは repo も）が引数と一致するときだけ書き、書けたら Orca の印へ写す
 cmd_mark() {
-  [ "$#" -eq 2 ] || usage
-  local kind="$1" n="$2" filter
+  local kind="${1-}" n="${2-}" filter url=""
+  if [ "$kind" = split-wait ]; then
+    [ "$#" -eq 3 ] || usage
+    url="$3"
+    [[ "$url" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$ ]] \
+      || { echo "split-wait needs a pull request URL (https://github.com/<owner>/<repo>/pull/<N>): $url" >&2; usage; }
+  else
+    [ "$#" -eq 2 ] || usage
+  fi
   case "$kind" in
+    # 区切りの PR のマージ待ち（#2011）。今のターンの組と PR の URL を残す。送り手は問わない
+    split-wait) filter='if (.turn_input | type) == "object" and (.turn_input.session_id | type) == "string"
+      and (.turn_input.generation | type) == "number"
+      then .split_wait = {url: $url, turn: (.turn_input | {generation, session_id})} else empty end' ;;
     done) filter='.status = "done"' ;;
     waiting) filter='.status = "waiting"' ;;
     stopped) filter='.stop = "stopped"' ;;
@@ -1712,13 +1750,13 @@ cmd_mark() {
     echo "skipped $n not-linked"
     return 0
   fi
-  es_modify "$f" "$filter" >/dev/null; rc=$?
+  es_modify "$f" "$filter" --arg url "$url" >/dev/null; rc=$?
   case "$rc" in
     0) ;;
-    4) echo "skipped $n not-stopped"; return 0 ;;
+    4) if [ "$kind" = split-wait ]; then echo "skipped $n no-turn"; else echo "skipped $n not-stopped"; fi; return 0 ;;
     *) echo "failed $n"; exit 1 ;;
   esac
-  mirror_state "$f" current "$kind"
+  [ "$kind" = split-wait ] || mirror_state "$f" current "$kind"
   echo "marked $n $kind"
   return 0
 }
@@ -2508,6 +2546,8 @@ WAIT_TURN_DEFS='
   def owner_question: stop_base and .turn_state.value == "主の返事待ち";
   def dependency_stop: stop_base and .turn_state.value == "作業報告" and .turn_state.dependency_wait == true;
   def target: owner_question or dependency_stop;
+  # 区切りの PR のマージを wait が見て受領した組（#2011）。送り手が主のターンでも親が続きを送れる
+  def split_merged: valid_input and (.split_merged // null) == turn_key;
   # #1777 作業待ち（Orca の外部起こし）。停止済み子の target とは別。Stop が保存した background_wait を厳密に読む。
   def bg_marker:
     (.turn_state.background_wait | type == "object" and (keys == ["id","started_at"])
@@ -2527,7 +2567,7 @@ wait_received() {
   local current
   current="$(es_read "$1")" || return 3
   printf '%s\n' "$current" | jq -ce "$WAIT_TURN_DEFS"'
-    select(target and .stop == "stopped-seen" and turn_key == .stop_turn)
+    select((target or split_merged) and .stop == "stopped-seen" and turn_key == .stop_turn)
     | turn_key | select($expected == null or . == $expected)' \
     --argjson expected "${2:-null}" 2>/dev/null
 }
@@ -2773,6 +2813,38 @@ all_told() {
   done
 }
 
+# 区切りの PR のマージ待ち（#2011。<子の引数> <記録>）。記録の split_wait の組が今の turn_input の組と同じで、
+# その URL の PR（記録の repo の PR で、head が記録の branch）がマージ済みなら、排他つきで記録を受領済みの止まり
+# （stop を stopped-seen、stop_turn を今の組）にし、split_merged に組を残して split_wait を消し、stderr に
+# `split-merged <N> <PR の URL>` を出す（親が続きの文に URL を入れるため）。
+# 0 = 今回起こす、1 = 起こさない、3 = 読めない・書けない。組が違えば gh を呼ばない
+detect_split_merged() {
+  local n="$1" f="$2" snap url prepo pnum pr rc=0
+  snap="$(es_read "$f" | jq -ce "$WAIT_TURN_DEFS"'
+    select(valid_input and .status != "done" and (.split_wait | type) == "object"
+      and (.split_wait.url | type) == "string" and .split_wait.turn == turn_key)
+    | {turn: turn_key, url: .split_wait.url, repo, branch}')" || return 1
+  url="$(jq -r .url <<< "$snap")"
+  [[ "$url" =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$ ]] || return 1
+  prepo="${BASH_REMATCH[1]}"; pnum="${BASH_REMATCH[2]}"
+  # 別のリポジトリの PR は読まない（子の記録の repo の PR だけ）
+  [ "$prepo" = "$(jq -r .repo <<< "$snap")" ] || return 1
+  pr="$(gh api "repos/$prepo/pulls/$pnum" 2>>"$errf")" || return 3
+  jq -e --arg r "$prepo" --arg b "$(jq -r .branch <<< "$snap")" \
+    '.merged == true and .base.repo.full_name == $r and .head.ref == $b' <<< "$pr" >/dev/null 2>&1 || return 1
+  es_modify "$f" "$WAIT_TURN_DEFS"'
+    if valid_input and .status != "done" and (.split_wait | type) == "object" and .split_wait.turn == turn_key
+      and turn_key == $snap.turn and .split_wait.url == $snap.url
+    then (if .stop == "stopped-seen" and .stop_turn == turn_key then . else .stop_uuid = "" | .stop_at = $now end)
+      | .stop = "stopped-seen" | .stop_turn = turn_key | .split_merged = turn_key | del(.split_wait)
+    else empty end' --argjson snap "$snap" >/dev/null 2>>"$errf" || rc=$?
+  case "$rc" in
+    0) echo "split-merged $n $url" >&2; return 0 ;;
+    4) return 1 ;;
+    *) return 3 ;;
+  esac
+}
+
 # wait の短い確認（#2010）。記録（epic-state の JSON）だけを読み、gh・会話ログ・LLM・orca を呼ばず、何も書かない。
 # 通常の確認が拾う候補（位置引数の子の新しい止まり・owner-away の条件・--watch-done の子の done の印）の子を空白区切りで出す。
 # 通常の確認のあと何も出ずに待ちに入る子（新しいセッションで再開した子など）も出るので、呼び側は待ちの初めの組と比べる
@@ -2884,7 +2956,7 @@ cmd_wait() {
     PARENT_TOP="$(toplevel)" || PARENT_TOP=""
   fi
 
-  local fails=0 n state closed failed marked stopped wsfail unrecorded still rec f seen away
+  local fails=0 n state closed failed marked stopped wsfail unrecorded still rec f seen away split
   # 長い待ちに入った時刻（SECONDS）。空は入っていない
   local lwstart="" pollfail
   # 止まりの JSON の置き場（子の引数を var_key にした名前で 1 ファイル。ポーリングごとに空にする）
@@ -2920,7 +2992,7 @@ cmd_wait() {
   NAP_KIDS="$*"; NAP_WATCH="$watch"; NAP_STOP="$watchstop"
   SECONDS=0
   while :; do
-    closed=""; failed=""; marked=""; stopped=""; unrecorded=""; away=""; wsfail=0; : > "$errf"
+    closed=""; failed=""; marked=""; stopped=""; unrecorded=""; away=""; split=""; wsfail=0; : > "$errf"
     for n in "$@"; do
       rec=""
       if [ -n "$PARENT_TOP" ] && child_record "$PARENT_TOP" "$n" 2>/dev/null; then rec="$ES_HIT"; fi
@@ -2975,6 +3047,12 @@ cmd_wait() {
           3) wsfail=1; continue ;;
           *) continue ;;
         esac
+        # 区切りの PR のマージ待ちが解けた子は split-merged だけを出す（stopped・owner-away には出さない。#2011）
+        detect_split_merged "$n" "$ES_HIT"
+        case $? in
+          0) split="$split $n"; continue ;;
+          3) wsfail=1 ;;
+        esac
         detect_stopped "$n" "$ES_HIT"
         case $? in
           0) stopped="$stopped $n" ;;
@@ -3001,12 +3079,13 @@ cmd_wait() {
       done
       stopped="$still"
     fi
-    if [ -n "$closed" ] || [ -n "$marked" ] || [ -n "$stopped" ] || [ -n "$unrecorded" ] || [ -n "$away" ]; then
+    if [ -n "$closed" ] || [ -n "$marked" ] || [ -n "$stopped" ] || [ -n "$unrecorded" ] || [ -n "$away" ] || [ -n "$split" ]; then
       [ -n "$closed" ] && echo "closed${closed}"
       [ -n "$marked" ] && echo "done${marked}"
       [ -n "$stopped" ] && echo "stopped${stopped}"
       [ -n "$unrecorded" ] && echo "unrecorded${unrecorded}"
       [ -n "$away" ] && echo "owner-away${away}"
+      [ -n "$split" ] && echo "split-merged${split}"
       exit 0
     fi
     pollfail=0
