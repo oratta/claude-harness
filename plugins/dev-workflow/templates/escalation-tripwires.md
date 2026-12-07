@@ -18,7 +18,7 @@
 - develop スキルの W（サブエージェント）は hook 注入を受けないため、W の指示書
   （skills/develop/references/roles/worker/common.md「昇格トリップワイヤー」）が同じ条件を return の契機として持つ。
 - このテンプレートは「いつ手を止めるか」だけを定義する。「どう実行するか」は発火先
-  （develop の本体、Workflow 実行の型 references/workflow-execution.md、/opsx:explore 等）が持つ。
+  （develop の本体、Workflow 実行の型 references/workflow-execution.md 等）が持つ。
   ここに実行手順を書き足さないこと。
 - 分ける基準は粒度計算の正本を参照する。
 - 閾値（失敗ループ・仕様の発明の「2 回」など）は初期値であり運用調整前提で、運用しながら調整してよい。
@@ -82,7 +82,7 @@
    その瞬間に1カウント）
    → 手を止める。埋めた決定を列挙し、
       - 決定が2〜3個で局所的 → [op:owner-ask](../references/develop-operations.md#op-owner-ask) で確認する
-      - 決定が構造に及ぶ（データモデル・フロー・スコープ） → /opsx:explore で壁打ちに戻す
+      - 決定が構造に及ぶ（データモデル・フロー・スコープ） → 手を止め、受け入れ条件付きの issue にして（issueify）主に返す
       - unmanned なら Discord でユーザーに質問し、issue に needs-approval を付けて
         経緯をコメントし、そのサイクルを終了する
 
