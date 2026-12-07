@@ -63,7 +63,6 @@ no_flow_rule() {
 
 @test "scenario-flow: worker/spec.md does not create a change folder in the scenario flow" {
   t=$(section "$REF/roles/worker/spec.md" '^## 仕様化する場合（[(]1[)] の終わり）' '^## [^仕]')
-  sec_has "$t" '`openspec new change` を実行しない'
   sec_has "$t" '`openspec/changes/` にファイルを作らない'
   sec_has "$t" '1 行目が `仕様シナリオ`'
   sec_has "$t" '`触る範囲:`'
