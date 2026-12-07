@@ -62,7 +62,7 @@ epic_comments=$(comments '{owner}/{repo}' "$epic") || exit 1
 notes=$(printf '%s' "$child_comments" | jq -r '.[] | '"$trusted"' | select((.body // "") | startswith("親エピックからの注意書き:")) | .body') || exit 1
 pr_notes=$(printf '%s' "$pr_comments" | jq -r '.[] | '"$trusted"' | .body, "---"') || exit 1
 bot_notes=$(printf '%s' "$pr_comments" | jq -r '.[] | select((.body // "") | startswith("🔒 **auto-merge 対象外（聖域パス接触）**")) | .body, "---"') || exit 1
-delegation=$(printf '%s' "$epic_comments" | jq -r '[.[] | '"$trusted"' | select((.body // "") | split("\n")[0] | rtrimstr("\r") == "主の委任: 論点なしの止まり")] | sort_by(.created_at) | last // empty | .body, .html_url') || exit 1
+delegation=$(printf '%s' "$epic_comments" | jq -r '[.[] | '"$trusted"' | select((.body // "") | split("\n")[0] | rtrimstr("\r") | . == "主の委任: 論点なしの止まり" or . == "主の委任: 禁止の一覧")] | sort_by(.created_at) | last // empty | .body, .html_url') || exit 1
 files=$(gh api --paginate "repos/$pr_repo/pulls/$pr_num/files" | jq -s '(add // []) | if length == 0 then empty else . end') || exit 1
 diff=$(gh pr diff "$pr_url") || exit 1
 pr_body=$(printf '%s' "$pr" | jq -r '.body, "ラベル:", (.labels[].name)') || exit 1
