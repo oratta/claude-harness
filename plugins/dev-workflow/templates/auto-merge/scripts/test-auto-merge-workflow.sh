@@ -165,7 +165,7 @@ else
   done
 fi
 
-# ── (1-c) 聖域とマージ条件の判定が大文字小文字を区別しない ──────────
+# ── (1-a2) 聖域とマージ条件の判定が大文字小文字を区別しない ──────────
 # 大文字小文字を区別しないファイルシステムでは .Claude/Settings.json も .claude/settings.json として
 # 読まれる。上の検査は grep -i で当てているので、workflow 側の grep が -i を落とすとすり抜ける。
 # workflow の中で "$SACRED" / "$MERGE_CONDITION" を当てる grep がすべて -i を持つことを確かめる。
