@@ -198,7 +198,9 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   printf '%s' "$s" | grep -F '| 待ち理由 |' | grep -qF '`区切りの PR のマージ`'
   printf '%s' "$s" | grep -F '| ラベルの付け先 |' | grep -qF '待ち理由が `区切りの PR のマージ` なら `なし`'
   printf '%s' "$s" | grep -F '投稿の順序' | grep -qF '`なし（親のマージ判断待ち）` と区切りの PR の URL'
-  printf '%s' "$s" | grep -F '主への案内' | grep -qF 'マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ'
+  l="$(printf '%s' "$s" | grep -F '主への案内')"
+  printf '%s' "$l" | grep -qF 'アクションの行を「マージしたら、このタブで『続けて』と打つ」にする'
+  printf '%s' "$l" | grep -qF 'エピックの子は、止まる前に `scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>` を呼び、アクションの行を「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」にする'
 }
 
 @test "handover (#1958): resume from a new session goes on to the rest after merge" {

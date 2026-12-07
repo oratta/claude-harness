@@ -226,11 +226,10 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
 
 # spec: split-pr-on-growth（ゲートは区切りの PR を写した受け入れ条件だけで判定する）
 @test "split PR: prepare judges only the copied criteria and fails criteria not in the original" {
-  P="${PLUGIN_DIR}/skills/pr-review-gate/stages/prepare.md"
-  grep -qF '本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR' "$P" || return 1
-  grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$P" || return 1
-  grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$P" || return 1
-  grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$P" || return 1
+  grep -qF '本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR' "$PREPARE" || return 1
+  grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$PREPARE" || return 1
+  grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$PREPARE" || return 1
+  grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$PREPARE" || return 1
 }
 
 @test "split PR: the unarchived declaration form is accepted only for Refs PRs" {
