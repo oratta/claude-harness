@@ -159,14 +159,14 @@ jobs:
           fi
 
           # ── 聖域パス（常に人間マージ）: パスベース判定。機械/LLM の意味判定に委ねない ──
+          # 聖域は「エージェントの権限とマージの条件を決めるファイル」だけ（権限の設定・ガードの hooks・
+          # マージの条件・常時注入の予算）。CLAUDE.md・rules/・スキル・手順書は普通のファイルとして通す（#2021）。
           # ディレクトリは**プレフィックス**で丸ごと聖域にする（個別ファイル名を列挙しない。
           # 列挙式だと新規ファイル追加＝ci.yml の隣に別の workflow を置く等で素通りできる）。
-          # docs/agent-loop* は将来ディレクトリに割れても効くよう `.md` とサブディレクトリの両方を見る。
-          # 【展開時に差し替え】リポ固有の憲法 doc があればここに足す（例: `|^docs/burn-mode(\.md$|/)`）。
+          # .claude/ は権限の設定（settings*.json）とガードの hooks（.claude/hooks/）だけ。
           # 足したら scripts/test-auto-merge-workflow.sh の must-match リストにも同じパスを足すこと。
           #
           # claude-harness 固有の聖域（このリポは全プロジェクトのエージェント統治物件を配布する側）:
-          #   rules/                                    … 全プロジェクトに配られるグローバル指示（CLAUDE.md 相当）
           #   plugins/*/hooks/                          … セッションで自動実行されるフック（自己統治物件）
           #   plugins/dev-workflow/skills/pr-review-gate/ … agent-review:passed を発行するゲートの定義そのもの
           #   plugins/dev-workflow/templates/auto-merge/  … 各リポに展開されるマージロボットの原本
@@ -178,7 +178,7 @@ jobs:
           # hook の経路に無い ci-watch.sh などまで人間マージになる）。列挙の漏れは scripts/test-auto-merge-workflow.sh が
           # 全 plugins/*/hooks/hooks.json の command と突き合わせて CI で落とす。補助ファイルは手で選ぶので検査は拾わない。
           # >>> sacred-paths
-          SACRED='^\.github/workflows/|^\.claude/|(^|/)CLAUDE\.md$|^docs/agent-loop[^/]*(\.md$|/)|^rules/|^plugins/[^/]+/hooks/|^plugins/dev-workflow/skills/pr-review-gate/|^plugins/dev-workflow/templates/auto-merge/|^tests/injection-budget\.txt$|^plugins/capability-registry/scripts/(browser-guard\.sh|secret-guard\.sh|secret-guard\.py)$|^plugins/cost-ledger/scripts/(backfill\.sh|gate-report\.sh|ledger-hook\.sh)$|^plugins/statusline/scripts/statusline-update-hook\.sh$|^plugins/dev-workflow/scripts/(session-tripwires\.sh|team-mode-warning\.sh|develop-compact-reread\.sh|prompt-tripwires-refresh\.sh|unclear-reply-rephrase\.sh|agent-model-guard\.sh|context-tripwire\.sh|git-destructive-guard\.sh|git-guard-base-write-guard\.sh|rm-permission-guard\.sh|subagent-start-context\.sh|subagent-stop-guard\.sh|model-switch-recache-notice\.sh|owner-message-number-check\.sh|epic-child-state\.sh|unattended-ask-guard\.sh|git-guard-scratchpad\.py|usage_view\.py)$|^plugins/worktree/scripts/(wt-create-hook\.sh|wt-setup-guard\.sh|session-proc-mark\.sh|dev-dir-env-check\.sh|session-proc-end\.sh)$'
+          SACRED='^\.github/workflows/|^\.claude/(settings[^/]*\.json$|hooks/)|^plugins/[^/]+/hooks/|^plugins/dev-workflow/skills/pr-review-gate/|^plugins/dev-workflow/templates/auto-merge/|^tests/injection-budget\.txt$|^plugins/capability-registry/scripts/(browser-guard\.sh|secret-guard\.sh|secret-guard\.py)$|^plugins/cost-ledger/scripts/(backfill\.sh|gate-report\.sh|ledger-hook\.sh)$|^plugins/statusline/scripts/statusline-update-hook\.sh$|^plugins/dev-workflow/scripts/(session-tripwires\.sh|team-mode-warning\.sh|develop-compact-reread\.sh|prompt-tripwires-refresh\.sh|unclear-reply-rephrase\.sh|agent-model-guard\.sh|context-tripwire\.sh|git-destructive-guard\.sh|git-guard-base-write-guard\.sh|rm-permission-guard\.sh|subagent-start-context\.sh|subagent-stop-guard\.sh|model-switch-recache-notice\.sh|owner-message-number-check\.sh|epic-child-state\.sh|unattended-ask-guard\.sh|git-guard-scratchpad\.py|usage_view\.py)$|^plugins/worktree/scripts/(wt-create-hook\.sh|wt-setup-guard\.sh|session-proc-mark\.sh|dev-dir-env-check\.sh|session-proc-end\.sh)$'
           # <<< sacred-paths
 
           # ── マージ条件そのもののパス（SACRED の部分集合）──
@@ -383,7 +383,7 @@ jobs:
                   continue
                 fi
                 gh api "repos/$REPO/issues/$N/labels" -f "labels[]=human-merge" >/dev/null
-                gh pr comment "$N" --repo "$REPO" --body "🔒 **auto-merge 対象外（聖域パス接触）**: 憲法・判定ルール側のファイルに変更が含まれるため、人間のマージ判断が必要です（\`human-merge\` を付与）。対象: ${SACRED_LIST}（条件の一覧: docs/auto-merge.md）"
+                gh pr comment "$N" --repo "$REPO" --body "🔒 **auto-merge 対象外（聖域パス接触）**: エージェントの権限・マージの条件を決めるファイルに変更が含まれるため、人間のマージ判断が必要です（\`human-merge\` を付与）。対象: ${SACRED_LIST}（条件の一覧: docs/auto-merge.md）"
                 echo "聖域接触: human-merge を付与してスキップ（${SACRED_LIST}）"
                 continue
               fi

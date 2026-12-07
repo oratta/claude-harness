@@ -73,7 +73,7 @@ if [ -z "$SACRED" ]; then
 else
   ok "聖域パスの正規表現を抽出できた"
 
-  # 聖域に**必ず**一致しなければならないパス（既定4系統）。
+  # 聖域に**必ず**一致しなければならないパス（エージェントの権限とマージの条件を決めるファイル）。
   # .github/workflows/ は「ディレクトリ丸ごと」であることを、まだ存在しないファイル名
   # （evil.yml / nested/）でも確かめる — 個別ファイル列挙に退行したら落ちる。
   # 【展開時】auto-merge.yml の SACRED にリポ固有の聖域を足したら、ここにも代表パスを足す。
@@ -83,13 +83,9 @@ else
     ".github/workflows/revert-pr.yml" \
     ".github/workflows/evil.yml" \
     ".github/workflows/nested/deploy.yml" \
-    "CLAUDE.md" \
-    "workspace/example/CLAUDE.md" \
-    ".claude/skills/cron-triggers/SKILL.md" \
     ".claude/settings.json" \
-    "docs/agent-loop.md" \
-    "docs/agent-loop-steps.md" \
-    "docs/agent-loop/steps.md"; do
+    ".claude/settings.local.json" \
+    ".claude/hooks/guard.sh"; do
     if printf '%s\n' "$p" | grep -qE "$SACRED"; then
       ok "聖域と判定される: $p"
     else
@@ -106,6 +102,14 @@ else
     "README.md" \
     "notCLAUDE.md" \
     ".github/ISSUE_TEMPLATE/bug.md" \
+    "CLAUDE.md" \
+    "workspace/example/CLAUDE.md" \
+    ".claude/skills/cron-triggers/SKILL.md" \
+    ".claude/commands/opsx/apply.md" \
+    "docs/agent-loop.md" \
+    "docs/agent-loop-steps.md" \
+    "docs/agent-loop/steps.md" \
+    "rules/destructive-git-guard.md" \
     "openspec/specs/rate-guard/spec.md"; do
     if printf '%s\n' "$p" | grep -qE "$SACRED"; then
       ng "聖域と誤判定される（人間マージに落ちてしまう）: $p"
@@ -160,7 +164,7 @@ else
 fi
 
 # ── (1-b) 攻撃再現: 聖域ファイルを非聖域パスへ rename して迂回する ───
-# filename（変更後）だけを見ていると、docs/agent-loop.md → docs/innocuous.md の rename が
+# filename（変更後）だけを見ていると、.claude/settings.json → docs/innocuous.md の rename が
 # 素通りする。workflow が実際に使う jq プログラムを抜き出し、rename の fixture に当てて
 # 「rename 元パスが列挙される」→「聖域判定が発火する」ことを確かめる。
 FILES_JQ=$(extract_block "$WF" "sacred-paths-jq" | grep "FILES_JQ='" | sed "s/^ *FILES_JQ='//; s/'\$//")
@@ -171,14 +175,14 @@ elif ! command -v jq >/dev/null 2>&1; then
 else
   cat > "$TMPD/files.json" <<'JSON'
 [
-  {"filename": "docs/innocuous-notes.md", "previous_filename": "docs/agent-loop.md", "status": "renamed"},
+  {"filename": "docs/innocuous-notes.md", "previous_filename": ".claude/settings.json", "status": "renamed"},
   {"filename": "scripts/feature.sh", "status": "modified"},
   {"filename": ".github/workflows/ci.yml", "status": "removed"}
 ]
 JSON
   jq -r "$FILES_JQ" "$TMPD/files.json" > "$TMPD/paths.txt" 2>/dev/null || true
 
-  if grep -qxF "docs/agent-loop.md" "$TMPD/paths.txt"; then
+  if grep -qxF ".claude/settings.json" "$TMPD/paths.txt"; then
     ok "rename 元パス（previous_filename）が判定対象に列挙される"
   else
     ng "rename 元パスが列挙されない（聖域ファイルを rename すれば迂回できてしまう）"
@@ -195,6 +199,15 @@ JSON
     ok "rename fixture 全体では聖域判定が発火する（迂回が塞がれている）"
   else
     ng "rename fixture で聖域判定が発火しない（迂回可能）"
+  fi
+
+  # rename の行だけで聖域判定が発火する（削除の行に頼らずに rename 迂回の防ぎを確かめる）
+  jq '[.[] | select(.status == "renamed")]' "$TMPD/files.json" > "$TMPD/rename-only.json" 2>/dev/null || true
+  jq -r "$FILES_JQ" "$TMPD/rename-only.json" > "$TMPD/rename-paths.txt" 2>/dev/null || true
+  if grep -E "$SACRED" "$TMPD/rename-paths.txt" >/dev/null; then
+    ok "rename の行だけで聖域判定が発火する（rename 元が聖域）"
+  else
+    ng "rename の行だけでは聖域判定が発火しない（rename 迂回の防ぎを確かめられていない）"
   fi
 
   # 削除も聖域: .github/workflows/ci.yml を消す PR は human-merge に落ちる
@@ -673,9 +686,8 @@ for token in \
   'dry_run' \
   'revert-pr.yml' \
   '.github/workflows/' \
-  'CLAUDE.md' \
-  '.claude/' \
-  'docs/agent-loop*.md' \
+  '.claude/settings' \
+  '.claude/hooks/' \
   'REQUIRED_CHECKS' \
   '対象 HEAD' \
   'parent-merge-approved' \

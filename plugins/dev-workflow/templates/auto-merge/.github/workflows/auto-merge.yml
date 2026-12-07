@@ -161,11 +161,13 @@ jobs:
           # ── 聖域パス（常に人間マージ）: パスベース判定。機械/LLM の意味判定に委ねない ──
           # ディレクトリは**プレフィックス**で丸ごと聖域にする（個別ファイル名を列挙しない。
           # 列挙式だと新規ファイル追加＝ci.yml の隣に別の workflow を置く等で素通りできる）。
-          # docs/agent-loop* は将来ディレクトリに割れても効くよう `.md` とサブディレクトリの両方を見る。
-          # 【展開時に差し替え】リポ固有の憲法 doc があればここに足す（例: `|^docs/burn-mode(\.md$|/)`）。
+          # 聖域は「エージェントの権限とマージの条件を決めるファイル」だけ。既定は .github/workflows/ と
+          # .claude/ のうち権限の設定（settings*.json）とガードの hooks（.claude/hooks/）。CLAUDE.md・スキル・
+          # 手順書は普通のファイルとして通す。
+          # 【展開時に差し替え】リポ固有の権限・マージの条件を決めるファイルがあればここに足す（例: ガードのスクリプト）。
           # 足したら scripts/test-auto-merge-workflow.sh の must-match リストにも同じパスを足すこと。
           # >>> sacred-paths
-          SACRED='^\.github/workflows/|^\.claude/|(^|/)CLAUDE\.md$|^docs/agent-loop[^/]*(\.md$|/)'
+          SACRED='^\.github/workflows/|^\.claude/(settings[^/]*\.json$|hooks/)'
           # <<< sacred-paths
 
           # ── マージ条件そのもののパス（SACRED の部分集合）──
@@ -371,7 +373,7 @@ jobs:
                   continue
                 fi
                 gh api "repos/$REPO/issues/$N/labels" -f "labels[]=human-merge" >/dev/null
-                gh pr comment "$N" --repo "$REPO" --body "🔒 **auto-merge 対象外（聖域パス接触）**: 憲法・判定ルール側のファイルに変更が含まれるため、人間のマージ判断が必要です（\`human-merge\` を付与）。対象: ${SACRED_LIST}（条件の一覧: docs/auto-merge.md）"
+                gh pr comment "$N" --repo "$REPO" --body "🔒 **auto-merge 対象外（聖域パス接触）**: エージェントの権限・マージの条件を決めるファイルに変更が含まれるため、人間のマージ判断が必要です（\`human-merge\` を付与）。対象: ${SACRED_LIST}（条件の一覧: docs/auto-merge.md）"
                 echo "聖域接触: human-merge を付与してスキップ（${SACRED_LIST}）"
                 continue
               fi
