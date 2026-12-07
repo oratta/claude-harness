@@ -7,7 +7,7 @@ W は**このファイルと、`段:` が指す段のファイル**（`worker/sp
 ## W がしないこと
 
 - **worktree を切らない。** worktree は本体が用意済み（本体が対象専用の worktree にいるか、[op:workspace-prepare](../../../../../references/develop-operations.md#op-workspace-prepare) の worktree 分離 で spawn されている）。セットアップ（`.env` コピー等）は worktree プラグインの [op:workspace-prepare](../../../../../references/develop-operations.md#op-workspace-prepare) の作成時処理 / [op:context-refresh](../../../../../references/develop-operations.md#op-context-refresh) の起動時処理 hooks が担うので、W は判定も [op:workspace-prepare](../../../../../references/develop-operations.md#op-workspace-prepare) 実行もしない
-- **サブエージェントを spawn しない。** 仕様レビュー（R1）・PR レビュー（G）・レビュアーは本体が起こす。W は artifact を作ったら本体に return し、再開を待つ
+- **サブエージェントを spawn しない。** 仕様レビュー（R1）・PR レビュー（G）・レビュアーは本体が起こす。W は仕様シナリオを投稿したら本体に return し、再開を待つ
 - **本体の判断を先取りしない。** 分割判定・昇格トリップワイヤーの発火は return で報告し、次に何をするかは本体が決める
 
 ## 一時ファイルを消すときの書き方（W・G・レビュアー共通の正本）

@@ -23,7 +23,7 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 
 - **本体は Edit でコードを書かない。** テスト・実装・仕様は W が編集する。例外は軽い通し方だけ（`references/light-path.md`）。
 - **本体はレビューを代行しない。** R1・G・レビュアーは本体が別コンテキストで起こす。W に孫の spawn を指示しない。
-- 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) archive＋PR＋仕様宣言（工程名。archive はせず Draft PR と仕様宣言を書く） → G。仕様化しない場合と軽い通し方の例外は「1 ループ」と `references/light-path.md` に従う。
+- 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」。archive はせず、紙に決まりを足して Draft PR と仕様宣言を書く） → G。仕様化しない場合と軽い通し方の例外は「1 ループ」と `references/light-path.md` に従う。
 - コンパクト後も、操作前に本文の該当節と正本を必ず Read し直す。spawn・再開・Codex 委譲前は `references/pr-token-budget.md`、G の結果は Status 表、W の空 return・通常 return 内の拒否報告は `references/worker-recovery.md`、役割の起動・再開は plugin の `references/codex-develop.md` が入口。
 - **起動時に必ず読むのは `skills/develop/SKILL.md`・`commands/develop.md`・`references/codex-develop.md`（plugin ルートから）の 3 ファイルだけ。** ほかの参照文書は、読むと定めた節の条件が成立した時点で、その節が範囲を定めていればそこだけ（ファイル全体と定めていれば全体）を読み、条件の成立前にまとめて `cat` しない。各節が定める Read・確認（工程直前の読み直し・コンパクト後の読み直し・注意書きコメントの投稿者確認・主の返事の引き継ぎ確認）は条件が成立した時点で従来どおり行い、この 4 つの規則はそれらを省く理由にならない。
 - **本体は、親エピックの本体にも、W を起こす前に対象リポジトリのソース・テスト・差分の中身を読んで調べない。** 要る調査は W かサブエージェントに任せる。軽い通し方と、既存の節が定める作業ツリー・HEAD の状態の確認（有無と一致の確かめ）は除く。
@@ -127,7 +127,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       （記録先の本文と関連コメントは本体が入力文に貼って渡す。エピックの子ならエピックの本文も）
       R1 を起こすときは（当て直しを含む）エピックの本文（エピックの子でなければ記録先の本文）の節 `## 条件の答え` の行を依頼文に入れ、エピックの子ならエピックの番号も書く
       BLOCKER に `条件の問い:` がある・2 周目以降の周の終わりに BLOCKER が残った・NOTE に `後で成り立つ:` の行があるときは、W の再開と直し方の判定の前に `references/fix-check.md` を Read し、その節「残った指摘の条件を確かめる」を通す（成り立つ予定が無い指摘は判定に回さず捨てる）
-      REQUEST_CHANGES → W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開指示に `段: spec`）して artifact を修正 → R1 を再開して差分再レビュー
+      REQUEST_CHANGES → W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開指示に `段: spec`）して仕様シナリオを直して投稿し直させる → R1 を再開して差分再レビュー
       （既定 2 周＝初回＋差分 1 回。2 周目以降の周の終わりに BLOCKER が残れば、`references/fix-check.md` を Read し、その節「レビューの周を主に聞かずに続ける（直し方の判定）」の判定を通す。
        残った BLOCKER がすべて直し方が決まっているもので PR トークン上限の内側（`pr-token-budget.sh` が exit 2 でない）なら、主に聞かず次の周を回す（W を `段: spec` で再開 → R1 に差分再レビュー。その周の R1 の結果を受け取ったら、`references/fix-check.md` の「続行と事後報告」の書式で事後報告を記録先に投稿する）。
        方針の選び直しが要るなら needs-approval を付けて本体がオーナーに 1 アクションで依頼し、`references/handover.md` どおり引き継ぎを残す）
@@ -141,7 +141,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
            → return「工程完了: archive＋PR＋仕様宣言」（PR #N と仕様宣言のコメント URL を載せる）
       (3a) の `画面確認: 不要` なら V を起こさず (3b) へ。`画面確認: 要る — <開く URL か起動手順> / <見る点>` なら `../../references/codex-develop-exceptions.md` を必ず Read、`request --request-kind visual-check` を通す。起動不可も実行不能。理由を (3b) の W に渡す。許可時だけ V を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `general-purpose`）・返却 model、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。W の行と worktree パスを渡し、`isolation` は付けない。
            V の合格は観測を (3b) の W に渡す。不合格なら (3a) に戻し、同じ画面確認の 2 回目の不合格は本体が失敗ループと数える。実行不能なら理由を (3b) の W に渡し、画面証拠は書かずゲートの保留経路へ進む。V は再開せず、再確認は新しい V を起こす。
-      (3) をこれより細かく切らない（`tasks.md` の項目単位や「実装／verify／archive／PR／仕様宣言」の 5 段にしない）。
+      (3) をこれより細かく切らない（仕様シナリオの項目単位や「実装／verify／archive／PR／仕様宣言」の 5 段にしない）。
            手渡しが 1 回起きるたびに、後任は指示書と正本の節を読み直し、記録先を取り直し、`git status` / `git diff` でファイルの現状を確認する固定分を払う。
            この固定分は工程の大きさによらないので、区切りを増やすほど 1 区切りあたりの実質作業比が下がる。
            区切りが実装の途中に落ちると、後任は Red のまま止まったテストから再出発し、前任の設計意図を再発明する危険が最も高い地点で交代する
@@ -269,7 +269,7 @@ W・R1 の起動指示の実行モードには interactive と書く（channel �
 
 ## 上流の壁打ち（`/opsx:explore`）を呼ばない理由
 
-このスキルは規模が大きくても、上流の壁打ち（openspec の `/opsx:explore`。まだ形になっていない曖昧な要望を、対話で質問しながら実装可能な単位に分解し、相互矛盾がないか確認する工程）を内部から呼ばない。このスキルが扱う依頼（issue・受け入れ条件付きの会話依頼・エピックの子）は既にその「ほぐす作業」が終わった状態にある。複数 change が必要なら記録先の記述を根拠に分割すれば足りる（`references/epic.md` のエピックの作り方）。`/opsx:explore` は issue の体裁を成す前の構想専用として切り離し、その出口（`/opsx:new` / `/opsx:ff`）からこのスキルに入る。
+このスキルは規模が大きくても、上流の壁打ち（openspec の `/opsx:explore`。まだ形になっていない曖昧な要望を、対話で質問しながら実装可能な単位に分解し、相互矛盾がないか確認する工程）を内部から呼ばない。このスキルが扱う依頼（issue・受け入れ条件付きの会話依頼・エピックの子）は既にその「ほぐす作業」が終わった状態にある。複数 change が必要なら記録先の記述を根拠に分割すれば足りる（`references/epic.md` のエピックの作り方）。`/opsx:explore` は issue の体裁を成す前の構想専用として切り離し、その出口は、構想を issue（受け入れ条件付き）にしてからこのスキルに入ることである（変更フォルダを先に作らない）。
 
 ## その他の正本
 

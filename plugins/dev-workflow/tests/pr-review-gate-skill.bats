@@ -691,7 +691,7 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
   has_all "$row" '直さないと受け入れ条件を満たせないか' '例外 3 種に当たるか'
   a="$(nonblocking_para '段 A（')"
   # 受け入れ条件の範囲は順 2 と同じ
-  has_all "$a" '直さないと受け入れ条件（記録先の受け入れ条件、またはこの PR の change の delta spec' \
+  has_all "$a" '直さないと受け入れ条件（記録先の受け入れ条件、またはシナリオ・紙' \
     '順 2 と同じ範囲' '安全機構の穴' 'データ破壊' '無言の機能不全' \
     '今の PR で直さず段 B から当てる'
   # 古い定義（触ったファイルの中で直せるなら直す）が残っていない
@@ -700,7 +700,7 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
 
 @test "acceptance scope (#1389): proposals for new parts are out of scope at any size, except the three exceptions" {
   a="$(nonblocking_para '段 A（')"
-  has_all "$a" '受け入れ条件も delta spec も求めていない新しい部品・機能を足す提案は、行数によらず範囲外' \
+  has_all "$a" '受け入れ条件も仕様シナリオも求めていない新しい部品・機能を足す提案は、行数によらず範囲外' \
     '今の PR で直せるのは例外 3 種に当たるときだけ'
 }
 
@@ -729,10 +729,10 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
 @test "acceptance scope (#1389): records name the acceptance criterion or the exception for stages A and row 4" {
   a="$(nonblocking_para '段 A（')"
   r="$(nonblocking_para '振り分けの記録')"
-  has_all "$a" '要る受け入れ条件の ID か delta spec の要件名、または当たる例外 3 種のどれか'
-  has_all "$r" '要る受け入れ条件の ID か delta spec の要件名、または当たる例外 3 種のどれか'
+  has_all "$a" '要る受け入れ条件の ID か仕様シナリオの名前、または当たる例外 3 種のどれか'
+  has_all "$r" '要る受け入れ条件の ID か仕様シナリオの名前、または当たる例外 3 種のどれか'
   ret="$(grep -F '仕分け（指摘を受け取ったすべての周の return で必須' "$TRIAGE")"
-  has_all "$ret" '段 A は「この PR で直す」と、要る受け入れ条件の ID か delta spec の要件名、または当たる例外 3 種のどれか' \
+  has_all "$ret" '段 A は「この PR で直す」と、要る受け入れ条件の ID か仕様シナリオの名前、または当たる例外 3 種のどれか' \
     '順 4 は W の記録「受け入れ条件の外・その場で直した・直し方 N 行」と当たる例外 3 種のどれか'
   row4="$(triage_row_section 4)"
   has_all "$row4" 'G は仕分け欄に、当てた例外 3 種のどれかもあわせて書く'
@@ -776,7 +776,7 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
   entry="$(awk '/^## 入口/{f=1;next} /^## /{f=0} f' "$REVIEWER_BRIEF")"
   has_all "$entry" '区画の有無によらず' '記録先の受け入れ条件の全文'
   blk="$(reviewer_block)"
-  has_all "$blk" '受け入れ条件の要否: `要る: <受け入れ条件 ID または delta spec の要件名>`' '`要らない`' \
+  has_all "$blk" '受け入れ条件の要否: `要る: <受け入れ条件 ID または仕様シナリオの名前>`' '`要らない`' \
     '行数によらず `要らない` にする' '`要らない` の指摘も省かない' \
     '例外 3 種に当たることは根拠の欄に書く'
   # 根拠は引用か例外 3 種のどれかで、引用できても例外 3 種なら併記する
@@ -2429,7 +2429,7 @@ end_cond_para() { grep -F '**周の終わりの止める指摘の条件**' "$TRI
 
 @test "end-of-round condition (#1486): the three guards are written" {
   p="$(end_cond_para)"
-  for k in 'この PR が触れる openspec の spec（change の delta spec を含む）の文がその場面の振る舞いを求めている' '主が順 5 で「この PR で直す」と答えた指摘' '`## 条件の答え`' 'change の artifact に書かれた想定は根拠にしない'; do
+  for k in 'この PR が触れる仕様（仕様シナリオと紙）の文がその場面の振る舞いを求めている' '主が順 5 で「この PR で直す」と答えた指摘' '`## 条件の答え`' '仕様シナリオに書かれた想定は根拠にしない'; do
     echo "$p" | grep -qF "$k" || { echo "lacks: $k"; return 1; }
   done
 }
