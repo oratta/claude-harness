@@ -1,0 +1,29 @@
+# dev-workflow のエピックの子の見張りと返事
+
+## 目的
+
+エピックの親が `epic-dispatch.sh wait` で子を見張り、主が子のタブに戻って打たなくても、止まった子に返事や続きを送れるようにするための決まり。
+
+## 壊してはいけない決まり
+
+- 区切りの PR のマージ待ちの子は `mark split-wait <N> <PR の URL>` で、PR の URL と今の `turn_input` の組を記録に残す。ターンの送り手によらず書け、ターンの記録が無ければ `skipped <N> no-turn`、PR の URL でなければ使い方の誤り。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「mark split-wait: writes the PR URL and the current turn whoever sent the turn」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「mark split-wait: no turn yet is skipped, a URL that is not a PR is a usage error」
+- `wait --watch-stopped` は、記録の組が今の組で PR がマージ済みのときだけ `split-merged <N>` を出し（stderr に `split-merged <N> <PR の URL>`）、記録を受領済みの止まりにして、その子を `stopped`・`owner-away` に出さない。そのあと `reply --as parent` は `not-stopped` にならず送れる。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: a merged split PR of the current turn wakes the parent and reply --as parent is sent」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: comes after done, stopped and owner-away, and a received stop is not repeated」
+- マージ前（open・マージされずに閉じた）の PR では何も出さず記録を変えない。組が古いときは PR を読まない（`gh` を呼ばない）。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: an open or unmerged split PR sends nothing and leaves the record」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: a split wait of an older turn does not read the PR」
+- `split-merged` の判定が拾う誤りは、マージされていない PR・別の子や別のリポジトリの PR（URL の repo が記録の repo と違う、または PR の head が子のブランチでない）・古い組で続きを送ること。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: a PR of another repository or another branch is not taken」
+- 印の無い子のマージ済みの `Refs` の PR では、`gh pr` を呼ばず、issue が open のあいだ枠を使い続け `closed` を出さない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「launch: a child whose split PR alone is merged keeps its slot while the issue is open」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait: a child whose split PR alone is merged is not reported closed while the issue is open」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait: the final PR closing the child issue reports closed exactly once」
+- 手順書は、エピックの子に `mark split-wait` と「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」を、親に `split-merged` を受けたら `reply --as parent` で続きを送ることを書く。テスト: plugins/dev-workflow/tests/develop-skill.bats「pr split (#1958): loop end does not mark on a split PR merge and asks for the signal」 テスト: plugins/dev-workflow/tests/develop-skill.bats「split merged (#2011): the parent sends the go-on to the child on split-merged」
+- 親の返事待ちの子は `状態: 主の返事待ち — …` で終え、親が直接送るときも本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする。そのターンの止まりは `stopped` になり、`reply` で送れる。テスト: plugins/dev-workflow/tests/develop-skill.bats「parent wait state line (#1953): a child waiting for the parent ends with the owner-wait state line」 テスト: plugins/dev-workflow/tests/develop-skill.bats「parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「parent-started waiting (#1953, #1998): a parent's reply or direct send ending in owner-wait is stopped and repliable」
+- 主が子のタブで打ったターンの止まりは `stopped` にせず、`owner-away` で知らせるだけにする。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped」
+- 止まっていない子への `notify-closed` の送信の失敗は `skipped <N> busy`（exit 0）で、止まっている子への失敗は `failed <N> <段>` のまま。どちらもエピックに投稿しない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「notify-closed: a failing send to a child that is not stopped is skipped busy and nothing is posted」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「notify-closed: a failing send to a stopped child stays failed」
+
+## 守らないもの
+
+- 子が `mark split-wait` に書く URL は子の申告で、偽の URL を書く子は守らない
+- 親が見張っていないあいだにマージされた PR・子が止まる前にマージされた PR・主が子のタブで打ったターンの `split_wait` は、続きを送ってよい入力として通す
+- 穴が見つかるたびに塞ぎ切ることは完了条件にしない
+
+## 入口
+
+- plugins/dev-workflow/scripts/epic-dispatch.sh
+- plugins/dev-workflow/skills/develop/references/epic-stop.md
+- plugins/dev-workflow/skills/develop/references/epic-child-stop.md
