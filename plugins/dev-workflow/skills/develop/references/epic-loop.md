@@ -68,7 +68,7 @@
 | `launch` | `launched`・`skipped`・`deferred` | `failed`（手順 6）、exit 1 で `failed` の行が無いとき |
 | `reply` | `sent`・`relaunched`・`skipped <N> not-stopped`（手順 6） | `failed` |
 | `notify-closed` | `notified`・`skipped`・`unrecorded`（エピックに 1 行を残す） | `failed` |
-| `wait` | `closed`・`done`・`unrecorded`・`timeout`（手順 5） | `stopped`（手順 8）・`owner-away`（`references/epic-stop.md` の owner-away の節）・`expired`（手順 9）・`error` |
+| `wait` | `closed`・`done`・`unrecorded`・`timeout`（手順 5）・`split-merged`（手順 10） | `stopped`（手順 8）・`owner-away`（`references/epic-stop.md` の owner-away の節）・`expired`（手順 9）・`error` |
 | `reap` | `reaped`・`gone`・`kept`（手順 3 で本体が確かめる） | exit 1 |
 | `adopt` | `adopted`・`skipped`・`none`・`failed <N> ambiguous`／`state-unreadable` | 理由の無い `failed`、stdout が空の exit 1 |
 | `dismiss`・`told` | `dismissed`・`told`・`skipped <N> not-stopped`・`skipped <N> uuid-mismatch`（手順 8） | `failed <N>`（手順 6） |
@@ -87,6 +87,8 @@
 依存待ちは上の照合で先に扱う。残った主の返事待ちについて、8 の停止処理はここでは行わない。`stopped` または `pending` の処理前に `references/epic-stop.md` の手順 8 を読む。
 
 9. `expired <N>...` で起こされたら（主に伝え済みの止まりだけが残ったまま、`EPIC_DISPATCH_OWNER_WAIT_SEC` 秒（既定 12 時間）主の返事が無かった）、子を調べ直さず、返事を送らず、`wait` を掛けない。`reply-after-idle.md`「親への適用」の項目で再開の記録（起床理由は `expired <N>...`）をエピックに追記し、主に 1 通だけ「見張りを止めた。子 #N の問いに子のタブで答えたら、`/develop <エピック番号>` で親を再開する」と伝えてターンを終える（下の **待ちをやめてよい条件** の (f)）。記録に失敗したら再開できるとは伝えず、エラーと未保存の内容を主に示して止まる。
+
+10. `split-merged <N>...` で起こされたら（子が `mark split-wait` で残した区切りの PR が、子の同じターンのうちにマージされた。`wait` は記録を受領済みの止まりにしてあり、その子を `stopped`・`owner-away` に出さない）、子ごとに `scripts/epic-dispatch.sh reply --as parent <エピック番号> <N> '<区切りの PR の URL> がマージされた。handover.md の区切りの PR のマージの分岐から続ける'` を [op:child-session](../../../references/develop-operations.md#op-child-session) で 1 回送る（PR の URL は `wait` の stderr の `split-merged <N> <PR の URL>` の行から取る。読めなければ子 issue に `Refs` で参照したマージ済みの PR）。主に頼まず、主は子のタブで何も打たない。`sent`・`relaunched` なら手順 2 の `wait` に戻り、`failed` は手順 6 で扱う。エピックの子 issue の閉じた数には数えない（子の完了は issue の closed で 1 回だけ数える）
 
 `closed` で起こされたときの確認では、エピックに `後で別に起動するエピック: #N` の行がある子を動いている子から外す（起動前にも外すが念のため。子エピックは閉じず待ち続けになる）。
 

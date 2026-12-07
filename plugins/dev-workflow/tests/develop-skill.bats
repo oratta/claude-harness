@@ -2389,7 +2389,9 @@ split_section() { awk '/^### 動いている時の PR の区切り/{f=1} /^## /{
 @test "pr split (#1958): ask the owner to merge with a handover and a go-on signal" {
   l="$(split_section | grep -F '6. マージを待って止まるとき')"
   for k in 'エピックの子が親のマージ判断を待つとき' '待ち理由 `区切りの PR のマージ`' 'ラベルの付け先 `なし`' '`段: implement`' \
-    'マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ'; do
+    'エピックの子でないセッションは「マージしたら、このタブで『続けて』と打つ」' \
+    '`scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>`' \
+    'アクションの行に「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」と書く'; do
     printf '%s' "$l" | grep -qF "$k" || { echo "missing: $k"; return 1; }
   done
 }
@@ -2409,7 +2411,10 @@ split_section() { awk '/^### 動いている時の PR の区切り/{f=1} /^## /{
   s="$(section 'ループの終わり')"
   printf '%s' "$s" | grep -qF '記録先を閉じる PR（本文の最初の参照が `Closes` か `Fixes`）がマージ済みなら'
   printf '%s' "$s" | grep -qF '区切りの PR（最初の参照が `Refs`）のマージでも呼ばず、残りの項目へ進む'
-  printf '%s' "$s" | grep -F '区切りの PR のマージを頼むときはこの決まりを当てず' | grep -qF '「マージしたら、このタブで『続けて』と打つ」と頼む'
+  l="$(printf '%s' "$s" | grep -F '区切りの PR のマージを頼むときはこの決まりを当てず')"
+  printf '%s' "$l" | grep -qF 'エピックの子でないセッションは「マージしたら、このタブで『続けて』と打つ」と頼む'
+  printf '%s' "$l" | grep -qF 'ターンの送り手（主・親・起動時の指示）によらず止まる前に `scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>` を呼び'
+  printf '%s' "$l" | grep -qF '「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」と頼み、「このタブで『続けて』と打つ」と書かない'
 }
 
 # #1958: 区切りで PR トークン上限の基準を移す
@@ -2458,7 +2463,17 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
 @test "pr split gate (#1958): ci-watch asks for the go-on signal for a split PR" {
   l="$(grep -F 'マージしたらこのタブは放っておいてよい' "${PLUGIN_DIR}/references/ci-watch.md")"
   printf '%s' "$l" | grep -qF '区切りの PR（本文の最初の参照が `Refs`）は例外'
-  printf '%s' "$l" | grep -qF '「マージしたら、このタブで『続けて』と打つ」と頼む'
+  printf '%s' "$l" | grep -qF '`scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>` を呼んでから、「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」と頼む'
+  printf '%s' "$l" | grep -qF 'エピックの子でないセッションの区切りの PR は、今までどおり「マージしたら、このタブで『続けて』と打つ」と頼む'
+}
+
+@test "split merged (#2011): the parent sends the go-on to the child on split-merged" {
+  f="${SKILL_DIR}/references/epic-loop.md"
+  grep -F '| `wait` |' "$f" | grep -qF '`split-merged`（手順 10）'
+  l="$(grep -F '10. `split-merged <N>...` で起こされたら' "$f")"
+  printf '%s' "$l" | grep -qF "\`scripts/epic-dispatch.sh reply --as parent <エピック番号> <N> '<区切りの PR の URL> がマージされた。handover.md の区切りの PR のマージの分岐から続ける'\`"
+  printf '%s' "$l" | grep -qF '`wait` の stderr の `split-merged <N> <PR の URL>` の行'
+  printf '%s' "$l" | grep -qF '主は子のタブで何も打たない'
 }
 
 @test "pr split gate (#1958): a child waiting for the parent merge judgement also writes a handover" {
@@ -2467,7 +2482,7 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
 }
 
 @test "pr split gate (#1958): parent reporting a split PR it did not pass asks for the go-on signal in the child tab" {
-  grep -F '**マージ待ちの子**' "${SKILL_DIR}/references/epic-merge-wait.md" | grep -F '最初の参照が `Refs`' | grep -qF '「マージしたら、子 #N のタブで『続けて』と打つ」'
+  grep -F '**マージ待ちの子**' "${SKILL_DIR}/references/epic-merge-wait.md" | grep -F '最初の参照が `Refs`' | grep -F '「マージしたら子 #N のタブは放っておいてよい。親がマージを見て子に続きを送る」' | grep -qF '`split-merged <N>`'
 }
 
 @test "pr split epic (#1958): a split PR merge is not counted as the child done" {

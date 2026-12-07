@@ -13435,6 +13435,8 @@ split_waiting() {
     [ "$status" -eq 0 ] || { echo "sender=$sender status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
     # 新しい止まりでもある（送り手 parent）ときも split-merged だけを出す
     [ "$output" = 'split-merged 11' ] || { echo "sender=$sender output=$output"; false; }
+    # 親が続きの文に入れる PR の URL は stderr に出る
+    grep -qxF "split-merged 11 $SPLIT_URL" "$BATS_TEST_TMPDIR/stderr"
     [ "$(rec_get 11 stop)" = stopped-seen ]
     [ "$(jq -c '.stop_turn' "$(rec_of 1122 11)")" = '{"generation":1,"session_id":"s1"}' ]
     # 次のポーリングで stopped も split-merged も出し直さない
@@ -13468,7 +13470,9 @@ split_waiting() {
     rm -rf "$EPIC_STATE_ROOT"
     split_waiting owner
     put_pull false
-    [ "$pr" = open ] || jq -c '.state="closed"' "$STUB_CFG/pull_501" > "$STUB_CFG/p.tmp" && mv "$STUB_CFG/p.tmp" "$STUB_CFG/pull_501"
+    if [ "$pr" != open ]; then
+      jq -c '.state="closed"' "$STUB_CFG/pull_501" > "$STUB_CFG/p.tmp" && mv "$STUB_CFG/p.tmp" "$STUB_CFG/pull_501"
+    fi
     gh_seq 11 open
     local before; before="$(jq -c '{stop,stop_turn,split_wait}' "$(rec_of 1122 11)")"
     run dispatch wait --interval 0 --timeout 0 --watch-stopped 11

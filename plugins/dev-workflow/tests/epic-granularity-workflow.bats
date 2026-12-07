@@ -223,7 +223,9 @@ for k in ['1. 待ち', '2. 実装の差分', '3. main の変更', '4. PR トー�
           'pr-split-thresholds.json', '`画面確認: 要る` だけでは区切らない',
           '`区切りの PR: <k> 本目`', '`PR の区切り: <k> 本目`', '最後の PR には書かない',
           'W を残りの項目へ再開しない', 'git merge origin/main', 'rebase・reset・force-push',
-          '待ち理由 `区切りの PR のマージ`', 'マージしたら、このタブ（エピックの子は子のタブ）で『続けて』と打つ',
+          '待ち理由 `区切りの PR のマージ`', 'エピックの子でないセッションは「マージしたら、このタブで『続けて』と打つ」',
+           '`scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>`',
+           'アクションの行に「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」と書く',
           '同じセッションで「続けて」と打たれたときも']:
     assert k in sec, k
 rule = [l for l in sec.splitlines() if l.startswith('**区切らない記録先**')][0]
