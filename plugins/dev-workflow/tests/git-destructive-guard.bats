@@ -10,6 +10,7 @@ setup() {
   SCRIPT="${PLUGIN_DIR}/scripts/git-destructive-guard.sh"
   HOOKS_JSON="${PLUGIN_DIR}/hooks/hooks.json"
   unset DEV_WORKFLOW_GIT_GUARD DEV_WORKFLOW_GIT_GUARD_FORCE DEV_WORKFLOW_UNATTENDED DEV_WORKFLOW_GIT_GUARD_NO_ASK
+  unset DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR
   # cd と git の行き先・設定を変える環境変数があると一時領域の判定を満たさないので、実行する人の環境から外す
   unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
@@ -2562,4 +2563,533 @@ assert_role_deny() {
   [ -z "$output" ]
   DEVELOP_ROLE=worker DEV_WORKFLOW_GIT_GUARD=off run "$SCRIPT" <<<"$body"
   assert_role_deny
+}
+
+# --- ジョブに渡したリポジトリへの操作を通す（DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS / _WORKDIR。#2015） ---
+# flatmate の job-run.sh start-child と共有する取り決め。シナリオの正本は issue #2015 の「仕様シナリオ」のコメント。
+
+# grant_setup — 置き場 JOB（空白を含む）と、その下の作業ツリー APP（origin は genetta-inc/flatmate、other は別のリポジトリ）を作る
+grant_setup() {
+  JOB_RAW="${BATS_TEST_TMPDIR}/job dir/repos/job-1"
+  mkdir -p "$JOB_RAW"
+  JOB="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$JOB_RAW")"
+  APP="$(mk_repo "$JOB/app")"
+  git -C "$APP" remote add origin https://github.com/genetta-inc/flatmate.git
+  git -C "$APP" remote add other https://github.com/other/x.git
+  GRANT=("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB")
+}
+
+# gcall <env assignments...> -- <command> <cwd> [agent_id(JSON か "-")] [permission_mode]
+# cwd に "-" を渡すと payload に cwd を入れない
+gcall() {
+  local envs=()
+  while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  local json
+  json="$(printf '%s' "$1" | python3 -c '
+import json, sys
+p = {"tool_name": "Bash", "tool_input": {"command": sys.stdin.read()}, "hook_event_name": "PreToolUse",
+     "permission_mode": sys.argv[3], "session_id": "s-grant"}
+if sys.argv[1] != "-":
+    p["cwd"] = sys.argv[1]
+if sys.argv[2] != "-":
+    p["agent_id"] = json.loads(sys.argv[2])
+print(json.dumps(p))' "$2" "${3:--}" "${4:-default}")"
+  run env "${envs[@]}" "$SCRIPT" <<<"$json"
+}
+
+# granted_pass <env...> -- <command> <cwd> [agent_id] [mode] — 何も出さず exit 0
+granted_pass() {
+  gcall "$@"
+  [ "$status" -eq 0 ] || { echo "status=$status: $*"; return 1; }
+  [ -z "$output" ] || { echo "not passed: $* -> [$output]"; return 1; }
+}
+
+# granted_stop <env...> -- <command> <cwd> [agent_id] [mode] — ask か deny
+granted_stop() {
+  gcall "$@"
+  [ "$status" -eq 0 ] || { echo "status=$status: $*"; return 1; }
+  local d
+  d="$(decision)"
+  [ "$d" = ask ] || [ "$d" = deny ] || { echo "not stopped: $* -> [$output]"; return 1; }
+}
+
+@test "grant: the local kinds pass in a granted work tree under the workdir" {
+  grant_setup
+  local c
+  for c in 'git reset --hard' 'git branch -D x' 'git clean -fd' 'git checkout -- a.txt' 'git checkout .' 'git restore a.txt'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: -C decides the work tree, relative to cwd and stacked" {
+  grant_setup
+  granted_pass "${GRANT[@]}" -- "git -C '$APP' reset --hard" "$BATS_TEST_TMPDIR"
+  granted_pass "${GRANT[@]}" -- 'git -C app reset --hard' "$JOB"
+  mkdir -p "$APP/sub"
+  granted_pass "${GRANT[@]}" -- 'git -C app -C sub reset --hard' "$JOB"
+}
+
+@test "grant: push passes when the destination is in the list" {
+  grant_setup
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push https://github.com/genetta-inc/flatmate.git +main' "$APP"
+}
+
+@test "grant: push to a destination outside the list is stopped" {
+  grant_setup
+  granted_stop "${GRANT[@]}" -- 'git push --force other feat' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push --force https://github.com/other/x.git feat' "$APP"
+}
+
+@test "grant: every pushurl of the remote must be in the list" {
+  grant_setup
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/genetta-inc/flatmate.git
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/other/x.git
+  granted_stop "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+  git -C "$APP" config --unset-all remote.origin.pushurl
+  git -C "$APP" config --add remote.origin.pushurl git@github.com:genetta-inc/flatmate.git
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/Genetta-Inc/Flatmate
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+}
+
+@test "grant: url forms and case are normalized before comparing" {
+  grant_setup
+  local u
+  for u in https://github.com/Genetta-Inc/Flatmate.git https://github.com/genetta-inc/flatmate/ \
+    git@github.com:genetta-inc/flatmate.git ssh://git@github.com/genetta-inc/flatmate; do
+    git -C "$APP" remote set-url origin "$u"
+    granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+    granted_pass "${GRANT[@]}" -- "git push --force $u feat" "$APP"
+  done
+  git -C "$APP" remote set-url origin https://gitlab.com/genetta-inc/flatmate.git
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+}
+
+@test "grant: malformed list elements are dropped and the rest are used" {
+  grant_setup
+  granted_pass "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=Bad/UPPER genetta-inc/flatmate not-a-repo" \
+    "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=Genetta-Inc/Flatmate" \
+    "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+}
+
+@test "grant: work trees not strictly under the workdir are stopped" {
+  grant_setup
+  local out
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$out"
+  granted_stop "${GRANT[@]}" -- "git -C '$out' reset --hard" "$APP"
+  # 置き場そのもの
+  local j2
+  j2="$(mk_repo "${BATS_TEST_TMPDIR}/job2")"
+  git -C "$j2" remote add origin https://github.com/genetta-inc/flatmate.git
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$j2" -- 'git reset --hard' "$j2"
+  # symlink で置き場の中に見えるが、realpath は外
+  ln -s "$out" "$JOB/link"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$JOB/link"
+  granted_stop "${GRANT[@]}" -- 'git -C link reset --hard' "$JOB"
+}
+
+@test "grant: a worktree added inside the workdir from an outside clone is stopped" {
+  grant_setup
+  local out
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  git -C "$out" branch x
+  git -C "$out" worktree add -q "$JOB/wt" -b wtb
+  granted_stop "${GRANT[@]}" -- 'git branch -D x' "$JOB/wt"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$JOB/wt"
+}
+
+@test "grant: an unusable workdir passes nothing" {
+  grant_setup
+  local w
+  for w in '' 'job dir/repos/job-1' "${BATS_TEST_TMPDIR}/no-such-dir"; do
+    granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$w" -- 'git reset --hard' "$APP"
+  done
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" -- 'git reset --hard' "$APP"
+}
+
+@test "grant: what cannot be decided is stopped" {
+  grant_setup
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' -
+  mkdir -p "$JOB/plain"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$JOB/plain"
+  local bare
+  bare="$(mk_repo "$JOB/no-origin")"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$bare"
+  local c
+  for c in \
+    'git push --force' \
+    'git push --force --repo=origin feat' \
+    'git push --force nosuch feat' \
+    'git -c user.name=x reset --hard' \
+    'git --git-dir=.git reset --hard' \
+    'git --work-tree=. reset --hard' \
+    'GIT_DIR=.git git reset --hard' \
+    'command git reset --hard' \
+    'env git reset --hard' \
+    "bash -c 'git reset --hard'" \
+    'eval git reset --hard' \
+    'echo $(git reset --hard)' \
+    'echo `git reset --hard`' \
+    'cat <(echo x); git reset --hard' \
+    'git reset --hard; echo x > >(cat)' \
+    'cd . && git reset --hard' \
+    'pushd . && git reset --hard' \
+    'git reset --hard "x' \
+    'git reset --hard && git push --force other x'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: remote and config rewrites in the same command are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'git remote set-url origin https://github.com/other/x.git && git push --force origin main' \
+    'git config remote.origin.pushurl https://github.com/other/x.git; git push --force origin main' \
+    'git clone https://github.com/other/x.git y && git reset --hard' \
+    'git init y && git reset --hard' \
+    'git worktree list && git reset --hard' \
+    'git submodule status && git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'git add -A && git commit -m x && git push --force origin feat' "$APP"
+}
+
+@test "grant: --no-verify and --no-gpg-sign are stopped even in a granted tree" {
+  grant_setup
+  local c
+  for c in 'git push --force --no-verify origin feat' 'git commit -n -m x' 'git commit --no-gpg-sign -m x' \
+    'git reset --hard && git commit --no-verify -m x'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: decided before NO_ASK, UNATTENDED, FORCE and the child refusal" {
+  grant_setup
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_UNATTENDED=1 -- 'git reset --hard' "$APP" - bypassPermissions
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_FORCE=ask -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_FORCE=deny -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP" '"a1"'
+  [ -z "$(count_files 2>/dev/null)" ]
+  [ ! -d "$(GUARD_BASE)/denied" ] || [ -z "$(ls -A "$(GUARD_BASE)/denied")" ]
+  # 通す条件を満たさない操作は今までどおり
+  gcall "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- 'git push --force other x' "$APP"
+  [ "$(decision)" = deny ]
+  gcall "${GRANT[@]}" -- 'git push --force other x' "$APP" '"a1"'
+  [ "$(decision)" = deny ]
+  [ -n "$(count_files)" ]
+  [ -n "$(ls -A "$(GUARD_BASE)/denied")" ]
+}
+
+@test "grant: a child's permit is neither read nor used when the grant passes" {
+  setup_permit
+  git -C "$REPO" remote add origin https://github.com/genetta-inc/flatmate.git
+  deny_then_permit 'git checkout -- .' "$REPO"
+  local before
+  before="$(ls "$(GUARD_BASE)/permits")"
+  [ -n "$before" ]
+  local json
+  json="$(python3 -c '
+import json, sys
+print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -- ."}, "hook_event_name": "PreToolUse",
+                  "permission_mode": "default", "session_id": sys.argv[1], "cwd": sys.argv[2], "agent_id": "a1"}))' "$PERMIT_SID" "$REPO")"
+  run env DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$SP" "$SCRIPT" <<<"$json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "$output"; return 1; }
+  [ "$(ls "$(GUARD_BASE)/permits")" = "$before" ]
+}
+
+@test "grant: a marker role is still denied" {
+  grant_setup
+  gcall "${GRANT[@]}" DEVELOP_ROLE=worker -- 'git reset --hard' "$APP"
+  assert_role_deny
+}
+
+@test "grant: without the two variables nothing changes and git is not started" {
+  grant_setup
+  local fake="${BATS_TEST_TMPDIR}/fakebin"
+  mkdir -p "$fake"
+  printf '#!/bin/sh\ntouch "%s/git-started"\nexit 1\n' "$BATS_TEST_TMPDIR" >"$fake/git"
+  chmod +x "$fake/git"
+  gcall "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  # 片方だけでも git を起動しない
+  gcall "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  gcall "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  # 2 つが揃うと git で確かめる（偽の git は失敗するので止める側）
+  gcall "${GRANT[@]}" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ -e "$BATS_TEST_TMPDIR/git-started" ]
+}
+
+@test "grant: environment rewrites in the same command line are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'export GIT_DIR=/x; git reset --hard' \
+    'declare -x GIT_DIR=/x; git reset --hard' \
+    'typeset -x GIT_DIR=/x; git reset --hard' \
+    'set -a; git reset --hard' \
+    'source ./env.sh; git reset --hard' \
+    '. ./env.sh; git reset --hard' \
+    'readonly GIT_DIR=/x; git reset --hard' \
+    'local GIT_DIR=/x; git reset --hard' \
+    'unset HOME; git reset --hard' \
+    'GIT_DIR=/x; git reset --hard' \
+    '{ HOME=/x; }; git reset --hard' \
+    'if true; then HOME=/x; fi; git push --force origin feat' \
+    'f() { HOME=/x; }; f; git push --force origin feat'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: git location variables in the hook environment stop the grant" {
+  grant_setup
+  local v
+  for v in "GIT_DIR=$APP/.git" "GIT_WORK_TREE=$APP" "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_COUNT=0" "GIT_NAMESPACE=x"; do
+    granted_stop "${GRANT[@]}" "$v" -- 'git reset --hard' "$APP"
+  done
+  # 行き先を変えない表示用の変数は止めない
+  granted_pass "${GRANT[@]}" GIT_EDITOR=true GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" GIT_SEQUENCE_EDITOR=true -- 'git reset --hard' "$APP"
+}
+
+@test "grant: output redirects in the same command line are stopped" {
+  grant_setup
+  granted_stop "${GRANT[@]}" -- 'echo x > .git/config; git push --force origin feat' "$APP"
+  granted_stop "${GRANT[@]}" -- 'echo x >> .git/config && git push --force origin feat' "$APP"
+  # 記述子の複製と /dev/null への捨てだけなら通す
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feat 2>&1' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>&1' "$APP"
+}
+
+@test "grant: shell expansions in -C values and push destinations are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'git -C $D reset --hard' \
+    'git -C ~/x reset --hard' \
+    'git -C ap* reset --hard' \
+    'git -C ap? reset --hard' \
+    'git -C ap[p] reset --hard' \
+    'git -C {app,x} reset --hard' \
+    'git push --force $R feat' \
+    'git push --force ~/r feat' \
+    'git push --force orig* feat' \
+    'git push --force {origin,other} feat' \
+    "git -C \$'app' reset --hard" \
+    "git push --force \$'origin' feat"; do
+    granted_stop "${GRANT[@]}" -- "$c" "$JOB"
+  done
+  granted_pass "${GRANT[@]}" -- 'git -C app push --force origin feat' "$JOB"
+}
+
+@test "grant: cd, eval and shells after reserved words are still stopped" {
+  grant_setup
+  local c
+  for c in \
+    '{ cd /tmp; }; git reset --hard' \
+    'if true; then cd /tmp; fi; git reset --hard' \
+    'while false; do :; done; until true; do pushd /tmp; done; git reset --hard' \
+    '! cd /tmp; git reset --hard' \
+    'for d in a; do cd /tmp; done; git reset --hard' \
+    'f() { cd /tmp; }; f; git reset --hard' \
+    'function f { cd /tmp; }; f; git reset --hard' \
+    'if true; then eval x; fi; git reset --hard' \
+    '{ bash -c x; }; git reset --hard' \
+    'trap "cd /tmp" DEBUG; git reset --hard' \
+    'if git diff --quiet; then echo same; fi; git reset --hard' \
+    '{ git status; }; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'if true; then echo ok; fi; git reset --hard' "$APP"
+}
+
+@test "grant: zsh chdir and cd behind zsh syntax are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'chdir /tmp; git reset --hard' \
+    'repeat 1 cd /tmp; git reset --hard' \
+    'noglob cd /tmp; git reset --hard' \
+    'nocorrect cd /tmp; git reset --hard' \
+    '{ true } always { cd /tmp }; git reset --hard' \
+    'if [[ -d x ]] cd /tmp; git reset --hard' \
+    'repeat 1 eval x; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # cd ではない語の . は止めない
+  granted_pass "${GRANT[@]}" -- 'git checkout .' "$APP"
+}
+
+@test "grant: only exact fd duplications and /dev/null discards are allowed as redirects" {
+  grant_setup
+  local c
+  for c in \
+    'git reset --hard >&1x' \
+    'git reset --hard 2>&1.git' \
+    'git reset --hard >>&2' \
+    'git reset --hard >&-x'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'git reset --hard 2>&1' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >&- ; git clean -fd 1>&2' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>/dev/null' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >>/dev/null' "$APP"
+  # 引用の中の > も止める側に倒す（字句を読まずに文字列で見る）
+  granted_stop "${GRANT[@]}" -- 'git commit -m "a>b" && git push --force origin feat' "$APP"
+}
+
+@test "grant: only a safe character set outside quotes passes" {
+  grant_setup
+  local c
+  for c in \
+    '{cd /tmp}; git reset --hard' \
+    '(){cd /tmp}; git reset --hard' \
+    'repeat 1 {cd /tmp}; git reset --hard' \
+    '{ true } always {cd /tmp}; git reset --hard' \
+    'for x in 1; {cd /tmp}; git reset --hard' \
+    '{cd}; git reset --hard' \
+    '{chdir /tmp}; git reset --hard' \
+    '{trap "cd /tmp" DEBUG}; git reset --hard' \
+    '{HOME=/tmp/h }; git push --force origin feat' \
+    '{export HOME=/tmp/h }; git push --force origin feat' \
+    'true &!cd /tmp; git reset --hard' \
+    'HOME+=/x; git push --force origin feat' \
+    'for HOME in /x; do :; done; git push --force origin feat' \
+    'integer HOME=1; git push --force origin feat' \
+    'a[HOME=1]=x; git push --force origin feat' \
+    '[[ 1 -eq HOME=1 ]]; git push --force origin feat' \
+    'true $[HOME=1]; git push --force origin feat' \
+    "true *(e:'cd /tmp':); git reset --hard" \
+    'true {HOME}>/dev/null; git push --force origin feat'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  for c in \
+    'if true; then echo ok; fi; git reset --hard' \
+    'npm test && git push --force origin feat' \
+    'git add -A && git commit -m x && git push --force origin feat' \
+    'git commit -m "{wip}" && git push --force origin feat' \
+    'git reset --hard HEAD@{1}' \
+    'git push --force origin feat 2>&1' \
+    'git reset --hard >/dev/null 2>&1'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- "git -C \"$APP\" reset --hard" "$BATS_TEST_TMPDIR"
+}
+
+@test "grant: builtins that set variables in the same command line are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'read HOME <<< /tmp/h; git push --force origin feat' \
+    'printf -v HOME %s /tmp/h; git push --force origin feat' \
+    ': ${HOME::=/tmp/h}; git push --force origin feat' \
+    'print -v HOME /tmp/h; git push --force origin feat' \
+    'for HOME in /tmp/h; do :; done; git push --force origin feat' \
+    'read HOME; git push --force origin feat' \
+    'let HOME=1; git push --force origin feat' \
+    'getopts a HOME; git push --force origin feat' \
+    'mapfile HOME; git push --force origin feat' \
+    'readarray HOME; git push --force origin feat' \
+    'vared HOME; git push --force origin feat' \
+    'zparseopts -A HOME a; git push --force origin feat' \
+    'float HOME=1; git push --force origin feat' \
+    'print -rv HOME /tmp/h; git push --force origin feat'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'printf x; git push --force origin feat' "$APP"
+}
+
+@test "grant: builtins that change how later commands resolve are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'alias git=true; git reset --hard' \
+    'unalias git; git reset --hard' \
+    'hash -p /tmp/x git; git reset --hard' \
+    'setopt autocd; git reset --hard' \
+    'unsetopt autocd; git reset --hard' \
+    'shopt -s expand_aliases; git reset --hard' \
+    'emulate sh; git reset --hard' \
+    'enable -n cd; git reset --hard' \
+    'disable cd; git reset --hard' \
+    'functions -c true git; git reset --hard' \
+    'autoload -U git; git reset --hard' \
+    'zmodload zsh/files; git reset --hard' \
+    'builtin alias git=true; git reset --hard' \
+    'if true; then alias git=true; fi; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: environment rewrites and other gits behind repeat, always and function are stopped" {
+  grant_setup
+  local out c
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  # repeat の回数の語・function -T のオプションと名前・function の 2 つ目以降の名前・} のあとの always を
+  # 先頭の語と取り違えると、後ろの export や git を見落とす
+  for c in \
+    'repeat 1 export GIT_DIR=/tmp/x/.git; git reset --hard' \
+    "repeat 1 git -C $out reset --hard; git reset --hard" \
+    'repeat 2 alias git=true; git reset --hard' \
+    'function -T f { export GIT_DIR=/tmp/x/.git; }; f; git reset --hard' \
+    "function -T f { git -C $out reset --hard; }; f; git reset --hard" \
+    'function f g { export GIT_DIR=/tmp/x/.git; }; g; git reset --hard' \
+    "function f g { git -C $out reset --hard; }; g; git reset --hard" \
+    '{ true } always { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    "{ true } always { git -C $out reset --hard }; git reset --hard" \
+    '{ true; } always { export GIT_DIR=/tmp/x/.git; }; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # 許可の 2 変数が無ければ今までどおり止まる
+  for c in \
+    'repeat 1 export GIT_DIR=/tmp/x/.git; git reset --hard' \
+    "function -T f { git -C $out reset --hard; }; f; git reset --hard"; do
+    granted_stop -- "$c" "$APP"
+  done
+  # 語を含まない許可の経路は今までどおり通る
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+}
+
+@test "grant: environment rewrites and other gits behind a brace list after if, while, until, elif and else are stopped" {
+  grant_setup
+  local out c
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  # zsh の { list } を条件にした短い形で、予約語のあとの true を先頭の語と取り違えると、後ろの export や git を見落とす。
+  # 判定する語の後ろに波括弧があれば決められない扱いで止める（個別の変形を数え上げない）
+  for c in \
+    "if { true } git -C $out reset --hard; git reset --hard" \
+    'if { true } { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'if { false } { true } else { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'if { false } { true } elif { true } { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'while { true } { export GIT_DIR=/tmp/x/.git; break }; git reset --hard' \
+    "until { false } { git -C $out reset --hard; break }; git reset --hard" \
+    'if { true } { alias git=true }; git reset --hard' \
+    'if { true } { GIT_DIR=/tmp/x/.git }; git reset --hard'; do
+    gcall "${GRANT[@]}" -- "$c" "$APP"
+    [ "$status" -eq 0 ] || { echo "status=$status: $c"; return 1; }
+    [ "$(decision)" = ask ] || { echo "not asked: $c -> [$output]"; return 1; }
+  done
+  # 波括弧を含まない許可の経路と、{ …; } で囲んだ git は今までどおり通る
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" -- '{ git reset --hard; }' "$APP"
+  granted_pass "${GRANT[@]}" -- 'if true; then git reset --hard; fi' "$APP"
 }
