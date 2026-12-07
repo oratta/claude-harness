@@ -720,15 +720,15 @@ refute() {
   if grep -qF '上の 1 ループ' "$EPIC"; then return 1; fi
   grep -qF '（行の形の正本は `skills/develop/references/epic-child-stop.md` の側）' "${PLUGIN_DIR}/references/ci-watch.md"
   if grep -qF '記録の形の正本は SKILL.md の側' "${PLUGIN_DIR}/references/ci-watch.md"; then return 1; fi
-  generated="$(section '上流の壁打ち（`/opsx:explore`）を呼ばない理由')"
+  generated="$(section '上流の壁打ちを呼ばない理由')"
   grep -qF '（`references/epic.md` のエピックの作り方）' <<<"$generated"
 }
 
-# --- 上流の壁打ち（旧 longrun:plan。#205 で /opsx:explore に） ---
+# --- 上流の壁打ち（旧 longrun:plan。#205 で openspec の壁打ちに） ---
 
-@test "upstream brainstorming (opsx:explore) is explicitly not called from develop" {
+@test "upstream brainstorming is explicitly not called from develop" {
   grep -q '^## 上流の壁打ち' "$SKILL"
-  grep -q 'opsx:explore' "$SKILL"
+  grep -q '受け入れ条件付き' "$SKILL"
   ! grep -q 'longrun' "$SKILL" || return 1
   ! grep -qF '/lr:' "$SKILL" || return 1
 }
@@ -765,7 +765,7 @@ refute() {
   grep -q '失敗ループ' "$TRIPWIRES"
   grep -q '仕様の発明' "$TRIPWIRES"
   w3="$(awk '/^3\. /{f=1} /^4\. /{f=0} f' "$TRIPWIRES")"
-  grep -q 'opsx:explore' <<<"$w3"
+  grep -q 'issueify' <<<"$w3"
   [ "$(grep -cE '^[1-4]\. 【' "$TRIPWIRES")" -eq 4 ]
 }
 

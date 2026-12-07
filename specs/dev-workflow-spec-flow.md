@@ -26,6 +26,7 @@ develop と pr-review-gate が、仕様化判断が「する」の変更を、�
 - 地図と紙はそれぞれ 200 行以内で、地図は実在する紙をすべて指し、紙は 4 つの節を持つ。テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: a sheet over 200 lines fails」 テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: a sheet the map does not point to fails」 テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: a sheet missing one of the four sections fails」
 - 紙の決まりは、実在するテストを 1 つ以上指す。テスト名は拡張子によらず、名前の文字列がファイルの本文にあるかだけで確かめる。テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: a rule without a test reference fails」 テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: a rule pointing at a missing test name fails」 テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: a rule pointing at any file type fails when the name is not in the file」 テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: TypeScript and Go tests pass when the name is in the file」
 - 地図と紙の検査は、フィルタの無い `scripts/lint.sh` から走り、違反を終了コードに反映する。テスト: plugins/dev-workflow/tests/spec-sheets-lint.bats「spec-sheets-lint: lint.sh runs it without a filter and reflects its failure」
+- 常時注入の文・全員に配るルール・ほかのプラグインは、openspec のコマンド（`/opsx:*`）を前提にしない（履歴の記録は除く）。PR 運用の自律実行の合図は「作業完了（テスト・lint 済み」で、ルールと参照文書と索引が同じ語句を持つ。テスト: tests/shipped-text-no-openspec-commands.bats「shipped text does not point at openspec commands」 テスト: tests/shipped-text-no-openspec-commands.bats「PR operation signal is the same in the rule, the reference and the rules index」
 
 ## 守らないもの
 
