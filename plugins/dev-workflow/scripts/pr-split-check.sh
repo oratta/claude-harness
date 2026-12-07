@@ -6,7 +6,7 @@
 #   pr-split-check.sh [--config <path>] [--base <ref>] [--no-fetch]
 #
 # 出力（stdout, 1 行 JSON）:
-#   {"impl_lines":13,"impl_lines_limit":800,"config_version":"…","config_source":"…",
+#   {"impl_lines":13,"impl_lines_limit":<設定ファイルの impl_lines_limit>,"config_version":"…","config_source":"…",
 #    "main_touched":["src/a.sh"],"head_is_boundary":true,"triggers":["impl_lines","main_touched"]}
 # exit code: 0 = triggers が空 / 2 = triggers が空でない / 1 = 測れない（リポジトリの外、base が
 #            解決できない、設定ファイルが読めないか不正、git の失敗。stdout は {"error": …}）
