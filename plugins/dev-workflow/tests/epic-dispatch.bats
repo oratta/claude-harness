@@ -500,6 +500,14 @@ case "${2-}" in
       cat "$STUB_CFG/comments_$issue" 2>/dev/null || echo "[]"
       exit 0
     fi ;;
+  */pulls/[0-9]*)
+    # wait の区切りの PR の確かめ（#2011。gh api repos/<o>/<r>/pulls/<P>）。pull_<P> を返し、pull_fail_<P> で失敗する
+    if [ "$#" -eq 2 ] && [ "$1" = api ]; then
+      pn="${2##*/}"
+      [ ! -e "$STUB_CFG/pull_fail_$pn" ] || { echo "gh: mock failure for pull $pn" >&2; exit 1; }
+      cat "$STUB_CFG/pull_$pn" 2>/dev/null || echo "{\"merged\":false,\"state\":\"open\"}"
+      exit 0
+    fi ;;
   */issues/[0-9]*)
     # wait の判断し直しが版を読む呼び出し（gh api <issue>、--jq なし）。issue_<N> を返し、
     # issue_fail_<N> があれば失敗する。状態のポーリング（--jq .state）の並びは消費しない
@@ -13367,4 +13375,142 @@ parent_wait_ready() {
   [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
   run dispatch reply --as parent 400 11 '続ける'
   [ "$output" = 'skipped 11 not-stopped' ]
+}
+
+# --- 区切りの PR のマージ待ち（#2011） ---
+
+SPLIT_URL='https://github.com/oratta/claude-harness/pull/501'
+
+# 区切りの PR 501 を置く（<merged true|false> [<head の branch>] [<base の repo>]）
+put_pull() {
+  jq -cn --argjson m "$1" --arg h "${2:-oratta/issue-11}" --arg r "${3:-oratta/claude-harness}" \
+    '{merged:$m, state:(if $m then "closed" else "open" end), head:{ref:$h}, base:{repo:{full_name:$r}}}' > "$STUB_CFG/pull_501"
+}
+
+# 子 11 が今のターンで mark split-wait を呼んだ記録にする（<送り手> [<状態>]）
+split_waiting() {
+  make_stub orca
+  set_current 400
+  put_record 11
+  set_terms 11 term-a-11
+  put_turn 11 "$1" "${2:-主の返事待ち}"
+  in_child 11
+  run dispatch mark split-wait 11 "$SPLIT_URL"
+  [ "$status" -eq 0 ]; [ "$output" = 'marked 11 split-wait' ]
+  echo /work/parent > "$STUB_CFG/toplevel"
+}
+
+@test "mark split-wait: writes the PR URL and the current turn whoever sent the turn" {
+  for sender in owner parent startup; do
+    rm -rf "$EPIC_STATE_ROOT"
+    split_waiting "$sender"
+    [ "$(rec_get 11 split_wait.url)" = "$SPLIT_URL" ]
+    [ "$(jq -c '.split_wait.turn' "$(rec_of 1122 11)")" = '{"generation":1,"session_id":"s1"}' ]
+    # Orca の印には写さない
+    [ "$(calls '^orca worktree set')" -eq 0 ]
+  done
+}
+
+@test "mark split-wait: no turn yet is skipped, a URL that is not a PR is a usage error" {
+  make_stub orca
+  put_record 11; in_child 11
+  run dispatch mark split-wait 11 "$SPLIT_URL"
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 no-turn' ]
+  [ "$(jq -c '.split_wait' "$(rec_of 1122 11)")" = null ]
+  for bad in 'https://github.com/oratta/claude-harness/issues/501' 'not-a-url' ''; do
+    run dispatch mark split-wait 11 "$bad"
+    [ "$status" -eq 1 ] || { echo "bad=$bad status=$status"; false; }
+  done
+  run dispatch mark split-wait 11
+  [ "$status" -eq 1 ]
+}
+
+@test "wait split-merged: a merged split PR of the current turn wakes the parent and reply --as parent is sent" {
+  for sender in owner parent; do
+    : > "$STUB_LOG"; rm -rf "$EPIC_STATE_ROOT"; rm -f "$STUB_CFG"/sent_* "$STUB_CFG"/ghcount_*
+    split_waiting "$sender"
+    put_pull true
+    gh_seq 11 open
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 0 ] || { echo "sender=$sender status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+    # 新しい止まりでもある（送り手 parent）ときも split-merged だけを出す
+    [ "$output" = 'split-merged 11' ] || { echo "sender=$sender output=$output"; false; }
+    [ "$(rec_get 11 stop)" = stopped-seen ]
+    [ "$(jq -c '.stop_turn' "$(rec_of 1122 11)")" = '{"generation":1,"session_id":"s1"}' ]
+    # 次のポーリングで stopped も split-merged も出し直さない
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+    run dispatch reply --as parent 400 11 "$SPLIT_URL がマージされた。handover.md の区切りの PR のマージの分岐から続ける"
+    [ "$status" -eq 0 ] || { echo "sender=$sender output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+    case "$output" in "sent 11"|"relaunched 11") ;; *) echo "sender=$sender output=$output"; false ;; esac
+  done
+}
+
+@test "wait split-merged: comes after done, stopped and owner-away, and a received stop is not repeated" {
+  split_waiting parent
+  put_pull true
+  # 親が既に受けて主に伝えた止まり（stopped-seen、同じ組）でも、マージを見たら split-merged で起こす
+  local f; f="$(rec_of 1122 11)"
+  jq -c '.stop="stopped-seen" | .stop_turn={generation:1,session_id:"s1"} | .stop_uuid="u1"' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  put_record 12 status=done
+  gh_seq 11 open
+  gh_seq 12 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped --watch-done 12 11
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = 'done 12' ]
+  [ "${lines[1]}" = 'split-merged 11' ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "$(rec_get 11 stop_uuid)" = u1 ]
+}
+
+@test "wait split-merged: an open or unmerged split PR sends nothing and leaves the record" {
+  for pr in open closed-unmerged; do
+    rm -rf "$EPIC_STATE_ROOT"
+    split_waiting owner
+    put_pull false
+    [ "$pr" = open ] || jq -c '.state="closed"' "$STUB_CFG/pull_501" > "$STUB_CFG/p.tmp" && mv "$STUB_CFG/p.tmp" "$STUB_CFG/pull_501"
+    gh_seq 11 open
+    local before; before="$(jq -c '{stop,stop_turn,split_wait}' "$(rec_of 1122 11)")"
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+    [ "$(jq -c '{stop,stop_turn,split_wait}' "$(rec_of 1122 11)")" = "$before" ]
+    [ "$(calls '^orca terminal send')" -eq 0 ]
+  done
+}
+
+@test "wait split-merged: a split wait of an older turn does not read the PR" {
+  split_waiting owner
+  put_pull true
+  # 主が子のタブで打って子が先へ進んだ（新しい組）
+  put_turn 11 owner 作業報告 2
+  gh_seq 11 open
+  : > "$STUB_LOG"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
+  [ "$(calls 'pulls/')" -eq 0 ]
+}
+
+@test "wait split-merged: a PR of another repository or another branch is not taken" {
+  for kind in repo branch; do
+    rm -rf "$EPIC_STATE_ROOT"
+    split_waiting owner
+    case "$kind" in
+      repo) put_pull true oratta/issue-11 other/repo ;;
+      branch) put_pull true oratta/issue-99 ;;
+    esac
+    gh_seq 11 open
+    run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+    [ "$status" -eq 2 ] || { echo "kind=$kind output=$output"; false; }
+    [ "$output" = 'timeout 11' ]
+  done
+  # 記録の repo と違うリポジトリの URL は PR を読まない
+  rm -rf "$EPIC_STATE_ROOT"
+  make_stub orca; put_record 11; put_turn 11 owner; in_child 11
+  run dispatch mark split-wait 11 'https://github.com/other/repo/pull/501'
+  [ "$status" -eq 0 ]
+  echo /work/parent > "$STUB_CFG/toplevel"
+  : > "$STUB_LOG"; gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'timeout 11' ]
+  [ "$(calls 'pulls/')" -eq 0 ]
 }

@@ -1687,9 +1687,20 @@ cmd_notify_closed() {
 # 今いるワークツリーを worktree に持つ自分の記録に印を付ける（done / waiting は status、stopped / resumed は stop）。
 # 記録の number（<owner>/<repo>#<N> で渡したときは repo も）が引数と一致するときだけ書き、書けたら Orca の印へ写す
 cmd_mark() {
-  [ "$#" -eq 2 ] || usage
-  local kind="$1" n="$2" filter
+  local kind="${1-}" n="${2-}" filter url=""
+  if [ "$kind" = split-wait ]; then
+    [ "$#" -eq 3 ] || usage
+    url="$3"
+    [[ "$url" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$ ]] \
+      || { echo "split-wait needs a pull request URL (https://github.com/<owner>/<repo>/pull/<N>): $url" >&2; usage; }
+  else
+    [ "$#" -eq 2 ] || usage
+  fi
   case "$kind" in
+    # 区切りの PR のマージ待ち（#2011）。今のターンの組と PR の URL を残す。送り手は問わない
+    split-wait) filter='if (.turn_input | type) == "object" and (.turn_input.session_id | type) == "string"
+      and (.turn_input.generation | type) == "number"
+      then .split_wait = {url: $url, turn: (.turn_input | {generation, session_id})} else empty end' ;;
     done) filter='.status = "done"' ;;
     waiting) filter='.status = "waiting"' ;;
     stopped) filter='.stop = "stopped"' ;;
@@ -1722,13 +1733,13 @@ cmd_mark() {
     echo "skipped $n not-linked"
     return 0
   fi
-  es_modify "$f" "$filter" >/dev/null; rc=$?
+  es_modify "$f" "$filter" --arg url "$url" >/dev/null; rc=$?
   case "$rc" in
     0) ;;
-    4) echo "skipped $n not-stopped"; return 0 ;;
+    4) if [ "$kind" = split-wait ]; then echo "skipped $n no-turn"; else echo "skipped $n not-stopped"; fi; return 0 ;;
     *) echo "failed $n"; exit 1 ;;
   esac
-  mirror_state "$f" current "$kind"
+  [ "$kind" = split-wait ] || mirror_state "$f" current "$kind"
   echo "marked $n $kind"
   return 0
 }
@@ -2518,6 +2529,8 @@ WAIT_TURN_DEFS='
   def owner_question: stop_base and .turn_state.value == "主の返事待ち";
   def dependency_stop: stop_base and .turn_state.value == "作業報告" and .turn_state.dependency_wait == true;
   def target: owner_question or dependency_stop;
+  # 区切りの PR のマージを wait が見て受領した組（#2011）。送り手が主のターンでも親が続きを送れる
+  def split_merged: valid_input and (.split_merged // null) == turn_key;
   # #1777 作業待ち（Orca の外部起こし）。停止済み子の target とは別。Stop が保存した background_wait を厳密に読む。
   def bg_marker:
     (.turn_state.background_wait | type == "object" and (keys == ["id","started_at"])
@@ -2537,7 +2550,7 @@ wait_received() {
   local current
   current="$(es_read "$1")" || return 3
   printf '%s\n' "$current" | jq -ce "$WAIT_TURN_DEFS"'
-    select(target and .stop == "stopped-seen" and turn_key == .stop_turn)
+    select((target or split_merged) and .stop == "stopped-seen" and turn_key == .stop_turn)
     | turn_key | select($expected == null or . == $expected)' \
     --argjson expected "${2:-null}" 2>/dev/null
 }
@@ -2783,6 +2796,37 @@ all_told() {
   done
 }
 
+# 区切りの PR のマージ待ち（#2011。<子の引数> <記録>）。記録の split_wait の組が今の turn_input の組と同じで、
+# その URL の PR（記録の repo の PR で、head が記録の branch）がマージ済みなら、排他つきで記録を受領済みの止まり
+# （stop を stopped-seen、stop_turn を今の組）にし、split_merged に組を残して split_wait を消す。
+# 0 = 今回起こす、1 = 起こさない、3 = 読めない・書けない。組が違えば gh を呼ばない
+detect_split_merged() {
+  local n="$1" f="$2" snap url prepo pnum pr rc=0
+  snap="$(es_read "$f" | jq -ce "$WAIT_TURN_DEFS"'
+    select(valid_input and .status != "done" and (.split_wait | type) == "object"
+      and (.split_wait.url | type) == "string" and .split_wait.turn == turn_key)
+    | {turn: turn_key, url: .split_wait.url, repo, branch}')" || return 1
+  url="$(jq -r .url <<< "$snap")"
+  [[ "$url" =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$ ]] || return 1
+  prepo="${BASH_REMATCH[1]}"; pnum="${BASH_REMATCH[2]}"
+  # 別のリポジトリの PR は読まない（子の記録の repo の PR だけ）
+  [ "$prepo" = "$(jq -r .repo <<< "$snap")" ] || return 1
+  pr="$(gh api "repos/$prepo/pulls/$pnum" 2>>"$errf")" || return 3
+  jq -e --arg r "$prepo" --arg b "$(jq -r .branch <<< "$snap")" \
+    '.merged == true and .base.repo.full_name == $r and .head.ref == $b' <<< "$pr" >/dev/null 2>&1 || return 1
+  es_modify "$f" "$WAIT_TURN_DEFS"'
+    if valid_input and .status != "done" and (.split_wait | type) == "object" and .split_wait.turn == turn_key
+      and turn_key == $snap.turn and .split_wait.url == $snap.url
+    then (if .stop == "stopped-seen" and .stop_turn == turn_key then . else .stop_uuid = "" | .stop_at = $now end)
+      | .stop = "stopped-seen" | .stop_turn = turn_key | .split_merged = turn_key | del(.split_wait)
+    else empty end' --argjson snap "$snap" >/dev/null 2>>"$errf" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    4) return 1 ;;
+    *) return 3 ;;
+  esac
+}
+
 # wait の短い確認（#2010）。記録（epic-state の JSON）だけを読み、gh・会話ログ・LLM・orca を呼ばず、何も書かない。
 # 通常の確認が拾う候補（位置引数の子の新しい止まり・owner-away の条件・--watch-done の子の done の印）の子を空白区切りで出す。
 # 通常の確認のあと何も出ずに待ちに入る子（新しいセッションで再開した子など）も出るので、呼び側は待ちの初めの組と比べる
@@ -2894,7 +2938,7 @@ cmd_wait() {
     PARENT_TOP="$(toplevel)" || PARENT_TOP=""
   fi
 
-  local fails=0 n state closed failed marked stopped wsfail unrecorded still rec f seen away
+  local fails=0 n state closed failed marked stopped wsfail unrecorded still rec f seen away split
   # 長い待ちに入った時刻（SECONDS）。空は入っていない
   local lwstart="" pollfail
   # 止まりの JSON の置き場（子の引数を var_key にした名前で 1 ファイル。ポーリングごとに空にする）
@@ -2930,7 +2974,7 @@ cmd_wait() {
   NAP_KIDS="$*"; NAP_WATCH="$watch"; NAP_STOP="$watchstop"
   SECONDS=0
   while :; do
-    closed=""; failed=""; marked=""; stopped=""; unrecorded=""; away=""; wsfail=0; : > "$errf"
+    closed=""; failed=""; marked=""; stopped=""; unrecorded=""; away=""; split=""; wsfail=0; : > "$errf"
     for n in "$@"; do
       rec=""
       if [ -n "$PARENT_TOP" ] && child_record "$PARENT_TOP" "$n" 2>/dev/null; then rec="$ES_HIT"; fi
@@ -2985,6 +3029,12 @@ cmd_wait() {
           3) wsfail=1; continue ;;
           *) continue ;;
         esac
+        # 区切りの PR のマージ待ちが解けた子は split-merged だけを出す（stopped・owner-away には出さない。#2011）
+        detect_split_merged "$n" "$ES_HIT"
+        case $? in
+          0) split="$split $n"; continue ;;
+          3) wsfail=1 ;;
+        esac
         detect_stopped "$n" "$ES_HIT"
         case $? in
           0) stopped="$stopped $n" ;;
@@ -3011,12 +3061,13 @@ cmd_wait() {
       done
       stopped="$still"
     fi
-    if [ -n "$closed" ] || [ -n "$marked" ] || [ -n "$stopped" ] || [ -n "$unrecorded" ] || [ -n "$away" ]; then
+    if [ -n "$closed" ] || [ -n "$marked" ] || [ -n "$stopped" ] || [ -n "$unrecorded" ] || [ -n "$away" ] || [ -n "$split" ]; then
       [ -n "$closed" ] && echo "closed${closed}"
       [ -n "$marked" ] && echo "done${marked}"
       [ -n "$stopped" ] && echo "stopped${stopped}"
       [ -n "$unrecorded" ] && echo "unrecorded${unrecorded}"
       [ -n "$away" ] && echo "owner-away${away}"
+      [ -n "$split" ] && echo "split-merged${split}"
       exit 0
     fi
     pollfail=0
