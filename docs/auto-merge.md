@@ -124,6 +124,7 @@ REST 読み取りは成功しないため。2026-08-03 実測）。run の寿命
 | `plugins/dev-workflow/skills/pr-review-gate/` | **claude-harness 固有**。`agent-review:passed` を発行するレビューゲートの定義そのもの（マージ条件の一部） |
 | `plugins/dev-workflow/templates/auto-merge/` | **claude-harness 固有**。各リポに展開されるマージロボットの原本 |
 | `tests/injection-budget.txt` | **claude-harness 固有**。常時注入される固定分の予算値。`rules/`・`CLAUDE.md` の膨らみはここで止まる |
+| `tests/injection-budget.bats` | **claude-harness 固有**。上の予算値と常時注入の合計を突き合わせる検査そのもの。測る範囲を緩めると予算が効かなくなる |
 | `plugins/<name>/scripts/` のうち hook の本体（**ファイル名ちょうど**） | **claude-harness 固有**。全 `plugins/*/hooks/hooks.json` の `command` が呼ぶスクリプト（`git-destructive-guard.sh` など）と、許可を判定する hook が判定の本体として直接読み込む補助 3 本（`plugins/dev-workflow/scripts/git-guard-scratchpad.py`・`plugins/dev-workflow/scripts/usage_view.py`・`plugins/capability-registry/scripts/secret-guard.py`）。hooks.json の定義だけを聖域にしても、本体を変える PR が素通りするため（#1163） |
 
 hook の本体は、ディレクトリ丸ごとにする方針の例外としてファイル名ちょうどで列挙している（`plugins/*/scripts/` を丸ごとにすると、

@@ -600,7 +600,7 @@ parent-merge-approved'
   for p in .github/workflows/auto-merge.yml plugins/dev-workflow/scripts/git-destructive-guard.sh \
     .claude/settings.json .claude/settings.local.json .claude/hooks/guard.sh .claude/Settings.json .Claude/hooks/x.sh \
     plugins/dev-workflow/hooks/hooks.json plugins/dev-workflow/skills/pr-review-gate/SKILL.md \
-    plugins/dev-workflow/templates/auto-merge/README.md tests/injection-budget.txt; do
+    plugins/dev-workflow/templates/auto-merge/README.md tests/injection-budget.txt tests/injection-budget.bats; do
     printf '%s\n' "$p" | grep -qiE "$sacred" || { echo "not sacred: $p"; return 1; }
   done
 }

@@ -108,7 +108,8 @@ else
     "plugins/dev-workflow/scripts/git-guard-scratchpad.py" \
     "plugins/capability-registry/scripts/secret-guard.py" \
     "plugins/worktree/scripts/wt-create-hook.sh" \
-    "tests/injection-budget.txt"; do
+    "tests/injection-budget.txt" \
+    "tests/injection-budget.bats"; do
     if printf '%s\n' "$p" | grep -qiE "$SACRED"; then
       ok "聖域と判定される: $p"
     else
