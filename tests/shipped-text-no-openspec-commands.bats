@@ -15,7 +15,7 @@ setup() {
 @test "shipped text does not point at openspec commands" {
   local head='opsx:' tail='(explore|archive)' alt='opsx pro' alt2='posal'
   run git -C "$REPO_ROOT" grep -n -E "${head}${tail}|${alt}${alt2}" -- plugins rules README.md \
-    ':!plugins/*/CHANGELOG.md' ':!plugins/*/changes'
+    ':!plugins/*/CHANGELOG.md' ':!plugins/*/changes/*'
   [ "$status" -eq 1 ] || { printf '%s\n' "$output" >&2; return 1; }
 }
 
