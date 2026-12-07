@@ -106,8 +106,11 @@ REST 読み取りは成功しないため。2026-08-03 実測）。run の寿命
 聖域は**エージェントの権限とマージの条件を決めるファイル**だけ（権限の設定・ガードの hooks・マージの条件）。
 エージェントが自分の縛りを緩める変更を自分でマージに通すことを防ぐのが目的で、`CLAUDE.md`（どの階層でも）・
 `docs/agent-loop*`・`.claude/skills/`・`.claude/commands/` などの指示文・スキル・手順書は普通のファイルとして通す
-（ただし下の表の場所の下にあるものは聖域のまま）。スキルやコマンドの `allowed-tools`、エージェント定義の `tools:` を
-広げる変更も通す側に入る（`.claude/settings*.json` の `permissions.deny` と PreToolUse の hooks がそれより先に効くため）。
+（ただし下の表の場所の下にあるものは聖域のまま）。
+スキル・コマンド・エージェント定義・ルールの frontmatter（`allowed-tools`・`tools:`・`hooks:`・`permissionMode`）を
+変える PR も通す側に入る。frontmatter の `hooks:` は hook を足せるだけでガードの hooks を外せず、`allowed-tools`・`tools:`・
+`permissionMode` で広げても `.claude/settings*.json` の `permissions.deny` と PreToolUse のガードの hooks はそれより先に効く。
+縛りの実体である `.claude/settings*.json` と `.claude/hooks/` は聖域に残す。
 指示文の書き換えで振る舞いを変える経路は PR レビューで見て、聖域を足して塞ぎ切ることは目的にしない。
 聖域に触れる PR には `human-merge` ラベルが自動で付き、理由がコメントされ、以後スキップされる（親の判断の印がある PR だけ例外。マージ条件そのもののパスに触れる PR は例外なくスキップされる）。
 
@@ -122,6 +125,9 @@ REST 読み取りは成功しないため。2026-08-03 実測）。run の寿命
 
 ディレクトリは**プレフィックスで丸ごと**聖域にしている（個別ファイル名を列挙すると、
 ci.yml の隣に新しい workflow を置くだけで素通りできてしまうため）。
+
+判定は大文字小文字を区別しない（大文字小文字を区別しないファイルシステムでは `.Claude/Settings.json` も
+`.claude/settings.json` として読まれるため、どちらも聖域として止まる）。
 
 判定は**変更後のパスと rename 元のパスの両方**に当てる。したがって次のどれも聖域として止まる:
 
