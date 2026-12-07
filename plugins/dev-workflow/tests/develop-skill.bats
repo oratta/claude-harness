@@ -2555,6 +2555,6 @@ PY
 
 @test "parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head" {
   f="${SKILL_DIR}/references/epic-stop.md"
-  grep -qF '`reply` を通さずに子の端末へ直接送るとき（`orca terminal send` か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする' "$f" || return 1
+  grep -qF '`reply` を通さずに子の端末へ直接送るとき（Orca の端末への送信か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする' "$f" || return 1
   grep -qF 'この頭の無い本文は主が子のタブで打った入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
 }

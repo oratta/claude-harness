@@ -131,7 +131,7 @@
 #   --watch-stopped（値なし）を付け、位置引数の子が 1 件以上あるときは、閉じていない位置引数の子のうち
 #   記録の stop が stopped のものを排他つきで stopped-seen に書き換え（そのあと Orca の印へ写す）、書けたら
 #   「止まった子」とする（書けなければ失敗したポーリングに数える）。出力は `closed <N>...`・
-#   `done <N>...`・`stopped <N>...`・`owner-away <N>...`・`split-merged <N>...` を該当するものだけこの順に（1〜5 行）出して exit 0。
+#   `done <N>...`・`stopped <N>...`・`owner-away <N>...` を該当するものだけこの順に（1〜4 行）出し、末尾に `split-merged <N>...` を（該当すれば）足して exit 0。
 #   split-merged: 記録の split_wait の組が今の turn_input の組と同じで、その PR（gh api repos/<o>/<r>/pulls/<P>。
 #   URL の repo が記録の repo と同じときだけ読む）が merged・base の repo が記録の repo・head.ref が記録の branch の
 #   子は、記録を受領済みの止まり（stop を stopped-seen、stop_turn を今の組）にし、split_merged に組を残して
@@ -159,7 +159,7 @@
 #   形の崩れは `親の判断: 判断できなかった`、通すで送信の失敗は `親の判断: 通すが送れなかった` を、2 行目
 #   `止まりの発言: <uuid か 不明>`、3 行目 `停止の記録: <URL か なし か 不明>` 付きで投稿して
 #   `stopped` に残す（投稿に失敗したら stderr に投稿し直しのコマンド）。出力は closed / done / stopped /
-#   unrecorded / owner-away / split-merged の順の 1〜6 行。--resolve が無ければ判断を呼ばず、unrecorded も出さない。
+#   unrecorded / owner-away の順の 1〜5 行（末尾に split-merged の行が足されることがある）。--resolve が無ければ判断を呼ばず、unrecorded も出さない。
 #   --resolve の値が無い・数字でない、または返事の送り方の環境変数が誤っていれば使い方を出して exit 1
 #   長い待ち: --watch-stopped で間隔と上限が 0 より大きいとき、失敗の無いポーリングで位置引数の子の全員が
 #   主に伝え済みの止まり（記録の stop が stopped-seen・status が done でない・stop_uuid が空でなく、文字列の

@@ -14,7 +14,7 @@
 
 ## 親が子の端末へ直接送るとき
 
-`reply` を通さずに子の端末へ直接送るとき（`orca terminal send` か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする（`reply --as parent` と同じ頭。子の入力の受付がこの頭で送り手を parent と記録するので、そのターンの止まりを `wait --watch-stopped` が拾い、`reply` が `not-stopped` にならない）。この頭の無い本文は主が子のタブで打った入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる。
+`reply` を通さずに子の端末へ直接送るとき（Orca の端末への送信か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする（`reply --as parent` と同じ頭。子の入力の受付がこの頭で送り手を parent と記録するので、そのターンの止まりを `wait --watch-stopped` が拾い、`reply` が `not-stopped` にならない）。この頭の無い本文は主が子のタブで打った入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる。
 
 ## 主が子のタブで話している子（`owner-away`）
 
