@@ -61,13 +61,13 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -qF '狭めも広げもしない' <<<"$item6"
   grep -qF '新しい列挙をそのまま読む' <<<"$item6"
   # 聖域の中身を具体的なファイル名で足さない（列挙の正本は SACRED）
-  ! grep -qF '`CLAUDE.md`' <<<"$item6"
-  ! grep -qF '`rules/`' <<<"$item6"
-  ! grep -F '聖域（' <<<"$s" | grep -qF '`CLAUDE.md`'
+  ! grep -qF '`CLAUDE.md`' <<<"$item6" || return 1
+  ! grep -qF '`rules/`' <<<"$item6" || return 1
+  ! grep -F '聖域（' <<<"$s" | grep -qF '`CLAUDE.md`' || return 1
   grep -qF '`--no-verify` / `--no-gpg-sign`' <<<"$item6"
   # 聖域を狭める文を残さない
-  ! grep -qF '普通のファイル' <<<"$s"
-  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$s"
+  ! grep -qF '普通のファイル' <<<"$s" || return 1
+  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$s" || return 1
   # 効く止まり: 聖域の変更の承認の止まりは 6 に当たり主に上がる
   b="$(grep -F -- '- 聖域の変更・破壊的な git 操作の止まり' <<<"$s")"
   grep -F '`聖域の変更の承認: `' <<<"$b" | grep -F '6 に当たり' | grep -qF '主に上がる'
@@ -75,7 +75,7 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   # マージ待ちの印も聖域を SACRED の全体で読む
   m="$(grep -F '**委任で印を付ける（禁止の一覧）**' "$MERGE")"
   grep -qF '禁止の一覧の聖域（今の聖域の列挙のまま。auto-merge 設定の `SACRED` の全体で、狭めも広げもしない）' <<<"$m"
-  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$m"
+  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$m" || return 1
 }
 
 @test "denylist: decided in a separate paragraph and old records keep their written scope" {
@@ -85,10 +85,10 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -qF '主に記録の出し直しを頼まない' <<<"$s"
   # 6 条件の全文は写さない（1 ファイルにだけ置く決まりを崩さない）
   grep -qF '②〜⑥はそのまま' <<<"$s"
-  ! grep -qF '②投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか ③' <<<"$s"
+  ! grep -qF '②投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか ③' <<<"$s" || return 1
   # 既存の種類別の箇条の見出しを足さない（既存テストの抜き出しに混ざらないため）
-  ! grep -qF -- '- **委任が効く止まり**' <<<"$s"
-  ! grep -qF -- '- **委任が有効か**' <<<"$s"
+  ! grep -qF -- '- **委任が効く止まり**' <<<"$s" || return 1
+  ! grep -qF -- '- **委任が有効か**' <<<"$s" || return 1
 }
 
 @test "denylist: which stops the parent decides and which go to the owner" {
@@ -158,7 +158,7 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   grep -qF 'auto-merge の SACRED 定義に含まれるもの（`.github/workflows/` / `CLAUDE.md` / `.claude/` 配下 / 憲法 doc）' <<<"$pre"
   grep -qF '聖域パス（auto-merge workflow の SACRED 定義。例: `.github/workflows/` `CLAUDE.md` `.claude/` 憲法 doc）に' "$GATE/stages/pass.md"
   for f in "$CHILD" "$PASS" "$REF/pre-classification.md" "$GATE/stages/pass.md"; do
-    ! grep -qF 'マージの条件・ガードの hooks とスクリプト' "$f" || { echo "narrowed list left in $f"; return 1; }
+    if grep -qF 'マージの条件・ガードの hooks とスクリプト' "$f"; then echo "narrowed list left in $f"; return 1; fi
   done
 }
 
@@ -166,7 +166,7 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   p="$(grep -F -- '- **禁止の一覧の委任**' "$STOP")"
   [ -n "$p" ]
   grep -F '`聖域の変更の承認: `' <<<"$p" | grep -F '6 に当たり' | grep -qF '主に上げる'
-  ! grep -qF '聖域の変更・破壊的な git 操作の止まりなら上の `進める` の返事' <<<"$p"
+  ! grep -qF '聖域の変更・破壊的な git 操作の止まりなら上の `進める` の返事' <<<"$p" || return 1
   grep -qF '破壊的な git 操作の止まりなら上の `進める` の返事' <<<"$p"
 }
 
