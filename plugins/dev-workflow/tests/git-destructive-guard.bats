@@ -2827,3 +2827,59 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   [ "$(decision)" = ask ]
   [ -e "$BATS_TEST_TMPDIR/git-started" ]
 }
+
+@test "grant: environment rewrites in the same command line are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'export GIT_DIR=/x; git reset --hard' \
+    'declare -x GIT_DIR=/x; git reset --hard' \
+    'typeset -x GIT_DIR=/x; git reset --hard' \
+    'set -a; git reset --hard' \
+    'source ./env.sh; git reset --hard' \
+    '. ./env.sh; git reset --hard' \
+    'readonly GIT_DIR=/x; git reset --hard' \
+    'local GIT_DIR=/x; git reset --hard' \
+    'unset HOME; git reset --hard' \
+    'GIT_DIR=/x; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: git location variables in the hook environment stop the grant" {
+  grant_setup
+  local v
+  for v in "GIT_DIR=$APP/.git" "GIT_WORK_TREE=$APP" "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_COUNT=0" "GIT_NAMESPACE=x"; do
+    granted_stop "${GRANT[@]}" "$v" -- 'git reset --hard' "$APP"
+  done
+  # 行き先を変えない表示用の変数は止めない
+  granted_pass "${GRANT[@]}" GIT_EDITOR=true GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 -- 'git reset --hard' "$APP"
+}
+
+@test "grant: output redirects in the same command line are stopped" {
+  grant_setup
+  granted_stop "${GRANT[@]}" -- 'echo x > .git/config; git push --force origin feat' "$APP"
+  granted_stop "${GRANT[@]}" -- 'echo x >> .git/config && git push --force origin feat' "$APP"
+  # 記述子の複製と /dev/null への捨てだけなら通す
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feat 2>&1' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>&1' "$APP"
+}
+
+@test "grant: shell expansions in -C values and push destinations are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'git -C $D reset --hard' \
+    'git -C ~/x reset --hard' \
+    'git -C ap* reset --hard' \
+    'git -C ap? reset --hard' \
+    'git -C ap[p] reset --hard' \
+    'git -C {app,x} reset --hard' \
+    'git push --force $R feat' \
+    'git push --force ~/r feat' \
+    'git push --force orig* feat' \
+    'git push --force {origin,other} feat'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$JOB"
+  done
+  granted_pass "${GRANT[@]}" -- 'git -C app push --force origin feat' "$JOB"
+}
