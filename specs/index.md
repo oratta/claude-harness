@@ -13,6 +13,7 @@
   - [dev-workflow の関係するテストの選び方](dev-workflow-related-tests.md)
   - [dev-workflow の子の分け方（段とまとめ）](dev-workflow-epic-granularity.md)
   - [dev-workflow の実績の記録と集計](dev-workflow-develop-record.md)
+  - [dev-workflow のエピックの委任（禁止の一覧）](dev-workflow-epic-delegation.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
