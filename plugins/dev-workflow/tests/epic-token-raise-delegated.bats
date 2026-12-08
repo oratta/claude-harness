@@ -359,6 +359,7 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   grep -qF "範囲外: <何が>（<根拠の URL>）。別 issue に切り出し、この PR は受け入れ条件の範囲に戻す" <<<"$p"
   grep -qF '範囲外の指示: 子 #<N> <何が>' <<<"$p"
   grep -qF 'gh pr view' <<<"$p"
+  grep -qF '手順 8 は本文に `Closes`・`Fixes`・`Refs` の `#<子の番号>` を持つ開いた PR。手順 10 は wait の stderr の `split-merged <N> <PR の URL>` の PR（マージ済み）' <<<"$p"
   grep -qF '仕分け' <<<"$p"
   s="$(grep -F '**範囲外の判定の守備範囲**' "$f")"
   grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
