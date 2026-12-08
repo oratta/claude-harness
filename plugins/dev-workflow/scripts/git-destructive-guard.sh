@@ -1229,6 +1229,7 @@ def grant_force_ok(root, rest):
             continue
         if plus:
             ref = ref[1:]
+        resolved = None
         if "*" in ref:
             raise Undecided()
         if ":" in ref:
@@ -1244,7 +1245,14 @@ def grant_force_ok(root, rest):
             raise Undecided()  # 元が式で、行き先の名前を決められない
         else:
             dst = ref
+            # 元だけの名前が symbolic ref なら git は読み替えた先を行き先にする（refs/heads/alias -> main、
+            # refs/remotes/foo/HEAD、大小を区別しない FS の head）。読み替えた先の名前でも比べる
+            rc, out = grant_git(root, "rev-parse", "--symbolic-full-name", ref)
+            if rc == 0 and len(out) == 1 and out[0].startswith("refs/"):
+                resolved = out[0]
         names = {dst}
+        if resolved:
+            names.add(resolved)
         for strip in ("refs/heads/", "heads/"):
             names |= {n[len(strip):] for n in names if n.startswith(strip)}
         if names & protected:

@@ -2612,6 +2612,16 @@ granted_pass() {
   [ -z "$output" ] || { echo "not passed: $* -> [$output]"; return 1; }
 }
 
+# granted_deny <env...> -- <command> <cwd> — NO_ASK を付けて呼ぶと deny で止まる（受け入れ条件が deny と書く例。#2056）
+granted_deny() {
+  local envs=()
+  while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  gcall "${envs[@]}" DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- "$@"
+  [ "$status" -eq 0 ] || { echo "status=$status: $*"; return 1; }
+  [ "$(decision)" = deny ] || { echo "not denied: $* -> [$output]"; return 1; }
+}
+
 # granted_stop <env...> -- <command> <cwd> [agent_id] [mode] — ask か deny
 granted_stop() {
   gcall "$@"
@@ -3127,25 +3137,52 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     'git push origin +feature:main' 'git push --force-with-lease origin main' 'git push --force-with-lease=main origin main' \
     'git push origin +feature:heads/main' 'git push -f origin feature:refs/heads/master' 'git push origin +:main' \
     'git push -f -d origin main' 'git push origin +feature +main' 'git push -f origin feature main'; do
-    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
   done
   # 既定のブランチが trunk の clone
   git -C "$APP" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
-  granted_stop "${GRANT[@]}" -- 'git push --force origin trunk' "$APP"
-  granted_stop "${GRANT[@]}" -- 'git push origin +feature:refs/heads/trunk' "$APP"
-  granted_stop "${GRANT[@]}" -- 'git push --force origin main' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push --force origin trunk' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push origin +feature:refs/heads/trunk' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push --force origin main' "$APP"
   granted_pass "${GRANT[@]}" -- 'git push --force origin feature' "$APP"
 }
 
 @test "grant force: HEAD is read as the current branch" {
   grant_setup
   git -C "$APP" switch -q -C main
-  granted_stop "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
   git -C "$APP" switch -q -C feature
   granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
   git -C "$APP" switch -q --detach
-  granted_stop "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
   granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD:feature' "$APP"
+}
+
+@test "grant force: a source-only name is also compared as the ref git resolves it to" {
+  grant_setup
+  git -C "$APP" switch -q -C main
+  git -C "$APP" switch -q -C feature
+  # refs/heads/alias が main を指す symbolic ref なら、git は alias を main に読み替えて push する
+  git -C "$APP" symbolic-ref refs/heads/alias refs/heads/main
+  granted_deny "${GRANT[@]}" -- 'git push -f origin alias' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push origin +alias' "$APP"
+  # refs/remotes/foo/HEAD が refs/heads/main を指せば、foo は main に読み替わる
+  git -C "$APP" symbolic-ref refs/remotes/foo/HEAD refs/heads/main
+  granted_deny "${GRANT[@]}" -- 'git push -f origin foo' "$APP"
+  # 読み替えた先が main でなければ通す
+  git -C "$APP" symbolic-ref refs/heads/alias2 refs/heads/feature
+  granted_pass "${GRANT[@]}" -- 'git push -f origin alias2' "$APP"
+  # 大小を区別しない FS（macOS の既定）では .git/head が .git/HEAD に当たり、head は今のブランチに読み替わる。
+  # 区別する FS では head は HEAD に当たらないので、refs/heads/head を main に向けて同じ読み替えを作る
+  # （大小を区別しない FS で refs/heads/head を作ると .git/head と曖昧になり git が push しないので、作り分ける）
+  git -C "$APP" switch -q main
+  if [ -e "$APP/.git/head" ]; then
+    granted_deny "${GRANT[@]}" -- 'git push -f origin head' "$APP"
+    granted_deny "${GRANT[@]}" -- 'git push origin +Head' "$APP"
+  else
+    git -C "$APP" symbolic-ref refs/heads/head refs/heads/main
+    granted_deny "${GRANT[@]}" -- 'git push -f origin head' "$APP"
+  fi
 }
 
 @test "grant force: force pushes whose destination cannot be decided are stopped" {
@@ -3155,15 +3192,15 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     'git push -f --all origin' 'git push -f --mirror origin' 'git push -f --branches origin' \
     "git push origin '+refs/heads/*:refs/heads/*'" 'git push -f --tags origin' 'git push -f origin feature:HEAD' \
     'git push -f origin @' 'git push -f origin feature~1' 'git push -f origin feature^'; do
-    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
   done
 }
 
 @test "grant force: a clone without refs/remotes/origin/HEAD stops force pushes" {
   grant_setup
   git -C "$APP" symbolic-ref --delete refs/remotes/origin/HEAD
-  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
-  granted_stop "${GRANT[@]}" -- 'git push origin +feature' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push origin +feature' "$APP"
   # force の付かない push は既定のブランチを調べない
   granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
 }
