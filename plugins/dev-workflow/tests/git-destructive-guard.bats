@@ -2771,7 +2771,8 @@ granted_stop() {
     'git submodule status && git reset --hard'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
-  granted_pass "${GRANT[@]}" -- 'git add -A && git commit -m x && git push --force origin feat' "$APP"
+  # force の付く push は git push 以外と並ぶと止まる（#2056）ので、手元の操作で確かめる
+  granted_pass "${GRANT[@]}" -- 'git add -A && git commit -m x && git reset --hard' "$APP"
 }
 
 @test "grant: --no-verify and --no-gpg-sign are stopped even in a granted tree" {
@@ -2992,9 +2993,9 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   done
   for c in \
     'if true; then echo ok; fi; git reset --hard' \
-    'npm test && git push --force origin feat' \
-    'git add -A && git commit -m x && git push --force origin feat' \
-    'git commit -m "{wip}" && git push --force origin feat' \
+    'npm test && git reset --hard' \
+    'git add -A && git commit -m x && git reset --hard' \
+    'git commit -m "{wip}" && git reset --hard' \
     'git reset --hard HEAD@{1}' \
     'git push --force origin feat 2>&1' \
     'git reset --hard >/dev/null 2>&1'; do
@@ -3023,7 +3024,7 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     'print -rv HOME /tmp/h; git push --force origin feat'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
-  granted_pass "${GRANT[@]}" -- 'printf x; git push --force origin feat' "$APP"
+  granted_pass "${GRANT[@]}" -- 'printf x; git reset --hard' "$APP"
 }
 
 @test "grant: builtins that change how later commands resolve are stopped" {
@@ -3233,24 +3234,30 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
 }
 
-@test "grant force: git commands that can move HEAD or refs on the same line stop force pushes" {
+@test "grant force: force pushes pass only when every command on the line is git push" {
   grant_setup
   # 判定の時点では feature にいるので、HEAD の push だけなら通る
   git -C "$APP" switch -q -C feature
   granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature && git -C . push origin +feature2' "$APP"
   local c
   for c in 'git checkout main && git push -f origin HEAD' 'git switch main; git push -f origin HEAD' \
     'git symbolic-ref HEAD refs/heads/main && git push -f origin HEAD' \
     'git update-ref refs/heads/feature HEAD && git push -f origin feature' \
     'git branch -m main && git push -f origin HEAD' 'git rebase main && git push -f origin HEAD' \
     'git fetch origin && git push -f origin feature' 'git co main && git push -f origin HEAD' \
-    'gh pr checkout 1 && git push -f origin HEAD' 'git push -f origin HEAD && git checkout main' \
-    'git -C . switch main && git push origin +HEAD'; do
+    'git push -f origin HEAD && git checkout main' 'git -C . switch main && git push origin +HEAD' \
+    'git diff --output=.git/HEAD && git push -f origin feature' 'git log --output=x; git push -f origin feature' \
+    'git status && git push -f origin feature' 'git add -A && git commit -m x && git push --force origin feat' \
+    'gh pr checkout 1 && git push -f origin HEAD' 'npm test && git push --force origin feat' \
+    'printf x; git push --force origin feat' 'git-switch main && git push -f origin HEAD' \
+    'true && git push -f origin feature' 'git && git push -f origin feature'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
-  # 動かさない操作とだけ並ぶ force push と、force の付かない push は今までどおり通す
-  granted_pass "${GRANT[@]}" -- 'git status && git diff && git add -A && git commit -qm x --allow-empty && git push -f origin feature' "$APP"
+  # force の付かない push は今までどおり、他のコマンドと並んでも通す
   granted_pass "${GRANT[@]}" -- 'git switch -q -C feature && git push origin main' "$APP"
+  granted_pass "${GRANT[@]}" -- 'npm test && git push origin main' "$APP"
 }
 
 @test "grant force: pushes to a remote with remote.<name>.mirror set are stopped" {

@@ -979,10 +979,6 @@ guard_base = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-git-
 GRANT_KINDS = {"checkout", "restore", "reset", "clean", "push-main", "push-force", "branch"}
 # 行き先のブランチを refspec から決められない push の旗（#2056）
 GRANT_PUSH_WHOLE = {"--all", "--mirror", "--branches"}
-# force の付く push と同じコマンド行にあってよい git のサブコマンド（#2056）。これ以外の git（checkout・switch・
-# symbolic-ref・update-ref・branch・rebase・reset・fetch・別名など）や gh があれば、判定の時点と実行の時点で HEAD・
-# ブランチ・既定のブランチがずれうるので、行き先を決められないとして止める。危ないものを数え上げずに通す側を数え上げる
-GRANT_FORCE_PUSH_COMPANIONS = {"push", "add", "commit", "status", "diff", "log", "show", "rev-parse", "ls-files"}
 # 同じコマンドにあると、判定の時点と実行の時点で行き先や作業ツリーがずれうる git のサブコマンド
 GRANT_REWRITE_SUBS = {"remote", "config", "clone", "init", "worktree", "submodule"}
 # 入れ子（置換・バッククォート・プロセス置換）の中の操作は決められないものとして扱う。
@@ -1067,7 +1063,8 @@ class GrantOps:
 
     def __init__(self):
         self.ops = []
-        # 読んだ git のサブコマンド（破壊的でないものを含む）と gh の有無。force の付く push と並べる判定に使う（#2056）
+        # 読んだ単純コマンドごとの git のサブコマンド（git 以外のコマンドとサブコマンドの無い git は None）。
+        # force の付く push は、行の単純コマンドがすべて git push のときだけ通す（#2056）
         self.subs = []
 
     def append(self, cmd):
@@ -1105,9 +1102,8 @@ class GrantOps:
                 or (base in GRANT_PRINT_CMDS and any(w.startswith("-") and not w.startswith("--") and "v" in w
                                                      for w in cmd[i + 1:]))):
             raise Undecided()
-        if base == "gh":
-            self.subs.append("gh")  # gh pr checkout などが HEAD を動かしうる
         if base != "git":
+            self.subs.append(None)
             return
         if i > 0:
             raise Undecided()  # GIT_DIR= などの代入を前に置いた git
@@ -1122,6 +1118,7 @@ class GrantOps:
                 continue
             raise Undecided()  # -C 以外の大域オプション
         if j >= len(args):
+            self.subs.append(None)
             return
         sub = args[j]
         self.subs.append(sub)
@@ -1308,8 +1305,10 @@ def granted():
             found |= k
         if found != kinds:
             return False  # 読んだ操作と判定した種類が食い違う
-        if "push-force" in found and any(x not in GRANT_FORCE_PUSH_COMPANIONS for x in collector.subs):
-            return False  # 同じ行で HEAD・ブランチ・ref を動かしうる操作があれば、force の行き先を決められない
+        if "push-force" in found and any(x != "push" for x in collector.subs):
+            # git push 以外のコマンドが同じ行にあれば、HEAD・ブランチ・ref や .git の下を判定の後に書き換えうるので、
+            # force の行き先を決められない（git の他のサブコマンド・git 以外のコマンド・git- で始まるものを数え上げない）
+            return False
         for k, dirs, sub, rest in collector.ops:
             d = cwd
             for x in dirs:
