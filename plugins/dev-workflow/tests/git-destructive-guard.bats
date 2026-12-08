@@ -2576,6 +2576,8 @@ grant_setup() {
   APP="$(mk_repo "$JOB/app")"
   git -C "$APP" remote add origin https://github.com/genetta-inc/flatmate.git
   git -C "$APP" remote add other https://github.com/other/x.git
+  # 既定のブランチは手元の refs/remotes/origin/HEAD だけで決める（#2056）。取れない clone の force push は止まる
+  git -C "$APP" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
   GRANT=("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB")
 }
 
@@ -2595,7 +2597,12 @@ if sys.argv[1] != "-":
 if sys.argv[2] != "-":
     p["agent_id"] = json.loads(sys.argv[2])
 print(json.dumps(p))' "$2" "${3:--}" "${4:-default}")"
-  run env "${envs[@]}" "$SCRIPT" <<<"$json"
+  # hook が読む git の global 設定（push.default・push.recurseSubmodules・submodule.recurse など。#2056）を、
+  # 実行する人や CI ランナーの設定から切り離す。GIT_CONFIG_GLOBAL などの GIT_* は grant を止めるので使えず、
+  # HOME と XDG_CONFIG_HOME を空のディレクトリに向ける。system 設定（/etc/gitconfig など）は切り離せない
+  mkdir -p "${BATS_TEST_TMPDIR}/grant-home"
+  run env HOME="${BATS_TEST_TMPDIR}/grant-home" XDG_CONFIG_HOME="${BATS_TEST_TMPDIR}/grant-home/.config" \
+    "${envs[@]}" "$SCRIPT" <<<"$json"
 }
 
 # granted_pass <env...> -- <command> <cwd> [agent_id] [mode] — 何も出さず exit 0
@@ -2634,7 +2641,9 @@ granted_stop() {
   grant_setup
   granted_pass "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
   granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
-  granted_pass "${GRANT[@]}" -- 'git push https://github.com/genetta-inc/flatmate.git +main' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push https://github.com/genetta-inc/flatmate.git main' "$APP"
+  # URL への force push は既定のブランチを決められないので止める（#2056）
+  granted_stop "${GRANT[@]}" -- 'git push https://github.com/genetta-inc/flatmate.git +main' "$APP"
 }
 
 @test "grant: push to a destination outside the list is stopped" {
@@ -2661,7 +2670,8 @@ granted_stop() {
     git@github.com:genetta-inc/flatmate.git ssh://git@github.com/genetta-inc/flatmate; do
     git -C "$APP" remote set-url origin "$u"
     granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
-    granted_pass "${GRANT[@]}" -- "git push --force $u feat" "$APP"
+    granted_pass "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+    granted_pass "${GRANT[@]}" -- "git push $u main" "$APP"
   done
   git -C "$APP" remote set-url origin https://gitlab.com/genetta-inc/flatmate.git
   granted_stop "${GRANT[@]}" -- 'git reset --hard' "$APP"
@@ -3092,4 +3102,133 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
   granted_pass "${GRANT[@]}" -- '{ git reset --hard; }' "$APP"
   granted_pass "${GRANT[@]}" -- 'if true; then git reset --hard; fi' "$APP"
+}
+
+# --- 渡したリポジトリでも既定のブランチへの force push は止める（#2056） ---
+# シナリオの正本は issue #2056 の最新の「仕様シナリオ」のコメント。grant_setup の clone は refs/remotes/origin/HEAD が
+# origin/main を指す。force の付く refspec は、--force 系の旗があればすべて、無ければ + の付いたものだけ。
+
+@test "grant force: pushes to other branches and non-force pushes to main still pass" {
+  grant_setup
+  local c
+  for c in 'git push --force origin feature' 'git push origin +feature' 'git push origin main +feature' \
+    'git push origin main' 'git push -f origin feature:refs/heads/feature' 'git push -f origin HEAD:feature' \
+    'git push --force-with-lease origin feature' 'git push --force origin feature --recurse-submodules=no' \
+    'git push --force --no-recurse-submodules origin feature' 'git push -f --tags origin feature'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant force: force pushes to main, master or the default branch are stopped" {
+  grant_setup
+  local c
+  for c in 'git push --force origin main' 'git push origin +master' 'git push -f origin HEAD:refs/heads/main' \
+    'git push origin +feature:main' 'git push --force-with-lease origin main' 'git push --force-with-lease=main origin main' \
+    'git push origin +feature:heads/main' 'git push -f origin feature:refs/heads/master' 'git push origin +:main' \
+    'git push -f -d origin main' 'git push origin +feature +main' 'git push -f origin feature main'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # 既定のブランチが trunk の clone
+  git -C "$APP" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+  granted_stop "${GRANT[@]}" -- 'git push --force origin trunk' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push origin +feature:refs/heads/trunk' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push --force origin main' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feature' "$APP"
+}
+
+@test "grant force: HEAD is read as the current branch" {
+  grant_setup
+  git -C "$APP" switch -q -C main
+  granted_stop "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  git -C "$APP" switch -q -C feature
+  granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  git -C "$APP" switch -q --detach
+  granted_stop "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD:feature' "$APP"
+}
+
+@test "grant force: force pushes whose destination cannot be decided are stopped" {
+  grant_setup
+  local c
+  for c in 'git push -f' 'git push -f origin' 'git push -f https://github.com/genetta-inc/flatmate.git feature' \
+    'git push -f --all origin' 'git push -f --mirror origin' 'git push -f --branches origin' \
+    "git push origin '+refs/heads/*:refs/heads/*'" 'git push -f --tags origin' 'git push -f origin feature:HEAD' \
+    'git push -f origin @' 'git push -f origin feature~1' 'git push -f origin feature^'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant force: a clone without refs/remotes/origin/HEAD stops force pushes" {
+  grant_setup
+  git -C "$APP" symbolic-ref --delete refs/remotes/origin/HEAD
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push origin +feature' "$APP"
+  # force の付かない push は既定のブランチを調べない
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+}
+
+@test "grant force: push and fetch URLs must name the same repository" {
+  grant_setup
+  local two=("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate genetta-inc/other" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB")
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/genetta-inc/other.git
+  granted_stop "${two[@]}" -- 'git push -f origin feature' "$APP"
+  # force の付かない push は URL の食い違いを調べない（どちらも一覧にある）
+  granted_pass "${two[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config --unset-all remote.origin.pushurl
+  # url が複数あれば 1 つ目を fetch 用とし、push 用の全部がそれと同じ名前のときだけ通す
+  git -C "$APP" config --add remote.origin.url git@github.com:Genetta-Inc/Flatmate.git
+  granted_pass "${two[@]}" -- 'git push -f origin feature' "$APP"
+  git -C "$APP" config --add remote.origin.url https://github.com/genetta-inc/other.git
+  granted_stop "${two[@]}" -- 'git push -f origin feature' "$APP"
+}
+
+@test "grant force: remote.<name>.push and push.default upstream or tracking stop force pushes" {
+  grant_setup
+  git -C "$APP" config remote.origin.push refs/heads/feature:refs/heads/main
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config --unset-all remote.origin.push
+  # upstream が origin/main のブランチ feat を checkout した状態（読み替わるかは確かめず、設定の値だけで止める）
+  git -C "$APP" switch -q -C feat
+  git -C "$APP" config branch.feat.remote origin
+  git -C "$APP" config branch.feat.merge refs/heads/main
+  local v
+  for v in upstream tracking; do
+    git -C "$APP" config push.default "$v"
+    granted_stop "${GRANT[@]}" -- 'git push -f origin feat' "$APP"
+    granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  done
+  git -C "$APP" config push.default simple
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feat' "$APP"
+}
+
+@test "grant force: submodule recursion stops force pushes" {
+  grant_setup
+  local c
+  for c in 'git push -f --recurse-submodules=on-demand origin feature' 'git push -f --recurse-submodules=check origin feature' \
+    'git push -f --recurse-submodules=only origin feature' 'git push -f --recurse-submodules origin feature'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  git -C "$APP" config push.recurseSubmodules on-demand
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config push.recurseSubmodules no
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  # submodule.recurse が true なら push.recurseSubmodules の値によらず止める
+  git -C "$APP" config submodule.recurse true
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  git -C "$APP" config --unset push.recurseSubmodules
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config submodule.recurse false
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+}
+
+@test "grant force: the global git config of the person running the tests does not leak in" {
+  grant_setup
+  mkdir -p "$BATS_TEST_TMPDIR/grant-home"
+  printf '[push]\n\tdefault = upstream\n' >"$BATS_TEST_TMPDIR/grant-home/.gitconfig"
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  rm -f "$BATS_TEST_TMPDIR/grant-home/.gitconfig"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
 }

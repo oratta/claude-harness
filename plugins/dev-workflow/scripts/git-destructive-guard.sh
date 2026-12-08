@@ -69,6 +69,17 @@
 #   読み切れない）は通さず、今までの判定に進む。判定はマーカー付き役の
 #   deny のあと、子の分岐（許可の使用・回数・記録）と NO_ASK・UNATTENDED・FORCE の前に置く。git は GIT_* を外して呼ぶ。
 #   2 つが揃わなければ git を起動せず、振る舞いは今までと変わらない。
+#   force の付く push（#2056）はさらに、force の付く refspec（--force / -f / --force-with-lease があればすべて、
+#   無ければ + の付いたもの）の行き先が main・master・既定のブランチ（手元の git symbolic-ref refs/remotes/<remote>/HEAD
+#   だけで決め、ネットワークは使わない）なら通さない。行き先は書いた名前と、先頭の refs/heads/・heads/ を外した名前で
+#   比べ、HEAD は git symbolic-ref --short HEAD の今のブランチ名にする。行き先を決められない force push も通さない:
+#   refspec が無い（引数なしの --tags を含む）・--all / --mirror / --branches・* を含む・detached の HEAD・行き先が
+#   HEAD か空・コロンの無い元が @ ~ ^ { } を含む式・URL への push・既定のブランチが取れない・remote.<名前>.push が
+#   ある・push.default が upstream / tracking（元だけで書いたブランチ名の行き先が upstream に読み替わりうる）・
+#   --recurse-submodules が no 以外・push.recurseSubmodules が no 以外・submodule.recurse が true（push.recurseSubmodules
+#   の値によらない）・force の付く push で、push 用の URL の全部が fetch 用の URL（remote の 1 つ目の url）と同じ
+#   リポジトリを指さない。force の付かない push ではこれらの設定と URL の比較を調べない。省略した長いオプション
+#   （--force-w）と、設定の + で force になる push は force と見ない（守らないもの）。
 #
 # fail-open: python3 が無い・payload が読めない・Bash 以外・command が文字列でないときは何も出さず exit 0。
 set -uo pipefail
@@ -967,6 +978,8 @@ guard_base = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-git-
 # マーカー付き役には効かせない。NO_ASK・UNATTENDED・FORCE・子の拒否（許可の使用・回数・記録）より先に決める。
 GRANT_KINDS = {"checkout", "restore", "reset", "clean", "push-main", "push-force", "branch"}
 # 同じコマンドにあると、判定の時点と実行の時点で行き先や作業ツリーがずれうる git のサブコマンド
+# 行き先のブランチを refspec から決められない push の旗（#2056）
+GRANT_PUSH_WHOLE = {"--all", "--mirror", "--branches"}
 GRANT_REWRITE_SUBS = {"remote", "config", "clone", "init", "worktree", "submodule"}
 # 入れ子（置換・バッククォート・プロセス置換）の中の操作は決められないものとして扱う。
 # $'…' は字句読みがエスケープを解かないので、字面とシェルの展開がずれる（$'\x2e\x2e/v' は ../v）
@@ -1150,6 +1163,85 @@ def grant_urls(root, sub, rest):
     return [target]
 
 
+def grant_force_ok(root, rest):
+    """force の付く push を通してよいか（#2056）。force の付く refspec の行き先が main・master・既定のブランチなら偽、
+    行き先を決められなければ Undecided。既定のブランチは手元の refs/remotes/<remote>/HEAD だけで決める。"""
+    longs, short_set, positional = parse_opts("push", rest)
+    if longs & GRANT_PUSH_WHOLE or len(positional) < 2:
+        raise Undecided()  # --all / --mirror / --branches、refspec を書かない push（引数なしの --tags を含む）
+    remote, refs = positional[0], positional[1:]
+    rc, remotes = grant_git(root, "remote")
+    if rc != 0 or remote not in remotes:
+        raise Undecided()  # URL への push
+    # サブモジュールの push（行き先がこのコマンドの語から見えない）。コマンドは最後の指定が効く
+    opt_end = rest.index("--") if "--" in rest else len(rest)
+    recurse = None
+    for a in rest[:opt_end]:
+        name = a.split("=", 1)[0]
+        if name == "--no-recurse-submodules":
+            recurse = "no"
+        elif len(name) >= len("--recu") and "--recurse-submodules".startswith(name):
+            recurse = a.split("=", 1)[1].lower() if "=" in a else ""
+    if recurse is not None and recurse != "no":
+        raise Undecided()
+    for key in ("push.recurseSubmodules", "push.default"):
+        rc, out = grant_git(root, "config", "--get", key)
+        if rc not in (0, 1):
+            raise Undecided()
+        value = out[-1].lower() if out else ""
+        if key == "push.recurseSubmodules" and value not in ("", "no"):
+            raise Undecided()
+        if key == "push.default" and value in ("upstream", "tracking"):
+            raise Undecided()  # 元だけで書いたブランチ名の行き先が upstream に読み替わりうる
+    rc, out = grant_git(root, "config", "--get", "--type=bool", "submodule.recurse")
+    if rc not in (0, 1) or (out and out[-1] == "true"):
+        raise Undecided()
+    rc, _ = grant_git(root, "config", "--get-all", "remote." + remote + ".push")
+    if rc != 1:
+        raise Undecided()  # remote.<名前>.push は元だけの refspec の行き先を読み替える
+    # push 用の URL の全部が、fetch 用の URL（remote の 1 つ目の url）と同じリポジトリを指すこと
+    rc, fetch = grant_git(root, "remote", "get-url", remote)
+    rc2, pushes = grant_git(root, "remote", "get-url", "--push", "--all", remote)
+    if rc != 0 or rc2 != 0 or not fetch or not pushes:
+        raise Undecided()
+    name = normalize_repo(fetch[0])
+    if name is None or any(normalize_repo(u) != name for u in pushes):
+        raise Undecided()
+    rc, out = grant_git(root, "symbolic-ref", "refs/remotes/" + remote + "/HEAD")
+    prefix = "refs/remotes/" + remote + "/"
+    if rc != 0 or len(out) != 1 or not out[0].startswith(prefix) or out[0] == prefix:
+        raise Undecided()
+    protected = {"main", "master", out[0][len(prefix):]}
+    all_force = "--force" in longs or "--force-with-lease" in longs or "f" in short_set
+    for ref in refs:
+        plus = ref.startswith("+")
+        if not (all_force or plus):
+            continue
+        if plus:
+            ref = ref[1:]
+        if "*" in ref:
+            raise Undecided()
+        if ":" in ref:
+            src, dst = ref.split(":", 1)
+            if not dst or dst == "HEAD" or ":" in dst:
+                raise Undecided()
+        elif ref == "HEAD":
+            rc, out = grant_git(root, "symbolic-ref", "--short", "HEAD")
+            if rc != 0 or len(out) != 1:
+                raise Undecided()  # detached HEAD
+            dst = out[0]
+        elif not ref or ref == "@" or any(c in ref for c in "@~^{}"):
+            raise Undecided()  # 元が式で、行き先の名前を決められない
+        else:
+            dst = ref
+        names = {dst}
+        for strip in ("refs/heads/", "heads/"):
+            names |= {n[len(strip):] for n in names if n.startswith(strip)}
+        if names & protected:
+            return False
+    return True
+
+
 def grant_safe_chars(s):
     """引用の外に安全な文字しか無いか。単一引用は除き、二重引用は中に $ ` \\ が無いときだけ除く（除いた所は英字 1 文字に
     する。{"cd" を {q にして、波括弧が語にくっついていることを失わない）。リダイレクトの複製と /dev/null への捨ては除いて見る。"""
@@ -1215,6 +1307,8 @@ def granted():
                 return False
             urls = grant_urls(root, sub, rest)
             if not urls or any(normalize_repo(u) not in repos for u in urls):
+                return False
+            if sub == "push" and "push-force" in k and not grant_force_ok(root, rest):
                 return False
     except (Undecided, Unclosed, TooMuch):
         return False
