@@ -2754,7 +2754,7 @@ granted_stop() {
     'cd . && git reset --hard' \
     'pushd . && git reset --hard' \
     'git reset --hard "x' \
-    'git reset --hard && git push --force other x'; do
+    'git reset --hard && git push other main'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
 }
@@ -2763,8 +2763,8 @@ granted_stop() {
   grant_setup
   local c
   for c in \
-    'git remote set-url origin https://github.com/other/x.git && git push --force origin main' \
-    'git config remote.origin.pushurl https://github.com/other/x.git; git push --force origin main' \
+    'git remote set-url origin https://github.com/other/x.git && git push origin main' \
+    'git config remote.origin.pushurl https://github.com/other/x.git; git push origin main' \
     'git clone https://github.com/other/x.git y && git reset --hard' \
     'git init y && git reset --hard' \
     'git worktree list && git reset --hard' \
@@ -2863,8 +2863,8 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     'unset HOME; git reset --hard' \
     'GIT_DIR=/x; git reset --hard' \
     '{ HOME=/x; }; git reset --hard' \
-    'if true; then HOME=/x; fi; git push --force origin feat' \
-    'f() { HOME=/x; }; f; git push --force origin feat'; do
+    'if true; then HOME=/x; fi; git push origin main' \
+    'f() { HOME=/x; }; f; git push origin main'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
 }
@@ -2882,8 +2882,8 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
 
 @test "grant: output redirects in the same command line are stopped" {
   grant_setup
-  granted_stop "${GRANT[@]}" -- 'echo x > .git/config; git push --force origin feat' "$APP"
-  granted_stop "${GRANT[@]}" -- 'echo x >> .git/config && git push --force origin feat' "$APP"
+  granted_stop "${GRANT[@]}" -- 'echo x > .git/config; git push origin main' "$APP"
+  granted_stop "${GRANT[@]}" -- 'echo x >> .git/config && git push origin main' "$APP"
   # 記述子の複製と /dev/null への捨てだけなら通す
   granted_pass "${GRANT[@]}" -- 'git push --force origin feat 2>&1' "$APP"
   granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>&1' "$APP"
@@ -2963,7 +2963,7 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>/dev/null' "$APP"
   granted_pass "${GRANT[@]}" -- 'git reset --hard >>/dev/null' "$APP"
   # 引用の中の > も止める側に倒す（字句を読まずに文字列で見る）
-  granted_stop "${GRANT[@]}" -- 'git commit -m "a>b" && git push --force origin feat' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git commit -m "a>b" && git push origin main' "$APP"
 }
 
 @test "grant: only a safe character set outside quotes passes" {
@@ -2978,17 +2978,17 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
     '{cd}; git reset --hard' \
     '{chdir /tmp}; git reset --hard' \
     '{trap "cd /tmp" DEBUG}; git reset --hard' \
-    '{HOME=/tmp/h }; git push --force origin feat' \
-    '{export HOME=/tmp/h }; git push --force origin feat' \
+    '{HOME=/tmp/h }; git push origin main' \
+    '{export HOME=/tmp/h }; git push origin main' \
     'true &!cd /tmp; git reset --hard' \
-    'HOME+=/x; git push --force origin feat' \
-    'for HOME in /x; do :; done; git push --force origin feat' \
-    'integer HOME=1; git push --force origin feat' \
-    'a[HOME=1]=x; git push --force origin feat' \
-    '[[ 1 -eq HOME=1 ]]; git push --force origin feat' \
-    'true $[HOME=1]; git push --force origin feat' \
+    'HOME+=/x; git push origin main' \
+    'for HOME in /x; do :; done; git push origin main' \
+    'integer HOME=1; git push origin main' \
+    'a[HOME=1]=x; git push origin main' \
+    '[[ 1 -eq HOME=1 ]]; git push origin main' \
+    'true $[HOME=1]; git push origin main' \
     "true *(e:'cd /tmp':); git reset --hard" \
-    'true {HOME}>/dev/null; git push --force origin feat'; do
+    'true {HOME}>/dev/null; git push origin main'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
   for c in \
@@ -3008,20 +3008,20 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   grant_setup
   local c
   for c in \
-    'read HOME <<< /tmp/h; git push --force origin feat' \
-    'printf -v HOME %s /tmp/h; git push --force origin feat' \
-    ': ${HOME::=/tmp/h}; git push --force origin feat' \
-    'print -v HOME /tmp/h; git push --force origin feat' \
-    'for HOME in /tmp/h; do :; done; git push --force origin feat' \
-    'read HOME; git push --force origin feat' \
-    'let HOME=1; git push --force origin feat' \
-    'getopts a HOME; git push --force origin feat' \
-    'mapfile HOME; git push --force origin feat' \
-    'readarray HOME; git push --force origin feat' \
-    'vared HOME; git push --force origin feat' \
-    'zparseopts -A HOME a; git push --force origin feat' \
-    'float HOME=1; git push --force origin feat' \
-    'print -rv HOME /tmp/h; git push --force origin feat'; do
+    'read HOME <<< /tmp/h; git push origin main' \
+    'printf -v HOME %s /tmp/h; git push origin main' \
+    ': ${HOME::=/tmp/h}; git push origin main' \
+    'print -v HOME /tmp/h; git push origin main' \
+    'for HOME in /tmp/h; do :; done; git push origin main' \
+    'read HOME; git push origin main' \
+    'let HOME=1; git push origin main' \
+    'getopts a HOME; git push origin main' \
+    'mapfile HOME; git push origin main' \
+    'readarray HOME; git push origin main' \
+    'vared HOME; git push origin main' \
+    'zparseopts -A HOME a; git push origin main' \
+    'float HOME=1; git push origin main' \
+    'print -rv HOME /tmp/h; git push origin main'; do
     granted_stop "${GRANT[@]}" -- "$c" "$APP"
   done
   granted_pass "${GRANT[@]}" -- 'printf x; git reset --hard' "$APP"
