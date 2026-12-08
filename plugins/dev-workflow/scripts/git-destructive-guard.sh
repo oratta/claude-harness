@@ -977,9 +977,13 @@ guard_base = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-git-
 # 通す（allow は返さず、ふつうの権限判定に任せる）。1 つでも決められなければ通さず、今までの判定に進む。
 # マーカー付き役には効かせない。NO_ASK・UNATTENDED・FORCE・子の拒否（許可の使用・回数・記録）より先に決める。
 GRANT_KINDS = {"checkout", "restore", "reset", "clean", "push-main", "push-force", "branch"}
-# 同じコマンドにあると、判定の時点と実行の時点で行き先や作業ツリーがずれうる git のサブコマンド
 # 行き先のブランチを refspec から決められない push の旗（#2056）
 GRANT_PUSH_WHOLE = {"--all", "--mirror", "--branches"}
+# force の付く push と同じコマンド行にあってよい git のサブコマンド（#2056）。これ以外の git（checkout・switch・
+# symbolic-ref・update-ref・branch・rebase・reset・fetch・別名など）や gh があれば、判定の時点と実行の時点で HEAD・
+# ブランチ・既定のブランチがずれうるので、行き先を決められないとして止める。危ないものを数え上げずに通す側を数え上げる
+GRANT_FORCE_PUSH_COMPANIONS = {"push", "add", "commit", "status", "diff", "log", "show", "rev-parse", "ls-files"}
+# 同じコマンドにあると、判定の時点と実行の時点で行き先や作業ツリーがずれうる git のサブコマンド
 GRANT_REWRITE_SUBS = {"remote", "config", "clone", "init", "worktree", "submodule"}
 # 入れ子（置換・バッククォート・プロセス置換）の中の操作は決められないものとして扱う。
 # $'…' は字句読みがエスケープを解かないので、字面とシェルの展開がずれる（$'\x2e\x2e/v' は ../v）
@@ -1063,6 +1067,8 @@ class GrantOps:
 
     def __init__(self):
         self.ops = []
+        # 読んだ git のサブコマンド（破壊的でないものを含む）と gh の有無。force の付く push と並べる判定に使う（#2056）
+        self.subs = []
 
     def append(self, cmd):
         # cd 系・eval・trap は単純コマンドのどこにあっても止める（zsh の構文では先頭以外に来る）。
@@ -1099,6 +1105,8 @@ class GrantOps:
                 or (base in GRANT_PRINT_CMDS and any(w.startswith("-") and not w.startswith("--") and "v" in w
                                                      for w in cmd[i + 1:]))):
             raise Undecided()
+        if base == "gh":
+            self.subs.append("gh")  # gh pr checkout などが HEAD を動かしうる
         if base != "git":
             return
         if i > 0:
@@ -1116,6 +1124,7 @@ class GrantOps:
         if j >= len(args):
             return
         sub = args[j]
+        self.subs.append(sub)
         if sub in GRANT_REWRITE_SUBS:
             raise Undecided()
         k = judge_git(args)
@@ -1152,6 +1161,10 @@ def grant_urls(root, sub, rest):
     if rc != 0:
         raise Undecided()
     if target in remotes:
+        # mirror の remote への push は、force の旗や + の有無によらず全部の ref を強制で揃える（#2056）
+        rc, mirror = grant_git(root, "config", "--get", "--type=bool", "remote." + target + ".mirror")
+        if rc not in (0, 1) or (mirror and mirror[-1] != "false"):
+            raise Undecided()
         rc, out = grant_git(root, "remote", "get-url", "--push", "--all", target)
         if rc != 0:
             raise Undecided()
@@ -1295,6 +1308,8 @@ def granted():
             found |= k
         if found != kinds:
             return False  # 読んだ操作と判定した種類が食い違う
+        if "push-force" in found and any(x not in GRANT_FORCE_PUSH_COMPANIONS for x in collector.subs):
+            return False  # 同じ行で HEAD・ブランチ・ref を動かしうる操作があれば、force の行き先を決められない
         for k, dirs, sub, rest in collector.ops:
             d = cwd
             for x in dirs:

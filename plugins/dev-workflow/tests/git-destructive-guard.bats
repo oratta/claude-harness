@@ -3232,3 +3232,37 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   rm -f "$BATS_TEST_TMPDIR/grant-home/.gitconfig"
   granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
 }
+
+@test "grant force: git commands that can move HEAD or refs on the same line stop force pushes" {
+  grant_setup
+  # 判定の時点では feature にいるので、HEAD の push だけなら通る
+  git -C "$APP" switch -q -C feature
+  granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  local c
+  for c in 'git checkout main && git push -f origin HEAD' 'git switch main; git push -f origin HEAD' \
+    'git symbolic-ref HEAD refs/heads/main && git push -f origin HEAD' \
+    'git update-ref refs/heads/feature HEAD && git push -f origin feature' \
+    'git branch -m main && git push -f origin HEAD' 'git rebase main && git push -f origin HEAD' \
+    'git fetch origin && git push -f origin feature' 'git co main && git push -f origin HEAD' \
+    'gh pr checkout 1 && git push -f origin HEAD' 'git push -f origin HEAD && git checkout main' \
+    'git -C . switch main && git push origin +HEAD'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # 動かさない操作とだけ並ぶ force push と、force の付かない push は今までどおり通す
+  granted_pass "${GRANT[@]}" -- 'git status && git diff && git add -A && git commit -qm x --allow-empty && git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git switch -q -C feature && git push origin main' "$APP"
+}
+
+@test "grant force: pushes to a remote with remote.<name>.mirror set are stopped" {
+  grant_setup
+  git -C "$APP" config remote.origin.mirror true
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push origin +feature' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push origin main' "$APP"
+  # 真偽として読めない値も止める
+  git -C "$APP" config remote.origin.mirror maybe
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  git -C "$APP" config remote.origin.mirror false
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+}
