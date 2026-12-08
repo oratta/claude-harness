@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 #
 # spec-setup.sh（issue #2000）— 目次 specs/index.md の無いリポジトリに、追跡されたファイルの構成から 2 段の目次を作る。
-# --name は入口のファイルから仕様書の名前と分野の行を決める。
+# --name は入口のファイルから分野の接頭辞と分野の行を出す（機能の名前は作業役が目次を読んで決める）。
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -117,7 +117,7 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   track "$ROOT" src/a.py
   run "$SCRIPT" --name src/a.py "$ROOT"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'SHEET=specs/src-a.md\nAREA=- src — src/')" ]
+  [ "$output" = "$(printf 'PREFIX=specs/src-\nAREA=- src — src/')" ]
   mkdir -p "$ROOT/t"
   printf '%s "a holds" {\n  true\n}\n' '@test' > "$ROOT/t/a.bats"
   printf -- '- src — src/\n  - [src の a](src-a.md)\n' >> "$ROOT/specs/index.md"
@@ -126,16 +126,17 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   [ "$status" -eq 0 ]
 }
 
-@test "spec-setup: --name derives the feature from the entry file name" {
-  track "$ROOT" plugins/capability-registry/.claude-plugin/plugin.json plugins/capability-registry/scripts/secret-guard.py \
-    plugins/dev-workflow/.claude-plugin/plugin.json plugins/dev-workflow/skills/develop/SKILL.md
+@test "spec-setup: --name does not name the feature from the entry file name" {
+  track "$ROOT" app/billing/page.tsx app/settings/page.tsx
   "$SCRIPT" "$ROOT"
-  run "$SCRIPT" --name plugins/capability-registry/scripts/secret-guard.py "$ROOT"
+  run "$SCRIPT" --name app/billing/page.tsx "$ROOT"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'SHEET=specs/capability-registry-secret-guard.md\nAREA=- capability-registry — plugins/capability-registry/')" ]
-  run "$SCRIPT" --name ./plugins/dev-workflow/skills/develop/SKILL.md "$ROOT"
+  billing="$output"
+  run "$SCRIPT" --name ./app/settings/page.tsx "$ROOT"
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qx 'SHEET=specs/dev-workflow-develop.md'
+  [ "$output" = "$billing" ]
+  [ "$output" = "$(printf 'PREFIX=specs/app-\nAREA=- app — app/')" ]
+  ! printf '%s\n' "$output" | grep -q 'page' || return 1
 }
 
 @test "spec-setup: --name outside every area prints nothing and exits 1" {
@@ -168,6 +169,24 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   grep -qF '仕様書はまだない' "$f"
   grep -qF 'git add' "$f"
   grep -qF 'バイト順' "$f"
+  grep -qF '目次を読み' "$f"
+  grep -qF '`PREFIX=`' "$f"
+  grep -qF '機能の意味' "$f"
+  ! grep -qF 'SHEET=' "$f" || return 1
+}
+
+@test "spec-setup: worker/spec.md points to finish.md for the sheet path of a rule to add" {
+  t=$(awk '/^## 仕様化する場合/{f=1} f' "$REF/roles/worker/spec.md")
+  printf '%s\n' "$t" | grep -qF '紙のパスは'
+  printf '%s\n' "$t" | grep -qF '`worker/finish.md`'
+}
+
+@test "spec-setup: the index text says the worker names the sheet" {
+  track "$ROOT" src/a.py
+  "$SCRIPT" "$ROOT"
+  ! grep -qF 'spec-setup.sh --name <入口のファイル>` が' "$ROOT/specs/index.md" || return 1
+  grep -qF '作業役が目次を読んで' "$ROOT/specs/index.md"
+  sed -n 3p "$PLUGIN_DIR/../../specs/index.md" | grep -qF '作業役が目次を読んで'
 }
 
 @test "spec-setup: spec-decision.md says a repository without the index is set up first" {
