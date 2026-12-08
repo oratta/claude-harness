@@ -60,11 +60,30 @@ sheet() {
   printf '%s\n' "$output" | grep -q 't/none.bats'
 }
 
-@test "spec-sheets-lint: a rule pointing at an unsupported file type fails" {
+@test "spec-sheets-lint: a rule pointing at any file type fails when the name is not in the file" {
   printf 'x\n' > "$ROOT/t/a.txt"
-  sheet '- 決まり 1。テスト: t/a.txt「x」'
+  sheet '- 決まり 1。テスト: t/a.txt「no such name」'
   run bash "$SCRIPT" "$ROOT"
   [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'no such name'
+}
+
+@test "spec-sheets-lint: TypeScript and Go tests pass when the name is in the file" {
+  printf "it('logs in', () => {\n  expect(1).toBe(1);\n});\n" > "$ROOT/t/login.test.ts"
+  printf 'package t\n\nfunc TestX(t *testing.T) {\n}\n' > "$ROOT/t/x_test.go"
+  sheet '- 決まり 1。テスト: t/login.test.ts「logs in」 テスト: t/x_test.go「TestX」'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 0 ]
+}
+
+@test "spec-sheets-lint: TypeScript and Go tests fail when the name is not in the file" {
+  printf "it('logs in', () => {\n  expect(1).toBe(1);\n});\n" > "$ROOT/t/login.test.ts"
+  printf 'package t\n\nfunc TestX(t *testing.T) {\n}\n' > "$ROOT/t/x_test.go"
+  sheet '- 決まり 1。テスト: t/login.test.ts「logs out」' '- 決まり 2。テスト: t/x_test.go「TestY」'
+  run bash "$SCRIPT" "$ROOT"
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -q 'logs out'
+  printf '%s\n' "$output" | grep -q 'TestY'
 }
 
 @test "spec-sheets-lint: a rule without a test reference fails" {

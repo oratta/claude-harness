@@ -1,20 +1,19 @@
 #!/usr/bin/env bats
 #
-# changed-tests-check.py（issue #1977）— base にある既存のテストの書き換えを、記録先の最新の `仕様シナリオ` の
-# `変えるテスト:` の行と突き合わせる。
-# spec: dev-workflow-scenario-flow「既存のテストの書き換えを変えるテストの行と突き合わせる」
+# changed-tests-check.py（issue #1977・#2041）— base にある既存のテストファイルの書き換えを、記録先の最新の
+# `仕様シナリオ` の `変えるテスト:` の行とファイル単位で突き合わせる。テストの言語を読まない。
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/changed-tests-check.py"
   REPO="$BATS_TEST_TMPDIR/repo"
   SCEN="$BATS_TEST_TMPDIR/scenario.md"
-  mkdir -p "$REPO/t"
+  mkdir -p "$REPO/tests" "$REPO/web" "$REPO/pkg" "$REPO/docs"
   cd "$REPO"
   git init -q -b main .
   git config user.email t@example.com
   git config user.name t
-  cat > t/a.bats <<'B'
+  cat > tests/a.bats <<'B'
 setup() {
   X=1
 }
@@ -28,23 +27,26 @@ TEST "b" {
 }
 B
   # bats は本文の @test の行を書き換えるので、ヒアドキュメントでは TEST と書いて置き換える
-  sed -i.bak 's/^TEST /@test /' t/a.bats && rm t/a.bats.bak
-  cat > t/test_x.py <<'P'
-import os
+  sed -i.bak 's/^TEST /@test /' tests/a.bats && rm tests/a.bats.bak
+  cat > web/login.test.ts <<'T'
+import { it, expect } from 'vitest';
 
+it('logs in', () => {
+  expect(1).toBe(1);
+});
+T
+  cat > pkg/x_test.go <<'G'
+package pkg
 
-def helper():
-    return 1
+import "testing"
 
-
-def test_a():
-    assert helper() == 1
-
-
-def test_b():
-    x = 2
-    assert x == 2
-P
+func TestX(t *testing.T) {
+	if 1 != 1 {
+		t.Fatal("x")
+	}
+}
+G
+  printf 'guide\n' > docs/guide.txt
   git add -A
   git commit -qm base
   BASE=$(git rev-parse HEAD)
@@ -54,124 +56,281 @@ P
 
 commit_head() { git add -A; git commit -qm head; HEAD_SHA=$(git rev-parse HEAD); }
 
+check() { run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"; }
+
+# 出力の 漏れ: の行の数
+missing_count() { printf '%s\n' "$output" | grep -c '^漏れ: ' || true; }
+
 @test "changed-tests-check: rewriting a bats test without the line reports it and exits 1" {
-  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' t/a.bats && rm t/a.bats.bak
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' tests/a.bats && rm tests/a.bats.bak
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
 }
 
 @test "changed-tests-check: the same rewrite with the line passes" {
-  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' t/a.bats && rm t/a.bats.bak
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' tests/a.bats && rm tests/a.bats.bak
   commit_head
-  printf '変えるテスト: t/a.bats「a」— X が 2 になる\n' >> "$SCEN"
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  printf '変えるテスト: tests/a.bats — X が 2 になる\n' >> "$SCEN"
+  check
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -qx '一致'
 }
 
-@test "changed-tests-check: adding a test only passes" {
-  printf '\n%s "c" {\n  true\n}\n' '@test' >> t/a.bats
+@test "changed-tests-check: a line in the old form with a test name is read by its path" {
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' tests/a.bats && rm tests/a.bats.bak
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  printf '変えるテスト: tests/a.bats「a」— X が 2 になる\n' >> "$SCEN"
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '一致'
+}
+
+@test "changed-tests-check: a line with a test name and a spaced dash is read by its path" {
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' tests/a.bats && rm tests/a.bats.bak
+  commit_head
+  printf '変えるテスト: tests/a.bats「a」 — X が 2 になる\n' >> "$SCEN"
+  check
   [ "$status" -eq 0 ]
 }
 
-@test "changed-tests-check: a line outside any test is reported as the common part" {
-  sed -i.bak '/^  X=1$/d' t/a.bats && rm t/a.bats.bak
+@test "changed-tests-check: adding a test only passes" {
+  printf '\n%s "c" {\n  true\n}\n' '@test' >> tests/a.bats
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
-  [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「共通部分」'
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '一致'
 }
 
-@test "changed-tests-check: a python test function is named by its def" {
-  sed -i.bak 's/    x = 2/    x = 3/' t/test_x.py && rm t/test_x.py.bak
+@test "changed-tests-check: a line outside any test is reported as the file" {
+  sed -i.bak '/^  X=1$/d' tests/a.bats && rm tests/a.bats.bak
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/test_x.py「test_b」'
-  ! printf '%s\n' "$output" | grep -q 'test_a' || return 1
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
+  [ "$(missing_count)" -eq 1 ]
 }
 
-@test "changed-tests-check: a python helper outside tests is the common part" {
-  sed -i.bak 's/    return 1/    return 2/' t/test_x.py && rm t/test_x.py.bak
+@test "changed-tests-check: a TypeScript test rewrite without the line reports the file and exits 1" {
+  sed -i.bak 's/toBe(1)/toBe(2)/' web/login.test.ts && rm web/login.test.ts.bak
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/test_x.py「共通部分」'
+  printf '%s\n' "$output" | grep -qx '漏れ: web/login.test.ts'
+}
+
+@test "changed-tests-check: a TypeScript test rewrite with the line passes" {
+  sed -i.bak 's/toBe(1)/toBe(2)/' web/login.test.ts && rm web/login.test.ts.bak
+  commit_head
+  printf '変えるテスト: web/login.test.ts — 期待する値が 2 になる\n' >> "$SCEN"
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '一致'
+}
+
+@test "changed-tests-check: a Go test deletion without the line reports the file and exits 1" {
+  sed -i.bak '/t.Fatal/d' pkg/x_test.go && rm pkg/x_test.go.bak
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: pkg/x_test.go'
+}
+
+@test "changed-tests-check: a Go test deletion with the line passes" {
+  sed -i.bak '/t.Fatal/d' pkg/x_test.go && rm pkg/x_test.go.bak
+  commit_head
+  printf '変えるテスト: pkg/x_test.go — 失敗の呼び出しを消す\n' >> "$SCEN"
+  check
+  [ "$status" -eq 0 ]
+}
+
+@test "changed-tests-check: adding TypeScript and Go tests only passes" {
+  printf "\nit('logs out', () => {\n  expect(2).toBe(2);\n});\n" >> web/login.test.ts
+  printf '\nfunc TestY(t *testing.T) {\n}\n' >> pkg/x_test.go
+  commit_head
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '一致'
+}
+
+@test "changed-tests-check: a file pointed to by a sheet's test line is a test file without test or spec in its name" {
+  mkdir -p specs checks
+  printf 'export const ok = () => true;\n' > checks/login.ts
+  printf -- '- 決まり。テスト: checks/login.ts「ok」\n' > specs/area-x.md
+  git add -A; git commit -qm sheet; BASE=$(git rev-parse HEAD)
+  sed -i.bak 's/true/false/' checks/login.ts && rm checks/login.ts.bak
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: checks/login.ts'
+}
+
+@test "changed-tests-check: a sheet's test line removed in the same change still makes a test file" {
+  mkdir -p specs checks
+  printf 'export const ok = () => true;\n' > checks/login.ts
+  printf -- '- 決まり。テスト: checks/login.ts「ok」\n' > specs/area-x.md
+  git add -A; git commit -qm sheet; BASE=$(git rev-parse HEAD)
+  printf -- '- 別の決まり。テスト: tests/a.bats「a」\n' > specs/area-x.md
+  sed -i.bak 's/true/false/' checks/login.ts && rm checks/login.ts.bak
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: checks/login.ts'
+}
+
+@test "changed-tests-check: a markdown file pointed to by a sheet is a test file" {
+  mkdir -p specs
+  printf 'rule a\n' > docs/cases.md
+  printf -- '- 決まり。テスト: docs/cases.md「rule a」\n' > specs/area-x.md
+  git add -A; git commit -qm sheet; BASE=$(git rev-parse HEAD)
+  printf 'rule b\n' > docs/cases.md
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: docs/cases.md'
+}
+
+@test "changed-tests-check: a markdown file with spec in its name is not a test file by its name" {
+  printf 'x\n' > docs/spec.md
+  git add -A; git commit -qm md; BASE=$(git rev-parse HEAD)
+  printf 'y\n' > docs/spec.md
+  commit_head
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx 'テストファイルなし（消える行を持つファイル: 1 件）'
+}
+
+@test "changed-tests-check: a fixture under tests and a non-test file with spec in its name are picked up" {
+  mkdir -p tests/lib scripts
+  printf 'x\n' > tests/lib/helper.sh
+  printf 'x\n' > scripts/spec-setup.sh
+  printf 'x\n' > scripts/latest.sh
+  git add -A; git commit -qm more; BASE=$(git rev-parse HEAD)
+  printf 'y\n' > tests/lib/helper.sh
+  printf 'y\n' > scripts/spec-setup.sh
+  printf 'y\n' > scripts/latest.sh
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/lib/helper.sh'
+  printf '%s\n' "$output" | grep -qx '漏れ: scripts/spec-setup.sh'
+  printf '%s\n' "$output" | grep -qx '漏れ: scripts/latest.sh'
+}
+
+@test "changed-tests-check: the name is judged on the repository-relative path, case-insensitively" {
+  mkdir -p Src
+  printf 'x\n' > Src/Widget.Spec.js
+  git add -A; git commit -qm more; BASE=$(git rev-parse HEAD)
+  printf 'y\n' > Src/Widget.Spec.js
+  printf 'changed\n' > docs/guide.txt
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: Src/Widget.Spec.js'
+  ! printf '%s\n' "$output" | grep -q 'docs/guide.txt' || return 1
 }
 
 @test "changed-tests-check: deleting a test file reports all its tests" {
-  git rm -q t/a.bats
+  git rm -q tests/a.bats
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「b」'
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「共通部分」'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
+  [ "$(missing_count)" -eq 1 ]
 }
 
 @test "changed-tests-check: renaming a test file reports all tests of the old file" {
-  git mv t/a.bats t/renamed.bats
+  git mv tests/a.bats tests/renamed.bats
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「b」'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
+  [ "$(missing_count)" -eq 1 ]
 }
 
 @test "changed-tests-check: non-test files are not checked" {
-  printf 'x\n' > t/fixture.txt
+  printf 'changed\n' > docs/guide.txt
   commit_head
-  printf 'y\n' > t/fixture.txt
-  commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx 'テストファイルなし（消える行を持つファイル: 1 件）'
+  ! printf '%s\n' "$output" | grep -qx '一致' || return 1
+}
+
+@test "changed-tests-check: a non-test deletion with test additions only is still no test file" {
+  printf 'changed\n' > docs/guide.txt
+  printf '\n%s "c" {\n  true\n}\n' '@test' >> tests/a.bats
+  commit_head
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx 'テストファイルなし（消える行を持つファイル: 1 件）'
+}
+
+@test "changed-tests-check: a non-test deletion with a recorded test rewrite is a match" {
+  printf 'changed\n' > docs/guide.txt
+  sed -i.bak 's/toBe(1)/toBe(2)/' web/login.test.ts && rm web/login.test.ts.bak
+  commit_head
+  printf '変えるテスト: web/login.test.ts — 期待する値が 2 になる\n' >> "$SCEN"
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '一致'
+}
+
+@test "changed-tests-check: no deleted line anywhere is a match" {
+  printf 'more\n' >> docs/guide.txt
+  commit_head
+  check
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '一致'
+}
+
+@test "changed-tests-check: it does not read the bats or Python test syntax" {
+  ! grep -qF '@test' "$SCRIPT" || return 1
+  ! grep -qF 'def test_' "$SCRIPT" || return 1
+  ! grep -qF '共通部分' "$SCRIPT" || return 1
 }
 
 @test "changed-tests-check: a deleted line starting with '-- ' is not read as a file header" {
   # 1 つ目のテストの中に「-- foo」の行を置いた base を作り直し、その行を消して 2 つ目のテストも変える
-  awk 'NR==6{print "-- foo"} {print}' t/a.bats > t/a.tmp && mv t/a.tmp t/a.bats
+  awk 'NR==6{print "-- foo"} {print}' tests/a.bats > tests/a.tmp && mv tests/a.tmp tests/a.bats
   git add -A; git commit -qm base2; BASE=$(git rev-parse HEAD)
-  sed -i.bak '/^-- foo$/d; s/^  true$/  false/' t/a.bats && rm t/a.bats.bak
+  sed -i.bak '/^-- foo$/d; s/^  true$/  false/' tests/a.bats && rm tests/a.bats.bak
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「b」'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
 }
 
 @test "changed-tests-check: a binary attribute does not hide the rewrite" {
   printf '*.bats binary\n' > .gitattributes
   git add -A; git commit -qm attrs; BASE=$(git rev-parse HEAD)
-  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' t/a.bats && rm t/a.bats.bak
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' tests/a.bats && rm tests/a.bats.bak
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
 }
 
 @test "changed-tests-check: a textconv driver does not hide the rewrite" {
   printf '*.bats diff=empty\n' > .gitattributes
   git config diff.empty.textconv true
   git add -A; git commit -qm attrs; BASE=$(git rev-parse HEAD)
-  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' t/a.bats && rm t/a.bats.bak
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' tests/a.bats && rm tests/a.bats.bak
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: t/a.bats「a」'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
 }
 
 @test "changed-tests-check: a path with non-ASCII characters is read" {
-  mkdir -p 'u'; cp t/a.bats 'u/テスト.bats'
+  cp tests/a.bats 'tests/テスト.bats'
   git add -A; git commit -qm u; BASE=$(git rev-parse HEAD)
-  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' 'u/テスト.bats' && rm 'u/テスト.bats.bak'
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' 'tests/テスト.bats' && rm 'tests/テスト.bats.bak'
   commit_head
-  run python3 "$SCRIPT" --base "$BASE" --head "$HEAD_SHA" --scenario-file "$SCEN"
+  check
   [ "$status" -eq 1 ]
-  printf '%s\n' "$output" | grep -qx '漏れ: u/テスト.bats「a」'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/テスト.bats'
 }
 
 @test "changed-tests-check: missing arguments exit 2" {

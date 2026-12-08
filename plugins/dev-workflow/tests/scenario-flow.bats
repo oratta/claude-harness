@@ -75,10 +75,12 @@ no_flow_rule() {
   sec_has "$t" '照合は最新の 1 件'
 }
 
-@test "scenario-flow: worker/spec.md has the changed-test line format and the common part" {
+@test "scenario-flow: worker/spec.md has the changed-test line format by file" {
   t=$(section "$REF/roles/worker/spec.md" '^## 仕様化する場合（[(]1[)] の終わり）' '^## [^仕]')
-  sec_has "$t" '変えるテスト: <テストファイルのリポジトリ相対パス>「<テスト名>」— <振る舞いがどう変わるか>'
-  sec_has "$t" '`共通部分`'
+  sec_has "$t" '変えるテスト: <リポジトリ相対パス> — <振る舞いがどう変わるか>'
+  sec_has "$t" '最初の `「` か ` — ` の手前まで'
+  sec_has "$t" '`.md` は前者だけ'
+  ! printf '%s\n' "$t" | grep -qF '共通部分' || return 1
   sec_has "$t" '足す決まり: <紙のパス> — <決まり>'
   sec_has "$t" '決めたこと:'
 }
@@ -239,6 +241,26 @@ no_flow_rule() {
   has "$f" '拾いたい誤り'
   has "$f" '通ることを許す入力'
   has "$f" '塞ぎ切ることを完了条件にしない'
+}
+
+@test "scenario-flow: prepare-scenario.md copies the no-test-file line to the third line and reports misses by file" {
+  f="$GATE/stages/prepare-scenario.md"
+  has "$f" '`テストファイルなし（…）`'
+  has "$f" '3 行目'
+  has "$f" '`漏れ: <パス>`'
+  if grep -qF '漏れ: <パス>「<テスト名>」' "$f"; then echo "prepare-scenario.md still reports misses by test name"; return 1; fi
+}
+
+@test "scenario-flow: prepare-scenario.md scope matches the file-level check" {
+  t=$(awk '/守備範囲/{f=1} f && /^## /{exit} f' "$GATE/stages/prepare-scenario.md")
+  sec_has "$t" 'cypress/e2e/login.cy.ts'
+  sec_has "$t" '新しく拾うもの'
+  sec_has "$t" 'latest'
+  if printf '%s\n' "$t" | grep -qF 'bats と python'; then echo "scope still names bats and python"; return 1; fi
+}
+
+@test "scenario-flow: worker/implement.md lets the no-test-file output pass" {
+  has "$REF/roles/worker/implement.md" '`テストファイルなし（…）`'
 }
 
 # --- pr-review-gate: 合格判定と宣言 ---

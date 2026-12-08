@@ -193,7 +193,7 @@ plugin.json の `description` は /plugin メニューに出るため 1 文に�
 - auto-merge workflow のリポ展開テンプレートは templates/auto-merge/）。
 - レビュー failed からの修正は実装品質起因のときだけ昇格し、失敗の原因が判断側か実行側かで、決める役（dev-workflow:decider。`--failure first|judgment` を渡して `codex-develop.py request` が返した値で上げる）と実行役（`--failure executor` を渡して返った値で上げる。最上位の格には上げない）のどちらか一方だけを上げる（仕様曖昧・レビュアー誤検出はモデル昇格しない。
 - フォールバック記録の正本は pr-review-gate）。
-- 上流の壁打ち（/opsx:explore）は呼ばず、issue 化前の壁打ちとは切り分ける。
+- 上流の壁打ち（issue の体裁になる前の構想の整理）は呼ばず、先に issue（受け入れ条件付き）にしてから入る。
 - references/（プラグイン直下）: 複数プラグインで共有する契約 — self-verification.md（自己検証の共通原則）・pr-body-format.md（PR / issue 本文の型）・model-tiers.md（Workflow 実行のロール別ティア → opts.model エイリアス）・workflow-execution.md（1 ループに収まらない規模をネイティブ Workflow で回す型。
 - Review → Build → Verify・Build Contract・verifier のしきい値）。
 - 旧プラグイン 3 本は 2026-08 に解散し、契約はここへ移設（CHANGELOG.md に uninstall 手順）。
