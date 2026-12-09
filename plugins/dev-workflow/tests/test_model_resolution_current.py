@@ -52,12 +52,14 @@ EXPECTED = {
         ('claude', 'opus'), ('claude', 'fable'), ('claude', 'haiku'), ('claude', 'haiku')),
 }
 # Feed provider evidence to the real automatic selector (no network or personal usage).
-# Codex stays below the all-Codex threshold (default 10) so each row keeps its pre-#1677 reason.
-MARGINS = {'auto:claude-write-codex-review': (20, 5),
-           'auto:codex-standard': (-5, 5), 'auto:claude-default': (20, -5)}
-REASONS = {'auto:claude-write-codex-review': 'both-providers-have-headroom',
-           'auto:codex-standard': 'only-codex-has-headroom',
-           'auto:claude-default': 'only-claude-has-headroom'}
+# At 50% elapsed, the default spare threshold is a 15-point margin.
+NOW = 2_000_000
+WEEKLY_RESET = NOW + 302_400
+WEEKLY_USED = {'auto:claude-write-codex-review': (45, 45),
+               'auto:codex-standard': (45, 15), 'auto:claude-default': (15, 45)}
+REASONS = {'auto:claude-write-codex-review': 'providers-have-same-spare-outlook',
+           'auto:codex-standard': 'only-codex-likely-spare',
+           'auto:claude-default': 'only-claude-likely-spare'}
 
 INPUTS = {
     'none': (),
@@ -124,17 +126,21 @@ class Fixture(unittest.TestCase):
                 '--account-home', 'current=' + str(self.home), '--out', str(self.out)]
         if not configuration.startswith('auto:'):
             args.extend(['--profile', configuration])
-        claude_margin, codex_margin = MARGINS.get(configuration, (20, 5))
+        claude_used, codex_used = WEEKLY_USED.get(configuration, (45, 45))
         with patch.dict(os.environ, {'FABLE_BUDGET_MODE': fable,
                                      'SHARED_BUDGET_MODE': shared,
                                      'CLAUDE_CONFIG_DIR': str(self.root),
                                      'PATH': os.environ['PATH']}, clear=True), \
                 patch.object(sys, 'argv', args), \
                 patch.object(m, '_run_usage_probe'), \
+                patch.object(m.time, 'time', return_value=NOW), \
                 patch.object(m, 'claude_usage_evidence', return_value={
-                    'account': 'fixture', 'margin': claude_margin, 'fetched_at': 1}), \
-                patch.object(m, 'read_codex_usages', return_value={'current': {'fetched_at': 1}}), \
-                patch.object(m, 'usage_margin', return_value=codex_margin), \
+                    'account': 'fixture', 'margin': 50 - claude_used,
+                    'weekly_elapsed_pct': 50, 'fetched_at': NOW}), \
+                patch.object(m, 'read_codex_usages', return_value={'current': {
+                    'fetched_at': NOW, 'windows': [
+                        {'minutes': 10080, 'used_percent': codex_used, 'reset_at': WEEKLY_RESET}
+                    ]}}), \
                 patch.object(m.usage_view, 'read_codex_enabled', return_value=True):
             return m.main()
 
@@ -172,6 +178,14 @@ for configuration, phase in itertools.product(EXPECTED, TIER_TABLE):
 
 class NoInputKeepsTheCurrentTuples(Fixture):
     """The conserve / ok row with no input is the executor and model fixed in #613."""
+
+    def test_automatic_codex_standard_gate_runs_on_claude(self):
+        result = self.call('auto:codex-standard', 'gate')
+        self.assertEqual(result['selection']['configuration'], 'codex-standard')
+        self.assertEqual(result['selection']['reason'], 'only-codex-likely-spare')
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('agent-required', 'claude', 'current'))
+        self.assertFalse(self.out.exists())
 
 
 def tuple_case(configuration, index, expected):
