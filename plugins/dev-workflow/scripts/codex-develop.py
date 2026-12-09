@@ -168,12 +168,13 @@ def likely_spare(row, now, multiplier):
 def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claude_available):
     claude_margin = claude['margin']
     codex_margin = codex['margin'] if codex is not None else None
+    headroom_multiplier = Decimal('1')
     if not claude_available:
         if not codex_enabled:
             reason = 'Codex is off'
         elif codex_margin is None:
             reason = 'Codex margin is missing (or no registered account)'
-        elif codex_margin < 0:
+        elif not likely_spare(codex, now, headroom_multiplier):
             reason = 'Codex margin is negative'
         else:
             return 'codex-standard', 'claude-cli-unavailable'
@@ -182,9 +183,9 @@ def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claud
     # headroom result, so it has its own reason whatever the margins are.
     if not codex_enabled:
         return 'claude-default', 'codex-off'
-    if codex_margin is None or codex_margin < 0:
+    if codex_margin is None or not likely_spare(codex, now, headroom_multiplier):
         return 'claude-default', 'codex-headroom-unavailable'
-    if claude_margin is None or claude_margin < 0:
+    if claude_margin is None or not likely_spare(claude, now, headroom_multiplier):
         return 'codex-standard', 'claude-headroom-unavailable'
     claude_spare = likely_spare(claude, now, multiplier)
     codex_spare = likely_spare(codex, now, multiplier)

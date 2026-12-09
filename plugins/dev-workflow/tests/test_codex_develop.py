@@ -624,6 +624,51 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(result['executor'], 'codex')
         self.assertTrue(self.out.exists())
 
+    def review_at_unit_pace(self, claude, codex, *, claude_available=True):
+        now = 2_000_000
+        claude_seconds, claude_used = claude
+        codex_seconds, codex_used = codex
+        self.write_registry({'enabled': True})
+        snapshot_path = self.write_claude_snapshot({'default': {
+            'fetched_at': now, 'weekly_all_pct': claude_used,
+            'weekly_resets_epoch': now + claude_seconds,
+        }})
+        usages = {'a': {'fetched_at': now, 'windows': [
+            {'minutes': 10080, 'used_percent': codex_used, 'reset_at': now + codex_seconds},
+        ]}}
+        with patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': '1',
+                                     'USAGE_SNAPSHOT': str(snapshot_path)}), \
+                patch.object(m, '_run_usage_probe'), \
+                patch.object(m.time, 'time', return_value=now), \
+                patch.object(m, 'read_codex_usages', return_value=usages), \
+                patch('shutil.which', return_value='/fixture/claude' if claude_available else None):
+            return self.call_automatic('--coordinator', 'cli', phase='review', accounts=('a',))
+
+    def test_unit_pace_includes_zero_codex_margin(self):
+        result = self.review_at_unit_pace((302_400, 45), (562_464, 7))
+        self.assertEqual(result['selection']['configuration'], 'claude-write-codex-review')
+        self.assertEqual(result['selection']['reason'], 'providers-have-same-spare-outlook')
+        self.assertEqual(result['executor'], 'codex')
+
+    def test_unit_pace_includes_zero_claude_margin(self):
+        result = self.review_at_unit_pace((562_464, 7), (302_400, 45))
+        self.assertEqual(result['selection']['configuration'], 'claude-write-codex-review')
+        self.assertEqual(result['selection']['reason'], 'providers-have-same-spare-outlook')
+        self.assertEqual(result['executor'], 'codex')
+
+    def test_unit_pace_includes_zero_codex_margin_when_claude_cli_is_missing(self):
+        result = self.review_at_unit_pace((302_400, 45), (562_464, 7), claude_available=False)
+        self.assertEqual(result['selection']['configuration'], 'codex-standard')
+        self.assertEqual(result['selection']['reason'], 'claude-cli-unavailable')
+        self.assertEqual(result['executor'], 'codex')
+
+    def test_unit_pace_excludes_negative_codex_margin(self):
+        result = self.review_at_unit_pace((302_400, 45), (562_465, 7))
+        self.assertLess(result['selection']['codex']['margin'], 0)
+        self.assertEqual(result['selection']['configuration'], 'claude-default')
+        self.assertEqual(result['selection']['reason'], 'codex-headroom-unavailable')
+        self.assertEqual(result['executor'], 'claude')
+
     def test_invalid_multiplier_setting_blocks_automatic_selection(self):
         now = 2_000_000
         snapshot_path = self.write_claude_snapshot({'default': self.snapshot(6.9, now=now)})
