@@ -375,7 +375,7 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   for findings in null '""' '[{"original":"指摘","criterion":" ","violation":"壊れる"}]' '[{"original":"指摘","reason":"条件外","issue_url":""}]'; do
     EVIDENCE="$(jq --argjson findings "$findings" '.findings = $findings' <<<"$EVIDENCE")" run_d --estimate 60000000
     [ "$status" -eq 3 ]; no_writes
-    [[ "$stderr" == *照合結果* ]]
+    [[ "$stderr" == *照合結果* ]] || return 1
   done
   EVIDENCE="$(jq '.findings = [
     {"original":"指摘 A","criterion":"条件 A","violation":"壊れる"},
@@ -388,7 +388,7 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   deleg_ok
   PM_TOTAL=50000001 run_d --estimate 60000000
   [ "$status" -eq 3 ]; no_writes
-  [[ "$stderr" == *50000001*25000000*2* ]]
+  [[ "$stderr" == *50000001*25000000*2* ]] || return 1
   PM_TOTAL=50000000 run_d --estimate 60000000
   [ "$status" -eq 0 ]
 }
@@ -398,20 +398,20 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   deleg_cap 45000000
   EVIDENCE="$(jq '.actual_lines.value = 201' <<<"$EVIDENCE")" PM_TOTAL=46000000 run_d --decision 続ける --estimate 60000000 --remaining x --reason y
   [ "$status" -eq 3 ]; no_writes
-  [[ "$stderr" == *201*100*2* ]]
+  [[ "$stderr" == *201*100*2* ]] || return 1
 }
 
 @test "delegated raise compares whichever original estimate has sources" {
   deleg_ok
   EVIDENCE="$(jq 'del(.initial_tokens.source)' <<<"$EVIDENCE")" PM_TOTAL=50000001 run_d --estimate 60000000
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *PR\ トークン*比較できない* ]]
+  [[ "$stderr" == *PR\ トークン*比較できない* ]] || return 1
   EVIDENCE="$(jq 'del(.actual_lines.source)' <<<"$EVIDENCE")" run_d --estimate 60000000
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *実装行数*比較できない* ]]
+  [[ "$stderr" == *実装行数*比較できない* ]] || return 1
   EVIDENCE="$(jq 'del(.initial_tokens.source, .initial_lines.source)' <<<"$EVIDENCE")" run_d --estimate 60000000
   [ "$status" -eq 3 ]; no_writes
-  [[ "$stderr" == *初回*主に* ]]
+  [[ "$stderr" == *初回*主に* ]] || return 1
 }
 
 @test "delegated raise uses the configured multiplier" {
@@ -428,4 +428,21 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   grep -F '段 E' <<<"$p" | grep -F '別 issue' | grep -F 'issue URL' | grep -qF '続行可否'
   grep -qF -- '--raise-evidence' "$f"
   grep -F '主の決定を変更' "${PLUGIN_DIR}/skills/develop/references/epic-stop.md" | grep -qF '子 issue 本文'
+}
+
+@test "combined-conditions: report token overrun when shared mode is depleted" {
+  deleg_ok
+  SHARED_BUDGET_MODE=depleted PM_TOTAL=50000001 run_d --estimate 60000000
+  [ "$status" -eq 3 ]
+  no_writes
+  [[ "$stderr" == *50000001*25000000*2*分け*主に* ]] || return 1
+}
+
+@test "combined-conditions: report line overrun on continue when shared mode is depleted" {
+  deleg_ok
+  deleg_cap 45000000
+  SHARED_BUDGET_MODE=depleted EVIDENCE="$(jq '.actual_lines.value = 201' <<<"$EVIDENCE")" PM_TOTAL=46000000 run_d --decision 続ける --estimate 60000000 --remaining x --reason y
+  [ "$status" -eq 3 ]
+  no_writes
+  [[ "$stderr" == *201*100*2*分け*主に* ]] || return 1
 }

@@ -260,12 +260,12 @@ if [ -n "$delegated" ]; then
 
   # 広げる呼び出しは、書く前にすべて確かめる（通らなければエピックにも子にも何も書かない）
   if [ "$widen" = 1 ]; then
+    check_raise_evidence || exit 3
     mode="$(shared_mode)"
     case "$mode" in
       depleted) stop "全モデル週次枠が depleted。委任中でも広げない。主に上げる（書かずに止まった）" ;;
       unknown) stop "共有枠モードを導出できない（usage_view.py を読み込めないか例外）。委任中でも広げない。主に上げる（書かずに止まった）" ;;
     esac
-    check_raise_evidence || exit 3
     floor="$current"; [ "$total" -le "$floor" ] || floor="$total"
     [ "$estimate" -gt "$floor" ] \
       || stop "見込み ${estimate} が今の上限 ${current} と今の合計 ${total} の大きいほう以下で、引き上げにならない。主に上げる（書かずに止まった）"
