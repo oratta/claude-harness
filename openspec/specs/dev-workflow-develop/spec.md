@@ -2212,6 +2212,71 @@ develop の `references/epic-loop.md` の「通常進行の手順」は、端末
 - **WHEN** `references/epic-loop.md` の「通常進行の手順」を読む
 - **THEN** 端末を作れなかった `failed` の子について、既存の端末が無いことを確かめ、作り直して送り、動き出したのを確かめてから再開することが書かれている
 
+### Requirement: 自動選択は両サービスの週次使用ペースと実行可否で決める
+profile と旧 account/model の両方が無指定なら、各 canonical phase の開始時に構成を選び、開始済みの役にはその選択を使わなければならない（MUST）。Claude 本体が Agent を使える場合は PATH によらず実行可能とし、CLI が必要な本体では PATH の実行可能な `claude` で判定する。
+
+表を上から適用し、最初に当たる行の構成・`selection.reason`・通常のゲート役を使わなければならない（MUST）。
+
+| 条件 | 構成 | `selection.reason` | 通常のゲート役 |
+|---|---|---|---|
+| Claude 実行不能、Codex 有効かつ代表の余裕が 0 以上 | `codex-standard` | `claude-cli-unavailable` | Codex |
+| Claude 実行可能、Codex が設定でオフ | `claude-default` | `codex-off` | Claude |
+| Codex の余裕が負か欠測 | `claude-default` | `codex-headroom-unavailable` | Claude |
+| Claude の余裕が負か欠測 | `codex-standard` | `claude-headroom-unavailable` | Claude |
+| Claude だけ余りそう | `claude-default` | `only-claude-likely-spare` | Claude |
+| Codex だけ余りそう | `codex-standard` | `only-codex-likely-spare` | Claude |
+| 両方余りそう、またはどちらも余らなそう | `claude-write-codex-review` | `providers-have-same-spare-outlook` | Claude |
+
+Claude が実行不能で Codex がオフ・未登録・欠測・負の場合は `blocked`・exit 2 で停止し、依頼ファイルを作ってはならない（MUST NOT）。Claude が実行可能で Codex がオフの場合は Codex の使用量を取得してはならない（MUST NOT）。
+
+余裕は headroom の週次 `margin`（経過率 − 使用率）を使う。余裕が「（設定倍率 − 1）×（100 − そのアカウントの週経過率）」以上なら余りそうと判定する。等号は余りそうに含め、2 進小数の丸めで境界の判定が変わってはならない（MUST NOT）。代表 Codex account は最大 margin（同点は宣言順）で先に決める。比較には headroom と共通の週次リセット時刻に基づく経過率を使う。使用量の鮮度・欠測・リセット後の扱い、代表 account、各 phase の選択証跡は `codex-role-profiles` の契約に従う。
+
+**守備範囲（倍率と週次使用量）**: `DEVELOP_SPARE_PACE_MULTIPLIER` は未設定・空白なら `1.3`、明示値は 1 以上の有限数とする。不正なら設定名を含む `blocked`・exit 2 で停止する。週次使用量の欠測は表に従う。たとえば代表 Codex の余裕が欠測で Claude が実行可能なら `claude-default` で続行する。入力元の異常を網羅的に検出することは範囲外とする。自動選択は旧 `DEVELOP_ALL_CODEX_MIN_MARGIN_PCT` を読まず、明示 profile と旧 account/model は自動選択用の倍率と使用量を読まない。
+
+通常の `gate` で自動選択が `codex-standard` となり Claude が実行可能なら、格の解決に入る前に `claude-default` の実装役の entry を使わなければならない（MUST）。選択証跡には表で選んだ構成と理由を載せ、executor と account は実際の解決結果を記録する。明示 profile と旧 account/model のゲート役は指定済みの実行先に従う。
+
+#### Scenario: 既定倍率で週次使用ペースを比較する
+- **WHEN** Claude が実行可能で Codex が有効な自動選択に既定倍率 `1.3` と次の週次データを使う。
+- **THEN** 行ごとの構成と理由を返す。
+
+| Claude（経過・使用） | Codex（経過・使用） | 構成 | 理由 |
+|---|---|---|---|
+| 65・15 | 88・62 | `claude-write-codex-review` | `providers-have-same-spare-outlook` |
+| 50・43 | 80・15 | `codex-standard` | `only-codex-likely-spare` |
+| 50・45 | 98・93 | `codex-standard` | `only-codex-likely-spare` |
+| 65・15 | 50・45 | `claude-default` | `only-claude-likely-spare` |
+| 50・45 | 50・45 | `claude-write-codex-review` | `providers-have-same-spare-outlook` |
+| 50・55 | 50・45 | `codex-standard` | `claude-headroom-unavailable` |
+| 50・35 | 50・45 | `claude-default` | `only-claude-likely-spare` |
+
+#### Scenario: 最大 margin の Codex account の週次経過率で比較する
+- **WHEN** 最大 margin の account と残り期間に対する余裕の比が最大の account が異なるか、代表 account のリセット権が週次リセットより先に切れる。
+- **THEN** 最大 margin の account を代表とし、余りそうかどうかはその週次リセット時刻から得た経過率で判定する。
+
+#### Scenario: 倍率を変更する
+- **WHEN** Claude が 50・35、Codex が 50・45 で、倍率を `1.4` に指定する。
+- **THEN** Claude の閾値は 20 になり、`claude-write-codex-review` と `providers-have-same-spare-outlook` を返す。
+
+#### Scenario: 不正な倍率で停止する
+- **WHEN** 自動選択で `DEVELOP_SPARE_PACE_MULTIPLIER` に数値以外、非有限、または 1 未満の値を指定する。
+- **THEN** 設定名を含むエラーと `status: blocked` を返し、exit 2 で停止する。
+
+#### Scenario: 旧設定だけを与えると既定倍率を使う
+- **WHEN** `DEVELOP_ALL_CODEX_MIN_MARGIN_PCT` に値を指定し、`DEVELOP_SPARE_PACE_MULTIPLIER` は設定しない。
+- **THEN** 旧設定の値によらず既定倍率 `1.3` で選ぶ。
+
+#### Scenario: Claude が使えるとき通常ゲートを Claude に解決する
+- **WHEN** Claude が実行可能で、Codex だけ余りそうか、Claude の余裕が負か欠測で、自動選択が `codex-standard` になる。
+- **THEN** 同じ構成と理由を記録したうえで、通常の `gate` は `agent-required`・Claude `current` を返し、`implement` は代表 Codex account に解決する。
+
+#### Scenario: CLI 不在時の通常ゲート
+- **WHEN** CLI が必要な本体で claude が PATH に無く、Codex が有効で代表 margin が 0 以上のときに自動選択する。
+- **THEN** `codex-standard`・`claude-cli-unavailable` を返し、通常の `gate` は代表 Codex account に解決する。
+
+#### Scenario: 明示指定時の通常ゲート
+- **WHEN** 組み込み profile、外部 profile、または旧 account/model を明示する。
+- **THEN** 通常の `gate` は指定済みの実行先に従う。たとえば Claude が実行可能でも `--profile codex-standard` のゲート役は Codex に解決する。
+
 ### Requirement: Codex がオフのとき自動選択は Claude だけの構成を返し、明示指定は拒否する
 `plugins/dev-workflow/scripts/codex-develop.py` は、レジストリの `codex.enabled` が `false`（`usage-account-registry` capability の要件「Codex を codex.enabled でオフにできる」）のとき、次のとおり動かなければならない（SHALL）。
 
@@ -2223,7 +2288,7 @@ Claude の役が実行可能な場合の自動選択（profile も旧形式も�
 
 `codex.enabled` の読み方（入力の出どころ、オフになる条件が `false` との一致 1 つであること、書き損じを防ぎ切ることを完了条件にしないこと）は `usage-account-registry` の要件「Codex を codex.enabled でオフにできる」の守備範囲に従い、ここで独自の検査を足さない（SHALL）。
 
-Claude の役が実行可能な環境で、`codex.enabled` が無い、または `false` 以外のとき、選ばれる構成・reason・selection evidence・依頼ファイルは変更前と同一でなければならない（SHALL）。
+Claude の役が実行可能な環境で、`codex.enabled` が無い、または `false` 以外のときは、要件「自動選択は両サービスの週次使用ペースと実行可否で決める」の表に従わなければならない（SHALL）。
 
 #### Scenario: オフなら Codex の余裕が大きくても Claude だけを選ぶ
 - **WHEN** Claude の役が実行可能で、`codex.enabled` が `false` で、Codex の週次の余裕が Claude より大きい（両方 0 以上）状態で自動選択する
@@ -2231,7 +2296,7 @@ Claude の役が実行可能な環境で、`codex.enabled` が無い、または
 
 #### Scenario: オフで Claude にも余裕が無いとき
 - **WHEN** Claude の役が実行可能で、`codex.enabled` が `false` で、Claude の余裕が負（または欠測）の状態で自動選択する
-- **THEN** 構成は `claude-default`、reason は `codex-off`（`no-provider-has-headroom` ではない）
+- **THEN** 構成は `claude-default`、reason は `codex-off`
 
 #### Scenario: オフで Codex の profile を明示すると拒否する
 - **WHEN** `codex.enabled` が `false` で、`--profile codex-standard` を指定して `request` を実行する
