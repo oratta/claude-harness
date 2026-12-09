@@ -2762,6 +2762,6 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 @test "delegated G sends only findings tied to child acceptance criteria into another round" {
   f="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-convergence.md"
   p="$(grep -F '**委任中の子の PR レビュー**' "$f")"
-  grep -F '2 周目以降' <<<"$p" | grep -F '子 issue 本文' | grep -qF '順 6・直し方の判定・順 5 より先'
-  grep -F '段 B〜E' <<<"$p" | grep -F '止める指摘が残らなかったとき' | grep -qF '次の修正周を開かない'
+  grep -F '2 周目以降' <<<"$p" | grep -F '子 issue 本文の最新の受け入れ条件' | grep -qF '仕分け前'
+  grep -F '該当行を示せない指摘は止めず段 B〜E' <<<"$p" | grep -qF '全件が条件外なら次の修正周を開かない'
 }
