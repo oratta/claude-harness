@@ -498,7 +498,8 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 with self.subTest(claude=claude, codex=codex), \
                         patch.object(m, '_run_usage_probe'), \
                         patch.object(m, 'claude_usage_evidence', return_value={
-                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000, 'weekly_elapsed_pct': 50}), \
+                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000,
+                            'weekly_reset_at': 2_302_400, 'used_pct': 50 - claude if claude is not None else None}), \
                         patch.object(m.time, 'time', return_value=2_000_000), \
                         patch.object(m, 'read_codex_usages', return_value={
                             'a': self.snapshot(-10, minutes=10080),
@@ -548,7 +549,8 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 with self.subTest(coordinator=coordinator, claude=claude, codex=codex), \
                         patch.object(m, '_run_usage_probe'), \
                         patch.object(m, 'claude_usage_evidence', return_value={
-                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000, 'weekly_elapsed_pct': 50}), \
+                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000,
+                            'weekly_reset_at': 2_302_400, 'used_pct': 50 - claude if claude is not None else None}), \
                         patch.object(m.time, 'time', return_value=2_000_000), \
                         patch.object(m, 'read_codex_usages', return_value=(
                             {} if codex is None else {'a': self.snapshot(codex, minutes=10080)})), \
@@ -605,6 +607,23 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 selected, evidence = m.automatic_selection({'a': '/a'}, now)
                 self.assertEqual((selected, evidence['reason']), expected)
 
+    def test_exact_weekly_boundary_selects_codex(self):
+        now = 2_000_000
+        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(5, now=now)})
+        usages = {'a': {'fetched_at': now, 'windows': [
+            {'minutes': 10080, 'used_percent': 69, 'reset_at': now + 20_832},
+        ]}}
+        with patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': '9',
+                                     'USAGE_SNAPSHOT': str(snapshot_path)}), \
+                patch.object(m, '_run_usage_probe'), \
+                patch.object(m.time, 'time', return_value=now), \
+                patch.object(m, 'read_codex_usages', return_value=usages):
+            result = self.call_automatic(accounts=('a',))
+        self.assertEqual(result['selection']['configuration'], 'codex-standard')
+        self.assertEqual(result['selection']['reason'], 'only-codex-likely-spare')
+        self.assertEqual(result['executor'], 'codex')
+        self.assertTrue(self.out.exists())
+
     def test_invalid_multiplier_setting_blocks_automatic_selection(self):
         now = 2_000_000
         snapshot_path = self.write_claude_snapshot({'default': self.snapshot(6.9, now=now)})
@@ -620,19 +639,23 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
     def test_invalid_multiplier_setting_exits_2_with_blocked(self):
-        env = dict(os.environ) | {'DEVELOP_SPARE_PACE_MULTIPLIER': 'abc',
-                                  'USAGE_SNAPSHOT': str(self.root / 'absent-snapshot.json')}
         home = self.root / 'codex-a'
         home.mkdir(exist_ok=True)
-        done = subprocess.run([sys.executable, str(SCRIPT), 'request', '--phase', 'implement',
-                               '--input', str(self.input), '--cwd', str(self.cwd),
-                               '--account-home', 'a=' + str(home), '--out', str(self.out)],
-                              env=env, capture_output=True, text=True, timeout=120)
-        self.assertEqual(done.returncode, 2, done.stderr)
-        result = json.loads(done.stdout)
-        self.assertEqual(result['status'], 'blocked')
-        self.assertIn('DEVELOP_SPARE_PACE_MULTIPLIER', result['error'])
-        self.assertFalse(self.out.exists())
+        for raw in ('abc', '0.99999999999999999'):
+            with self.subTest(raw=raw):
+                env = dict(os.environ) | {
+                    'DEVELOP_SPARE_PACE_MULTIPLIER': raw,
+                    'USAGE_SNAPSHOT': str(self.root / 'absent-snapshot.json'),
+                }
+                done = subprocess.run([sys.executable, str(SCRIPT), 'request', '--phase', 'implement',
+                                       '--input', str(self.input), '--cwd', str(self.cwd),
+                                       '--account-home', 'a=' + str(home), '--out', str(self.out)],
+                                      env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                result = json.loads(done.stdout)
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIn('DEVELOP_SPARE_PACE_MULTIPLIER', result['error'])
+                self.assertFalse(self.out.exists())
 
     def test_explicit_gate_ignores_an_invalid_multiplier(self):
         self.write_profile('mapped')
@@ -785,12 +808,13 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
         def claude_rows(at, path=None):
             self.assertEqual((at, Path(path)), (now, snapshot_path))
-            return [{'account': 'default', 'status': 'ok', 'margin': 12.345,
+            return [{'account': 'default', 'status': 'ok', 'margin': 12.345, 'used_pct': 37.655,
                      'weekly_reset_at': now + 302400, 'observed_at': now - 7}]
 
         def codex_row(account, cache, at):
             self.assertEqual(account, 'a')
-            return {'account': account, 'status': 'ok', 'margin': 6.789, 'weekly_reset_at': now + 302400,
+            return {'account': account, 'status': 'ok', 'margin': 6.789, 'used_pct': 43.211,
+                    'weekly_reset_at': now + 302400,
                     'observed_at': cache['fetched_at']}
 
         with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot_path)}, clear=False), \
@@ -1492,8 +1516,8 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         for claude, codex in ((20, 30), (0, 0), (-5, 30), (-5, -5), (None, None), (20, None)):
             with self.subTest(claude=claude, codex=codex):
                 self.assertEqual(m.select_configuration(
-                    claude, codex, claude_elapsed=50, codex_elapsed=50, codex_enabled=False,
-                    multiplier=1.3, claude_available=True), ('claude-default', 'codex-off'))
+                    {'margin': claude}, {'margin': codex}, now=2_000_000, codex_enabled=False,
+                    multiplier=m.SPARE_PACE_DEFAULT, claude_available=True), ('claude-default', 'codex-off'))
 
     def test_codex_off_selects_claude_only_even_when_codex_has_more_headroom(self):
         self.write_registry({'enabled': False})

@@ -136,7 +136,7 @@ class Fixture(unittest.TestCase):
                 patch.object(m.time, 'time', return_value=NOW), \
                 patch.object(m, 'claude_usage_evidence', return_value={
                     'account': 'fixture', 'margin': 50 - claude_used,
-                    'weekly_elapsed_pct': 50, 'fetched_at': NOW}), \
+                    'weekly_reset_at': WEEKLY_RESET, 'used_pct': claude_used, 'fetched_at': NOW}), \
                 patch.object(m, 'read_codex_usages', return_value={'current': {
                     'fetched_at': NOW, 'windows': [
                         {'minutes': 10080, 'used_percent': codex_used, 'reset_at': WEEKLY_RESET}

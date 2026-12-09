@@ -3,10 +3,12 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, InvalidOperation
 import fcntl
+from fractions import Fraction
 import hashlib
 import json
-import math
+from math import ceil
 import os
 import re
 from pathlib import Path
@@ -111,8 +113,8 @@ def claude_usage_evidence(snapshot_path, now):
         return {'account': active, 'margin': None, 'fetched_at': slot.get('observed_at')}
     usable = row['status'] == 'ok'
     return {'account': active, 'margin': row['margin'] if usable else None,
-            'weekly_elapsed_pct': (headroom.weekly_elapsed_pct(row['weekly_reset_at'], now)
-                                   if usable else None),
+            'used_pct': row['used_pct'],
+            'weekly_reset_at': row['weekly_reset_at'],
             'fetched_at': row['observed_at']}
 
 
@@ -133,7 +135,7 @@ def read_budget_modes(now=None):
 
 
 SPARE_PACE_SETTING = 'DEVELOP_SPARE_PACE_MULTIPLIER'
-SPARE_PACE_DEFAULT = 1.3
+SPARE_PACE_DEFAULT = Decimal('1.3')
 
 
 def spare_pace_multiplier():
@@ -141,24 +143,31 @@ def spare_pace_multiplier():
     if not raw:
         return SPARE_PACE_DEFAULT
     try:
-        value = float(raw)
-    except ValueError:
-        value = math.nan
-    if not math.isfinite(value) or value < 1:
+        value = Decimal(raw)
+    except InvalidOperation:
+        value = Decimal('NaN')
+    if not value.is_finite() or value < 1:
         raise RuntimeError(f'automatic selection cannot read {SPARE_PACE_SETTING}: '
                            'must be a finite number at least 1')
     return value
 
 
-def likely_spare(margin, elapsed, multiplier):
-    required_margin = (multiplier - 1) * (100 - elapsed)
-    # Allow rounding in the percentage arithmetic at the inclusive boundary.
-    return margin >= required_margin or math.isclose(
-        margin, required_margin, rel_tol=0, abs_tol=1e-13)
+def likely_spare(row, now, multiplier):
+    # The margin inequality is equivalent to remaining quota >= multiplier * remaining time.
+    # Use the weekly reset and effective usage before rounding either side of the comparison.
+    elapsed = headroom.weekly_elapsed_pct(Fraction(str(row['weekly_reset_at'])), now)
+    remaining_time = 100 - elapsed
+    if remaining_time <= 0:
+        return True
+    remaining_quota = 100 - Fraction(str(row['used_pct']))
+    max_multiplier = remaining_quota / remaining_time
+    # Reject exponents above the bound before expanding the Decimal into an integer ratio.
+    return multiplier <= ceil(max_multiplier) and Fraction(multiplier) <= max_multiplier
 
 
-def select_configuration(claude_margin, codex_margin, *, claude_elapsed, codex_elapsed,
-                         codex_enabled, multiplier, claude_available):
+def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claude_available):
+    claude_margin = claude['margin']
+    codex_margin = codex['margin'] if codex is not None else None
     if not claude_available:
         if not codex_enabled:
             reason = 'Codex is off'
@@ -177,8 +186,8 @@ def select_configuration(claude_margin, codex_margin, *, claude_elapsed, codex_e
         return 'claude-default', 'codex-headroom-unavailable'
     if claude_margin is None or claude_margin < 0:
         return 'codex-standard', 'claude-headroom-unavailable'
-    claude_spare = likely_spare(claude_margin, claude_elapsed, multiplier)
-    codex_spare = likely_spare(codex_margin, codex_elapsed, multiplier)
+    claude_spare = likely_spare(claude, now, multiplier)
+    codex_spare = likely_spare(codex, now, multiplier)
     if claude_spare == codex_spare:
         return 'claude-write-codex-review', 'providers-have-same-spare-outlook'
     if claude_spare:
@@ -404,10 +413,8 @@ def automatic_selection(mapping, now=None, *, claude_available=True):
              'fetched_at': best[3]['observed_at'] if best else None}
     if not codex_enabled:
         codex['enabled'] = False
-    codex_elapsed = headroom.weekly_elapsed_pct(best[3]['weekly_reset_at'], now) if best else None
     selected, reason = select_configuration(
-        claude['margin'], codex['margin'], claude_elapsed=claude.get('weekly_elapsed_pct'),
-        codex_elapsed=codex_elapsed, codex_enabled=codex_enabled, multiplier=multiplier,
+        claude, best[3] if best else None, now=now, codex_enabled=codex_enabled, multiplier=multiplier,
         claude_available=claude_available)
     return selected, {'selection_mode': 'automatic', 'configuration': selected,
         'reason': reason,
