@@ -63,7 +63,7 @@ class RequestFixture:
         environ.start()
         self.addCleanup(environ.stop)
         for key in ('CLAUDE_ACCOUNTS_FILE', 'USAGE_SESSIONS_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR',
-                    'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
+                    'DEVELOP_SPARE_PACE_MULTIPLIER'):
             os.environ.pop(key, None)
 
     def write_profile(self, account):
@@ -437,7 +437,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
     def test_automatic_claude_default_comes_from_the_same_profile(self):
         selection = {'selection_mode': 'automatic', 'configuration': 'claude-default',
-                     'reason': 'no-provider-has-headroom',
+                     'reason': 'codex-headroom-unavailable',
                      'claude': {'account': None, 'margin': -5, 'fetched_at': None},
                      'codex': {'account': None, 'margin': None, 'fetched_at': None}}
         with patch.object(m, 'automatic_selection', return_value=('claude-default', selection)):
@@ -482,9 +482,9 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             self.assertEqual(m.tier_model(executor, models[model])['model'], model)
 
 
-    def snapshot(self, margin, *, now=2_000_000, age=0, minutes=None):
-        reset = now + 302400
-        used = 50 - margin
+    def snapshot(self, margin, *, now=2_000_000, age=0, minutes=None, elapsed=50):
+        reset = now + (100 - elapsed) * 6048
+        used = elapsed - margin
         value = {'fetched_at': now - age, 'weekly_all_pct': used,
                  'weekly_resets_epoch': reset}
         if minutes is not None:
@@ -498,13 +498,14 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 with self.subTest(claude=claude, codex=codex), \
                         patch.object(m, '_run_usage_probe'), \
                         patch.object(m, 'claude_usage_evidence', return_value={
-                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000}), \
+                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000, 'weekly_elapsed_pct': 50}), \
                         patch.object(m.time, 'time', return_value=2_000_000), \
                         patch.object(m, 'read_codex_usages', return_value={
                             'a': self.snapshot(-10, minutes=10080),
                             'b': self.snapshot(codex, minutes=10080)}), \
                         patch('shutil.which', return_value=None):
-                    result = self.call_automatic('--coordinator', 'cli')
+                    result = self.call_automatic('--coordinator', 'cli', phase='gate')
+                    self.assertEqual(result['executor'], 'codex')
                     self.assertEqual(result['selection']['configuration'], 'codex-standard')
                     self.assertEqual(result['selection']['reason'], 'claude-cli-unavailable')
                     self.assertEqual(result['account'], 'b')
@@ -536,18 +537,18 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 prompt.assert_not_called()
                 self.assertFalse(self.out.exists())
 
-    def test_claude_agent_and_available_cli_keep_the_original_selection_table(self):
+    def test_claude_agent_and_available_cli_use_the_weekly_selection_table(self):
         for coordinator, executable in (('claude', None), ('cli', '/fixture/claude')):
             for claude, codex, configuration, reason in (
-                    (20, 5, 'claude-write-codex-review', 'both-providers-have-headroom'),
-                    (20, -5, 'claude-default', 'only-claude-has-headroom'),
-                    (-5, 5, 'codex-standard', 'only-codex-has-headroom'),
-                    (-5, -5, 'claude-default', 'no-provider-has-headroom'),
-                    (None, None, 'claude-default', 'no-provider-has-headroom')):
+                    (10, 5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (20, -5, 'claude-default', 'codex-headroom-unavailable'),
+                    (-5, 5, 'codex-standard', 'claude-headroom-unavailable'),
+                    (-5, -5, 'claude-default', 'codex-headroom-unavailable'),
+                    (None, None, 'claude-default', 'codex-headroom-unavailable')):
                 with self.subTest(coordinator=coordinator, claude=claude, codex=codex), \
                         patch.object(m, '_run_usage_probe'), \
                         patch.object(m, 'claude_usage_evidence', return_value={
-                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000}), \
+                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000, 'weekly_elapsed_pct': 50}), \
                         patch.object(m.time, 'time', return_value=2_000_000), \
                         patch.object(m, 'read_codex_usages', return_value=(
                             {} if codex is None else {'a': self.snapshot(codex, minutes=10080)})), \
@@ -582,97 +583,44 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['status'], 'blocked')
         self.assertFalse(self.out.exists())
 
-    def test_selection_table_and_zero_boundary(self):
-        cases = [
-            (20, 5, 'claude-write-codex-review'),
-            (20, -5, 'claude-default'),
-            (-5, 5, 'codex-standard'),
-            (-5, -5, 'claude-default'),
-            (0, 0, 'claude-write-codex-review'),
-        ]
-        for claude, codex, expected in cases:
-            with self.subTest(claude=claude, codex=codex):
-                selected, reason = m.select_configuration(claude, codex)
-                self.assertEqual(selected, expected)
-                self.assertIsInstance(reason, str)
-
-    def test_selection_table_with_the_threshold(self):
-        # issue #1677: Codex at or above the threshold (default 10) wins whatever Claude has.
-        new = ('codex-standard', 'codex-headroom-meets-threshold')
-        cases = [
-            ((6.9, 65.3), new),
-            ((-5, 65.3), new),
-            ((None, 65.3), new),
-            ((6.9, 10), new),
-            ((6.9, 9.99), ('claude-write-codex-review', 'both-providers-have-headroom')),
-            ((6.9, 5), ('claude-write-codex-review', 'both-providers-have-headroom')),
-            ((-5, 5), ('codex-standard', 'only-codex-has-headroom')),
-            ((6.9, -1), ('claude-default', 'only-claude-has-headroom')),
-            ((6.9, None), ('claude-default', 'only-claude-has-headroom')),
-            ((-5, None), ('claude-default', 'no-provider-has-headroom')),
-        ]
-        for (claude, codex), expected in cases:
-            with self.subTest(claude=claude, codex=codex):
-                self.assertEqual(m.select_configuration(claude, codex), expected)
-        self.assertNotEqual(m.select_configuration(6.9, 65.3)[1], 'both-providers-have-headroom')
-        for claude, codex in ((6.9, 65.3), (-5, 5), (6.9, 5), (None, None)):
-            with self.subTest(off=(claude, codex)):
-                self.assertEqual(m.select_configuration(claude, codex, codex_enabled=False),
-                                 ('claude-default', 'codex-off'))
-
-    def test_threshold_argument_moves_the_boundary(self):
-        self.assertEqual(m.select_configuration(6.9, 20, threshold=30),
-                         ('claude-write-codex-review', 'both-providers-have-headroom'))
-        self.assertEqual(m.select_configuration(6.9, 30, threshold=30),
-                         ('codex-standard', 'codex-headroom-meets-threshold'))
-        self.assertEqual(m.select_configuration(6.9, 0, threshold=0),
-                         ('codex-standard', 'codex-headroom-meets-threshold'))
-
-    def test_threshold_setting_is_read_from_the_environment(self):
-        for raw, expected in ((None, 10), ('', 10), ('  ', 10), ('30', 30), ('0', 0),
-                              ('100', 100), ('12.5', 12.5)):
-            with self.subTest(raw=raw), patch.dict(os.environ, {}, clear=False):
-                os.environ.pop('DEVELOP_ALL_CODEX_MIN_MARGIN_PCT', None)
-                if raw is not None:
-                    os.environ['DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'] = raw
-                self.assertEqual(m.all_codex_threshold(), expected)
-        for raw in ('abc', '-1', '-0.5', '101', 'nan', 'inf'):
-            with self.subTest(raw=raw), \
-                    patch.dict(os.environ, {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': raw}, clear=False):
-                with self.assertRaisesRegex(RuntimeError, 'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
-                    m.all_codex_threshold()
-
-    def test_threshold_setting_changes_the_automatic_selection(self):
+    def test_multiplier_changes_the_weekly_boundary(self):
         now = 2_000_000
-        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(6.9, now=now)})
-        usages = {'a': self.snapshot(20, now=now, minutes=10080)}
-        for raw, expected in ((None, ('codex-standard', 'codex-headroom-meets-threshold')),
-                              ('30', ('claude-write-codex-review', 'both-providers-have-headroom'))):
-            env = {'USAGE_SNAPSHOT': str(snapshot_path)}
-            if raw is not None:
-                env['DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'] = raw
-            with self.subTest(raw=raw), patch.dict(os.environ, env, clear=False), \
+        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(15, now=now)})
+        usages = {'a': self.snapshot(5, now=now, minutes=10080)}
+        cases = (
+            (None, ('claude-default', 'only-claude-likely-spare')),
+            ('', ('claude-default', 'only-claude-likely-spare')),
+            ('  ', ('claude-default', 'only-claude-likely-spare')),
+            ('1.4', ('claude-write-codex-review', 'providers-have-same-spare-outlook')),
+            ('1', ('claude-write-codex-review', 'providers-have-same-spare-outlook')),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw), patch.dict(os.environ, {
+                    'USAGE_SNAPSHOT': str(snapshot_path),
+                    'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': 'invalid'}, clear=False), \
                     patch.object(m, '_run_usage_probe'), \
                     patch.object(m, 'read_codex_usages', return_value=usages):
+                if raw is not None:
+                    os.environ['DEVELOP_SPARE_PACE_MULTIPLIER'] = raw
                 selected, evidence = m.automatic_selection({'a': '/a'}, now)
-            self.assertEqual((selected, evidence['reason']), expected)
+                self.assertEqual((selected, evidence['reason']), expected)
 
-    def test_invalid_threshold_setting_blocks_automatic_selection(self):
+    def test_invalid_multiplier_setting_blocks_automatic_selection(self):
         now = 2_000_000
         snapshot_path = self.write_claude_snapshot({'default': self.snapshot(6.9, now=now)})
         usages = {'a': self.snapshot(45, now=now, minutes=10080)}
-        for raw in ('abc', '-1', '101', 'nan'):
+        for raw in ('abc', '-1', '0.99', 'nan', 'inf'):
             with self.subTest(raw=raw), \
-                    patch.dict(os.environ, {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': raw,
+                    patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': raw,
                                             'USAGE_SNAPSHOT': str(snapshot_path)}, clear=False), \
                     patch.object(m, '_run_usage_probe'), \
                     patch.object(m, 'read_codex_usages', return_value=usages):
-                with self.assertRaisesRegex(RuntimeError, 'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
+                with self.assertRaisesRegex(RuntimeError, 'DEVELOP_SPARE_PACE_MULTIPLIER'):
                     self.call_automatic(accounts=('a',))
                 self.assertFalse(self.out.exists())
 
-    def test_invalid_threshold_setting_exits_2_with_blocked(self):
-        env = dict(os.environ) | {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': 'abc',
+    def test_invalid_multiplier_setting_exits_2_with_blocked(self):
+        env = dict(os.environ) | {'DEVELOP_SPARE_PACE_MULTIPLIER': 'abc',
                                   'USAGE_SNAPSHOT': str(self.root / 'absent-snapshot.json')}
         home = self.root / 'codex-a'
         home.mkdir(exist_ok=True)
@@ -683,13 +631,22 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(done.returncode, 2, done.stderr)
         result = json.loads(done.stdout)
         self.assertEqual(result['status'], 'blocked')
-        self.assertIn('DEVELOP_ALL_CODEX_MIN_MARGIN_PCT', result['error'])
+        self.assertIn('DEVELOP_SPARE_PACE_MULTIPLIER', result['error'])
         self.assertFalse(self.out.exists())
 
-    def test_explicit_profile_ignores_an_invalid_threshold_setting(self):
-        with patch.dict(os.environ, {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': 'abc'}, clear=False):
-            result = self.call_profile('codex-standard')
-        self.assertEqual(result['status'], 'request-written')
+    def test_explicit_gate_ignores_an_invalid_multiplier(self):
+        self.write_profile('mapped')
+        with patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': 'abc'}), \
+                patch.object(m, 'automatic_selection', side_effect=AssertionError('read')):
+            builtin = self.call_profile('codex-standard', phase='gate')
+            custom = self.call_profile('custom', phase='gate', profile_file=self.profile_file)
+            legacy = self.run_script('--phase', 'gate', '--account', 'current', '--model', 'sol',
+                                     '--account-home', 'current=' + str(self.home))
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        for result, account in ((builtin, 'current'), (custom, 'mapped'),
+                                (json.loads(legacy.stdout), 'current')):
+            self.assertEqual((result['status'], result['executor'], result['account']),
+                             ('request-written', 'codex', account))
 
     def write_claude_snapshot(self, accounts, active='default'):
         path = self.root / 'claude-snapshot.json'
@@ -828,11 +785,12 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
         def claude_rows(at, path=None):
             self.assertEqual((at, Path(path)), (now, snapshot_path))
-            return [{'account': 'default', 'status': 'ok', 'margin': 12.345, 'observed_at': now - 7}]
+            return [{'account': 'default', 'status': 'ok', 'margin': 12.345,
+                     'weekly_reset_at': now + 302400, 'observed_at': now - 7}]
 
         def codex_row(account, cache, at):
             self.assertEqual(account, 'a')
-            return {'account': account, 'status': 'ok', 'margin': 6.789,
+            return {'account': account, 'status': 'ok', 'margin': 6.789, 'weekly_reset_at': now + 302400,
                     'observed_at': cache['fetched_at']}
 
         with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot_path)}, clear=False), \
@@ -903,7 +861,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
                 '--cwd', str(self.cwd), '--out', str(target)]
         selection = {'selection_mode': 'automatic', 'configuration': 'claude-default',
-                     'reason': 'only-claude-has-headroom',
+                     'reason': 'codex-headroom-unavailable',
                      'claude': {'account': 'active', 'margin': 10, 'fetched_at': 2_000_000},
                      'codex': {'account': None, 'margin': None, 'fetched_at': None}}
         with patch.dict(os.environ, {'CODEX_HOME': str(self.home)}, clear=False), \
@@ -920,7 +878,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
                 '--cwd', str(self.cwd), '--out', str(target)]
         selection = {'selection_mode': 'automatic', 'configuration': 'claude-default',
-                     'reason': 'no-provider-has-headroom',
+                     'reason': 'codex-headroom-unavailable',
                      'claude': {'account': None, 'margin': None, 'fetched_at': None},
                      'codex': {'account': None, 'margin': None, 'fetched_at': None}}
         with patch.dict(os.environ, {}, clear=True), \
@@ -1076,13 +1034,13 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
     def test_automatic_profile_is_validated_after_representative_account_binding(self):
         selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
-                     'reason': 'only-codex-has-headroom',
+                     'reason': 'claude-headroom-unavailable',
                      'claude': {'account': None, 'margin': -5, 'fetched_at': None},
                      'codex': {'account': 'a', 'margin': 30, 'fetched_at': 2_000_000}}
         with patch.object(m, 'automatic_selection', return_value=('codex-standard', selection)):
             result = self.call_automatic(accounts=('a',))
         self.assertEqual((result['status'], result['account'], result['selection']['reason']),
-                         ('request-written', 'a', 'only-codex-has-headroom'))
+                         ('request-written', 'a', 'claude-headroom-unavailable'))
         self.assertTrue(all(entry['account'] == 'a'
                             for entry in result['execution_config']['roles'].values()))
 
@@ -1098,7 +1056,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             selected, evidence = m.automatic_selection({}, now)
         probe.assert_called_once_with(snapshot_path)
         self.assertEqual(selected, 'claude-default')
-        self.assertEqual(evidence['reason'], 'only-claude-has-headroom')
+        self.assertEqual(evidence['reason'], 'codex-headroom-unavailable')
 
     def test_usage_probe_timeout_covers_a_slow_codex_fetch(self):
         # headroom's --refresh-codex inside the probe: 3 requests of RPC_TIMEOUT each, 2 to stop
@@ -1192,37 +1150,41 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         now = 2_000_000
         snapshot_path = self.root / 'acceptance-snapshot.json'
         cases = [
-            ('both-headroom', 20, 5, 0, 'claude-write-codex-review',
-             'both-providers-have-headroom', 'claude', 'current'),
-            ('codex-meets-threshold', 6.9, 45, 0, 'codex-standard',
-             'codex-headroom-meets-threshold', 'codex', 'a'),
-            ('codex-meets-threshold-claude-blocked', -5, 45, 0, 'codex-standard',
-             'codex-headroom-meets-threshold', 'codex', 'a'),
-            ('codex-blocked', 20, -5, 0, 'claude-default',
-             'only-claude-has-headroom', 'claude', 'current'),
-            ('claude-blocked', -5, 5, 0, 'codex-standard',
-             'only-codex-has-headroom', 'codex', 'a'),
-            ('both-blocked', -5, -5, 0, 'claude-default',
-             'no-provider-has-headroom', 'claude', 'current'),
-            ('age-300', -5, 5, 300, 'codex-standard',
-             'only-codex-has-headroom', 'codex', 'a'),
-            ('age-301', -5, 5, 301, 'codex-standard',
-             'only-codex-has-headroom', 'codex', 'a'),
-            ('age-one-day', 20, -5, 86400, 'claude-default',
-             'only-claude-has-headroom', 'claude', 'current'),
-            ('missing', None, None, 0, 'claude-default',
-             'no-provider-has-headroom', 'claude', 'current'),
+            ('both-spare', (65, 15), (88, 62), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('codex-spare', (50, 43), (80, 15), 0, 'codex-standard', 'only-codex-likely-spare'),
+            ('near-reset', (50, 45), (98, 93), 0, 'codex-standard', 'only-codex-likely-spare'),
+            ('claude-spare', (65, 15), (50, 45), 0, 'claude-default', 'only-claude-likely-spare'),
+            ('neither-spare', (50, 45), (50, 45), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('claude-negative', (50, 55), (50, 45), 0, 'codex-standard',
+             'claude-headroom-unavailable'),
+            ('boundary', (50, 35), (50, 45), 0, 'claude-default', 'only-claude-likely-spare'),
+            ('codex-negative', (50, 30), (50, 55), 0, 'claude-default',
+             'codex-headroom-unavailable'),
+            ('both-negative', (50, 55), (50, 55), 0, 'claude-default',
+             'codex-headroom-unavailable'),
+            ('age-300', (50, 55), (50, 45), 300, 'codex-standard', 'claude-headroom-unavailable'),
+            ('age-301', (50, 55), (50, 45), 301, 'codex-standard', 'claude-headroom-unavailable'),
+            ('age-one-day', (50, 30), (50, 55), 86400, 'claude-default',
+             'codex-headroom-unavailable'),
+            ('claude-missing', None, (50, 50), 0, 'codex-standard', 'claude-headroom-unavailable'),
+            ('both-missing', None, None, 0, 'claude-default', 'codex-headroom-unavailable'),
         ]
-        for label, claude_margin, codex_margin, age, configuration, reason, executor, account in cases:
+        for label, claude, codex, age, configuration, reason in cases:
             with self.subTest(case=label):
-                if claude_margin is None:
-                    snapshot = {'schema': 2, 'accounts': {}}
-                    usages = {'a': None, 'b': None}
-                else:
-                    snapshot = {'schema': 2, 'active': 'default', 'accounts': {
-                        'default': self.snapshot(claude_margin, now=now, age=age)}}
-                    usages = {'a': self.snapshot(codex_margin, now=now, age=age,
-                                                  minutes=10080), 'b': None}
+                snapshot = {'schema': 2, 'active': 'default', 'accounts': {}}
+                if claude is not None:
+                    elapsed, used = claude
+                    snapshot['accounts']['default'] = self.snapshot(
+                        elapsed - used, now=now, age=age, elapsed=elapsed)
+                usages = {}
+                if codex is not None:
+                    elapsed, used = codex
+                    usages['a'] = self.snapshot(
+                        elapsed - used, now=now, age=age, elapsed=elapsed, minutes=10080)
+                executor, account = ('codex', 'a') if configuration == 'codex-standard' else (
+                    'claude', 'current')
                 snapshot_path.write_text(json.dumps(snapshot))
                 target = self.root / ('acceptance-' + label + '.json')
                 with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(self.root),
@@ -1231,6 +1193,12 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                         patch.object(m.time, 'time', return_value=now), \
                         patch.object(m, 'read_codex_usages', return_value=usages):
                     result = self.call_automatic(out=target)
+                    gate_target = self.root / ('gate-' + label + '.json')
+                    gate = self.call_automatic(phase='gate', out=gate_target)
+                self.assertEqual(gate['selection'], result['selection'])
+                self.assertEqual((gate['status'], gate['executor'], gate['account']),
+                                 ('agent-required', 'claude', 'current'))
+                self.assertFalse(gate_target.exists())
                 self.assertEqual(result['selection']['configuration'], configuration)
                 self.assertEqual(result['selection']['reason'], reason)
                 self.assertEqual(result['executor'], executor)
@@ -1241,7 +1209,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         now = 2_000_000
         values = {
             'a': self.snapshot(30, now=now, minutes=10080),
-            'b': self.snapshot(10, now=now, minutes=10080),
+            'b': self.snapshot(10, now=now, minutes=10080, elapsed=95),
         }
         with tempfile.TemporaryDirectory() as td, \
                 patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': td}, clear=False), \
@@ -1255,6 +1223,24 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 patch.object(m, 'read_codex_usages', return_value=values):
             _, evidence = m.automatic_selection({'a': '/a', 'b': '/b'}, now)
         self.assertEqual(evidence['codex']['account'], 'a')
+
+    def test_representative_pace_uses_its_weekly_reset_instead_of_ticket_expiry(self):
+        now = 2_000_000
+        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(5, now=now)})
+        representative = self.snapshot(10, now=now, minutes=10080)
+        faster = self.snapshot(5, now=now, minutes=10080, elapsed=98)
+        with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot_path)}), \
+                patch.object(m, '_run_usage_probe'):
+            for resets in (None, {'available_count': 1, 'expires_at': [now + 3600]}):
+                with self.subTest(resets=resets), patch.object(
+                        m, 'read_codex_usages',
+                        return_value={'a': dict(representative, resets=resets), 'b': faster}):
+                    selected, evidence = m.automatic_selection({'a': '/a', 'b': '/b'}, now)
+                row = m.headroom.codex_row('a', dict(representative, resets=resets), now)
+                self.assertEqual(row['deadline_reason'], 'weekly_reset' if resets is None else 'ticket_expiry')
+                self.assertEqual(evidence['codex']['account'], 'a')
+                self.assertEqual((selected, evidence['reason']),
+                                 ('claude-write-codex-review', 'providers-have-same-spare-outlook'))
 
     def test_mixed_profile_resolves_every_role_and_builtin_hybrid_is_exact(self):
         config = m.load_profile('hybrid-standard', None, {'current'})
@@ -1505,10 +1491,9 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
     def test_select_configuration_returns_claude_default_when_codex_is_off(self):
         for claude, codex in ((20, 30), (0, 0), (-5, 30), (-5, -5), (None, None), (20, None)):
             with self.subTest(claude=claude, codex=codex):
-                self.assertEqual(m.select_configuration(claude, codex, codex_enabled=False),
-                                 ('claude-default', 'codex-off'))
-                self.assertEqual(m.select_configuration(claude, codex, codex_enabled=True),
-                                 m.select_configuration(claude, codex))
+                self.assertEqual(m.select_configuration(
+                    claude, codex, claude_elapsed=50, codex_elapsed=50, codex_enabled=False,
+                    multiplier=1.3, claude_available=True), ('claude-default', 'codex-off'))
 
     def test_codex_off_selects_claude_only_even_when_codex_has_more_headroom(self):
         self.write_registry({'enabled': False})
@@ -1604,13 +1589,13 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             else:
                 self.write_registry(codex)
             self.out.unlink(missing_ok=True)
-            result, read, _ = self.automatic_off_case(20, {'return_value': usages})
+            result, read, _ = self.automatic_off_case(10, {'return_value': usages})
             read.assert_called_once()
             outcomes.append(result['selection'])
         self.assertEqual(outcomes[0], outcomes[1])
         self.assertEqual(outcomes[0], outcomes[2])
         self.assertEqual((outcomes[0]['configuration'], outcomes[0]['reason']),
-                         ('claude-write-codex-review', 'both-providers-have-headroom'))
+                         ('claude-write-codex-review', 'providers-have-same-spare-outlook'))
         self.assertEqual(set(outcomes[0]['codex']), {'account', 'margin', 'fetched_at'})
 
 
@@ -2213,7 +2198,7 @@ class DocumentationContracts(unittest.TestCase):
                       'margin が 0 以上', '負・欠測・未登録・オフ',
                       '起動前に blocked・exit 2', '明示 profile',
                       'claude-write-codex-review', 'codex-off',
-                      'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
+                      'DEVELOP_SPARE_PACE_MULTIPLIER'):
             self.assertIn(value, self.claude)
 
     def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):

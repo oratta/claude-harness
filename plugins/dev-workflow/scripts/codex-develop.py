@@ -76,19 +76,18 @@ def _setting_error(exc):
     return RuntimeError(f'automatic selection cannot count headroom: {exc}')
 
 
-def usage_margin(snapshot, now, account='codex'):
-    """Return the unrounded weekly margin of a Codex snapshot, or None for missing/unsafe input.
-
-    The margin is the one of headroom's row for this cache (headroom.codex_row, given the account
-    name of the mapping; the name does not change the margin): the age of the fetch is not
-    checked, past the weekly reset the window reads as 0%, a fetch more than 60 seconds in the
-    future is stale. Only an `ok` row gives a margin.
-    """
+def codex_usage_row(snapshot, now, account):
     try:
         row = headroom.codex_row(account, snapshot, now)
     except headroom.ConfigError as exc:
         raise _setting_error(exc) from None
-    return row['margin'] if row['status'] == 'ok' else None
+    return row if row['status'] == 'ok' else None
+
+
+def usage_margin(snapshot, now, account='codex'):
+    """Return the headroom row's unrounded weekly margin, or None for an unusable row."""
+    row = codex_usage_row(snapshot, now, account)
+    return row['margin'] if row is not None else None
 
 
 def claude_usage_evidence(snapshot_path, now):
@@ -110,7 +109,10 @@ def claude_usage_evidence(snapshot_path, now):
     if row is None:
         slot = view['accounts'].get(active) or {}
         return {'account': active, 'margin': None, 'fetched_at': slot.get('observed_at')}
-    return {'account': active, 'margin': row['margin'] if row['status'] == 'ok' else None,
+    usable = row['status'] == 'ok'
+    return {'account': active, 'margin': row['margin'] if usable else None,
+            'weekly_elapsed_pct': (headroom.weekly_elapsed_pct(row['weekly_reset_at'], now)
+                                   if usable else None),
             'fetched_at': row['observed_at']}
 
 
@@ -130,29 +132,33 @@ def read_budget_modes(now=None):
     return usage_view.budget_modes(slot, now)
 
 
-# Codex at or above this margin takes every role whatever Claude has (issue #1677). The
-# default matches flatmate's ACCOUNT_ALLOC_MIN_SURPLUS_PCT.
-ALL_CODEX_THRESHOLD_SETTING = 'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'
-ALL_CODEX_THRESHOLD_DEFAULT = 10
+SPARE_PACE_SETTING = 'DEVELOP_SPARE_PACE_MULTIPLIER'
+SPARE_PACE_DEFAULT = 1.3
 
 
-def all_codex_threshold():
-    """The all-Codex threshold; an invalid value stops the selection instead of using 10."""
-    name = ALL_CODEX_THRESHOLD_SETTING
-    raw = os.environ.get(name)
-    if raw is None or raw.strip() == '':
-        return ALL_CODEX_THRESHOLD_DEFAULT
+def spare_pace_multiplier():
+    raw = os.environ.get(SPARE_PACE_SETTING, '').strip()
+    if not raw:
+        return SPARE_PACE_DEFAULT
     try:
         value = float(raw)
     except ValueError:
-        raise RuntimeError(f'automatic selection cannot read {name}: must be a number') from None
-    if not math.isfinite(value) or not 0 <= value <= 100:
-        raise RuntimeError(f'automatic selection cannot read {name}: must be between 0 and 100')
-    return int(value) if value.is_integer() else value
+        value = math.nan
+    if not math.isfinite(value) or value < 1:
+        raise RuntimeError(f'automatic selection cannot read {SPARE_PACE_SETTING}: '
+                           'must be a finite number at least 1')
+    return value
 
 
-def select_configuration(claude_margin, codex_margin, codex_enabled=True,
-                         threshold=ALL_CODEX_THRESHOLD_DEFAULT, claude_available=True):
+def likely_spare(margin, elapsed, multiplier):
+    required_margin = (multiplier - 1) * (100 - elapsed)
+    # Allow rounding in the percentage arithmetic at the inclusive boundary.
+    return margin >= required_margin or math.isclose(
+        margin, required_margin, rel_tol=0, abs_tol=1e-13)
+
+
+def select_configuration(claude_margin, codex_margin, *, claude_elapsed, codex_elapsed,
+                         codex_enabled, multiplier, claude_available):
     if not claude_available:
         if not codex_enabled:
             reason = 'Codex is off'
@@ -167,17 +173,17 @@ def select_configuration(claude_margin, codex_margin, codex_enabled=True,
     # headroom result, so it has its own reason whatever the margins are.
     if not codex_enabled:
         return 'claude-default', 'codex-off'
-    if codex_margin is not None and codex_margin >= threshold:
-        return 'codex-standard', 'codex-headroom-meets-threshold'
-    claude_ok, codex_ok = (claude_margin is not None and claude_margin >= 0,
-                           codex_margin is not None and codex_margin >= 0)
-    if claude_ok and codex_ok:
-        return 'claude-write-codex-review', 'both-providers-have-headroom'
-    if not claude_ok and codex_ok:
-        return 'codex-standard', 'only-codex-has-headroom'
-    if claude_ok:
-        return 'claude-default', 'only-claude-has-headroom'
-    return 'claude-default', 'no-provider-has-headroom'
+    if codex_margin is None or codex_margin < 0:
+        return 'claude-default', 'codex-headroom-unavailable'
+    if claude_margin is None or claude_margin < 0:
+        return 'codex-standard', 'claude-headroom-unavailable'
+    claude_spare = likely_spare(claude_margin, claude_elapsed, multiplier)
+    codex_spare = likely_spare(codex_margin, codex_elapsed, multiplier)
+    if claude_spare == codex_spare:
+        return 'claude-write-codex-review', 'providers-have-same-spare-outlook'
+    if claude_spare:
+        return 'claude-default', 'only-claude-likely-spare'
+    return 'codex-standard', 'only-codex-likely-spare'
 
 
 def _auth_identity(home):
@@ -381,7 +387,7 @@ def _run_usage_probe(snapshot_path):
 
 def automatic_selection(mapping, now=None, *, claude_available=True):
     config_dir, snapshot_path = usage_paths()
-    threshold = all_codex_threshold()
+    multiplier = spare_pace_multiplier()
     _run_usage_probe(snapshot_path)
     now = int(time.time()) if now is None else now
     claude = claude_usage_evidence(snapshot_path, now)
@@ -390,16 +396,19 @@ def automatic_selection(mapping, now=None, *, claude_available=True):
     usages = read_codex_usages(mapping, str(config_dir), now) if mapping and codex_enabled else {}
     candidates = []
     for order, (name, value) in enumerate(usages.items()):
-        margin = usage_margin(value, now, name)
-        if margin is not None:
-            candidates.append((margin, -order, name, value))
+        row = codex_usage_row(value, now, name)
+        if row is not None:
+            candidates.append((row['margin'], -order, name, row))
     best = max(candidates) if candidates else None
     codex = {'account': best[2] if best else None, 'margin': best[0] if best else None,
-             'fetched_at': best[3].get('fetched_at') if best else None}
+             'fetched_at': best[3]['observed_at'] if best else None}
     if not codex_enabled:
         codex['enabled'] = False
-    selected, reason = select_configuration(claude['margin'], codex['margin'], codex_enabled,
-                                           threshold, claude_available)
+    codex_elapsed = headroom.weekly_elapsed_pct(best[3]['weekly_reset_at'], now) if best else None
+    selected, reason = select_configuration(
+        claude['margin'], codex['margin'], claude_elapsed=claude.get('weekly_elapsed_pct'),
+        codex_elapsed=codex_elapsed, codex_enabled=codex_enabled, multiplier=multiplier,
+        claude_available=claude_available)
     return selected, {'selection_mode': 'automatic', 'configuration': selected,
         'reason': reason,
         'claude': {'account': claude['account'], 'margin': claude['margin'],
@@ -819,6 +828,10 @@ def build_request(args):
     switched = (not legacy and args.request_kind not in EXCEPTION_KINDS
                 and switches_to_decider(args.phase, args.pre_class))
     execution = resolve_execution(state, 'decider' if switched else role)
+    if (not legacy and not profile and args.phase == 'gate' and args.request_kind == 'normal'
+            and claude_available and selected == 'codex-standard'):
+        # The selected profile stays in the evidence. Only the gate's execution entry changes.
+        execution = {'role': role} | load_profile('claude-default', None, None)['roles'][role]
     # Decide before constructing a prompt or writing an executable request. An all-Codex
     # configuration (including the legacy pair) cannot silently launch a Claude exception.
     exception = args.request_kind in EXCEPTION_KINDS

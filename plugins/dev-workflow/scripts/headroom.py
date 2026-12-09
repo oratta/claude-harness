@@ -147,10 +147,14 @@ def _blank(provider, account, label, status):
     return row
 
 
+def weekly_elapsed_pct(reset, now):
+    return 100 * (1 - (reset - now) / WEEK_SECONDS)
+
+
 def _row(provider, account, label, *, observed, five, used, reset, now, cfg, ticket_count, items):
     """One counted row (status ok or stale) from the weekly effective values."""
     row = _blank(provider, account, label, 'ok')
-    weekly_elapsed = 100 * (1 - (reset - now) / WEEK_SECONDS)
+    weekly_elapsed = weekly_elapsed_pct(reset, now)
     row.update(observed_at=observed, five_hour_pct=five, used_pct=used, weekly_reset_at=reset,
                elapsed_pct=min(100.0, max(0.0, weekly_elapsed)))
     if observed is not None and observed > now + FUTURE_TOLERANCE:
