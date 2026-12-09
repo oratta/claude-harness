@@ -114,7 +114,7 @@ val() { posted | python3 -c 'import json,sys;b=sys.stdin.read();print(json.dumps
   [ "$(printf '%s' "$body" | wc -l | tr -d ' ')" = 0 ]
   case "$body" in "develop 実績: {"*) ;; *) false ;; esac
   keys="$(posted | python3 -c 'import json,sys;print(" ".join(json.loads(sys.stdin.read().split(": ",1)[1]).keys()))')"
-  [ "$keys" = "v repo record epic merged_at prs estimate_lines experiences impl_lines total_lines pr_count tokens_main tokens_sub tokens_codex active_sec idle_sec idle_count spec_reviews pr_reviews splits" ]
+  [ "$keys" = "v repo record epic merged_at prs estimate_lines experiences impl_lines total_lines pr_count tokens_main tokens_sub tokens_codex active_sec idle_sec idle_count spec_reviews pr_reviews splits harness_sha owner_messages" ]
   [ "$(val v)" = 1 ]
   [ "$(val repo)" = '"o/r"' ]
   [ "$(val record)" = 7 ]
@@ -309,4 +309,140 @@ PY2
   for w in develop-record-summary.py merge_line_limit merge_line_limit_source merge_line_limit_basis impl_lines_limit revisit '表 3'; do
     printf '%s' "$sec" | grep -qF -- "$w"
   done
+}
+
+# --- 版と主の発言の数（issue #2073） ---
+
+# 会話ログの 1 行を作る: ulog <JSON の dict を返す Python の式>（変数 B=feat/7、R=$REPO、O=$OTHER を使える）
+ulog() {
+  python3 - "$REPO" "$OTHER" "$1" <<'PY'
+import json, sys
+R, O, expr = sys.argv[1], sys.argv[2], sys.argv[3]
+B = "feat/7"
+def u(text, **kw):
+    d = {"type": "user", "isSidechain": False, "gitBranch": B, "cwd": R, "timestamp": "2026-12-05T09:00:00.000Z",
+         "message": {"role": "user", "content": text}}
+    d.update(kw)
+    return {k: v for k, v in d.items() if v is not None}
+def q(prompt, kind="human", **kw):
+    d = {"type": "attachment", "isSidechain": False, "timestamp": "2026-12-05T09:00:00.000Z",
+         "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, "origin": {"kind": kind}}}
+    d.update(kw)
+    return d
+print(json.dumps(eval(expr)))
+PY
+}
+
+# 開発用の clone や worktree から動く write: プラグインの根の作業ツリーの HEAD
+@test "write: harness_sha is the HEAD of the git work tree that holds the plugin" {
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  head="$(git -C "$PLUGIN_DIR" rev-parse HEAD)"
+  [ "$(val harness_sha)" = "\"${head}\"" ]
+  ! grep -qF '/commits/' "${STUB}/calls" || return 1
+}
+
+# キャッシュから動く write: known_marketplaces.json の source で短い SHA を 40 桁に直す
+cache_plugin() {
+  CONF_DIR="${WORK}/conf"
+  CACHED="${CONF_DIR}/plugins/cache/mk/dev-workflow/abc1234"
+  mkdir -p "${CACHED}/scripts" "${CACHED}/references"
+  cp "$SCRIPT" "${CACHED}/scripts/"
+  cp "${PLUGIN_DIR}/references/pr-split-thresholds.json" "${CACHED}/references/"
+  printf '%s' '{"mk":{"source":{"source":"github","repo":"h/arn"},"installLocation":"/x"}}' > "${CONF_DIR}/plugins/known_marketplaces.json"
+  export CLAUDE_CONFIG_DIR="$CONF_DIR"
+}
+
+@test "write: harness_sha from the plugin cache is resolved to 40 digits through the marketplace source" {
+  cache_plugin
+  stub repos_h_arn_commits_abc1234 '{"sha":"abc1234def5678901234567890abcdef12345678"}'
+  run python3 "${CACHED}/scripts/develop-record.py" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val harness_sha)" = '"abc1234def5678901234567890abcdef12345678"' ]
+  grep -qF 'repos/h/arn/commits/abc1234' "${STUB}/calls"
+}
+
+@test "write: harness_sha is missing when neither the cache nor git gives 40 hex digits, and the rest is written" {
+  cache_plugin
+  # GitHub で引けない
+  run python3 "${CACHED}/scripts/develop-record.py" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val harness_sha)" = '"欠測"' ]
+  [ "$(val impl_lines)" = 55 ]
+  # 40 桁の 16 進でない
+  rm -f "${STUB}/posted.json"
+  stub repos_h_arn_commits_abc1234 '{"sha":"not-a-sha"}'
+  run python3 "${CACHED}/scripts/develop-record.py" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val harness_sha)" = '"欠測"' ]
+  # キャッシュの形でも git の作業ツリーでもない
+  rm -f "${STUB}/posted.json"
+  LOOSE="${WORK}/loose/dev-workflow"
+  mkdir -p "${LOOSE}/scripts" "${LOOSE}/references"
+  cp "$SCRIPT" "${LOOSE}/scripts/"
+  cp "${PLUGIN_DIR}/references/pr-split-thresholds.json" "${LOOSE}/references/"
+  run python3 "${LOOSE}/scripts/develop-record.py" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val harness_sha)" = '"欠測"' ]
+  [ "$(val estimate_lines)" = 120 ]
+}
+
+@test "write: owner_messages counts owner lines on the matching branch and drops the first input of the session" {
+  {
+    ulog 'u("please build it")'                                   # 最初の人の入力（主の発言として数え、1 を引く）
+    ulog 'u("one more thing")'                                    # 数える
+    ulog 'u([{"type":"tool_result","tool_use_id":"t","content":"x"}])'
+    ulog 'u("meta", isMeta=True)'
+    ulog 'u("summary", isCompactSummary=True)'
+    ulog 'u("<bash-stdout>ok</bash-stdout>")'
+    ulog 'u("Another Claude session sent a message: hi")'
+    ulog 'u("親エピック #10 の返事です")'
+    ulog 'u("not a person", origin={"kind":"task-notification"})'
+    ulog 'q("queued while busy")'                                 # 前の行の文脈（feat/7・作業リポジトリ）で数える
+    ulog 'q("queued by a tool", kind="task-notification")'
+    ulog 'u("on another branch", gitBranch="other", origin={"kind":"human"})'
+    ulog 'q("queued on another branch")'                          # 直前の文脈が別ブランチなので数えない
+    ulog 'u("in another repo", cwd=O, origin={"kind":"human"})'
+    ulog 'u("sidechain", isSidechain=True)'
+  } > "${PROJ}/p/s2.jsonl"
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val owner_messages)" = 2 ]
+}
+
+@test "write: owner_messages subtracts nothing when the first input is not counted, and a line with no context before it is not counted" {
+  {
+    ulog 'u("親エピック #10 の子として起動します")'                   # 最初の人の入力だが主の発言ではない
+    ulog 'u("real owner line", origin={"kind":"human"})'           # 数える
+  } > "${PROJ}/p/s3.jsonl"
+  {
+    ulog 'q("queued with no context before it")'                  # 最初の人の入力。文脈が前に無いので数えない
+    ulog 'u("second line", origin={"kind":"human"})'               # 数える
+  } > "${PROJ}/p/s4.jsonl"
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val owner_messages)" = 2 ]
+}
+
+@test "write: a channel line among the matching lines makes owner_messages missing" {
+  {
+    ulog 'u("start")'
+    ulog 'u("<channel source=\"d\" user_id=\"1\">\nhi\n</channel>", origin={"kind":"channel","server":"d"}, isMeta=True)'
+  } > "${PROJ}/p/s2.jsonl"
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val owner_messages)" = '"欠測"' ]
+}
+
+@test "write: owner_messages is missing with no matching response or outside a clone of the repo" {
+  ulog 'u("start")' > "${PROJ}/p/s2.jsonl"
+  rm -f "${PROJ}/p/s1.jsonl"
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val owner_messages)" = '"欠測"' ]
+  rm -f "${STUB}/posted.json"
+  cd "$OTHER"
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val owner_messages)" = '"欠測"' ]
 }

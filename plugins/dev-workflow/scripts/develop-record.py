@@ -13,8 +13,15 @@
   （stderr に理由）         exit 1 — 引数の誤り・最後の PR がマージされていない・記録先のコメントを読めない・投稿に失敗
 
 鍵（固定。足すときも v は上げない）: v repo record epic merged_at prs estimate_lines experiences impl_lines
-total_lines pr_count tokens_main tokens_sub tokens_codex active_sec idle_sec idle_count spec_reviews pr_reviews splits。
+total_lines pr_count tokens_main tokens_sub tokens_codex active_sec idle_sec idle_count spec_reviews pr_reviews splits
+harness_sha owner_messages。
 取れなかった値は 0 にせず文字列 "欠測" を書く。
+harness_sha は書いた時点のハーネスの版（40 桁）。読み込まれたプラグインの根が <設定のフォルダ>/plugins/cache/<marketplace>/<plugin>/<短い SHA>
+なら known_marketplaces.json の source（GitHub）で gh api repos/<repo>/commits/<短い SHA> を引き、そうでなく根が git の
+作業ツリーの中なら HEAD。どちらでも 40 桁の 16 進が決まらなければ "欠測"。設定のフォルダは CLAUDE_CONFIG_DIR → ~/.claude。
+owner_messages は合う行（tokens_main と同じ条件。gitBranch・cwd の無い行は同じファイルで前のいちばん近い両方を持つ行の値）の
+うち主の発言の数（owner-reply-check.sh の [A]・[B] と同じ判定）。セッションのファイルごとに最初の人の入力が主の発言として
+数えた行なら 1 を引く。合う行に origin.kind が channel の行があれば "欠測"。
 作業ディレクトリは --repo の clone か worktree の中であることを前提にする。origin が --repo と違う、または
 リポジトリの中でないときは、会話ログと pr-token-measure.sh 由来の値（tokens_*・active_sec・idle_sec・idle_count）を
 全部 "欠測" にし、GitHub から取れる値は書く。
@@ -98,11 +105,41 @@ def origin_repo():
     return m.group(1).lower(), os.path.realpath(common.stdout.strip())
 
 
+def config_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
 def projects_dir():
     if os.environ.get("CLAUDE_PROJECTS_DIR"):
         return os.environ["CLAUDE_PROJECTS_DIR"]
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    return os.path.join(base, "projects")
+    return os.path.join(config_dir(), "projects")
+
+
+SHA40 = re.compile(r"^[0-9a-f]{40}$")
+
+
+def harness_sha():
+    """書いた時点のハーネスの版（40 桁）。決まらなければ欠測。"""
+    root = os.path.realpath(os.path.join(HERE, ".."))
+    cache = os.path.realpath(os.path.join(config_dir(), "plugins", "cache"))
+    rel = os.path.relpath(root, cache)
+    parts = rel.split(os.sep)
+    if not rel.startswith("..") and len(parts) == 3 and re.fullmatch(r"[0-9a-fA-F]{4,40}", parts[2]):
+        try:
+            with open(os.path.join(config_dir(), "plugins", "known_marketplaces.json"), encoding="utf-8") as f:
+                src = (json.load(f).get(parts[0]) or {}).get("source") or {}
+            if src.get("source") != "github" or not re.fullmatch(rf"{NAME}/{NAME}", src.get("repo") or ""):
+                return MISSING
+            sha = gh(f"repos/{src['repo']}/commits/{parts[2]}").get("sha")
+        except (OSError, ValueError, AttributeError, GhError):
+            return MISSING
+        return sha if isinstance(sha, str) and SHA40.match(sha) else MISSING
+    try:
+        p = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
+    except Exception:
+        return MISSING
+    sha = p.stdout.strip()
+    return sha if p.returncode == 0 and SHA40.match(sha) else MISSING
 
 
 _repo_cache = {}
@@ -139,40 +176,129 @@ def usage_total(u):
     return t
 
 
+# 主の発言の判定（owner-reply-check.sh の [A]・[B] と同じ。チャンネルの行は呼び出し側で欠測にする）
+FORWARD_PREFIX = "Another Claude session sent a message"
+OUTPUT_PREFIXES = ("<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>")
+RELAY_PREFIXES = ("主の返事（親エピック #", "親エピック #")
+DISPATCH_ARGS = re.compile(r"<command-args>\s*(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d+\s*（エピック #\d+ の子。")
+
+
+def body_ok(text):
+    stripped = text.lstrip()
+    if stripped.startswith(FORWARD_PREFIX) or "<teammate-message" in text:
+        return False
+    if stripped.startswith(OUTPUT_PREFIXES):
+        return False
+    if stripped.startswith(RELAY_PREFIXES) or DISPATCH_ARGS.search(text):
+        return False
+    return True
+
+
+def queued_line(d):
+    """[A] の行（途中に届いた主の queued_command）なら本文、そうでなければ None。"""
+    if d.get("type") != "attachment" or d.get("isSidechain") is True or d.get("isMeta") is True:
+        return None
+    att = d.get("attachment")
+    if not isinstance(att, dict) or att.get("type") != "queued_command" or att.get("commandMode") != "prompt":
+        return None
+    origin = att.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "human":
+        return None
+    return att.get("prompt") if isinstance(att.get("prompt"), str) else None
+
+
+def user_text(d):
+    """type:"user" でサイドチェーン・isMeta・ツールの結果でなく、origin が無いか human の行なら本文（他は None）。"""
+    if d.get("type") != "user" or d.get("isSidechain") is True or d.get("isMeta") is True:
+        return None
+    if "origin" in d and not (isinstance(d.get("origin"), dict) and d["origin"].get("kind") == "human"):
+        return None
+    content = (d.get("message") if isinstance(d.get("message"), dict) else {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and content and all(
+            isinstance(x, dict) and x.get("type") == "text" and isinstance(x.get("text"), str) for x in content):
+        return "\n".join(x["text"] for x in content)
+    return None
+
+
+def human_input(d):
+    """セッションの最初の人の入力の候補か（転送・親の頭などの除外に当たってもよい）。"""
+    return queued_line(d) is not None or user_text(d) is not None
+
+
+def is_owner(d):
+    q = queued_line(d)
+    if q is not None:
+        return body_ok(q)
+    if d.get("isCompactSummary") is True:
+        return False
+    t = user_text(d)
+    return t is not None and body_ok(t)
+
+
+def is_channel(d):
+    o = d.get("origin")
+    if not isinstance(o, dict) and isinstance(d.get("attachment"), dict):
+        o = d["attachment"].get("origin")
+    return isinstance(o, dict) and o.get("kind") == "channel"
+
+
 def from_transcripts(branches, repo_id):
-    """(tokens_main, active_sec, idle_sec, idle_count)。応答が無ければ欠測。"""
+    """(tokens_main, active_sec, idle_sec, idle_count, owner_messages)。応答が無ければ欠測。"""
     root = projects_dir()
     paths = glob.glob(os.path.join(root, "*", "*.jsonl")) + glob.glob(os.path.join(root, "*", "*", "subagents", "*.jsonl"))
     needles = [json.dumps(b) for b in branches]
     main = {}
     times = {}
+    owner = 0
+    channel = False
     for path in paths:
         try:
-            f = open(path, encoding="utf-8", errors="replace")
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
         except OSError:
             continue
-        with f:
-            for line in f:
-                if '"assistant"' not in line or not any(n in line for n in needles):
-                    continue
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(d, dict) or d.get("type") != "assistant" or d.get("gitBranch") not in branches:
-                    continue
-                if repo_of(d.get("cwd")) != repo_id:
-                    continue
-                msg = d.get("message") if isinstance(d.get("message"), dict) else {}
-                key = d.get("requestId") or msg.get("id") or d.get("uuid") or line
-                ts = parse_ts(d.get("timestamp") or "")
-                if ts is not None:
-                    times.setdefault(key, ts)
-                if not d.get("isSidechain") and isinstance(msg.get("usage"), dict):
-                    main[key] = usage_total(msg["usage"])
+        if not any(n in text for n in needles):
+            continue
+        ctx = None  # 直前の gitBranch と cwd の両方を持つ行の (gitBranch, cwd)
+        first_seen = False
+        for line in text.splitlines():
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            if isinstance(d.get("gitBranch"), str) and isinstance(d.get("cwd"), str):
+                ctx = (d["gitBranch"], d["cwd"])
+            # 主の発言（サイドチェーンでない合う行）
+            if d.get("type") in ("user", "attachment") and d.get("isSidechain") is not True:
+                first = False
+                if not first_seen and human_input(d):
+                    first_seen = first = True
+                here = (d["gitBranch"], d["cwd"]) if isinstance(d.get("gitBranch"), str) and isinstance(d.get("cwd"), str) else ctx
+                if here is not None and here[0] in branches and repo_of(here[1]) == repo_id:
+                    if is_channel(d):
+                        channel = True
+                    elif is_owner(d) and not first:
+                        owner += 1
+                continue
+            if d.get("type") != "assistant" or d.get("gitBranch") not in branches:
+                continue
+            if repo_of(d.get("cwd")) != repo_id:
+                continue
+            msg = d.get("message") if isinstance(d.get("message"), dict) else {}
+            key = d.get("requestId") or msg.get("id") or d.get("uuid") or line
+            ts = parse_ts(d.get("timestamp") or "")
+            if ts is not None:
+                times.setdefault(key, ts)
+            if not d.get("isSidechain") and isinstance(msg.get("usage"), dict):
+                main[key] = usage_total(msg["usage"])
     tokens = sum(main.values()) if main else MISSING
+    owner_messages = owner if main and not channel else MISSING
     if not times:
-        return tokens, MISSING, MISSING, MISSING
+        return tokens, MISSING, MISSING, MISSING, owner_messages
     ordered = sorted(times.values())
     active = idle = count = 0
     for a, b in zip(ordered, ordered[1:]):
@@ -182,7 +308,7 @@ def from_transcripts(branches, repo_id):
         else:
             idle += gap
             count += 1
-    return tokens, int(round(active)), int(round(idle)), count
+    return tokens, int(round(active)), int(round(idle)), count, owner_messages
 
 
 def measure(repo, record):
@@ -327,13 +453,13 @@ def write(a):
             pr_reviews = MISSING
 
     # 会話ログと pr-token-measure.sh 由来の値
-    tokens_main = tokens_sub = tokens_codex = active = idle = idle_count = MISSING
+    tokens_main = tokens_sub = tokens_codex = active = idle = idle_count = owner_messages = MISSING
     origin, repo_id = origin_repo()
     if origin is not None and origin == repo.lower():
         tokens_sub, tokens_codex = measure(repo, record)
         branches = sorted({p[3] for p in prs if p[3]})
         if branches:
-            tokens_main, active, idle, idle_count = from_transcripts(branches, repo_id)
+            tokens_main, active, idle, idle_count, owner_messages = from_transcripts(branches, repo_id)
 
     rec = {
         "v": 1, "repo": repo, "record": record, "epic": epic, "merged_at": last["merged_at"],
@@ -344,6 +470,7 @@ def write(a):
         "tokens_main": tokens_main, "tokens_sub": tokens_sub, "tokens_codex": tokens_codex,
         "active_sec": active, "idle_sec": idle, "idle_count": idle_count,
         "spec_reviews": spec_reviews, "pr_reviews": pr_reviews, "splits": splits,
+        "harness_sha": harness_sha(), "owner_messages": owner_messages,
     }
     line = PREFIX + json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
 
