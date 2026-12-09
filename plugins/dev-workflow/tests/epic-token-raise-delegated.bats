@@ -17,7 +17,7 @@ setup() {
   # 呼ばれるものを一緒に写す（導出できないケースはここから usage_view.py だけを除く）
   cp "${PLUGIN_DIR}/scripts/epic-cap-raise.sh" "$SD/" 2>/dev/null || true
   cp "${PLUGIN_DIR}/scripts/token_thresholds.py" "${PLUGIN_DIR}/scripts/usage_view.py" "$SD/"
-  cp "${PLUGIN_DIR}/references/token-thresholds.json" "${WORK}/references/"
+  cp "${PLUGIN_DIR}/references/"{token-thresholds,pr-split-thresholds}.json "${WORK}/references/"
   SCRIPT="${SD}/epic-cap-raise.sh"
   export CALLS="${WORK}/calls" POSTED="${WORK}/posted" MCOUNT="${WORK}/mcount"
   : > "$CALLS"
@@ -66,7 +66,9 @@ deleg_ok() { deleg "$DURL" "主の委任: 禁止の一覧"; }
 deleg_cap() { printf '{"a":"OWNER","u":"https://x/c","b":"PR トークン上限: %s\\n決めた人: 親エピック #9 の判断（主の委任の内。主の承認ではない）\\n委任: %s\\n見込み: %s\\n決めた時点の合計: 1\\n停止の記録: なし"}\n' "$1" "$DURL" "$1" >> "$CHILD_JSON"; }
 child_cap() { printf '{"a":"OWNER","u":"https://x/c","b":"PR トークン上限: %s\\n決めた人: x"}\n' "$1" >> "$CHILD_JSON"; }
 # 呼ぶたびに呼び出しの記録と投稿を空にする
-run_d() { : > "$CALLS"; rm -f "$MCOUNT" "${POSTED}"-*; run --separate-stderr "$SCRIPT" --repo o/r --epic 9 --child 5 --delegated "$DURL" "$@"; }
+run_d_raw() { : > "$CALLS"; rm -f "$MCOUNT" "${POSTED}"-*; run --separate-stderr "$SCRIPT" --repo o/r --epic 9 --child 5 --delegated "$DURL" "$@"; }
+EVIDENCE='{"findings":[],"initial_tokens":{"value":25000000,"source":"https://github.com/o/r/issues/9#issuecomment-1 group A"},"initial_lines":{"value":100,"source":"https://github.com/o/r/issues/5 初回本文"},"actual_lines":{"value":200,"source":"PR #7 の差分 base...head"}}'
+run_d() { run_d_raw --raise-evidence "$EVIDENCE" "$@"; }
 # 何も書かない: 投稿・ラベル外しが無く、計測は今の合計の 1 回まで（--cap での測り直しが無い）
 no_writes() { ! grep -qE '^(gh issue comment|gh issue edit|gh pr edit)' "$CALLS" && [ "$(grep -c '^measure' "$CALLS")" -le 1 ]; }
 line() { sed -n "$2p" "${POSTED}-$1"; }
@@ -183,13 +185,13 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
 @test "second stop, split out or ask the owner: records only, does not raise" {
   deleg_ok
   deleg_cap 45000000
-  PM_TOTAL=46000000 run_d --decision 切り出す --remaining "残りの 2 項目" --reason "同じ指摘の直しが続く"
+  PM_TOTAL=46000000 run_d_raw --decision 切り出す --remaining "残りの 2 項目" --reason "同じ指摘の直しが続く"
   [ "$status" -eq 0 ]
   [ "$(line 9 5)" = "判断: 切り出す" ]
   [ ! -f "${POSTED}-5" ]
   ! grep -q "remove-label" "$CALLS" || return 1
   [ "$(grep -c '^measure' "$CALLS")" -eq 1 ]
-  PM_TOTAL=46000000 run_d --decision 主に上げる --remaining x --reason y
+  PM_TOTAL=46000000 run_d_raw --decision 主に上げる --remaining x --reason y
   [ "$status" -eq 0 ]
   [ "$(line 9 5)" = "判断: 主に上げる" ]
   [ ! -f "${POSTED}-5" ]
@@ -233,7 +235,7 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
 @test "depleted: split out still records" {
   deleg_ok
   deleg_cap 45000000
-  SHARED_BUDGET_MODE=depleted PM_TOTAL=46000000 run_d --decision 切り出す --remaining x --reason y
+  SHARED_BUDGET_MODE=depleted PM_TOTAL=46000000 run_d_raw --decision 切り出す --remaining x --reason y
   [ "$status" -eq 0 ]
   [ "$(line 9 5)" = "判断: 切り出す" ]
 }
@@ -364,4 +366,66 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   s="$(grep -F '**範囲外の判定の守備範囲**' "$f")"
   grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
   grep -qF '1 行目が `仕分け` で始まらないゲートのコメント' <<<"$s"
+}
+
+@test "delegated raise requires explicit findings and all fields for each finding" {
+  deleg_ok
+  run_d_raw --estimate 60000000
+  [ "$status" -eq 3 ]; no_writes
+  for findings in null '""' '[{"original":"指摘","criterion":" ","violation":"壊れる"}]' '[{"original":"指摘","reason":"条件外","issue_url":""}]'; do
+    EVIDENCE="$(jq --argjson findings "$findings" '.findings = $findings' <<<"$EVIDENCE")" run_d --estimate 60000000
+    [ "$status" -eq 3 ]; no_writes
+    [[ "$stderr" == *照合結果* ]]
+  done
+  EVIDENCE="$(jq '.findings = [
+    {"original":"指摘 A","criterion":"条件 A","violation":"壊れる"},
+    {"original":"指摘 B","reason":"条件外","issue_url":"https://github.com/o/r/issues/8"}
+  ]' <<<"$EVIDENCE")" run_d --estimate 60000000
+  [ "$status" -eq 0 ]
+}
+
+@test "first delegated raise rejects token overrun and accepts the exact multiple" {
+  deleg_ok
+  PM_TOTAL=50000001 run_d --estimate 60000000
+  [ "$status" -eq 3 ]; no_writes
+  [[ "$stderr" == *50000001*25000000*2* ]]
+  PM_TOTAL=50000000 run_d --estimate 60000000
+  [ "$status" -eq 0 ]
+}
+
+@test "second delegated continue rejects a line overrun before posting its decision" {
+  deleg_ok
+  deleg_cap 45000000
+  EVIDENCE="$(jq '.actual_lines.value = 201' <<<"$EVIDENCE")" PM_TOTAL=46000000 run_d --decision 続ける --estimate 60000000 --remaining x --reason y
+  [ "$status" -eq 3 ]; no_writes
+  [[ "$stderr" == *201*100*2* ]]
+}
+
+@test "delegated raise compares whichever original estimate has sources" {
+  deleg_ok
+  EVIDENCE="$(jq 'del(.initial_tokens.source)' <<<"$EVIDENCE")" PM_TOTAL=50000001 run_d --estimate 60000000
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *PR\ トークン*比較できない* ]]
+  EVIDENCE="$(jq 'del(.actual_lines.source)' <<<"$EVIDENCE")" run_d --estimate 60000000
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *実装行数*比較できない* ]]
+  EVIDENCE="$(jq 'del(.initial_tokens.source, .initial_lines.source)' <<<"$EVIDENCE")" run_d --estimate 60000000
+  [ "$status" -eq 3 ]; no_writes
+  [[ "$stderr" == *初回*主に* ]]
+}
+
+@test "delegated raise uses the configured multiplier" {
+  deleg_ok
+  jq '.delegated_estimate_multiplier = 3' "${WORK}/references/pr-split-thresholds.json" > "${WORK}/thresholds.json"
+  mv "${WORK}/thresholds.json" "${WORK}/references/pr-split-thresholds.json"
+  PM_TOTAL=65000000 run_d --estimate 70000000
+  [ "$status" -eq 0 ]
+}
+
+@test "parent files every out-of-scope finding before making the delegated raise decision" {
+  f="${PLUGIN_DIR}/skills/develop/references/pr-token-delegated.md"
+  p="$(grep -F '**引き上げ前の照合**' "$f")"
+  grep -F '段 E' <<<"$p" | grep -F '別 issue' | grep -F 'issue URL' | grep -qF '続行可否'
+  grep -qF -- '--raise-evidence' "$f"
+  grep -F '主の決定を変更' "${PLUGIN_DIR}/skills/develop/references/epic-stop.md" | grep -qF '子 issue 本文'
 }
