@@ -386,3 +386,10 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 @test "skill frontmatter: description mentions spec review" {
   awk '/^description:/{print; exit}' "$SKILL" | grep -q '仕様レビュー'
 }
+
+@test "delegated R1 rechecks the same round against the child issue before another fix round" {
+  p="$(grep -F '**委任中の子の仕様レビュー**' "$FIX_CHECK")"
+  grep -F '2 周目以降' <<<"$p" | grep -F '子 issue 本文' | grep -qF '直し方の判定より先'
+  grep -F '同じ周' <<<"$p" | grep -F '代理投稿' | grep -F '仕様レビュー: APPROVE' | grep -qF 'W を再開しない'
+  grep -F '最新の `REQUEST_CHANGES`' <<<"$p" | grep -qF '残った BLOCKER だけ'
+}

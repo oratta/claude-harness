@@ -4,7 +4,7 @@
 #   epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> --decider <文> [--pr <P>] [--stop-url <URL>]
 #                     [--codex-home <dir>]... [--session-records <file>]
 #   epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> --delegated <委任の記録の URL>
-#                     [--estimate <合計の見込み>] [--decision <続ける|切り出す|主に上げる> --remaining <残りの工程> --reason <理由>]
+#                     [--estimate <合計の見込み> --raise-evidence <JSON>] [--decision <続ける|切り出す|主に上げる> --remaining <残りの工程> --reason <理由>]
 #                     [--pr <P>] [--stop-url <URL>] [--codex-home <dir>]... [--session-records <file>]
 #
 # --delegated なし（親の権限の内）: 新上限は常にエピック E の権限（1 行目が `子の PR トークン権限: <値>` のコメントのうち、
@@ -16,9 +16,10 @@
 # --delegated（主の委任: 禁止の一覧 の内）: 権限の天井を見ない。委任の記録は、エピックの投稿者が OWNER・MEMBER・COLLABORATOR の
 # `主の委任:` で始まるコメントのうち最新の 1 件が `主の委任: 禁止の一覧` で、その URL が --delegated の値と同じときだけ有効。
 # 何回目かは子の `委任:` の行を持つ `PR トークン上限:` のコメントの数 ＋ 1。
-# 1 回目: --estimate（子の合計の見込み）だけを受ける。2 回目以降: --decision・--remaining・--reason が要り、続けるなら --estimate も要る。
+# 1 回目: --estimate と --raise-evidence が要る。2 回目以降: --decision・--remaining・--reason が要り、続けるなら前記 2 つも要る。
 # 広げる呼び出し（1 回目と 2 回目以降の続ける）は、書く前に共有枠モード（usage_view.py。agent-model-guard.sh と同じ読み方）が
 # depleted でも導出できなくもないことと、見込みが今の上限と今の合計（pr-token-measure.sh で測る）の大きいほうより大きいことを確かめる。
+# --raise-evidence の項目は references/pr-token-delegated.md を参照。照合結果と初回見積もりに対する実績を検査する。
 # 2 回目以降はエピックに `親の見積もり直し:` の 6 行を残し（広げる呼び出しは確かめが通ったときだけ）、続けるなら子へ 6 行の上限コメント
 # （`委任:`・`見込み:`・`決めた時点の合計:` の行つき）→ --cap <見込み> で測り直し → exit 0 なら needs-approval を外す。
 # 上限コメントの URL は stderr の `epic-cap-raise: 上限のコメント: <URL>` の行に出す。
@@ -33,13 +34,13 @@ set -uo pipefail
 
 here="${BASH_SOURCE[0]%/*}"
 repo=""; epic=""; child=""; decider=""; pr=""; stop_url=""; session_records=""
-delegated=""; estimate=""; decision=""; remaining=""; reason=""
+delegated=""; estimate=""; decision=""; remaining=""; reason=""; raise_evidence=""
 homes=()
 bad=""
-usage='usage: epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> (--decider <文> | --delegated <URL> [--estimate <N>] [--decision <続ける|切り出す|主に上げる> --remaining <文> --reason <文>]) [--pr <P>] [--stop-url <URL>] [--codex-home <dir>]... [--session-records <file>]'
+usage='usage: epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> (--decider <文> | --delegated <URL> [--estimate <N> --raise-evidence <JSON>] [--decision <続ける|切り出す|主に上げる> --remaining <文> --reason <文>]) [--pr <P>] [--stop-url <URL>] [--codex-home <dir>]... [--session-records <file>]'
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--epic|--child|--decider|--pr|--stop-url|--codex-home|--session-records|--delegated|--estimate|--decision|--remaining|--reason)
+    --repo|--epic|--child|--decider|--pr|--stop-url|--codex-home|--session-records|--delegated|--estimate|--decision|--remaining|--reason|--raise-evidence)
       if [ -z "${2-}" ]; then bad="$1 needs a value"; shift; continue; fi
       case "$1" in
         --repo) repo="$2" ;; --epic) epic="$2" ;; --child) child="$2" ;; --decider) decider="$2" ;;
@@ -47,6 +48,7 @@ while [ $# -gt 0 ]; do
         --codex-home) homes+=("$2") ;;
         --delegated) delegated="$2" ;; --estimate) estimate="$2" ;; --decision) decision="$2" ;;
         --remaining) remaining="$2" ;; --reason) reason="$2" ;;
+        --raise-evidence) raise_evidence="$2" ;;
       esac
       shift 2 ;;
     -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
@@ -63,7 +65,7 @@ if [ -n "$delegated" ]; then
   case "$decision" in ""|続ける|切り出す|主に上げる) ;; *) fail "--decision must be 続ける, 切り出す or 主に上げる" ;; esac
 else
   [ -n "$decider" ] || { echo "$usage" >&2; fail "missing arguments (--decider is required)"; }
-  [ -z "$estimate$decision$remaining$reason" ] || fail "--estimate, --decision, --remaining and --reason need --delegated"
+  [ -z "$estimate$decision$remaining$reason$raise_evidence" ] || fail "--estimate, --decision, --remaining, --reason and --raise-evidence need --delegated"
 fi
 [[ "$epic" =~ ^[0-9]+$ && "$child" =~ ^[0-9]+$ ]] || fail "--epic and --child must be numbers"
 [ -z "$pr" ] || [[ "$pr" =~ ^[0-9]+$ ]] || fail "--pr must be a number"
@@ -137,6 +139,80 @@ except Exception:
 PY
 }
 
+# 初回の計画と今回の照合は親が確認する。ここでは必須欄と数値を検査する。
+check_raise_evidence() {
+  python3 - "${here}/../references/pr-split-thresholds.json" "$total" 3<<<"$raise_evidence" <<'PYTHON'
+import json
+import re
+import sys
+
+
+def stop(message):
+    sys.exit(f"epic-cap-raise: {message}（書かずに止まった）")
+
+
+def filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def valid_finding(finding):
+    if not isinstance(finding, dict) or not filled(finding.get("original")):
+        return False
+    if "criterion" in finding or "violation" in finding:
+        return filled(finding.get("criterion")) and filled(finding.get("violation"))
+    url = finding.get("issue_url")
+    return filled(finding.get("reason")) and filled(url) and bool(
+        re.fullmatch(r"https://[^/\s]+/[^/\s]+/[^/\s]+/issues/[1-9][0-9]*", url)
+    )
+
+
+def sourced_value(metric, minimum):
+    entry = evidence.get(metric)
+    if isinstance(entry, dict) and filled(entry.get("source")):
+        value = entry.get("value")
+        if type(value) is int and value >= minimum:
+            return value
+    return None
+
+
+try:
+    with open(3, encoding="utf-8") as stream:
+        evidence = json.load(stream)
+except (OSError, ValueError):
+    stop("照合結果を読めない。--raise-evidence に JSON を渡す")
+
+findings = evidence.get("findings") if isinstance(evidence, dict) else None
+if not isinstance(findings, list) or not all(map(valid_finding, findings)):
+    stop("照合結果が無いか必須欄が空。指摘 0 件なら findings に空配列を渡す")
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as config:
+        multiplier = json.load(config)["delegated_estimate_multiplier"]
+except (OSError, ValueError, KeyError, TypeError):
+    stop("初回見積もりとの比較倍率を設定から読めない")
+if type(multiplier) is not int or multiplier < 1:
+    stop("初回見積もりとの比較倍率は正の整数が要る")
+
+comparisons = (
+    ("PR トークン", int(sys.argv[2]), sourced_value("initial_tokens", 1)),
+    ("実装行数", sourced_value("actual_lines", 0), sourced_value("initial_lines", 1)),
+)
+compared = False
+overruns = []
+for label, actual, initial in comparisons:
+    if actual is None or initial is None:
+        print(f"epic-cap-raise: {label}は実績または初回見積もりの数値・出典が無く比較できない", file=sys.stderr)
+        continue
+    compared = True
+    if actual > initial * multiplier:
+        overruns.append(f"{label}の実績 {actual} が初回見積もり {initial} × {multiplier} を超えた")
+if not compared:
+    stop("初回見積もりとの比較根拠を確認するか主に上げる")
+if overruns:
+    stop("、".join(overruns) + "。分けるか主に上げる")
+PYTHON
+}
+
 # 委任中（主の委任: 禁止の一覧）の引き上げ。権限の天井を見ない
 if [ -n "$delegated" ]; then
   deleg="$(printf '%s\n' "$epic_comments" | jq -r -s '
@@ -160,7 +236,7 @@ if [ -n "$delegated" ]; then
   if [ "$n_deleg" -eq 0 ]; then
     # 見積もり直しの引数は 2 回目以降のつもりの呼び出しなので、数え方と食い違うときは広げない側に倒す
     [ -z "$decision$remaining$reason" ] \
-      || fail "子 #${child} に委任で上げた上限はまだ無い（1 回目）。1 回目は --estimate だけを渡す（--decision・--remaining・--reason は 2 回目以降）"
+      || fail "子 #${child} に委任で上げた上限はまだ無い（1 回目）。1 回目は --estimate と --raise-evidence を渡す（--decision・--remaining・--reason は 2 回目以降）"
     [ -n "$estimate" ] || fail "1 回目は --estimate（子の合計の見込み）が要る"
     widen=1
   else
@@ -184,6 +260,7 @@ if [ -n "$delegated" ]; then
 
   # 広げる呼び出しは、書く前にすべて確かめる（通らなければエピックにも子にも何も書かない）
   if [ "$widen" = 1 ]; then
+    check_raise_evidence || exit 3
     mode="$(shared_mode)"
     case "$mode" in
       depleted) stop "全モデル週次枠が depleted。委任中でも広げない。主に上げる（書かずに止まった）" ;;

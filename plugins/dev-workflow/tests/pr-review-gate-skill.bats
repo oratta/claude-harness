@@ -2758,3 +2758,10 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   echo "$body" | grep -qF '`主の委任: 論点なしの止まり` のきっかけの形も有効な委任として読む'
   echo "$body" | grep -qF '`主の委任: リスク許容` は 5 行目、`主の委任: 論点なしの止まり` は 6 行目'
 }
+
+@test "delegated G sends only findings tied to child acceptance criteria into another round" {
+  f="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-convergence.md"
+  p="$(grep -F '**委任中の子の PR レビュー**' "$f")"
+  grep -F '2 周目以降' <<<"$p" | grep -F '子 issue 本文の最新の受け入れ条件' | grep -qF '仕分け前'
+  grep -F '該当行を示せない指摘は止めず段 B〜E' <<<"$p" | grep -qF '全件が条件外なら次の修正周を開かない'
+}
