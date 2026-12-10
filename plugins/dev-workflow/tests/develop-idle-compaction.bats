@@ -9,6 +9,7 @@ setup() {
   TEST_HOME="$FIXTURE/home"
   mkdir -p "$TEST_HOME/.claude" "$FIXTURE/repo"
   git -C "$FIXTURE/repo" init -q
+  git -C "$FIXTURE/repo" config core.excludesFile /dev/null # 実行者のグローバルの ignore を持ち込まない（#147）
   WORKTREE="$FIXTURE/repo"
   SETTINGS="$WORKTREE/.claude/settings.local.json"
 }
