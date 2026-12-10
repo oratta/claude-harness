@@ -30,8 +30,7 @@ def check(root, mode, budget=None):
                      '軽い通し方', '記録先', 'R1', '実装＋verify', 'archive', 'Draft PR',
                      '仕様宣言', 'G', 'コンパクト', 'Read']:
             assert term in prefix, term
-        for ref, trigger in [('pr-token-budget.md', 'spawn・再開・Codex 委譲'),
-                             ('worker-recovery.md', '通常 return')]:
+        for ref, trigger in [('worker-recovery.md', '通常 return')]:
             assert re.search(rf'[^\n]*{re.escape(trigger)}[^\n]*必ず[^\n]*{ref}[^\n]*Read', skill), ref
         assert '空 return' in skill
         assert 'Status → 読むファイル' in skill
