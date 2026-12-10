@@ -277,9 +277,9 @@ Fable 以外の `model` は、要件「実行役の種別は対応表の上限�
 
 判定は必要条件であって十分条件ではなく、`agent_id` を持たない payload が python3 に渡ってよい（MAY）。その場合はパース後に有効な `agent_id` が無く、マーカー付き役でもないと判定されれば、何も出力せず exit 0 する。この向きの外し方が起きる頻度は payload の内容に依存する（PostToolUse の payload は `tool_response` を含むため、Read が読んだファイル内容・Bash の出力・Grep の結果にこの並びがあれば起動する。JSON シリアライザが `\b \f \n \r \t` 以外の制御文字を 4 桁 16 進で綴った出力も同じ）。判定を誤ってよいのはこの向き（余計に起動して無音で終わる）だけであり、逆向き（`agent_id` を持つ payload の早期 exit）は許されない（MUST NOT）。
 
-次のいずれかに当たるときは何も出力せず exit 0 で終わらなければならない（MUST。fail-open）: 上の 3 つ ／ stdin が読めない・JSON でない ／ 導出したトランスクリプトが無い・usage が読めない ／ 探索の上限に達した。しきい値解決の失敗（共通処理の API 欠損・呼出し時の通常例外を含む）・解決値の正数条件違反は stdout 空・exit 0 とし、理由を stderr に出さなければならない（MUST）。再検証通知が無い閾値以内は stdout 空・exit 0 とし、fallback・再検証が必要なら stderr に診断を出す（MUST）。再検証通知があるときは、閾値以内でも stderr の診断に加えて、診断だけの単一 JSON（`hookSpecificOutput` の `hookEventName` と `additionalContext` のみ）を stdout に出して exit 0 とし、本人への通知経路とする（MUST）。出力の形・文面・決定フィールドを付けない規則は dev-workflow-token-thresholds の文脈計測の診断の要件に従う。共通処理の正常な fallback だけを理由に判定を無効にしてはならない（MUST NOT）。
+次のいずれかに当たるときは何も出力せず exit 0 で終わらなければならない（MUST。fail-open）: 上の 3 つ ／ stdin が読めない・JSON でない ／ 導出したトランスクリプトが無い・usage が読めない ／ 探索の上限に達した。しきい値解決の失敗（共通処理の API 欠損・呼出し時の通常例外を含む）・解決値の正数条件違反は stdout 空・exit 0 とし、理由を stderr に出さなければならない（MUST）。再検証通知が無い閾値以内は stdout 空・exit 0 とし、fallback・再検証が必要なら stderr に診断を出す（MUST）。再検証通知があるときは、閾値以内でも stderr の診断に加えて、診断だけの単一 JSON（`hookSpecificOutput` の `hookEventName` と `additionalContext` のみ）を stdout に出して exit 0 とし、本人への通知経路とする（MUST）。出力の形・文面・決定フィールドを付けない規則は dev-workflow-token-thresholds の文脈計測の診断の要件に従う。共通処理の正常な fallback だけを理由に判定を無効にしてはならない（MUST NOT）。ただし PostToolUse で経過時間の通知が出る条件（要件「サブエージェントに最初の起動からの経過時間を 10 分ごとに見せる」）を満たすときは、usage が読めない・しきい値解決の失敗（正数条件違反を含む）・再検証通知が無い閾値以内のいずれでも、経過時間の通知だけの単一 JSON（`hookSpecificOutput` の `hookEventName` と `additionalContext` のみ）を stdout に出して exit 0 とし、stderr の診断は上のとおり出す（MUST）。それ以外（経過時間の通知の条件を満たさない、または PreToolUse）の空出力の規則は変えない。
 
-守備範囲は、同梱表・共通処理の結果と payload・ログ・hook の起動環境の `DEVELOP_ROLE` を入力元とし、閾値以内の無音を理由に再検証の必要が本人に届かない誤りと、診断だけでツールを止める誤りを拾う。通知の到達は出力検査と公式の配送規則を根拠とし、実機観測や入力の穴の完全封鎖を完了条件にしない。通してよい入力の例は、根拠に含まれる既知モデルで閾値以内の呼出し（stdout も stderr も空で通す）と、`DEVELOP_ROLE` が無く、`agent_id` を持たないが `\u00` を含む payload（python3 を起動したうえで無音で通す）である。主の起動環境へ空でない `DEVELOP_ROLE` が誤継承され、有効な agent_id がなければ、その主も役として自身ログの計測と二段制約を受けることを許容する。起動環境の印の認証や誤継承の完全防止を完了条件にしない。
+守備範囲は、同梱表・共通処理の結果と payload・ログ・hook の起動環境の `DEVELOP_ROLE` を入力元とし、閾値以内の無音を理由に再検証の必要が本人に届かない誤りと、診断だけでツールを止める誤りを拾う。通知の到達は出力検査と公式の配送規則を根拠とし、実機観測や入力の穴の完全封鎖を完了条件にしない。通してよい入力の例は、根拠に含まれる既知モデルで閾値以内の呼出し（stdout も stderr も空で通す。PostToolUse で経過時間の通知が出る条件を満たすときの stdout は経過時間の通知だけ）と、`DEVELOP_ROLE` が無く、`agent_id` を持たないが `\u00` を含む payload（python3 を起動したうえで無音で通す）である。主の起動環境へ空でない `DEVELOP_ROLE` が誤継承され、有効な agent_id がなければ、その主も役として自身ログの計測と二段制約を受けることを許容する。起動環境の印の認証や誤継承の完全防止を完了条件にしない。
 
 #### Scenario: agent_id が無い呼び出しは python3 を起動せず無音
 
@@ -300,11 +300,12 @@ Fable 以外の `model` は、要件「実行役の種別は対応表の上限�
 
 - **WHEN** 導出したトランスクリプトの最後の usage 合算が解決した `context_cap` 以内である
 - **THEN** 根拠に含まれる既知モデルなら stdout も stderr も空・exit 0 で終わる。fallback・再検証が必要なモデルなら stderr に診断が出ると同時に、stdout は `additionalContext` だけの再検証通知 JSON（拒否・締めの決定フィールドなし）になり、exit 0 で終わる
+- **AND** PostToolUse で経過時間の通知が出る条件を満たすときは、stdout はそれを含む単一 JSON になる（再検証通知があれば経過時間の通知のあとに別段落で並ぶ）
 
 #### Scenario: 測れないときは止めない
 
 - **WHEN** 導出したトランスクリプトが存在しない、または usage を持つ assistant レコードが末尾に無い
-- **THEN** 何も出力せず exit 0 で終わる
+- **THEN** 何も出力せず exit 0 で終わる。ただし usage が無いだけでトランスクリプトがあり、PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON を出して exit 0 で終わる
 
 #### Scenario: 入れ子のサブエージェントは深さ 3 段まで探す
 
@@ -319,7 +320,7 @@ Fable 以外の `model` は、要件「実行役の種別は対応表の上限�
 #### Scenario: 5MB のトランスクリプトでも 100ms 未満
 
 - **WHEN** 5MB のトランスクリプトを対象に hook を 1 回実行する
-- **THEN** 実行時間が 100ms 未満で、stdout は閾値判定の結果と必要な再検証通知だけであり、必要なモデル診断は stderr にも出る
+- **THEN** 実行時間が 100ms 未満で、stdout は閾値判定の結果と、必要な経過時間の通知（PostToolUse だけ）・再検証通知だけであり、必要なモデル診断は stderr にも出る
 
 #### Scenario: 全解除できる
 
@@ -341,7 +342,7 @@ Fable 以外の `model` は、要件「実行役の種別は対応表の上限�
 #### Scenario: マーカー付き役でも欠測はゼロとみなさない
 
 - **WHEN** マーカー付き役の自身ログが欠落・読めない・末尾に usage がない、または payload が壊れている
-- **THEN** 既存の fail-open と同様に stdout 空・exit 0 であり、他のログを探さず、計測値ゼロや品質成功を出力しない
+- **THEN** 既存の fail-open と同様に stdout 空・exit 0 であり（自身ログがあって usage だけが無く、PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON）、他のログを探さず、計測値ゼロや品質成功を出力しない
 - **AND** `DEV_WORKFLOW_CONTEXT_TRIPWIRE=off`、不正閾値、hard <= cap、モデルの fallback / 再検証通知も既存の規則どおり扱う
 
 #### Scenario: マーカーがあっても有効な agent_id を優先する
@@ -353,13 +354,15 @@ Fable 以外の `model` は、要件「実行役の種別は対応表の上限�
 
 PostToolUse で計測値が `DEV_WORKFLOW_CONTEXT_CAP`（既定 150000）を超えていたら、hook は `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"…"}}` を stdout に出して exit 0 で終わらなければならない（MUST）。素の文字列を stdout に出して exit 0 とする形にしてはならない（MUST NOT）— PostToolUse の exit 0 の stdout はトランスクリプト表示（ctrl+o）にしか出ずモデルには届かないため、その形では通知が永久に無音になる。
 
-`additionalContext` は次をすべて含まなければならない（MUST）: 計測値と `DEV_WORKFLOW_CONTEXT_CAP` の値 ／ 今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・埋めた決定・残作業）を列挙して return せよという指示 ／ **return の 1 行目の書き分け**（そのとき進めていた tasks グループの項目がすべて済んでいれば `工程完了:`、1 つでも残っていれば `工程中断:`）。この通知は役割で出し分けないため、`tasks.md` を持たない受け手にも届く。したがって「tasks グループ」の指すものを本文の中で一意にしなければならない（MUST）: **`tasks.md` が無い場合は本体から渡された作業項目、G は pr-review-gate の手順 1〜5 を 1 グループとみなす**。
+`additionalContext` は次をすべて含まなければならない（MUST）: 計測値と `DEV_WORKFLOW_CONTEXT_CAP` の値 ／ 強制停止の線の状態（`DEV_WORKFLOW_CONTEXT_HARD_CAP` が `DEV_WORKFLOW_CONTEXT_CAP` より大きいときは、その値と強制停止の線までの残りのトークン数。計測値が hard 以上なら残りは 0 ／ hard 以下の設定では強制停止が働かない旨だけを書き、残りの数字と拒否の予告を書かない）／ 残りで今の工程を終えられるかを判断し、終えられるならそのまま続けて工程の終わりで return し、足りなければ今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・埋めた決定・残作業）を列挙して return せよという指示 ／ **return の 1 行目の書き分け**（そのとき進めていた tasks グループの項目がすべて済んでいれば `工程完了:`、1 つでも残っていれば `工程中断:`）。この通知は役割で出し分けないため、`tasks.md` を持たない受け手にも届く。したがって「tasks グループ」の指すものを本文の中で一意にしなければならない（MUST）: **`tasks.md` が無い場合は本体から渡された作業項目、G は pr-review-gate の手順 1〜5 を 1 グループとみなす**。
 
-利用する文脈指標の再検証通知がある場合は、この `additionalContext` の既存本文を変えずに保ち、別段落で再検証通知を追記してよい（MAY。本文の保持は MUST）。再検証通知の文面・出力規則は dev-workflow-token-thresholds の文脈計測の診断の要件に従う。
+編集のツールと Bash が拒否されることの予告は、`DEV_WORKFLOW_CONTEXT_HARD_CAP` が `DEV_WORKFLOW_CONTEXT_CAP` より大きく、かつ計測値が `DEV_WORKFLOW_CONTEXT_HARD_CAP` を超えるときだけ書かなければならない（MUST）。計測値が hard と同じときは残り 0 と書き、拒否の予告は書かない（拒否の境界は下の要件のとおり「超えたとき」のまま変えない）。
 
-役割（W / R1 / G / decider）による出し分けをしてはならない（MUST NOT。全サブエージェント一律）。出力は 1 回あたり数行（再検証通知の段落を除く）に抑え、ツールの実行結果を書き換えてはならない（MUST NOT）。
+利用する文脈指標の再検証通知がある場合は、この `additionalContext` の既存本文を変えずに保ち、別段落で再検証通知を追記してよい（MAY。本文の保持は MUST）。同じ PostToolUse で経過時間の通知も出るときは、上限超の通知 → 経過時間の通知 → 再検証通知の順に空行を挟んで並べ、どの本文も経過時間の通知が無い場合と同じに保つ（MUST）。再検証通知の文面・出力規則は dev-workflow-token-thresholds の文脈計測の診断の要件に従う。
 
-守備範囲は、締め通知の本文・書式を入力元の計測値と上限から作る誤りと、再検証通知の追記で既存の締め指示が消える誤りを拾う。追記の文面の細部や入力の穴の完全封鎖は完了条件にしない。通してよい入力の例は、cap 以下の PostToolUse（締め通知は出さない。再検証通知だけは付きうる）と、`agent_type` の違う payload（同じ本文を出す）である。
+役割（W / R1 / G / decider）による出し分けをしてはならない（MUST NOT。全サブエージェント一律）。出力は 1 回あたり数行（経過時間の通知と再検証通知の段落を除く）に抑え、ツールの実行結果を書き換えてはならない（MUST NOT）。
+
+守備範囲は、締め通知の本文・書式を入力元の計測値と上限から作る誤りと、再検証通知の追記で既存の締め指示が消える誤りを拾う。追記の文面の細部や入力の穴の完全封鎖は完了条件にしない。通してよい入力の例は、cap 以下の PostToolUse（締め通知は出さない。経過時間の通知と再検証通知だけは付きうる）と、`agent_type` の違う payload（同じ本文を出す）である。
 
 #### Scenario: 上限超で締めの指示が additionalContext に出る
 
@@ -374,12 +377,42 @@ PostToolUse で計測値が `DEV_WORKFLOW_CONTEXT_CAP`（既定 150000）を超�
 #### Scenario: 再検証通知は既存の締め通知を消さず別段落で足される
 
 - **WHEN** 再検証通知が出る未知モデルで、計測値が `DEV_WORKFLOW_CONTEXT_CAP` を超える PostToolUse payload を渡し、出力を解析する
-- **THEN** `additionalContext` は再検証通知が無い場合の本文をそのまま含み、そのあとの別段落に再検証通知を持つ。単一 JSON・exit 0
+- **THEN** `additionalContext` は再検証通知が無い場合の本文をそのまま含み、そのあとの別段落に再検証通知を持つ（経過時間の通知も出るときは、その 2 つの段落のあいだに経過時間の通知の段落が入る）。単一 JSON・exit 0
+
+#### Scenario: 通知は強制停止の線までの残りを数字で見せる
+
+- **WHEN** `DEV_WORKFLOW_CONTEXT_CAP=150000`・`DEV_WORKFLOW_CONTEXT_HARD_CAP=220000` で、計測値 160000 の PostToolUse payload を渡す
+- **THEN** `additionalContext` に 160000・150000・220000 と残り 60000 tokens が数字で入り、今の工程を終えられるかを判断する指示を含み、拒否の予告は含まない。計測値が 220000 ちょうどなら残り 0 で拒否の予告なし、220001 なら残り 0 と拒否の予告が入る。hard が cap 以下の設定では強制停止が働かない旨だけが入り、残りの数字と拒否の予告は入らない
 
 #### Scenario: 役割で出し分けない
 
 - **WHEN** 同じ計測値で `agent_type` が異なる payload を渡す
 - **THEN** どちらも同じ `additionalContext` が出る
+
+### Requirement: サブエージェントに最初の起動からの経過時間を 10 分ごとに見せる
+
+途中計測の hook は PostToolUse で、計測対象のトランスクリプトの先頭のレコードの `timestamp` を最初の起動の時刻とし、そこから 10 分の区切り（10 分・20 分・30 分…）をまたいで、その区切りをまだ見せていなければ `additionalContext` に経過時間の通知を出さなければならない（MUST）。通知は `[dev-workflow 経過時間]` で始まり、最初の起動の時刻（UTC）と経過の分数を数字で含み、「残りの作業をこの進み方で終えられるかを見て進め方を決める。この通知だけを理由に今の作業を止めない」を含む 2 行以内とする（MUST）。10 分は定数で、環境変数にしてはならない（MUST NOT）。時間の目安（上限）は置かない。
+
+見せた区切りは `TMPDIR` の下の記録（`dev-workflow-context-tripwire/elapsed-<session_id>-<agent_id、役なら role>.json`、中身は開始時刻と区切り）に書く（MUST）。記録の確認から書き込みまでは、同じセッションと agent の中で排他にする（MUST。並んだ PostToolUse が同じ区切りを二度見せない）。排他は待たずに取り、取れなければ経過時間の通知だけを見送る（MUST。hook を待たせない）。記録の置き場のディレクトリは持ち主だけが使える権限で作り、自分の持ち物の本物のディレクトリでなければ（symlink を含む）、またロックのファイルが symlink なら、経過時間の通知を見送る（MUST）。読めた記録が開始時刻と区切りを持つオブジェクトで（`null` などオブジェクトでない値も読めない記録）、開始時刻が解釈できる時刻で、区切りが正の整数であることを、比べる前に確かめる（MUST。満たさなければ読めない記録として扱う）。`TMPDIR` が環境にあれば（空文字を含む）その下だけを使い、空文字・存在しないパス・ディレクトリでない・記録を作れないときは、別の一時領域に移らず経過時間の通知だけを見送る（MUST）。既定の一時領域を選ぶのは `TMPDIR` が未設定のときだけとする（MUST）。記録のファイルが無い（初回として扱うのはこのときだけ）、または記録の開始時刻がトランスクリプトの先頭と違うときは初回として扱う。いくつかの区切りを一度にまたいだら今の分数で 1 回だけ出す。10 分未満・同じ区切りの中では出さない。経過時間は開始時刻と区切りの記録だけで決め、使用量と閾値に頼らない（MUST）。
+
+経過時間の通知はツールを拒否してはならず（MUST NOT。`permissionDecision` を付けない）、PreToolUse では出さない。先頭のレコードに `timestamp` が無い・解釈できない・今より未来、または区切りの記録はあるが読めない・解釈できない、または記録を書けないときは経過時間の通知だけを出さず（読めない記録は上書きしない）、上限超の通知・強制停止・再検証通知・stderr・終了コードは変えない（MUST。fail-open）。メインスレッド（有効な `agent_id` が無く `DEVELOP_ROLE` も空）には出さない。
+
+守備範囲は、Claude Code が書く対象トランスクリプトの先頭の `timestamp` と、この hook が書く区切りの記録を入力元とし、10 分未満で見せる・分数がずれる・同じ区切りで二度出す誤りと、経過時間の判定が他の通知・拒否を消したり変えたりする誤りを拾う。通してよい入力の例は、`timestamp` の欠けた古いトランスクリプト（経過時間は見せず、既存の判定は続ける）と、再開されて待ち時間を含むサブエージェント（最初の起動からの分数として見せる）である。記録を他のプロセスが書き換える・時計が戻る・トランスクリプトの先頭が実際の起動と違う入力の穴を塞ぎ切ることは完了条件にしない。
+
+#### Scenario: 10 分の区切りごとに一度だけ見せる
+
+- **WHEN** 先頭のレコードの `timestamp` が 25 分 30 秒前のサブエージェントのトランスクリプトで、区切りの記録が無い状態で PostToolUse を 2 回渡す
+- **THEN** 1 回目は経過の分数 25 を含む経過時間の通知を出して区切りを記録し、2 回目は経過時間の通知を出さない
+
+#### Scenario: 使用量や閾値が得られなくても見せる
+
+- **WHEN** 経過時間の通知が出る条件を満たし、トランスクリプトに usage が無い、またはしきい値の解決に失敗した
+- **THEN** 経過時間の通知だけの単一 JSON を出して exit 0。stderr の診断は今までどおり出る
+
+#### Scenario: 開始時刻や記録が読めなければ経過時間だけを見せない
+
+- **WHEN** 先頭のレコードに `timestamp` が無い・解釈できない・未来、または区切りの記録が読めない・書けない
+- **THEN** 経過時間の通知は出さず、上限超の通知・強制停止の拒否は今までどおり出る
 
 ### Requirement: 強制停止の閾値を超えたら PreToolUse が編集を拒否する
 
@@ -389,7 +422,7 @@ PreToolUse で計測値が `DEV_WORKFLOW_CONTEXT_HARD_CAP`（既定 220000）を
 
 拒否は `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":...}}` を stdout に出して exit 0 とする（SHALL）。`permissionDecisionReason` は次をすべて含まなければならない（MUST）: 計測値と `DEV_WORKFLOW_CONTEXT_HARD_CAP` の値 ／ `Bash` はコマンド内容によらず一切通らないこと ／ payload の `cwd`（＝そのサブエージェントの作業ツリーのパス）／ 編集済みファイルの一覧と、その作業ツリーのパス（`cwd`）を return に書けという指示 ／ commit は本体が行うという指示（サブエージェント自身は commit できないため）／ **return の 1 行目は `工程中断:` にすること**（強制停止で止まった時点で予定していた作業が残っているため、常に中断とする）。`-C <path>` や `-c <k=v>` といった、通る形についての案内を含めてはならない（MUST NOT）— 通る形は存在しないため。利用する文脈指標の再検証通知がある場合は、`permissionDecision` と `permissionDecisionReason` を変更せず、同じ `hookSpecificOutput` に再検証の `additionalContext` を追加してよい（MAY。既存の拒否の保持は MUST）。
 
-`DEV_WORKFLOW_CONTEXT_HARD_CAP` は `DEV_WORKFLOW_CONTEXT_CAP` より大きくなければならず、小さいか等しい場合は PreToolUse で拒否しない（MUST）。この場合の stdout は、再検証通知が無ければ空、あれば診断だけの JSON とし、exit 0 とする。必要なモデル診断はこの場合も stderr に出さなければならない（MUST）。
+`DEV_WORKFLOW_CONTEXT_HARD_CAP` は `DEV_WORKFLOW_CONTEXT_CAP` より大きくなければならず、小さいか等しい場合は PreToolUse で拒否しない（MUST）。この場合の PreToolUse の stdout は、再検証通知が無ければ空、あれば診断だけの JSON とし、exit 0 とする。必要なモデル診断はこの場合も stderr に出さなければならない（MUST）。
 
 守備範囲は、閾値と対象ツールの判定を入力元とする拒否・非拒否の境界の誤りを拾う。再検証通知は拒否の条件を変えず、診断だけで拒否・締めを起こさない。入力の穴の完全封鎖は完了条件にしない。通してよい入力の例は、Read・Grep・Glob、cap 超かつ hard 以内の Edit・Bash、`hard <= cap` の設定での全ツールで、いずれも拒否しない（再検証通知の JSON は付きうる）。ここでの環境変数名は共通処理で解決した値を指し、モデル別既定値も同じ比較に使う。
 
@@ -421,7 +454,7 @@ PreToolUse で計測値が `DEV_WORKFLOW_CONTEXT_HARD_CAP`（既定 220000）を
 #### Scenario: 閾値の大小が逆なら何もしない
 
 - **WHEN** `DEV_WORKFLOW_CONTEXT_HARD_CAP` が `DEV_WORKFLOW_CONTEXT_CAP` 以下に設定されている
-- **THEN** PreToolUse は拒否せず exit 0 で終わる。stdout は再検証通知が無ければ空、あれば診断だけの JSON。必要なモデル診断は stderr にも出る
+- **THEN** PreToolUse は拒否せず exit 0 で終わる。PreToolUse の stdout は再検証通知が無ければ空、あれば診断だけの JSON。必要なモデル診断は stderr にも出る
 
 ### Requirement: worktree 隔離のサブエージェントでも途中計測が効く
 
