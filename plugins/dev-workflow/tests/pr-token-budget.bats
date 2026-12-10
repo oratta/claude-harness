@@ -669,3 +669,161 @@ PYTHON
     [ "$(j 'd["total_tokens"]')" = 316 ]
   done
 }
+
+# --- 起動・再開の前に hook が測る（#2076。pr-token-guard.sh と入力ファイル） ---
+
+# 合計 416（Claude 216・Codex 200）の固定入力を、本物の計測処理と hook で測る場を作る。
+# スタブは Codex 消費コメントの取得（codex-records.sh）と、上限のコメントを返す gh だけ。
+# $1 = gh が #288 に返す、投稿者 OWNER の `PR トークン上限:` の値（空なら上限のコメントなし）。
+# $WORK/comments288.json があれば、#288 のコメントとしてその中身をそのまま返す
+guard_setup() {
+  explicit_records
+  arec legacy m u 100 0 0 0 | make_agent legacy '{"description":"W #288"}' "$REPO"
+  G="$WORK/guard"
+  mkdir -p "$G/scripts" "$G/references" "$WORK/bin"
+  cp "$PLUGIN_DIR/scripts/"{pr-token-guard.sh,pr-token-inputs.sh,pr-token-measure.sh,pr-token-budget.sh,token_thresholds.py} "$G/scripts/"
+  cp "$PLUGIN_DIR/references/token-thresholds.json" "$G/references/"
+  cat > "$G/scripts/codex-records.sh" <<'SH'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --out ]; then printf 'active 50\n' > "$2"; exit 0; fi
+  shift
+done
+exit 1
+SH
+  chmod +x "$G/scripts/codex-records.sh"
+  printf '%s' "${1-}" > "$WORK/cap"
+  cat > "$WORK/bin/gh" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$WORK/gh.log"
+case "\$*" in
+  "repo view"*) echo o/r ;;
+  *"issues/288/comments"*) if [ -f "$WORK/comments288.json" ]; then cat "$WORK/comments288.json"; exit 0; fi
+    c=\$(cat "$WORK/cap"); if [ -n "\$c" ]; then printf '[[{"author_association":"OWNER","body":"PR トークン上限: %s\\\\n決めた人: 主"}]]\n' "\$c"; else echo '[[]]'; fi ;;
+  *) echo '[[]]' ;;
+esac
+SH
+  chmod +x "$WORK/bin/gh"
+  export PATH="$WORK/bin:$PATH" CLAUDE_PROJECTS_DIR="$PROJECTS"
+}
+
+# $1 = tool_name、$2 = tool_input の JSON
+guard_run() {
+  printf '{"tool_name":"%s","tool_input":%s,"cwd":"%s","transcript_path":"%s"}' "$1" "$2" "$REPO" "$WORK/main.jsonl" > "$WORK/payload.json"
+  run --separate-stderr bash "$G/scripts/pr-token-guard.sh" < "$WORK/payload.json"
+}
+
+@test "pr-token guard: hooks.json runs it before Agent and SendMessage and it is a SACRED path" {
+  python3 - "$PLUGIN_DIR/hooks/hooks.json" <<'PY'
+import json, sys
+pre = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]
+hit = [h for e in pre if e.get("matcher") == "Agent|SendMessage" for h in e["hooks"] if "pr-token-guard.sh" in h["command"]]
+assert len(hit) == 1, pre
+PY
+  grep "SACRED='" "$PLUGIN_DIR/../../.github/workflows/auto-merge.yml" | grep -qF 'pr-token-guard\.sh'
+}
+
+@test "pr-token guard: with the input file, a total over the record's cap stops the spawn with exit 2" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  [ -f "$REPO/.git/dev-workflow/pr-token-inputs/288.json" ]
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 2 ]
+  grep -qF '"total_tokens": 416' <<<"$stderr" || grep -qF '"total_tokens":416' <<<"$stderr"
+}
+
+@test "pr-token guard: inside the cap passes with exit 0 and no context" {
+  guard_setup 500
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pr-token guard: SendMessage takes the number from the last Agent call with the same name" {
+  guard_setup 400
+  ( cd "$WT" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  python3 -c 'import json,sys; print(json.dumps({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"name":"W-1","description":"W: finish for PR #400 (#288)"}}]}}))' > "$WORK/main.jsonl"
+  guard_run SendMessage '{"to":"W-1","message":"続けて"}'
+  [ "$status" -eq 2 ]
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+  ! grep -q 'issues/400/comments' "$WORK/gh.log" || return 1
+}
+
+@test "pr-token guard: no #N in the description passes without measuring" {
+  guard_setup 400
+  guard_run Agent '{"description":"explore the code","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$WORK/gh.log" ]
+}
+
+@test "pr-token guard: without the input file, the cap comes from the (#N) number and repo from gh repo view" {
+  guard_setup 400
+  guard_run Agent '{"description":"G: gate for PR #400 (#288)","prompt":"x"}'
+  grep -q '^repo view' "$WORK/gh.log"
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+  ! grep -q 'issues/400/comments' "$WORK/gh.log" || return 1
+  # 入力ファイルが無いので外部の session-records は渡らず、合計は上限の内側
+  [ "$status" -eq 0 ]
+}
+
+@test "pr-token guard: when it cannot measure, it passes and adds the reason to the context" {
+  guard_setup 400
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$G/scripts/codex-records.sh"
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'additionalContext' <<<"$output"
+}
+
+@test "pr-token guard: a cap comment whose author is not OWNER, MEMBER or COLLABORATOR is ignored" {
+  guard_setup
+  cat > "$WORK/comments288.json" <<'JSON'
+[[{"author_association":"OWNER","body":"PR トークン上限: 500"},{"author_association":"NONE","body":"PR トークン上限: 400"},{"author_association":"CONTRIBUTOR","body":"PR トークン上限: 400"}]]
+JSON
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  # 合計 416。OWNER の 500 が効けば通り、外部の 400 が効けば止まる
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pr-token guard: only <N>.json whose record is N is used as the input file" {
+  guard_setup 400
+  # 番号 288 を numbers に持つ別の記録先の入力ファイル（999.json）は読まない
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 999 --number 288 --session-records "$SESSIONS" ) >/dev/null
+  # 名前は 288.json でも中の record が 288 でなければ読まない
+  cp "$REPO/.git/dev-workflow/pr-token-inputs/999.json" "$REPO/.git/dev-workflow/pr-token-inputs/288.json"
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  ! grep -q 'issues/999/comments' "$WORK/gh.log" || return 1
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+  # 入力ファイルを使わないので外部の session-records は渡らず、合計は上限の内側
+  [ "$status" -eq 0 ]
+}
+
+@test "pr-token guard: an input file whose repo differs from gh repo view is treated as unmeasurable" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo x/y --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'x/y' <<<"$output"
+  ! grep -q 'issues/288/comments' "$WORK/gh.log" || return 1
+}
+
+@test "pr-token inputs: writes repo, record, numbers, codex_homes and session_records to the common dir" {
+  cd "$WT"
+  run bash "$PLUGIN_DIR/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --number 288 --codex-home /h1 --session-records /s.jsonl
+  [ "$status" -eq 0 ]
+  f="$REPO/.git/dev-workflow/pr-token-inputs/288.json"
+  [ "$output" = "$(cd "$REPO/.git" && pwd -P)/dev-workflow/pr-token-inputs/288.json" ] || [ "$output" = "$f" ]
+  python3 - "$f" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d == {"repo": "o/r", "record": 288, "numbers": [288, 400], "codex_homes": ["/h1"], "session_records": "/s.jsonl"}, d
+PY
+  run bash "$PLUGIN_DIR/scripts/pr-token-inputs.sh" --record 288
+  [ "$status" -eq 1 ]
+}

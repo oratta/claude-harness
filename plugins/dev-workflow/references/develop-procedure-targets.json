@@ -88,6 +88,10 @@
     "kind": "output"
   },
   {
+    "path": "scripts/pr-token-guard.sh",
+    "kind": "output"
+  },
+  {
     "path": "scripts/prompt-tripwires-refresh.sh",
     "kind": "output"
   },

@@ -24,7 +24,7 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 - **W を起こすかは 3 基準（文脈を分ける・並列・別の目）で本体が決める。** 当たらなければ本体が直す（`references/light-path.md`）。
 - **本体はレビューを代行しない。** R1・G・レビュアーは本体が別コンテキストで起こす。W に孫の spawn を指示しない。
 - 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」。archive はせず、紙に決まりを足して Draft PR と仕様宣言を書く） → G。仕様化しない場合と軽い通し方の例外は「1 ループ」と `references/light-path.md` に従う。
-- コンパクト後も、操作前に本文の該当節と正本を必ず Read し直す。spawn・再開・Codex 委譲前は `references/pr-token-budget.md`、G の結果は Status 表、W の空 return・通常 return 内の拒否報告は `references/worker-recovery.md`、役割の起動・再開は plugin の `references/codex-develop.md` が入口。
+- コンパクト後も、操作前に本文の該当節と正本を必ず Read し直す。G の結果は Status 表、W の空 return・通常 return 内の拒否報告は `references/worker-recovery.md`、役割の起動・再開は plugin の `references/codex-develop.md` が入口。
 - **起動時に必ず読むのは `skills/develop/SKILL.md`・`commands/develop.md`・`references/codex-develop.md`（plugin ルートから）の 3 ファイルだけ。** ほかの参照文書は、読むと定めた節の条件が成立した時点で、その節が範囲を定めていればそこだけ（ファイル全体と定めていれば全体）を読み、条件の成立前にまとめて `cat` しない。各節が定める Read・確認（工程直前の読み直し・コンパクト後の読み直し・注意書きコメントの投稿者確認・主の返事の引き継ぎ確認）は条件が成立した時点で従来どおり行い、この 4 つの規則はそれらを省く理由にならない。
 - **本体は、親エピックの本体にも、W を起こす前に対象リポジトリのソース・テスト・差分の中身を読んで調べない。** 要る調査は W かサブエージェントに任せる。本体の直しと、既存の節が定める作業ツリー・HEAD の状態の確認（有無と一致の確かめ）は除く。
 - **issue・PR は必要な項目だけ取り、コメントは 1 行目と投稿者の `author_association` の一覧から選んで読む。** 1 行目が決まった書式でない人間のコメントも、一覧で中身が分からなければ読む。大きくて保存ファイルに回った出力は、必要な行だけ読み、全部を読み直さない。
@@ -111,7 +111,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
 
 1 issue（または 1 Draft PR）につき次を回す。各工程の担い手と、本体が次に誰を起こすかの判断材料を書く。
 
-下の各工程の spawn・[op:role-resume](../../references/develop-operations.md#op-role-resume) による再開・Codex executor への委譲の直前には、毎回必ず `references/pr-token-budget.md` を Read して計測を行う（exit 2 なら起こさず止まる）。
+下の各工程の spawn・[op:role-resume](../../references/develop-operations.md#op-role-resume) による再開の直前は hook が PR トークンを測る（exit 2 なら止まる）。Codex 委譲の直前の計測と入力ファイルの書き直しは `references/pr-token-budget.md`「計測」。
 
 ```
 (0) 記録先を確定する（入口 0）。直後に読込元の版を必須検査し、worktree を用意する
@@ -196,7 +196,7 @@ W の空 return、または通常 return（`工程完了:` / `工程中断:`）�
 
 ## PR トークン上限
 
-spawn・再開・Codex 委譲の前は毎回、必ず `references/pr-token-budget.md` を Read して測る。開始・dispatch・消費の印を書く前も同ファイルを必ず Read する。
+spawn・再開の前は hook が測る。Codex 委譲の前の計測と入力ファイルを書く時機は `references/pr-token-budget.md`「計測」。開始・dispatch・消費の印を書く前は同ファイルを必ず Read する。
 
 ## 保留で止まるときの引き継ぎ（主の返事を待つ前に書く）
 
