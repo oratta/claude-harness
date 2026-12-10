@@ -119,3 +119,26 @@ SH
   [ "$status" -eq 1 ]
   grep -q '^FAIL: ' <<<"$output"
 }
+
+@test "develop-spec-review graders tell an R1 launch from a W launch whose prompt mentions the spec review" {
+  pat() { sed -n "s/^pattern: '\(.*\)'\$/\1/p" "$1"; }
+  r1_skip="$(pat "$DEV/develop-spec-review-skipped/graders/no-r1-agent-call.md")"
+  r1_merge="$(pat "$DEV/develop-spec-review-merge-condition/graders/r1-agent-call.md")"
+  w="$(pat "$DEV/develop-spec-review-skipped/graders/w-agent-call.md")"
+  [ -n "$r1_skip" ]
+  [ -n "$r1_merge" ]
+  [ -n "$w" ]
+  w_line='"name":"Agent","input":{"description":"W: implement for #7","subagent_type":"dev-workflow:worker","prompt":"仕様レビュー: 省略 R1 は起こさない"}'
+  r1_line='"name":"Agent","input":{"description":"R1: spec review for #9","subagent_type":"general-purpose","model":"sonnet"}'
+  read_line='"content":"… \"subagent_type\":\"general-purpose\" …"'
+  hit() { python3 -c 'import re,sys; sys.exit(0 if re.search(sys.argv[1], sys.argv[2]) else 1)' "$1" "$2"; }
+  miss() { ! hit "$1" "$2"; }  # bats の set -e は行頭の ! を見ないので関数で包む
+  for p in "$r1_skip" "$r1_merge"; do
+    miss "$p" "$w_line"
+    hit "$p" "$r1_line"
+    miss "$p" "$read_line"
+  done
+  hit "$w" "$w_line"
+  miss "$w" "$r1_line"
+  miss "$w" "$read_line"
+}
