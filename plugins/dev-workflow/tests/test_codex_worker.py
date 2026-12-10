@@ -56,6 +56,7 @@ for line in sys.stdin:
  for name in ('calls.jsonl','calls-'+job+'.jsonl'):
   with (home/name).open('a') as f:f.write(json.dumps(m)+'\n')
  if rid is None:continue
+ if method=='turn/start':(home/('turned-'+job)).touch()
  if method=='thread/start' and 'thread_delay' in config:
   time.sleep(config['thread_delay'])
  if method==config.get('no_response'):
@@ -69,6 +70,8 @@ for line in sys.stdin:
   reads+=1;emails=config.get('emails',[])
   if reads==config.get('exit_at_read'):os._exit(0)
   r={'account':{'type':'chatgpt','email':emails[reads-1] if reads<=len(emails) else config.get('email','worker@example.invalid')}}
+ elif method=='account/rateLimits/read' and 'pct_after_turn' in config and (home/('turned-'+job)).exists():
+  r={'rateLimitsByLimitId':{'codex':{'primary':{'usedPercent':config['pct_after_turn'],'windowDurationMins':300,'resetsAt':int(time.time())+1000}}}}
  elif method=='account/rateLimits/read':r={'rateLimitsByLimitId':{'codex':{'primary':{'usedPercent':config.get('pct',1),'windowDurationMins':300,'resetsAt':int(time.time())+1000}}}}
  elif method=='model/list' and 'model_list_result' in config:r=config['model_list_result']
  elif method=='model/list':
@@ -783,6 +786,48 @@ class ForegroundTest(unittest.TestCase):
         result = self.run_cli(code=2, quota_margin_pct=40)
         self.assertEqual(result['error_kind'], 'quota_headroom_insufficient')
         self.assertFalse(any(m.get('method') == 'turn/start' for m in self.calls()))
+
+    def test_reproduction_weekly_96_is_refused_before_thread(self):
+        # 2026-12-10: Codex weekly use 96% (about 4% left) with the default margin 5.
+        self.config(pct=96)
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'quota_headroom_insufficient')
+        self.assertIsNone(result['thread_id'])
+        methods = [m.get('method') for m in self.calls()]
+        self.assertNotIn('thread/start', methods)
+        self.assertNotIn('turn/start', methods)
+
+    def test_failed_turn_with_exhausted_quota_reports_quota_exhausted_during_run(self):
+        self.config(pct=50, pct_after_turn=100, completed_turn={'status': 'failed',
+                    'error': {'message': 'usage limit'}})
+        result = self.run_cli(code=2)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error_kind'], 'quota_exhausted_during_run')
+        self.assertEqual(result['thread_id'], 'thread')
+
+    def test_failed_turn_below_the_limit_stays_turn_failed(self):
+        self.config(pct=50, pct_after_turn=99, completed_turn={'status': 'failed',
+                    'error': {'message': 'boom'}})
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'turn_failed: boom')
+
+    def test_failed_turn_with_unreadable_quota_stays_turn_failed(self):
+        self.config(pct=50, pct_after_turn=None, completed_turn={'status': 'failed',
+                    'error': {'message': 'boom'}})
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'turn_failed: boom')
+
+    def test_quota_check_is_one_function_over_normalized_windows(self):
+        now = 1000
+        window = lambda pct, reset=2000: {'minutes': 300, 'used_percent': pct, 'reset_at': reset}
+        check = worker_module.quota_check
+        self.assertIsNone(check([window(95)], 5, 1, now))
+        self.assertEqual(check([window(96)], 5, 1, now), 'quota_headroom_insufficient')
+        self.assertEqual(check([window(100)], 5, 1, now), 'quota_exhausted')
+        self.assertEqual(check([], 5, 1, now), 'quota_unknown')
+        self.assertEqual(check([window(None)], 5, 1, now), 'quota_unknown')
+        self.assertEqual(check([window(10, reset=500)], 5, 1, now), 'quota_unknown')
+        self.assertEqual(check([window(10), window(97)], 5, 1, now), 'quota_headroom_insufficient')
 
     def test_model_validation_rejections_leave_failed_job_before_thread(self):
         cases = (

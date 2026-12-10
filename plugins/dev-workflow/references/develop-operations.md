@@ -75,7 +75,7 @@ interactive/channel/unmanned の実際の返事を用いる。channel は同じ�
 <a id="op-launch-account"></a>
 ## op:launch-account
 
-起動 account と役 executor を区別する。固定 account-home と要求 tuple を保持する。実行不能を別 provider/account/model で代行しない。
+起動 account と役 executor を区別し、固定 account-home と要求 tuple を保持する。利用上限以外の実行不能を別 provider/account/model で代行しない。
 
 [アカウントの対応](codex-develop-explicit.md)。
 

@@ -1670,6 +1670,154 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(set(outcomes[0]['codex']), {'account', 'margin', 'fetched_at'})
 
 
+class LimitStop(RequestFixture, unittest.TestCase):
+    # #2092: a role the automatic selection sent somewhere that stopped at a usage limit is
+    # requested again with --stopped/--stop-reason and moves to an account that passes the
+    # pre-launch check, instead of waiting for the window to come back.
+    NOW = 2_000_000
+
+    def claude_snapshot(self, *, weekly=40, five=20, margin=36.7):
+        elapsed = margin + weekly
+        path = self.root / 'limit-stop-snapshot.json'
+        path.write_text(json.dumps({'schema': 2, 'active': 'default', 'accounts': {'default': {
+            'fetched_at': self.NOW, 'weekly_all_pct': weekly,
+            'weekly_resets_epoch': self.NOW + round((100 - elapsed) * 6048),
+            'five_hour_pct': five, 'five_hour_resets_epoch': self.NOW + 3600}}}))
+        return path
+
+    def codex_usage(self, weekly, *, elapsed=99.9, five=10, reset=None):
+        reset = self.NOW + round((100 - elapsed) * 6048) if reset is None else reset
+        return {'fetched_at': self.NOW, 'windows': [
+            {'minutes': 300, 'used_percent': five, 'reset_at': self.NOW + 3600},
+            {'minutes': 10080, 'used_percent': weekly, 'reset_at': reset}]}
+
+    def request(self, usages, *extra, phase='review', snapshot=None, out=None):
+        snapshot = snapshot or self.claude_snapshot()
+        with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot)}), \
+                patch.object(m, '_run_usage_probe'), \
+                patch.object(m.time, 'time', return_value=self.NOW), \
+                patch.object(m, 'read_codex_usages', return_value=usages):
+            return self.call_automatic(*extra, phase=phase, accounts=tuple(usages),
+                                       out=out or self.out)
+
+    def test_reproduction_2026_12_10_moves_the_review_to_claude_without_waiting(self):
+        usages = {'a': self.codex_usage(96)}
+        first = self.request(usages, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['selection']['reason']),
+                         ('claude-write-codex-review', 'providers-have-same-spare-outlook'))
+        self.assertEqual((first['executor'], first['account']), ('codex', 'a'))
+        # The worker refuses this account before any thread with its default margin of 5.
+        windows = usages['a']['windows']
+        self.assertEqual(worker_module.quota_check(windows, 5, 1, self.NOW),
+                         'quota_headroom_insufficient')
+        result = self.request(usages, '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_headroom_insufficient')
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('agent-required', 'claude', 'current'))
+        self.assertEqual(result['selection'], {
+            'selection_mode': 'limit-stop', 'configuration': 'claude-write-codex-review',
+            'reason': 'limit-stop:quota_headroom_insufficient', 'stopped': ['codex:a'],
+            'switched_to': 'claude:default'})
+        self.assertEqual(result['model'], m.tier_model('claude', result['tier'])['model'])
+        self.assertFalse(self.out.exists())
+
+    def test_another_codex_account_comes_before_claude(self):
+        # b has a lower margin than Claude but is the same provider as the stopped role.
+        usages = {'a': self.codex_usage(96), 'b': self.codex_usage(50, elapsed=40)}
+        result = self.request(usages, '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_exhausted')
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('request-written', 'codex', 'b'))
+        self.assertEqual(result['codex_home'], str((self.root / 'codex-b').resolve()))
+        self.assertEqual(result['selection']['switched_to'], 'codex:b')
+        self.assertEqual(result['model'], m.tier_model('codex', result['tier'])['model'])
+        self.assertEqual(json.loads(self.out.read_text())['account'], 'b')
+
+    def test_the_codex_check_uses_the_request_margin(self):
+        usages = {'a': self.codex_usage(96), 'b': self.codex_usage(96, elapsed=40)}
+        for margin, expected in ((None, 'claude:default'), ('5', 'claude:default'),
+                                 ('3', 'codex:b')):
+            extra = () if margin is None else ('--quota-margin-pct', margin)
+            with self.subTest(margin=margin):
+                self.out.unlink(missing_ok=True)
+                result = self.request(usages, '--stopped', 'codex:a',
+                                      '--stop-reason', 'quota_headroom_insufficient', *extra)
+                self.assertEqual(result['selection']['switched_to'], expected)
+
+    def test_a_codex_window_past_its_reset_counts_as_zero(self):
+        usages = {'a': self.codex_usage(96),
+                  'b': self.codex_usage(100, reset=self.NOW - 10)}
+        result = self.request(usages, '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_exhausted_during_run')
+        self.assertEqual(result['selection']['switched_to'], 'codex:b')
+
+    def test_a_stopped_claude_role_moves_to_codex(self):
+        usages = {'a': self.codex_usage(30, elapsed=60)}
+        first = self.request(usages, phase='implement', out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['executor']),
+                         ('claude-write-codex-review', 'claude'))
+        for stopped in ('claude:default', 'claude:current'):
+            with self.subTest(stopped=stopped):
+                self.out.unlink(missing_ok=True)
+                result = self.request(usages, '--stopped', stopped,
+                                      '--stop-reason', 'claude_usage_limit', phase='implement')
+                self.assertEqual((result['status'], result['executor'], result['account']),
+                                 ('request-written', 'codex', 'a'))
+                self.assertEqual(result['selection']['switched_to'], 'codex:a')
+
+    def test_claude_passes_only_below_the_limit_in_both_windows(self):
+        usages = {'a': self.codex_usage(96)}
+        for weekly, five in ((99, 20), (40, 99), (100, 20), (40, 100), (40, None)):
+            with self.subTest(weekly=weekly, five=five):
+                snapshot = self.claude_snapshot(weekly=weekly, five=five, margin=-0.5)
+                result = self.request(usages, '--stopped', 'codex:a',
+                                      '--stop-reason', 'quota_exhausted', snapshot=snapshot)
+                passes = weekly < 100 and five is not None and five < 100
+                self.assertEqual(result['status'], 'agent-required' if passes else 'blocked')
+
+    def test_no_candidate_is_blocked_without_writing(self):
+        usages = {'a': self.codex_usage(96)}
+        result = self.request(usages, '--stopped', 'codex:a', '--stopped', 'claude:default',
+                              '--stop-reason', 'quota_headroom_insufficient')
+        self.assertEqual(result['status'], 'blocked')
+        self.assertEqual(result['selection']['stopped'], ['codex:a', 'claude:default'])
+        self.assertFalse(self.out.exists())
+
+    def test_reasons_other_than_a_usage_limit_are_refused(self):
+        usages = {'a': self.codex_usage(96)}
+        for extra in (('--stopped', 'codex:a'),
+                      ('--stopped', 'codex:a', '--stop-reason', 'turn_failed'),
+                      ('--stopped', 'codex:a', '--stop-reason', 'quota_unknown'),
+                      ('--stopped', 'codex:a', '--stop-reason', 'auth_failed'),
+                      ('--stop-reason', 'quota_exhausted'),
+                      ('--stopped', 'a', '--stop-reason', 'quota_exhausted')):
+            with self.subTest(extra=extra), self.assertRaises(RuntimeError):
+                self.request(usages, *extra)
+        self.assertFalse(self.out.exists())
+
+    def test_explicit_profile_and_legacy_are_not_moved(self):
+        stop = ('--stopped', 'codex:mapped', '--stop-reason', 'quota_exhausted')
+        with self.assertRaisesRegex(RuntimeError, 'stopped'):
+            self.call('--account-home', 'mapped=' + str(self.home), *stop)
+        with self.assertRaisesRegex(RuntimeError, 'stopped'):
+            self.call_profile('claude-default', *stop)
+        args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
+                '--cwd', str(self.cwd), '--account', 'mapped', '--model', 'sol',
+                '--account-home', 'mapped=' + str(self.home), '--out', str(self.out), *stop]
+        with patch.object(sys, 'argv', args), self.assertRaisesRegex(RuntimeError, 'stopped'):
+            m.main()
+        self.assertFalse(self.out.exists())
+
+    def test_refusal_exits_2_from_the_script(self):
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPT), 'request', '--phase', 'review',
+             '--input', str(self.input), '--cwd', str(self.cwd), '--out', str(self.out),
+             '--stopped', 'codex:a', '--stop-reason', 'turn_failed'],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(json.loads(completed.stdout)['status'], 'blocked')
+
+
 class TierMap(RequestFixture, unittest.TestCase):
     # model-tier-map.json is the only place that turns a tier into a model name, so a broken
     # table stops the request instead of falling back to some other model.
