@@ -21,11 +21,13 @@ develop 開始コメントには「実行モード」の節の `実行モード:
 
 Claude 本体は `--coordinator claude`（既定）で Agent ツールを使用できるため、PATH の claude の有無では実行不能としない。CLI が必要な本体はすべての request に `--coordinator cli` を渡す。この場合は PATH の実行可能な claude を検査し、不在なら通常の選択表より先に専用分岐を適用する。Codex の margin が 0 以上なら Codex 単独構成、負・欠測・未登録・オフなら理由を示して起動前に blocked・exit 2 で止まり、役も実行可能な依頼ファイルも作らない。明示 profile・旧形式の指定は上書きせず、解決した Claude の役が実行不能なら起動前に止める。Claude の役が実行可能な場合の通常の選択表は次のとおり維持する。
 
-無指定では各 canonical phase の開始時に Claude 起動 account と登録済み Codex accounts を再評価する。margin（週経過率 − 週次使用率）は headroom の行の値で、Codex は週次 snapshot、Claude はセッション記録と snapshot の実効値から取り、取得からの経過時間では捨てず、リセットを過ぎた窓は 0% で読む。Claude 実行可能時は Codex がオフ、または Codex の margin が負・欠測なら `claude-default`、Claude の margin だけが負・欠測なら `codex-standard` を選ぶ。双方 0 以上なら余裕が （`DEVELOP_SPARE_PACE_MULTIPLIER` − 1）× 週の残り率以上の側が Claude だけなら `claude-default`、Codex だけなら `codex-standard`、判定が同じなら `claude-write-codex-review`（倍率は既定 1.3、不正値は blocked）。通常の自動 gate は Claude が実行可能なら Claude に投げる。開始済み role は途中で切り替えない。返された selection evidence（構成、reason、両 margin / fetched_at、代表 account）を最初の開始コメントと各 dispatch 記録に残し、欠測値は `missing` と書く。登録簿（`CLAUDE_ACCOUNTS_FILE`、未設定なら `${CLAUDE_CONFIG_DIR:-~/.claude}/accounts.json`）のトップレベルの `codex.enabled` が JSON の `false` のとき（Codex オフ）は使用量を読まずに `claude-default` を reason `codex-off` で選び、selection evidence の `codex` に `enabled: false` を載せる。
+無指定では各 canonical phase の開始時に Claude 起動 account と登録済み Codex accounts を再評価する。margin（週経過率 − 週次使用率）は headroom の行の値で、Codex は週次 snapshot、Claude はセッション記録と snapshot の実効値から取り、取得からの経過時間では捨てず、リセットを過ぎた窓は 0% で読む。Claude 実行可能時は Codex がオフ、または Codex の margin が負・欠測なら `claude-default`、Claude の margin だけが負・欠測なら `codex-standard` を選ぶ。双方 0 以上なら余裕が （`DEVELOP_SPARE_PACE_MULTIPLIER` − 1）× 週の残り率以上の側が Claude だけなら `claude-default`、Codex だけなら `codex-standard`、判定が同じなら `claude-write-codex-review`（倍率は既定 1.3、不正値は blocked）。通常の自動 gate は Claude が実行可能なら Claude に投げる。開始済み role の thread を途中で別 provider/account へ切り替えない（利用上限で止まった役の起こし直しは下の段落）。返された selection evidence（構成、reason、両 margin / fetched_at、代表 account）を最初の開始コメントと各 dispatch 記録に残し、欠測値は `missing` と書く。登録簿（`CLAUDE_ACCOUNTS_FILE`、未設定なら `${CLAUDE_CONFIG_DIR:-~/.claude}/accounts.json`）のトップレベルの `codex.enabled` が JSON の `false` のとき（Codex オフ）は使用量を読まずに `claude-default` を reason `codex-off` で選び、selection evidence の `codex` に `enabled: false` を載せる。
 
 account 名から CODEX_HOME への対応は `--account-home NAME=PATH` の繰り返しか、平らな JSON を `--account-home-file PATH` で与える。2方式の併用は拒否し（合成も優先もしない）、値は既存の絶対ディレクトリでなければならない。profile も旧形式も対応表も無い自動選択だけは、`CODEX_HOME`（未設定なら `~/.codex`）が既存の絶対ディレクトリなら `current` の対応として評価し、存在しなければ Codex を欠測のままにする。明示対応表に無い名前を既定値や別 account へ倒さない。対応に無い名前は依頼ファイルを作る前に拒否する。
 
-この入口は人間が手動で使うためのもので、burn 窓や cron/tick を要求しない。Codex worker の認証失敗、利用上限による拒否、権限拒否は、そのまま停止理由とする。role の投げ先を暗黙に別 provider で代行してはならない。`codex` に解決した role で Codex が失敗しても Claude へ切り替えず、`claude` に解決した role で Claude が失敗しても Codex へ切り替えない。role をどこへ投げるかを決める場所は profile だけである。
+この入口は人間が手動で使うためのもので、burn 窓や cron/tick を要求しない。利用上限以外の失敗（Codex worker の認証失敗・権限拒否・`turn_failed`・`quota_unknown` など）は、そのまま停止理由とし、別 provider/account へ代行しない。同じ thread を別 account で続けない。
+
+利用上限で止まった役（codex-worker の `error_kind` が `quota_headroom_insufficient`・`quota_exhausted`・`quota_exhausted_during_run` のどれか、または Claude の役が利用上限のエラーで止まった）は、自動選択のときだけ枠の戻りを待たずに起こし直す。同じ phase と格の入力に `--stopped <provider>:<止まった account>`（繰り返し可。Claude は `claude:current` でもよい）と `--stop-reason <理由>`（codex-worker の `error_kind`、Claude なら `claude_usage_limit`）を足して `request` を呼び直し、返った回し先で同じ工程を新しく起こす。`request` は止まった account を除き、動かす直前の確認（Codex は codex-worker と同じ判定で、余白はその `request` の `--quota-margin-pct`、無指定なら 5。Claude は週次と 5 時間枠のどちらも 100 未満）を通る account を、止まった役と同じ provider から先に、margin の大きい順に選び、止まった phase の実行先（provider と account）だけを差し替えて model を格の表から引き直す（selection は `selection_mode: limit-stop`・`reason: limit-stop:<理由>`・`stopped`・`switched_to`。`configuration` は止まる前の構成）。候補が無ければ blocked・exit 2 で、停止理由として報告する。明示 profile・旧形式では `--stopped` を拒否するので回さない。次の phase には `--stopped` を引き継がず、今の表で選び直す。実行中に止まった役は前の return が無いので、止まった thread を再開せず、起動指示に「前の担い手が利用上限で途中で止まった。git status / git diff と記録先から再出発する」と書く。
 
 develop 開始時の profile の指定（`--profile NAME`・`--profile-file PATH`・旧形式の account/model・無指定のどれか）は、develop の終わりまで同じ値で `request` に渡し、工程の途中で変えない。無指定のときに phase ごとに構成を選び直す上の規則は変わらない（無指定から明示へ、明示から別の明示へ変えることを禁じる）。変える必要があるときは主に承認を求め、記録先に `profile 変更: <変更前の指定> → <変更後の指定>` の行と主の承認の発言を引いたコメントを残してから変える。この規則を `request` が機械的に拒否する仕組みは #615 の範囲で、ここでは文の規則だけを置く。
 
@@ -150,7 +152,7 @@ disk 上の成功を live 反映済みとは扱わない。check / apply の後�
 <a id="op-launch-account"></a>
 ## op:launch-account
 
-起動アカウントと request の executor/account を別々に監査する。Claude 本体は --coordinator claude（既定）。profile と account-home の入力検査・自動選択は role-start の既存契約を使い、実行失敗を別 account/provider に代行しない。
+起動アカウントと request の executor/account を別々に監査する。Claude 本体は --coordinator claude（既定）。profile と account-home の入力検査・自動選択は role-start の既存契約を使い、利用上限以外の実行失敗を別 account/provider に代行しない（利用上限で止まった役は自動選択の段落のとおり `--stopped` で呼び直す）。
 
 <a id="op-record-result"></a>
 ## op:record-result
