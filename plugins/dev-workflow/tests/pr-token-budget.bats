@@ -813,6 +813,28 @@ JSON
   ! grep -q 'issues/288/comments' "$WORK/gh.log" || return 1
 }
 
+@test "pr-token guard: an input file whose numbers lack the record still measures the record" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  f="$REPO/.git/dev-workflow/pr-token-inputs/288.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["numbers"]=[400]; json.dump(d, open(sys.argv[1], "w"))' "$f"
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  # 記録先 #288 の消費（合計 416）を数え落とさず、上限 400 で止まる
+  [ "$status" -eq 2 ]
+}
+
+@test "pr-token guard: a repo that is not owner/name is treated as unmeasurable" {
+  guard_setup 400
+  # gh repo view が失敗して入力ファイルの repo を照合できない場合
+  sed -i.bak 's|"repo view"\*) echo o/r ;;|"repo view"*) exit 1 ;;|' "$WORK/bin/gh"
+  grep -qF '"repo view"*) exit 1 ;;' "$WORK/bin/gh"
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo 'o/r/../../x' --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  ! grep -q '/issues/' "$WORK/gh.log" || return 1
+}
+
 @test "pr-token inputs: writes repo, record, numbers, codex_homes and session_records to the common dir" {
   cd "$WT"
   run bash "$PLUGIN_DIR/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --number 288 --codex-home /h1 --session-records /s.jsonl

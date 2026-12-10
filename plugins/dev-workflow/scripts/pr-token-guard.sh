@@ -12,6 +12,7 @@
 #     （epic-cap-raise.sh と同じ絞り方）。無ければ --cap を省く
 #     （pr-token-budget.sh が DEV_WORKFLOW_PR_TOKEN_CAP → モデル別の既定の順で解決する）
 #   - pr-token-measure.sh が exit 2 → この hook も exit 2（stderr の理由が本体に返り、起動・再開が止まる）
+#   - 入力ファイルの numbers に record が無ければ record を足して測る。repo が owner/name の形でなければ測れない扱い
 #   - exit 0 → exit 0。exit 1・repo を解決できない・上限のコメントを読めない → 止めずに exit 0 で、
 #     測れなかった旨と理由を additionalContext に差し込む（本体は pr-token-budget.md の exit 1 の扱いで記録先にコメントする）
 # 入力ファイルは本体が pr-token-inputs.sh で書く。書く時機・守備範囲の正本は skills/develop/references/pr-token-budget.md。
@@ -124,6 +125,9 @@ if inputs is not None:
         session_records = inputs["session_records"]
     if not repo or not measured or not cap_from:
         fail("入力ファイルに repo・numbers・record が揃っていない")
+    if inputs["record"] not in measured:
+        # 手で書き換えた入力ファイルでも、記録先そのものの消費は数え落とさない
+        measured.append(inputs["record"])
     r = run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
     actual = r.stdout.strip() if r.returncode == 0 else ""
     if actual and actual.lower() != repo.lower():
@@ -139,6 +143,9 @@ else:
         cap_from, pick_min = [int(paren.group(1))], False
     else:
         cap_from, pick_min = nums, len(nums) >= 2
+
+if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or ".." in repo:
+    fail(f"repo（{repo}）が owner/name の形でない")
 
 caps = []
 for n in cap_from:
