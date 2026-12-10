@@ -5,7 +5,10 @@
 # frontmatter の patches: の issue が閉じたメモリも同じ 1 行で知らせる（#1654）。
 # 実ホームの控えと本物の gh に触れないよう、控えは一時ディレクトリに向け、偽の gh を PATH の先頭に置く。
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/memory-tripwire.sh"
   SESSION="${PLUGIN_DIR}/scripts/session-tripwires.sh"

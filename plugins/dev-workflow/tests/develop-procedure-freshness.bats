@@ -1,6 +1,9 @@
 #!/usr/bin/env bats
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   SCRIPT="$BATS_TEST_DIRNAME/../scripts/develop-procedure-freshness.py"
   ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
   export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1

@@ -15,6 +15,9 @@ PLUGIN = Path(__file__).resolve().parents[1]
 LAUNCH = PLUGIN / 'scripts/claude-role-launch.py'
 sys.path.insert(0, str(PLUGIN / 'scripts'))
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
+from git_isolate import setUpModule  # noqa: E402,F401
 
 
 class LaunchTests(unittest.TestCase):

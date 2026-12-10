@@ -17,6 +17,8 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-develop.py'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
+from git_isolate import setUpModule  # noqa: E402,F401
 spec = importlib.util.spec_from_file_location('develop', SCRIPT)
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
