@@ -8,11 +8,27 @@ Codex への共通ルールの明示配布・容量検査・worker 継承・自�
 
 ```bash
 # マーケットプレイスを登録
-/plugin marketplace add oratta/claude-harness
+/plugin marketplace add oratta/claude-harness#stable
 
 # プラグインをインストール
 /plugin install dev-workflow@oratta-claude-harness
 ```
+
+`#stable` は安定版のブランチを指す。安定版は、主が日常の作業で確かめた範囲の安定で、全プラグインの品質保証ではない（主が使わないプラグインは使い込まれないまま入る）。打つ条件と手順は [docs/stable-release.md](docs/stable-release.md)。
+
+公式以外のマーケットプレイスは自動更新が既定で切れている。stable が進んだ版を受け取るには、`/plugin` の Marketplaces タブでこのマーケットプレイスの自動更新を入れる。
+
+### すでに main で入れている場合
+
+マーケットプレイスの登録を外すと、入れていたプラグインも外れる（`/plugin marketplace remove oratta-claude-harness` が一覧を出して知らせる）。登録し直して入れ直す。
+
+```bash
+/plugin marketplace remove oratta-claude-harness
+/plugin marketplace add oratta/claude-harness#stable
+/plugin install dev-workflow@oratta-claude-harness   # 使っていたプラグインを入れ直す
+```
+
+開発用 clone や、主自身の marketplace dir（常に main のまま自動更新に任せる。`CLAUDE.md` 参照）は切り替えの対象外。
 
 シークレットの値が画面に出る形の Bash と Read を実行前に止める `secret-guard` は `capability-registry` に入っている。`/plugin install capability-registry@oratta-claude-harness` で有効になり、`settings.json` の編集は要らない。
 

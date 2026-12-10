@@ -18,6 +18,7 @@
   - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow のエピックの委任（禁止の一覧）](dev-workflow-epic-delegation.md)
+  - [dev-workflow の安定版（stable ブランチとタグ）](dev-workflow-stable-release.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
