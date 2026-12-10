@@ -286,6 +286,9 @@ assert "return" in ac, ac                      # 締めて return せよ
 assert "工程完了:" in ac and "工程中断:" in ac, ac   # return の 1 行目の書き分け
 assert "pr-review-gate" in ac, ac              # tasks.md が無い受け手のための一意化
 assert len(ac.splitlines()) <= 6, ac           # 出力は数行に抑える
+assert "DEV_WORKFLOW_CONTEXT_HARD_CAP=220000" in ac, ac   # hard の値（#2078）
+assert "残り 0 tokens" in ac, ac               # hard を超えたら残りは 0
+assert "拒否される" in ac, ac                  # hard > cap かつ計測値 > hard のときだけの拒否の予告
 PY
 }
 
@@ -1137,4 +1140,622 @@ role_hook() {
   role_hook PreToolUse Edit
   assert_hook_json PreToolUse deny
   assert_context_diagnostics
+}
+
+# ---------- 上限超の通知が残りを見せる（#2078） ----------
+
+# 上限超の通知の additionalContext を取り出す（PostToolUse は拒否しない）
+notify_text() {
+  echo "$output" | python3 -c 'import json,sys; h=json.load(sys.stdin)["hookSpecificOutput"]; assert "permissionDecision" not in h, h; print(h["additionalContext"])'
+}
+
+@test "remaining: between cap and hard the notification shows usage, cap, hard and the remaining tokens" {
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,160000" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"160000 tokens"* ]] || return 1
+  [[ "$ac" == *"DEV_WORKFLOW_CONTEXT_CAP=150000"* ]] || return 1
+  [[ "$ac" == *"DEV_WORKFLOW_CONTEXT_HARD_CAP=220000"* ]] || return 1
+  [[ "$ac" == *"残り 60000 tokens"* ]] || return 1
+  [[ "$ac" == *"今の工程を終えられるかを判断"* ]] || return 1
+  [[ "$ac" == *"今の工程を締め"* ]] || return 1
+  [[ "$ac" == *"工程完了:"*"工程中断:"*"pr-review-gate"* ]] || return 1
+  [[ "$ac" != *拒否* ]] || return 1
+  [ "$(printf '%s\n' "$ac" | wc -l)" -le 6 ]
+}
+
+@test "remaining: at exactly the hard cap the remaining is 0, no denial is announced and edits still pass" {
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,220000" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"残り 0 tokens"* ]] || return 1
+  [[ "$ac" != *拒否* ]] || return 1
+  for tool in Edit Bash; do
+    run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PreToolUse "$AGENT_ID" "$tool" "git status")'"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+}
+
+@test "remaining: above the hard cap the notification announces denial and PreToolUse still denies" {
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,220001" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"残り 0 tokens"* ]] || return 1
+  [[ "$ac" == *"拒否される"* ]] || return 1
+  for tool in Edit Write NotebookEdit Bash; do
+    run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PreToolUse "$AGENT_ID" "$tool" "git status")'"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c 'import json,sys; h=json.load(sys.stdin)["hookSpecificOutput"]; assert h["permissionDecision"]=="deny"; r=h["permissionDecisionReason"]; assert r.startswith("[dev-workflow 強制停止]") and "220001 tokens" in r and "commit は本体" in r and "工程中断:" in r'
+  done
+}
+
+@test "remaining: with hard <= cap the notification says the hard stop is off and shows no remaining or denial" {
+  export DEV_WORKFLOW_CONTEXT_CAP=220000 DEV_WORKFLOW_CONTEXT_HARD_CAP=150000
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,300000" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"300000 tokens"* ]] || return 1
+  [[ "$ac" == *"強制停止は働かない"* ]] || return 1
+  [[ "$ac" != *"残り "[0-9]* ]] || return 1   # 残りのトークン数を出さない
+  [[ "$ac" != *拒否* ]] || return 1
+  [[ "$ac" == *"今の工程を締め"*"工程完了:"* ]] || return 1
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PreToolUse "$AGENT_ID" Edit)'"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+
+# ---------- 経過時間の通知（#2078） ----------
+# 開始時刻はトランスクリプトの先頭のレコードの timestamp で差し替える（今の時刻を変える環境変数は足さない）。
+# 区切りの記録は TMPDIR の下に置くので、テストごとに自分の一時ディレクトリへ向ける。
+
+# 先頭に timestamp 付きの user レコードを置いたトランスクリプトを作る。
+# $1=置き場 $2=ファイル名 $3=何秒前に起動したか（"none" なら timestamp なし、"bad" なら解釈できない値）
+# $4..=各 assistant の (input,cache_create,cache_read)。省略すると usage の無いトランスクリプトになる
+make_timed_transcript() {
+  local dir="$1" fname="$2" ago="$3"; shift 3
+  mkdir -p "$dir"
+  local f="${dir}/${fname}"
+  AGO="$ago" python3 - "$f" <<'PYT'
+import datetime, json, os, sys
+ago = os.environ["AGO"]
+rec = {"type": "user", "isSidechain": True, "cwd": "/tmp/x", "message": {"role": "user", "content": "hi"}}
+if ago == "bad":
+    rec["timestamp"] = "not-a-time"
+elif ago != "none":
+    t = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=int(ago))
+    rec["timestamp"] = t.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (t.microsecond // 1000)
+with open(sys.argv[1], "w") as fh:
+    fh.write(json.dumps(rec) + "\n")
+PYT
+  local triple i c r
+  for triple in "$@"; do
+    IFS=, read -r i c r <<<"$triple"
+    printf '{"type":"assistant","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":%s,"cache_creation_input_tokens":%s,"cache_read_input_tokens":%s,"output_tokens":10}}}\n' "$i" "$c" "$r" >> "$f"
+  done
+  echo "$f"
+}
+
+# 区切りの記録のパス（セッションと agent ごと）
+elapsed_state() {
+  echo "$TMPDIR/dev-workflow-context-tripwire/elapsed-${SESS}-${1:-$AGENT_ID}.json"
+}
+
+elapsed_hook() {
+  payload "$1" "$AGENT_ID" "${2:-Read}" "${3-}" > "$WORK/payload.json"
+  run --separate-stderr "$SCRIPT" < "$WORK/payload.json"
+  [ "$status" -eq 0 ]
+}
+
+# stdout が経過時間の通知だけを持つ単一 JSON であることを確かめ、分数を $1 と照合する
+assert_elapsed_only() {
+  HOOK_OUT="$output" python3 - "$1" <<'PYC'
+import json, os, sys
+d = json.loads(os.environ["HOOK_OUT"])
+assert list(d) == ["hookSpecificOutput"], d
+h = d["hookSpecificOutput"]
+assert set(h) == {"hookEventName", "additionalContext"}, h
+assert h["hookEventName"] == "PostToolUse", h
+ac = h["additionalContext"]
+assert ac.startswith("[dev-workflow 経過時間]"), ac
+assert "最初の起動" in ac and "UTC" in ac, ac
+assert f"から {sys.argv[1]} 分" in ac, ac
+assert "残りの作業をこの進み方で終えられるかを見て進め方を決める。この通知だけを理由に今の作業を止めない" in ac, ac
+assert len(ac.splitlines()) <= 2, ac
+for bad in ("途中計測", "再検証", "拒否", "return"):
+    assert bad not in ac, (bad, ac)
+PYC
+}
+
+setup_elapsed() {
+  export TMPDIR="$WORK/tmp"
+  mkdir -p "$TMPDIR"
+}
+
+@test "elapsed: the first PostToolUse after 10 minutes shows the elapsed minutes once and records the slot" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  [ ! -e "$(elapsed_state)" ]
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+  [ -f "$(elapsed_state)" ]
+  # 同じ区切りの中では黙る（上限以内・再検証なしなので stdout は空）
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+}
+
+@test "elapsed: crossing the next slot shows it again, and several slots at once show only the current minutes" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+  # 同じ起動のまま時間が進んだことを、記録の区切りを 1 に戻して表す（25 分は区切り 2）
+  python3 - "$(elapsed_state)" <<'PYS'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d["slot"] = 1; json.dump(d, open(p, "w"))
+PYS
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+  # 45 分（区切り 4）で記録が区切り 2 なら、2 つの区切りをまたいでも 1 回だけ出す
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 2730 "1000,0,0" >/dev/null
+  python3 - "$(elapsed_state)" "$SUBAGENTS/agent-${AGENT_ID}.jsonl" <<'PYS'
+import json, sys
+p, t = sys.argv[1:3]
+start = json.loads(open(t).readline())["timestamp"]
+json.dump({"start": start, "slot": 2}, open(p, "w"))
+PYS
+  elapsed_hook PostToolUse
+  assert_elapsed_only 45
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+}
+
+@test "elapsed: under 10 minutes nothing is shown" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 570 "1000,0,0" >/dev/null
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+  [ ! -e "$(elapsed_state)" ]
+}
+
+@test "elapsed: the elapsed notice never denies and is not shown on PreToolUse" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  elapsed_hook PreToolUse Edit
+  [ -z "$output" ]
+  elapsed_hook PreToolUse Bash "git status"
+  [ -z "$output" ]
+  [ ! -e "$(elapsed_state)" ]
+  elapsed_hook PostToolUse Write
+  assert_elapsed_only 25
+  [[ "$output" != *permissionDecision* ]] || return 1
+}
+
+@test "elapsed: shown even when the transcript has no usage" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+}
+
+@test "elapsed: shown even when the thresholds cannot be resolved, with the reason kept on stderr" {
+  setup_elapsed
+  local mode
+  for mode in bad zero; do
+    rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+    case "$mode" in
+      bad) export DEV_WORKFLOW_CONTEXT_CAP=bad ;;
+      zero) export DEV_WORKFLOW_CONTEXT_CAP=0 ;;
+    esac
+    make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,300000" >/dev/null
+    elapsed_hook PostToolUse
+    assert_elapsed_only 25
+    [ -n "$stderr" ]
+  done
+}
+
+@test "elapsed: shown even when the resolver cannot be loaded" {
+  setup_elapsed
+  threshold_plugin
+  rm -f "$WORK/cache-installed/scripts/token_thresholds.py"
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,300000" >/dev/null
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+  [[ "$stderr" == *resolver_unavailable* ]] || return 1
+}
+
+@test "elapsed: an existing slot record that cannot be read or parsed suppresses the notice and is not overwritten" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  printf 'garbage' > "$(elapsed_state)"
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+  [ "$(cat "$(elapsed_state)")" = garbage ]
+  rm -f "$(elapsed_state)"
+  mkdir -p "$(elapsed_state)"          # 読めない（ディレクトリ）
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+}
+
+@test "elapsed: a slot record that cannot be written suppresses the notice" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  printf 'x' > "$TMPDIR/dev-workflow-context-tripwire"   # 置き場がファイルで塞がれている
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+}
+
+@test "elapsed: missing, unparsable or future timestamps show nothing and keep the other judgments" {
+  setup_elapsed
+  local ago
+  for ago in none bad -600; do
+    make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "$ago" "1000,0,0" >/dev/null
+    elapsed_hook PostToolUse
+    [ -z "$output" ]
+    make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "$ago" "0,0,300000" >/dev/null
+    elapsed_hook PostToolUse
+    local ac
+    ac="$(notify_text)"
+    [[ "$ac" == "[dev-workflow 途中計測]"* ]] || return 1
+    [[ "$ac" != *経過時間* ]] || return 1
+    elapsed_hook PreToolUse Edit
+    [[ "$output" == *'"deny"'* ]] || return 1
+  done
+  [ ! -e "$(elapsed_state)" ]
+}
+
+@test "elapsed: with the cap notice and the revalidation notice the paragraphs are ordered cap, elapsed, revalidation" {
+  setup_elapsed
+  threshold_plugin
+  unset DEV_WORKFLOW_CONTEXT_CAP DEV_WORKFLOW_CONTEXT_HARD_CAP
+  local f="$SUBAGENTS/agent-${AGENT_ID}.jsonl"
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  threshold_record "$f" '"new-model"' 501 append
+  elapsed_hook PostToolUse
+  local without
+  python3 - "$output" <<'PYO'
+import json, sys
+ac = json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]
+parts = ac.split("\n\n")
+assert parts[0].startswith("[dev-workflow 途中計測]"), parts
+assert parts[1].startswith("[dev-workflow 経過時間]") and "から 25 分" in parts[1], parts
+assert parts[2].startswith("[dev-workflow 再検証通知]"), parts
+PYO
+  # 経過時間の通知が無い場合と、上限超の通知・再検証通知の本文が同じ
+  without="$(python3 -c 'import json,sys; ac=json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]; p=ac.split("\n\n"); print(p[0]+"\n\n"+"\n\n".join(p[2:]))' "$output")"
+  threshold_record "$f" '"new-model"' 501
+  elapsed_hook PostToolUse
+  local plain
+  plain="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"])' "$output")"
+  [ "$without" = "$plain" ]
+}
+
+@test "elapsed: a role session (DEVELOP_ROLE) gets the notice from its own transcript" {
+  setup_elapsed
+  make_timed_transcript "$PARENT_DIR" "${SESS}.jsonl" 1530 "1000,0,0" >/dev/null
+  local body
+  body="$(payload PostToolUse '' Read)"
+  run --separate-stderr env DEVELOP_ROLE=worker "$SCRIPT" <<<"$body"
+  [ "$status" -eq 0 ]
+  assert_elapsed_only 25
+  [ -f "$(elapsed_state role)" ]
+}
+
+@test "elapsed: the main thread gets nothing even with a timestamped transcript" {
+  setup_elapsed
+  make_timed_transcript "$PARENT_DIR" "${SESS}.jsonl" 1530 "1000,0,0" >/dev/null
+  run --separate-stderr "$SCRIPT" <<<"$(payload PostToolUse '' Read)"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$TMPDIR/dev-workflow-context-tripwire" ]
+}
+
+# ---------- 経過時間の通知の直し（#2078 ゲート 1 周目の F2〜F6） ----------
+
+# 先頭のレコードを任意の timestamp と本文の長さで置く: $1=timestamp $2=本文のバイト数 $3..=assistant の (input,cache_create,cache_read)
+make_raw_timed_transcript() {
+  local ts="$1" pad="$2"; shift 2
+  mkdir -p "$SUBAGENTS"
+  local f="$SUBAGENTS/agent-${AGENT_ID}.jsonl"
+  TS="$ts" PAD="$pad" python3 - "$f" <<'PYR'
+import json, os, sys
+rec = {"timestamp": os.environ["TS"], "type": "user", "isSidechain": True, "cwd": "/tmp/x",
+       "message": {"role": "user", "content": "x" * int(os.environ["PAD"])}}
+with open(sys.argv[1], "w") as fh:
+    fh.write(json.dumps(rec) + "\n")
+PYR
+  local triple i c r
+  for triple in "$@"; do
+    IFS=, read -r i c r <<<"$triple"
+    printf '{"type":"assistant","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":%s,"cache_creation_input_tokens":%s,"cache_read_input_tokens":%s,"output_tokens":10}}}\n' "$i" "$c" "$r" >> "$f"
+  done
+}
+
+ago_ts() {
+  python3 -c 'import datetime,sys; t=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(seconds=int(sys.argv[1])); print(t.strftime("%Y-%m-%dT%H:%M:%S.000Z"))' "$1"
+}
+
+@test "elapsed fix: two PostToolUse calls racing on the same slot show the notice only once" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  # 記録の置き換え（os.replace）の直前で 1.5 秒止まる python3 を PATH の先に置き、2 つの呼び出しの読みと書きを重ねる
+  mkdir -p "$WORK/shim"
+  local real_py; real_py="$(command -v python3)"
+  cat > "$WORK/shim/python3" <<SHIM
+#!/usr/bin/env bash
+if [ "\$1" = "-I" ] && [ "\$2" = "-c" ]; then
+  src="\$3"; shift 3
+  exec "$real_py" -I -c "import sys, time
+def _slow(ev, args):
+    if ev == 'os.rename':
+        time.sleep(1.5)
+sys.addaudithook(_slow)
+\$src" "\$@"
+fi
+exec "$real_py" "\$@"
+SHIM
+  chmod +x "$WORK/shim/python3"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  PATH="$WORK/shim:$PATH" "$SCRIPT" < "$WORK/payload.json" > "$WORK/out1" 2>/dev/null &
+  local p1=$!
+  PATH="$WORK/shim:$PATH" "$SCRIPT" < "$WORK/payload.json" > "$WORK/out2" 2>/dev/null &
+  local p2=$!
+  wait "$p1"; wait "$p2"
+  local shown=0 o
+  for o in "$WORK/out1" "$WORK/out2"; do
+    grep -q '経過時間' "$o" && shown=$((shown + 1))
+  done
+  [ "$shown" -eq 1 ]
+}
+
+@test "elapsed fix: a slot record without a valid start or a positive integer slot suppresses the notice and is kept" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  local rec
+  for rec in '{}' '{"slot": 1}' '{"start": 123, "slot": 1}' '{"start": "not-a-time", "slot": 1}' \
+             '{"start": "2026-01-01T00:00:00Z"}' '{"start": "2026-01-01T00:00:00Z", "slot": 0}' \
+             '{"start": "2026-01-01T00:00:00Z", "slot": true}' '{"start": "2026-01-01T00:00:00Z", "slot": "1"}'; do
+    printf '%s' "$rec" > "$(elapsed_state)"
+    elapsed_hook PostToolUse
+    [ -z "$output" ] || { echo "notice shown for $rec: $output"; return 1; }
+    [ "$(cat "$(elapsed_state)")" = "$rec" ] || { echo "overwritten: $rec"; return 1; }
+  done
+}
+
+@test "elapsed fix: a start time that cannot be converted to UTC drops only the elapsed notice" {
+  setup_elapsed
+  make_raw_timed_transcript "0001-01-01T00:00:00+01:00" 2 "0,0,160000"
+  elapsed_hook PostToolUse
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == "[dev-workflow 途中計測]"* ]] || return 1
+  [[ "$ac" != *経過時間* ]] || return 1
+  [ ! -e "$(elapsed_state)" ]
+}
+
+@test "elapsed fix: a first record larger than 1 MiB still gives its timestamp" {
+  setup_elapsed
+  make_raw_timed_transcript "$(ago_ts 1530)" $((1024 * 1024 + 4096)) "1000,0,0"
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+}
+
+@test "elapsed fix: an unusable TMPDIR skips the notice instead of falling back to another temp dir" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$WORK/temp"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  run --separate-stderr env TMPDIR="$WORK/missing" TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$WORK/missing" ]
+  [ -z "$(ls -A "$WORK/temp")" ]
+}
+
+@test "elapsed fix: a held lock skips only the elapsed notice without waiting, and other judgments stay" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,300000" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  # 別のプロセスがロックを握ったまま 30 秒止まる
+  python3 - "$(elapsed_state).lock" "$WORK/locked" <<'PYL' &
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(30)
+PYL
+  local holder=$!
+  local i=0
+  while [ ! -e "$WORK/locked" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+  local t0=$SECONDS
+  elapsed_hook PostToolUse
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { kill "$holder"; return 1; }
+  [[ "$ac" != *経過時間* ]] || { kill "$holder"; return 1; }
+  elapsed_hook PreToolUse Edit
+  [[ "$output" == *'"deny"'* ]] || { kill "$holder"; return 1; }
+  [ $((SECONDS - t0)) -lt 10 ] || { kill "$holder"; return 1; }
+  [ ! -e "$(elapsed_state)" ] || { kill "$holder"; return 1; }
+  kill "$holder"; wait "$holder" 2>/dev/null || true
+}
+
+@test "elapsed fix: a symlinked lock file or state directory skips the notice and touches nothing behind it" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  : > "$WORK/victim"
+  ln -s "$WORK/victim" "$(elapsed_state).lock"
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+  [ ! -e "$(elapsed_state)" ]
+  rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+  mkdir -p "$WORK/elsewhere"
+  ln -s "$WORK/elsewhere" "$TMPDIR/dev-workflow-context-tripwire"
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+  [ -z "$(ls -A "$WORK/elsewhere")" ]
+}
+
+@test "elapsed fix: the state directory is created private to the owner" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+  [ "$(python3 -c 'import os,stat,sys; print(oct(stat.S_IMODE(os.lstat(sys.argv[1]).st_mode)))' "$TMPDIR/dev-workflow-context-tripwire")" = 0o700 ]
+}
+
+# ---------- 経過時間の通知の直し（#2078 ゲート 2 周目の F1・F3・F6。場合分けの全域） ----------
+
+@test "elapsed axis F1: every PostToolUse condition carries the elapsed notice, PreToolUse and off never do" {
+  setup_elapsed
+  threshold_plugin
+  unset DEV_WORKFLOW_CONTEXT_CAP DEV_WORKFLOW_CONTEXT_HARD_CAP
+  local f="$SUBAGENTS/agent-${AGENT_ID}.jsonl" ac
+  # 再検証通知のある閾値以内: 経過時間 → 再検証の順
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  threshold_record "$f" '"new-model"' 100 append
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  python3 - "$ac" <<'PYO'
+import sys
+p = sys.argv[1].split("\n\n")
+assert len(p) == 2, p
+assert p[0].startswith("[dev-workflow 経過時間]") and "から 25 分" in p[0], p
+assert p[1].startswith("[dev-workflow 再検証通知]"), p
+PYO
+  # 上限超だけ（再検証なし）: 上限超 → 経過時間
+  rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  threshold_record "$f" '"claude-sonnet-5-5"' 350 append
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  python3 - "$ac" <<'PYO'
+import sys
+p = sys.argv[1].split("\n\n")
+assert len(p) == 2, p
+assert p[0].startswith("[dev-workflow 途中計測]") and p[1].startswith("[dev-workflow 経過時間]"), p
+PYO
+  # 解決の失敗（壊れた表）・hard だけ 0: 経過時間の通知だけ
+  local mode
+  for mode in table hardzero; do
+    rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+    cp "$TABLE" "$WORK/table.bak"
+    case "$mode" in
+      table) printf '{' > "$TABLE" ;;
+      hardzero) export DEV_WORKFLOW_CONTEXT_HARD_CAP=0 ;;
+    esac
+    make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+    threshold_record "$f" '"claude-sonnet-5-5"' 9999 append
+    elapsed_hook PostToolUse
+    assert_elapsed_only 25
+    [ -n "$stderr" ]
+    # PreToolUse は例外にしない（同じ条件で stdout 空）
+    rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+    elapsed_hook PreToolUse Edit
+    [ -z "$output" ] || { echo "PreToolUse output in $mode: $output"; return 1; }
+    cp "$WORK/table.bak" "$TABLE"
+    unset DEV_WORKFLOW_CONTEXT_HARD_CAP
+  done
+  # usage が無いときの PreToolUse も空
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  elapsed_hook PreToolUse Edit
+  [ -z "$output" ]
+  # 全解除は例外にしない
+  rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  run --separate-stderr env DEV_WORKFLOW_CONTEXT_TRIPWIRE=off "$SCRIPT" < "$WORK/payload.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$TMPDIR/dev-workflow-context-tripwire" ]
+}
+
+@test "elapsed axis F3: only a missing slot record is a first time; every other read result is checked and never overwritten" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,160000" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  local rec ac
+  # 読めた JSON の全型（オブジェクト以外）と、オブジェクトの start・slot の欠落・不正
+  for rec in 'null' 'true' 'false' '0' '1' '1.5' '"x"' '[]' '[1]' \
+             '{"start": null, "slot": 1}' '{"start": "2026-01-01T00:00:00", "slot": 1}' \
+             '{"start": "2026-01-01T00:00:00Z", "slot": null}' '{"start": "2026-01-01T00:00:00Z", "slot": 1.5}' \
+             '{"start": "2026-01-01T00:00:00Z", "slot": -1}' '{"start": "2026-01-01T00:00:00Z", "slot": [1]}'; do
+    printf '%s' "$rec" > "$(elapsed_state)"
+    elapsed_hook PostToolUse
+    ac="$(notify_text)"
+    [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { echo "cap notice lost for $rec"; return 1; }
+    [[ "$ac" != *経過時間* ]] || { echo "notice shown for $rec: $ac"; return 1; }
+    [ "$(cat "$(elapsed_state)")" = "$rec" ] || { echo "overwritten: $rec"; return 1; }
+  done
+  # 読取失敗（権限なし）
+  printf '{"start": "2026-01-01T00:00:00Z", "slot": 1}' > "$(elapsed_state)"
+  chmod 000 "$(elapsed_state)"
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  chmod 600 "$(elapsed_state)"
+  [[ "$ac" != *経過時間* ]] || return 1
+  [ "$(cat "$(elapsed_state)")" = '{"start": "2026-01-01T00:00:00Z", "slot": 1}' ]
+  # 正常なオブジェクト（開始時刻が違う）: 比較に進み、初回として見せて記録を置き換える
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+  python3 - "$(elapsed_state)" <<'PYS'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["slot"] == 2 and d["start"] != "2026-01-01T00:00:00Z", d
+PYS
+  # 正常なオブジェクト（同じ開始時刻・同じ区切り）: 黙る
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  [[ "$ac" != *経過時間* ]] || return 1
+  # ファイル欠損: 初回
+  rm -f "$(elapsed_state)"
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+}
+
+@test "elapsed axis F6: only an unset TMPDIR picks the default temp dir; every unusable TMPDIR skips only the elapsed notice" {
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,160000" >/dev/null
+  mkdir -p "$WORK/temp" "$WORK/ro"
+  : > "$WORK/plainfile"
+  chmod 500 "$WORK/ro"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  local v ac
+  for v in "" "$WORK/missing" "$WORK/plainfile" "$WORK/ro"; do
+    run --separate-stderr env TMPDIR="$v" TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+    [ "$status" -eq 0 ]
+    ac="$(notify_text)"
+    [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { echo "cap notice lost for TMPDIR='$v'"; return 1; }
+    [[ "$ac" != *経過時間* ]] || { echo "notice shown for TMPDIR='$v'"; return 1; }
+    [ -z "$(ls -A "$WORK/temp")" ] || { echo "fell back to TEMP for TMPDIR='$v'"; return 1; }
+  done
+  chmod 700 "$WORK/ro"
+  [ -z "$(ls -A "$WORK/ro")" ]
+  [ ! -e "$WORK/missing" ]
+  # 書けるディレクトリ: そこに作る
+  mkdir -p "$WORK/ok"
+  run --separate-stderr env TMPDIR="$WORK/ok" TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+  [ -d "$WORK/ok/dev-workflow-context-tripwire" ]
+  [ -z "$(ls -A "$WORK/temp")" ]
+  # 未設定: 既定の一時領域（ここでは TEMP）を選ぶ
+  run --separate-stderr env -u TMPDIR TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+  [ -d "$WORK/temp/dev-workflow-context-tripwire" ]
 }
