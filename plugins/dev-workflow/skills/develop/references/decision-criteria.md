@@ -66,7 +66,7 @@ fallback・利用指標の再検証診断は上書き時も呼出しごとに st
 再開前チェックは「再開の瞬間」しか見ないので、1 回の起動の中で膨らむぶんは素通りする。`hooks/hooks.json` に配線した `scripts/context-tripwire.sh` が PostToolUse（全ツール）と PreToolUse（`Edit|Write|NotebookEdit|Bash`）で走り、**そのサブエージェント自身の**トランスクリプトを測ってこれを止める。計測対象は hook が受け取る `agent_id` から導出するので、[op:workspace-prepare](../../../references/develop-operations.md#op-workspace-prepare) の worktree 分離 で起こしたサブエージェントでも同じように効く。メインスレッド（親セッション）は対象外。
 
 - **通知・強制停止を受けたときの W と G の振る舞い**（締めて return する・Bash を含めて拒否される・途中停止したときの 1 行目・G が強制停止に当たったとき）は `references/return-declaration.md`。強制停止で止まった W の後片付け（未コミット差分の commit）は本体が行う（本体側の手順は `skills/develop/SKILL.md` の該当箇所が正本）
-- **fail-open**: 測れない・閾値が不正・`off` のときは hook は何も出力しない（作業は止まらない）。途中計測が効かないだけで、再開前チェックは従来どおり働く。この hook は `agent_id` の有無で本体（メインスレッド）を対象外にする前提だが、その前提の出どころは配布バイナリの入力スキーマという外部契約であり、将来これが崩れて本体まで巻き込んで止まった場合の逃げ道は `DEV_WORKFLOW_CONTEXT_TRIPWIRE=off` だけである（Bash に窓を残さない設計にしたぶん、本体が止まると後片付けの担い手も同時に失われるため）
+- **fail-open**: 測れない・閾値が不正のときは hook は締めの通知も拒否も出さず（PostToolUse で経過時間の通知が出る条件を満たすときは、その通知だけを出す）、`off` のときは何も出力しない（どれでも作業は止まらない）。途中計測が効かないだけで、再開前チェックは従来どおり働く。この hook は `agent_id` の有無で本体（メインスレッド）を対象外にする前提だが、その前提の出どころは配布バイナリの入力スキーマという外部契約であり、将来これが崩れて本体まで巻き込んで止まった場合の逃げ道は `DEV_WORKFLOW_CONTEXT_TRIPWIRE=off` だけである（Bash に窓を残さない設計にしたぶん、本体が止まると後片付けの担い手も同時に失われるため）
 
 モードが動かすのは役割の既定モデルと昇格上限だけで、1 ループの構造・トリップワイヤーは変えない。env のためセッション起動後の明示的な変更は次セッションから反映される（モード切替は週単位想定のため許容）。自動導出は [op:context-refresh](../../../references/develop-operations.md#op-context-refresh) の起動時処理 毎に更新される。
 

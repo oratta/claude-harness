@@ -140,9 +140,9 @@ develop のトークンしきい値を固定モデル ID と判断時の実測�
 
 ### Requirement: 文脈計測の上書きは呼出元の優先順位と正数条件を守る
 
-CLI は `--cap` > 文脈上限 env > モデル行 / fallback、hook は各文脈 env > モデル行 / fallback で解決しなければならない（MUST）。各呼出元は使う指標の env だけを渡し、CLI の有効な `--cap` は同 env を遮蔽する（MUST）。env は空白だけを未設定、前後空白付き ASCII 非負整数を有効とし、`--cap` は従来の ASCII 数字列だけとする（MUST）。CLI の 0 は有効、hook は cap / hard のどちらかが 0 なら stdout 空・exit 0 の fail-open とし（PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON・exit 0）、`hard <= cap` なら PreToolUse は拒否しない（MUST）。拒否しない場合の stdout は、再検証通知が無ければ空、あれば診断だけの JSON とする（診断の要件に従う）。
+CLI は `--cap` > 文脈上限 env > モデル行 / fallback、hook は各文脈 env > モデル行 / fallback で解決しなければならない（MUST）。各呼出元は使う指標の env だけを渡し、CLI の有効な `--cap` は同 env を遮蔽する（MUST）。env は空白だけを未設定、前後空白付き ASCII 非負整数を有効とし、`--cap` は従来の ASCII 数字列だけとする（MUST）。CLI の 0 は有効、hook は cap / hard のどちらかが 0 なら stdout 空・exit 0 の fail-open とし（PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON・exit 0）、`hard <= cap` なら PreToolUse は拒否しない（MUST）。拒否しない PreToolUse の stdout は、再検証通知が無ければ空、あれば診断だけの JSON とする（診断の要件に従う。PostToolUse の stdout は診断の要件の一覧に従い、経過時間の通知も並びうる）。
 
-守備範囲: 入力元は利用者の `--cap`・env と同梱表・共通処理。優先順位・形式・正数条件・大小関係の誤適用を拾う。再検証通知がある場合の stdout 例外は拒否・締めの境界を変えない。有効な `--cap 100` に隠れる不正 env `abc` や未使用指標の不正 env は許容する。入力の穴の完全封鎖は完了条件にしない。
+守備範囲: 入力元は利用者の `--cap`・env と同梱表・共通処理。優先順位・形式・正数条件・大小関係の誤適用を拾う。再検証通知や経過時間の通知がある場合の stdout 例外は拒否・締めの境界を変えない。有効な `--cap 100` に隠れる不正 env `abc` や未使用指標の不正 env は許容する。入力の穴の完全封鎖は完了条件にしない。
 
 #### Scenario: 有効な cap 引数は env を遮蔽する
 
@@ -167,7 +167,7 @@ CLI は `--cap` > 文脈上限 env > モデル行 / fallback、hook は各文脈
 #### Scenario: 大小関係と閾値ちょうどの判定を維持する
 
 - **WHEN** `hard <= cap` の状態で両 hook イベントを実行し、別途 `ctx == cap` と `ctx == hard` の境界も調べる。再検証が不要なモデルと、再検証通知が出るモデルの両方で行う
-- **THEN** 大小関係が逆なら PreToolUse は拒否せず exit 0 で、stdout は再検証不要なら空、再検証通知があれば診断だけの JSON（決定フィールドなし）になる。PostToolUse は cap 超で通知する（経過時間の通知・再検証通知があれば、上限超の通知 → 経過時間の通知 → 再検証通知の順に別段落で並べる）。cap / hard ちょうどではその閾値の通知 / 拒否をしない。再検証通知だけは境界でも出てよい
+- **THEN** 大小関係が逆なら PreToolUse は拒否せず exit 0 で、stdout は再検証不要なら空、再検証通知があれば診断だけの JSON（決定フィールドなし）になる。PostToolUse は cap 超で通知する（経過時間の通知・再検証通知があれば、上限超の通知 → 経過時間の通知 → 再検証通知の順に別段落で並べる）。cap / hard ちょうどではその閾値の通知 / 拒否をしない。再検証通知と、PostToolUse の経過時間の通知は、境界でも出てよい
 
 ### Requirement: 文脈計測の診断は既存 JSON と配布先の手順参照を保つ
 
