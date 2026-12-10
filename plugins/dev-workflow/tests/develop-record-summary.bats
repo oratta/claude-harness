@@ -7,6 +7,8 @@
 
 bats_require_minimum_version 1.5.0
 
+load ../../../tests/lib/git-isolate
+
 setup() {
   export LC_ALL=C.UTF-8
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -175,6 +177,7 @@ PY
 
 # テストの一時フォルダに 3 つの commit とタグ v1（2 つ目）を持つ git の作業ツリーを作る
 mkgit() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   G="${WORK}/g"
   git init -q -b main "$G"
   for i in 1 2 3; do
