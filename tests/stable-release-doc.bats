@@ -12,8 +12,13 @@ setup() {
 }
 
 @test "README quickstart marketplace add line ends with #stable" {
-  run grep -E '^/plugin marketplace add oratta/claude-harness#stable$' "$README"
+  run awk '
+    /^## クイックスタート[[:blank:]]*$/ { quickstart = 1; next }
+    quickstart && /^##+([[:blank:]]|$)/ { exit }
+    quickstart && /^\/plugin marketplace add oratta\/claude-harness([#[:blank:]]|$)/ { print }
+  ' "$README"
   [ "$status" -eq 0 ]
+  [ "$output" = '/plugin marketplace add oratta/claude-harness#stable' ]
 }
 
 @test "README tells users to turn on auto update for the marketplace" {

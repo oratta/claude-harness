@@ -8,12 +8,16 @@
 - タグ名は `stable-YYYYMMDD`（打った日の UTC の日付）。同じ日にもう 1 本打つなら末尾に `-2`、`-3`。
 - stable とタグは同じコミットを指す。公開は 1 回の `git push --atomic` で行い、片方だけ届く状態を作らない。
 
+`candidate` に候補の確定済みコミット SHA（C）、`tag` に公開するタグ名（`stable-YYYYMMDD`）を入れる。初回の組は `f6632ef0f14071a49cc71ee5a9e95bb79c2dbaaf` と `stable-20261210`。
+
 ```bash
-git fetch origin --tags
-git tag stable-YYYYMMDD <候補のコミット C>
-git push --atomic origin <C>:refs/heads/stable refs/tags/stable-YYYYMMDD
-git ls-remote origin refs/heads/stable refs/tags/stable-YYYYMMDD   # 2 行とも C と一致することを確かめる
+git fetch origin --tags &&
+git tag --no-sign "$tag" "$candidate" &&
+git push --atomic origin "$candidate:refs/heads/stable" "refs/tags/$tag" &&
+git ls-remote origin refs/heads/stable "refs/tags/$tag"
 ```
+
+途中で失敗したらその場で止める。同名タグで止まった場合は `git rev-parse --verify "refs/tags/$tag"` でタグが直接指す SHA を確認する。候補 SHA と一致し、リモートに同名タグがないことを確認できた場合だけ、主が同じ atomic push と公開後の確認から再開できる。リモートに同名タグがあれば、stable とタグの 2 行が候補 SHA に一致するかを確認する。ローカルまたはリモートの SHA が異なる場合や照会に失敗した場合は、公開を止める。公開後の `ls-remote` の 2 行が候補 SHA と一致することを確かめる。
 
 stable は fast-forward のみで進める（force しない）。結果の `ls-remote` は PR 本文かタグのコメントに貼る。
 
@@ -28,7 +32,16 @@ stable は fast-forward のみで進める（force しない）。結果の `ls-
 - 条件 1: `git rev-list --count <前>..C`（squash マージなので 1 件 = 1 PR）が 20 以上。
 - 条件 2（トークンと周回）: 実装の行数の帯どうしで、今の期間の総トークンの中央値と PR レビュー（周回）の中央値が、前の期間の 1.10 倍以下。指標ごと・帯ごとに比べ、有効件数（表の「本数 − 欠測 n」）が両方の期間で 3 以上のものだけを比べる。足りない帯・指標は「比較なし」。
 - 条件 3（直しと発言）: 帯ごとに、マージ後の直しは「合計 ÷ 有効件数」、主の発言は中央値が、前の期間以下（許容幅なし）。マージ後の直しはマージから 14 日たたないと欠測で、有効件数に入らない。足りなければ「比較なし」。
-- 条件 4（未解決の不具合）: `gh issue list -R oratta/claude-harness --label bug --state open --limit 1000` の全件を主に並べ、1 件ずつ「stable に影響する」「影響しない」を主が決める。「影響する」が 0 件なら満たす。結果は理由つきでタグのコメントに残す。次のタグでは、前に「影響しない」と決めたものは並べ直さず、新しく増えたものだけ決める。
+- 条件 4（未解決の不具合）: 次のコマンドで open の `bug` の全件を取り、主に並べる。1 件ずつ「stable に影響する」「影響しない」を主が決める。「影響する」が 0 件なら満たす。結果は理由つきでタグのコメントに残す。
+
+  ```bash
+  bugs=$(gh api --paginate \
+    'repos/oratta/claude-harness/issues?state=open&labels=bug&per_page=100' \
+    --jq '.[] | select(has("pull_request") | not) | [.number, .title, .html_url] | @tsv') &&
+  printf '%s\n' "$bugs"
+  ```
+
+  全ページの取得に成功した一覧を使う。取得が途中で失敗したら条件 4 の判定を止め、取得をやり直す。取得成功時に限り空の一覧を 0 件と読む。初回も同じ取得方法を使い、前のタグで日付を絞らない。次回以降は、前に「影響しない」と決めたものを一覧から照合して除き、新しく増えたものだけ決める。
 
 条件 2・3 は、比べられた帯・指標が 1 つも無ければ全体を「比較なし」、1 つでも比べられて悪化があれば満たさない。比べられた分がすべて悪化なしなら満たす。集計が失敗して表が出ないとき（rev を解けない・gh で読めない）は「満たさない」で、打たない。「比較なし」とは区別する。
 
@@ -50,7 +63,7 @@ python3 plugins/dev-workflow/scripts/develop-record-summary.py --repo oratta/cla
 
 1 つ目のタグの期間は、実績に版（`harness_sha`）が入る前なので版で切れない。基準期間を日付で決める: `--since 2026-11-12 --until 2026-12-09`（28 日間）。値は主が決め直してよい。基準期間の記録には主の発言（`owner_messages`）が無く、2 つ目のタグでは主の発言だけ「比較なし」になる。
 
-2 つ目のタグの期間は `--harness-from stable-20261210 --harness-to C^ --since 2026-12-10`。基準期間と同じ記録が両方に入らないよう `--since` を併用する。2 つ目の期間を前の期間として使うときも、同じ `--since 2026-12-10` を付ける。3 つ目以降は、前の期間も版の範囲で採り、5 つの指標すべてを比べる。
+2 つ目のタグの期間は `--harness-from stable-20261210 --harness-to C^ --since <基準期間の --until の UTC 翌日>` で採る。基準期間の終了日が `2026-12-09` なら、開始日は `2026-12-10`。主が基準期間の終了日を決め直したら、この開始日も UTC の翌日に更新する。2 つ目の期間を判定したときの開始日を記録し、3 つ目の判定でその期間を再集計するときも同じ `--since` を付ける。基準期間と同じ記録が両方に入らないよう `--since` を併用する。3 つ目以降は、前の期間も版の範囲で採り、5 つの指標すべてを比べる。
 
 ## 戻し方
 
