@@ -793,10 +793,10 @@ JSON
   [ -z "$output" ]
 }
 
-@test "pr-token guard: only <N>.json whose record is N is used as the input file" {
+@test "pr-token guard: an input file whose record differs from its file name is not used" {
   guard_setup 400
-  # 番号 288 を numbers に持つ別の記録先の入力ファイル（999.json）は読まない
-  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 999 --number 288 --session-records "$SESSIONS" ) >/dev/null
+  # 別の記録先の入力ファイル（999.json。numbers に 288 を持たない）
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 999 --session-records "$SESSIONS" ) >/dev/null
   # 名前は 288.json でも中の record が 288 でなければ読まない
   cp "$REPO/.git/dev-workflow/pr-token-inputs/999.json" "$REPO/.git/dev-workflow/pr-token-inputs/288.json"
   guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
@@ -804,6 +804,58 @@ JSON
   grep -q 'issues/288/comments' "$WORK/gh.log"
   # 入力ファイルを使わないので外部の session-records は渡らず、合計は上限の内側
   [ "$status" -eq 0 ]
+}
+
+@test "pr-token guard: a PR number registered in the record's input file is measured against the record" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"G: gate for PR #400","prompt":"x"}'
+  # 400.json は無いが、288.json の numbers に 400 があるので記録先 #288 の上限 400 で測り、合計 416 で止まる
+  [ "$status" -eq 2 ]
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+}
+
+@test "pr-token guard: a number registered under two records is treated as unmeasurable" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 999 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"G: gate for PR #400","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF '288' <<<"$output"
+  grep -qF '999' <<<"$output"
+}
+
+@test "pr-token guard: without gh on PATH, it passes and adds the reason to the context" {
+  guard_setup 400
+  mkdir -p "$WORK/nogh"
+  for t in git python3 bash; do
+    printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v "$t")" > "$WORK/nogh/$t"
+    chmod +x "$WORK/nogh/$t"
+  done
+  ! PATH="$WORK/nogh" command -v gh >/dev/null || return 1
+  printf '{"tool_name":"Agent","tool_input":{"description":"W: impl for #288","prompt":"x"},"cwd":"%s","transcript_path":"%s"}' "$REPO" "$WORK/main.jsonl" > "$WORK/payload.json"
+  run --separate-stderr env PATH="$WORK/nogh" bash "$G/scripts/pr-token-guard.sh" < "$WORK/payload.json"
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'additionalContext' <<<"$output"
+}
+
+@test "pr-token guard: SendMessage with an unreadable transcript passes and adds the reason to the context" {
+  guard_setup 400
+  [ ! -e "$WORK/main.jsonl" ]
+  guard_run SendMessage '{"to":"W-1","message":"続けて"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'W-1' <<<"$output"
+}
+
+@test "pr-token guard: SendMessage to a name with no Agent call in a readable transcript passes without context" {
+  guard_setup 400
+  echo '{"type":"user"}' > "$WORK/main.jsonl"
+  guard_run SendMessage '{"to":"W-1","message":"続けて"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 @test "pr-token guard: an input file whose repo differs from gh repo view is treated as unmeasurable" {

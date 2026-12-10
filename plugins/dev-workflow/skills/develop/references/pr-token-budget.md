@@ -29,7 +29,7 @@ scripts/pr-token-inputs.sh --repo <owner>/<repo> --record <記録先番号> [--n
   [--codex-home <account 対応表の各 CODEX_HOME>]... [--session-records <外部 JSONL>]
 ```
 
-hook は description の番号 N ごとに `<N>.json` だけを見て、中の `record` が N と一致する入力ファイルがあれば、その `numbers` の全部を集計に、`record` の最新の `PR トークン上限:`（投稿者が OWNER・MEMBER・COLLABORATOR のもの。番号から読むときも同じ）を `--cap` に（無ければ `--cap` を省き、下の解決順に任せる）、`repo`・`codex_homes`・`session_records` をそのまま使う（`repo` が `gh repo view` の値と違えば測れない扱い）。無ければ repo を `gh repo view` で解決し（できなければ測れない扱い）、description の全番号を集計に、上限は `(#N)` の番号、番号が 1 つならその番号、括弧なしで 2 つ以上なら上限のコメントのある番号の最新値の最小から読み、`codex_homes` は既定だけで session-records は渡さない。例: `G: gate for PR #400 (#288)` は #400 と #288 を合計し、上限は #288 から読む。
+hook は入力ファイルを 2 段で探す。まず description の番号 N ごとに `<N>.json` を見て中の `record` が N と一致するものを、無ければ同じディレクトリの `<数字>.json` のうちファイル名と `record` が一致し `numbers` に description のどれかの番号があるものを集め、記録先がちょうど 1 つならそれを使う（2 つ以上なら測れない扱い）。使う入力ファイルがあれば、その `numbers` の全部を集計に、`record` の最新の `PR トークン上限:`（投稿者が OWNER・MEMBER・COLLABORATOR のもの。番号から読むときも同じ）を `--cap` に（無ければ `--cap` を省き、下の解決順に任せる）、`repo`・`codex_homes`・`session_records` をそのまま使う（`repo` が `gh repo view` の値と違えば測れない扱い）。無ければ repo を `gh repo view` で解決し（できなければ測れない扱い）、description の全番号を集計に、上限は `(#N)` の番号、番号が 1 つならその番号、括弧なしで 2 つ以上なら上限のコメントのある番号の最新値の最小から読み、`codex_homes` は既定だけで session-records は渡さない。例: `G: gate for PR #400 (#288)` は #400 と #288 を合計し、上限は #288 から読む。
 
 **hook の守備範囲**: 守らないものは、入力ファイルを書く前・書き忘れたあとの、既定以外の CODEX_HOME の Codex 消費と外部 session-records の消費（その間は上限を超えても通しうる）と、description に番号を書かずに起こしたサブエージェントと、サブエージェントが入力ファイルを意図して書き換えること（協力的なエージェントの書き間違いは拾う）。未知の入力をすべて塞ぐことを完了条件にしない。
 
