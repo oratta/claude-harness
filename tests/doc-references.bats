@@ -9,8 +9,11 @@
 #   - plugins/<プラグイン>/ の下（changes/・CHANGELOG.md・evals/ の下を除く。過去の記録とお題）
 #   - rules/*.md
 #   - CLAUDE.md
-# 対象の参照: コードフェンスの外の Markdown リンク `[…](<参照先>)` のうち、スキーム付き
-# （https: 等）を除いたもの。
+# 対象の参照: コードフェンスとインラインコードの外の Markdown のインラインリンク
+# `[…](<参照先> "タイトル")` の行き先のうち、スキーム付き（https: 等）を除いたもの。
+# 行き先は `<…>` で囲んだ形、バックスラッシュのエスケープ、対応の取れた丸括弧、任意の
+# タイトルを読み分けて取り出す。コードフェンスは開いたときの文字（` か ~）と本数を覚え、
+# 同じ文字で開き以上の本数だけの行で閉じる。参照リンク（`[…][…]` と定義）は見ない。
 #   - パスのあるリンクは、リンク元のファイルのあるディレクトリから解決して実在すること
 #   - `#op-<名前>` が付いたリンクは、解決先のファイルに `<a id="op-<名前>"></a>` があること
 #   - パスが無く `#op-<名前>` だけのリンクは、リンク元のファイルの中にその見出しがあること
@@ -64,9 +67,116 @@ def in_scope(rel):
         return True
     return False
 
-LINK = re.compile(r'\]\(([^)\s]+)\)')
 SCHEME = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
-FENCE = re.compile(r'^\s*(```|~~~)')
+FENCE_OPEN = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
+PUNCT = set('!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~')
+
+def fence_open(line):
+    # 開きのフェンスなら (文字, 本数)、そうでなければ None。` のフェンスの情報文字列に ` は置けない
+    m = FENCE_OPEN.match(line)
+    if not m:
+        return None
+    run, rest = m.group(1), m.group(2)
+    if run[0] == '`' and '`' in rest:
+        return None
+    return run[0], len(run)
+
+def fence_closes(line, fence):
+    ch, n = fence
+    m = re.match(r'^ {0,3}(' + re.escape(ch) + r'{' + str(n) + r',})[ \t]*$', line)
+    return m is not None
+
+def backtick_run(line, i):
+    j = i
+    while j < len(line) and line[j] == '`':
+        j += 1
+    return j - i
+
+def parse_destination(line, i):
+    # line[i] は `](` の `(` の次。リンクとして読めたら (行き先, 閉じ括弧の次の位置)、読めなければ None
+    n = len(line)
+    while i < n and line[i] in ' \t':
+        i += 1
+    dest = []
+    if i < n and line[i] == '<':
+        i += 1
+        while i < n and line[i] != '>':
+            c = line[i]
+            if c == '<':
+                return None
+            if c == '\\' and i + 1 < n and line[i + 1] in PUNCT:
+                dest.append(line[i + 1]); i += 2; continue
+            dest.append(c); i += 1
+        if i >= n:
+            return None
+        i += 1
+    else:
+        depth = 0
+        while i < n:
+            c = line[i]
+            if c == '\\' and i + 1 < n and line[i + 1] in PUNCT:
+                dest.append(line[i + 1]); i += 2; continue
+            if c in ' \t' or ord(c) < 0x20:
+                break
+            if c == '(':
+                depth += 1
+            elif c == ')':
+                if depth == 0:
+                    break
+                depth -= 1
+            dest.append(c); i += 1
+        if depth != 0:
+            return None
+    j = i
+    while j < n and line[j] in ' \t':
+        j += 1
+    if j < n and line[j] != ')' and j > i:
+        close = {'"': '"', "'": "'", '(': ')'}.get(line[j])
+        if close is None:
+            return None
+        j += 1
+        while j < n and line[j] != close:
+            j += 2 if line[j] == '\\' else 1
+        if j >= n:
+            return None
+        j += 1
+        while j < n and line[j] in ' \t':
+            j += 1
+    if j >= n or line[j] != ')':
+        return None
+    return ''.join(dest), j + 1
+
+def link_targets(line):
+    # インラインコードの外にある `](` から始まるインラインリンクの行き先を順に返す
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if c == '\\':
+            i += 2; continue
+        if c == '`':
+            k = backtick_run(line, i)
+            j = i + k
+            end = None
+            while j < n:
+                if line[j] == '`':
+                    k2 = backtick_run(line, j)
+                    if k2 == k:
+                        end = j + k2
+                        break
+                    j += k2
+                else:
+                    j += 1
+            i = end if end is not None else i + k
+            continue
+        if c == ']' and line.startswith('](', i):
+            got = parse_destination(line, i + 2)
+            if got:
+                yield got[0]
+                i = got[1]
+                continue
+            i += 2
+            continue
+        i += 1
 
 def anchors_of(path, cache={}):
     if path not in cache:
@@ -84,18 +194,20 @@ for rel in sorted(listed_files()):
     src = os.path.join(root, rel)
     if not os.path.isfile(src):
         continue
-    in_fence = False
+    fence = None
     with open(src, encoding='utf-8') as fh:
         lines = fh.read().split('\n')
     for no, line in enumerate(lines, 1):
-        if FENCE.match(line):
-            in_fence = not in_fence
+        if fence:
+            if fence_closes(line, fence):
+                fence = None
             continue
-        if in_fence:
+        opened = fence_open(line)
+        if opened:
+            fence = opened
             continue
-        for m in LINK.finditer(line):
-            target = m.group(1)
-            if SCHEME.match(target):
+        for target in link_targets(line):
+            if not target or SCHEME.match(target):
                 continue
             path, _, anchor = target.partition('#')
             if path:
@@ -149,46 +261,101 @@ PY
   [ "$status" -eq 0 ] || return 1
 }
 
-@test "a link to a missing path fails with the file and the link" {
-  local f="plugins/dev-workflow/skills/develop/references/roles/worker/common.md"
+# 検査用のリンク元とリンク先。既存の手順書の文に頼らず、一時コピーの中に作る。
+REF_DIR="plugins/dev-workflow/references"
+SRC_FIX="$REF_DIR/zz-doc-ref-src.md"
+DST_FIX="$REF_DIR/zz-doc-ref-dst.md"
+SAME_FIX="$REF_DIR/develop-providers/claude.md"
+
+# make_cross_fixture — 別のファイルを指す正常なリンクを一時コピーに作り、通ることを確かめる
+make_cross_fixture() {
   make_copy
-  replace_in "$COPY/$f" '](../../../../../references/develop-operations.md#op-role-start)' \
-    '](../../../../../references/no-such-file.md#op-role-start)'
+  printf '%s\n' '# dst' '<a id="op-doc-ref-fixture"></a>' > "$COPY/$DST_FIX"
+  printf '%s\n' '# src' 'see [fixture](zz-doc-ref-dst.md#op-doc-ref-fixture).' > "$COPY/$SRC_FIX"
+  run check_doc_refs "$COPY"
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+# make_same_fixture — 同じファイルの中を指す正常なリンクと見出しを Claude 対応表のコピーに足し、通ることを確かめる
+make_same_fixture() {
+  make_copy
+  printf '\n%s\n%s\n' '<a id="op-doc-ref-fixture"></a>' 'see [fixture](#op-doc-ref-fixture).' >> "$COPY/$SAME_FIX"
+  run check_doc_refs "$COPY"
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "a link to a missing path fails with the file and the link" {
+  make_cross_fixture || return 1
+  replace_in "$COPY/$SRC_FIX" '](zz-doc-ref-dst.md#' '](zz-doc-ref-no-such.md#'
   run check_doc_refs "$COPY"
   echo "$output"
   [ "$status" -eq 1 ] || return 1
-  case "$output" in *"$f:"*"no-such-file.md#op-role-start"*) ;; *) return 1 ;; esac
+  case "$output" in *"$SRC_FIX:"*"zz-doc-ref-no-such.md#op-doc-ref-fixture"*) ;; *) return 1 ;; esac
 }
 
 @test "a link to a missing op anchor in another file fails" {
-  local f="plugins/dev-workflow/skills/develop/references/roles/worker/common.md"
-  make_copy
-  replace_in "$COPY/$f" 'develop-operations.md#op-role-start)' 'develop-operations.md#op-role-start-missing)'
+  make_cross_fixture || return 1
+  replace_in "$COPY/$SRC_FIX" '#op-doc-ref-fixture)' '#op-doc-ref-fixtur)'
   run check_doc_refs "$COPY"
   echo "$output"
   [ "$status" -eq 1 ] || return 1
-  case "$output" in *"$f:"*"#op-role-start-missing"*) ;; *) return 1 ;; esac
+  case "$output" in *"$SRC_FIX:"*"zz-doc-ref-dst.md#op-doc-ref-fixtur"*) ;; *) return 1 ;; esac
 }
 
 @test "a same-file op anchor link without its anchor fails" {
-  local f="plugins/dev-workflow/references/develop-providers/claude.md"
-  make_copy
-  grep -q '](#op-context-refresh)' "$COPY/$f"
-  replace_in "$COPY/$f" '<a id="op-context-refresh"></a>' ''
+  make_same_fixture || return 1
+  replace_in "$COPY/$SAME_FIX" '<a id="op-doc-ref-fixture"></a>' ''
   run check_doc_refs "$COPY"
   echo "$output"
   [ "$status" -eq 1 ] || return 1
-  case "$output" in *"$f:"*"#op-context-refresh"*) ;; *) return 1 ;; esac
+  case "$output" in *"$SAME_FIX:"*"#op-doc-ref-fixture"*) ;; *) return 1 ;; esac
 }
 
 @test "a same-file op anchor link to a misspelled name fails" {
-  local f="plugins/dev-workflow/references/develop-providers/claude.md"
-  make_copy
-  replace_in "$COPY/$f" '](#op-context-refresh)' '](#op-context-refresh-missing)'
+  make_same_fixture || return 1
+  replace_in "$COPY/$SAME_FIX" '](#op-doc-ref-fixture)' '](#op-doc-ref-fixtur)'
   run check_doc_refs "$COPY"
   echo "$output"
   [ "$status" -eq 1 ] || return 1
-  case "$output" in *"$f:"*"#op-context-refresh-missing"*) ;; *) return 1 ;; esac
+  case "$output" in *"$SAME_FIX:"*"#op-doc-ref-fixtur"*) ;; *) return 1 ;; esac
+}
+
+@test "a link with a title is resolved by its destination" {
+  make_copy
+  printf '%s\n' '[x](missing.md "title")' > "$COPY/$SRC_FIX"
+  run check_doc_refs "$COPY"
+  echo "$output"
+  [ "$status" -eq 1 ] || return 1
+  case "$output" in *"$SRC_FIX:1: missing.md"*) ;; *) return 1 ;; esac
+}
+
+@test "an angle-bracket destination and links in inline code are read correctly" {
+  make_copy
+  printf '%s\n' 'exists' > "$COPY/$REF_DIR/exists.md"
+  printf '%s\n' '[x](<exists.md>)' '`[x](missing.md)`' '`` a ` [x](missing.md) ``' > "$COPY/$SRC_FIX"
+  run check_doc_refs "$COPY"
+  echo "$output"
+  [ "$status" -eq 0 ] || return 1
+}
+
+@test "a longer fence is not closed by a shorter fence inside it" {
+  make_copy
+  printf '%s\n' '````' '```' '[x](missing-in-fence.md)' '```' '````' > "$COPY/$SRC_FIX"
+  run check_doc_refs "$COPY"
+  echo "$output"
+  [ "$status" -eq 0 ] || return 1
+}
+
+@test "a backtick fence is not closed by a tilde line and links after it are checked" {
+  make_copy
+  printf '%s\n' '```' '~~~' '[x](missing-in-fence.md)' '```' '[y](missing-after-fence.md)' > "$COPY/$SRC_FIX"
+  run check_doc_refs "$COPY"
+  echo "$output"
+  [ "$status" -eq 1 ] || return 1
+  case "$output" in *"$SRC_FIX:5: missing-after-fence.md"*) ;; *) return 1 ;; esac
+  case "$output" in *"missing-in-fence.md"*) return 1 ;; esac
 }
 
 @test "stale links in change records and openspec changes do not fail" {
