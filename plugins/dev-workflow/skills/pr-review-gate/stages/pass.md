@@ -108,17 +108,26 @@ REC=${ISSUE:-$N}   # 記録先の番号: issue 参照があればその issue、
 # jq の ^ $ は行頭・行末に掛からない（文字列全体の先頭・末尾）ので、1 行目を split で切り出してから照合する。
 # コメントは 30 件でページが切れるので --paginate --slurp で全ページを取り（--slurp は --jq と併用不可なので jq へパイプ）、add で 1 配列にしてから「最新 1 件」を選ぶ
 gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様化判断: (する|しない)$"))] | last | .body | split("\n")[0]'
-gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様レビュー: (APPROVE|REQUEST_CHANGES)$"))] | last | .body | split("\n")[0]'
-# 2 つ目の出力が「仕様レビュー: APPROVE」ちょうどであること（最新のレビュー結果が正。古い APPROVE の後に REQUEST_CHANGES が出ていれば不合格）
+# 仕様レビューは APPROVE・REQUEST_CHANGES・省略の 3 種の中の最新 1 件の本文を取る（コメントが無ければ空文字列で exit 0）
+SR=$(gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様レビュー: (APPROVE|REQUEST_CHANGES|省略)$"))] | (last // {body: ""}) | .body') || SR=""
+# 合否: SR の 1 行目が「仕様レビュー: APPROVE」なら可。「仕様レビュー: 省略」で 2 行目が理由つき、かつ差分のファイルが MERGE_CONDITION に 1 件も当たらなければ可。それ以外（REQUEST_CHANGES・空・取得失敗・理由なし）は不可
+MC=$(gh api "repos/$R/contents/.github/workflows/auto-merge.yml?ref=$(gh api repos/$R/pulls/$N --jq .base.ref)" --jq .content 2>/dev/null | base64 -d 2>/dev/null | grep -oE "MERGE_CONDITION='[^']+'" | head -1 | cut -d"'" -f2); MC=${MC:-'^\.github/workflows/'}
+SR1=$(printf '%s\n' "$SR" | sed -n 1p); SR2=$(printf '%s\n' "$SR" | sed -n 2p)
+if [ "$SR1" = "仕様レビュー: APPROVE" ]; then echo SR_OK
+elif [ "$SR1" = "仕様レビュー: 省略" ] && printf '%s\n' "$SR2" | grep -qE '^理由: *[^ ]' \
+  && ! gh api --paginate repos/$R/pulls/$N/files --jq '.[] | .filename, (.previous_filename // empty)' | grep -qiE "$MC"; then echo SR_OK
+else echo SR_NG; fi
 bash <plugin>/scripts/spec-touch-check.sh $R $N   # SPEC_TOUCH / OPENSPEC_DIFF / SHEET_DIFF / 触れた規範パス。終了コード 2 = 規範パスに触れて openspec 差分なし（「しない」の照合に使う）
 DEC=$(gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[] | select(.body | split("\n")[0] | test("^仕様化判断: (する|しない)$"))] | last | .body')
 ```
 
 | 記録先（issue、無ければ PR 自身）の記録 | 合格に必要な状態 |
 |---|---|
-| `仕様化判断: する` | シナリオの流れ。`openspec/` の差分の有無は見ない（変更フォルダを作らない）。記録先の最新の `仕様レビュー:` コメントが `APPROVE`（古い APPROVE の後に REQUEST_CHANGES があれば不可）、仕様宣言がシナリオの形（`declarations.md` 3-b）、今の HEAD（40 桁）を `対象 HEAD:` に持つ最新の `変えるテストの確認: 一致` の PR コメントがあること。下のコマンドで確かめる |
+| `仕様化判断: する` | シナリオの流れ。`openspec/` の差分の有無は見ない（変更フォルダを作らない）。記録先の最新の `仕様レビュー:` が `APPROVE` か理由つきの `省略`（下の段落。後に REQUEST_CHANGES があれば不可）、仕様宣言がシナリオの形（`declarations.md` 3-b）、今の HEAD（40 桁）を `対象 HEAD:` に持つ最新の `変えるテストの確認: 一致` の PR コメントがあること。下のコマンドで確かめる |
 | `仕様化判断: しない` | 仕様宣言は「変更なし＋理由」形。PR に `openspec/` 差分が**無い**こと（差分があれば「しない」と矛盾＝合格しない。判断を「する」に取り直すか差分を外す）。`spec-touch-check.sh` が終了コード 2 なら、理由に規範パス接触への言及があること |
 | 記録なし | **合格しない**。今から判断して記録先に `仕様化判断:` を投稿する（「する」なら仕様化・仕様レビューからやり直す）。issue が無い PR に限り PR 自身のコメントに同書式で記録してよい（`gh api -X POST repos/$R/issues/$REC/comments`） |
+
+仕様レビューの条件は上の `SR_OK` / `SR_NG` で決める。`SR` は `APPROVE`・`REQUEST_CHANGES`・`省略` の 3 種の中の最新 1 件で、最新が `仕様レビュー: 省略` なら 2 行目の `理由:` の行があり、差分のファイル（改名前の名前を含む）が base ブランチの auto-merge.yml の MERGE_CONDITION（無ければ `^\.github/workflows/`）に 1 件も当たらないときだけ可（SACRED だけなら拒まない）。REQUEST_CHANGES・空・取得失敗・理由なしは合格させない。
 
 シナリオの流れの判定と確認は、上の照合のコマンドとは別に次で行う（`SCN` が 1 以上なら `仕様化判断: する` の行で照合する）:
 
@@ -129,7 +138,7 @@ DEC=$(gh api --paginate --slurp repos/$R/issues/$REC/comments | jq -r 'add | [.[
 
 最後のコメントの 1 行目が `変えるテストの確認: 一致`、2 行目が `対象 HEAD: $HEAD_NOW` と一致しなければ合格しない（確認は `stages/prepare-scenario.md` が投稿する。HEAD が動いたら前提確認からやり直す）。`SHEET_DIFF=no` は、仕様宣言が `足す決まりなし — 理由:` の形のときだけ通す。
 
-**シナリオの流れの合格判定の守備範囲**: 想定する入力は記録先と PR のコメントで、W・R1・G が書く。拾いたい誤りは、R1 の APPROVE か今の HEAD の `変えるテストの確認: 一致` が無いまま通すこと。通ることを許す入力は、`足す決まりなし` の理由の妥当性と、宣言の紙の一覧と実際の差分の一致で、これらはレビュアーが読む。穴を塞ぎ切ることを完了条件にしない。
+**シナリオの流れの合格判定の守備範囲**: 想定する入力は記録先と PR のコメント（`仕様レビュー: 省略` は本体、APPROVE は R1 か本体の代理投稿）と差分のファイル一覧。拾いたい誤りは、APPROVE か理由つきの省略か今の HEAD の `変えるテストの確認: 一致` が無いまま通すこと、`理由:` の無い省略、省略のあとの REQUEST_CHANGES、MERGE_CONDITION に触れる PR の省略。通ることを許す入力は、層の間の契約や課金・法務に触れる省略（ファイル名で決まらない）、理由の妥当性、宣言の紙の一覧と差分の一致で、これらはレビュアーが読む。穴を塞ぎ切ることを完了条件にしない。
 
 **`needs-approval` が付いていないことを、Ready 化より前に確認する。** auto-merge は `needs-approval` を
 BLOCKING_LABELS に含むため無審査マージにはならないが、**passed と併存すると

@@ -42,7 +42,7 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
 @test "step 3: both forms (updated / no-change with reason) are templated" {
   step3 | grep -q '仕様: シナリオの流れ — 紙'
   step3 | grep -q '仕様: 変更なし'
-  step3 | grep -q '仕様レビュー: APPROVE'
+  step3 | grep -qF '仕様レビュー: <APPROVE | 省略>'
   step3 | grep -qE '変更なし.*理由'
   if step3 | grep -qE '仕様: 更新した|archive 済み'; then echo "step 3 still has the updated-change form"; return 1; fi
 }
@@ -89,7 +89,9 @@ fixture_pages() {
   prog="$(jq_prog '仕様レビュー')"
   [ -n "$prog" ]
   out="$(fixture_pages | jq -r "$prog")"
-  [ "$out" = "仕様レビュー: REQUEST_CHANGES" ]
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = "仕様レビュー: REQUEST_CHANGES" ]
+  out="$(printf '[[{"body":"仕様レビュー: APPROVE"}],[{"body":"仕様レビュー: 省略\\n理由: x"}]]' | jq -r "$prog")"
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = "仕様レビュー: 省略" ]
 }
 
 @test "step 5 jq: decision picks the latest exact-format comment across pages" {
@@ -132,10 +134,10 @@ fixture_pages() {
 step1() { awk '/^### 1\. /{f=1} /^### 2\. /{f=0} f' "$PREPARE"; }
 
 # 指定した手順の fenced bash ブロックのうち ISSUE= を含むものから、実行対象の行だけを抜く
-# （説明コメント行と <plugin> プレースホルダを含む spec-touch-check 行は除く）
+# （説明コメント行と <plugin> プレースホルダを含む spec-touch-check 行は除く。if/elif/else/fi と継続行は残す）
 issue_block_cmds() {
   "$1" | awk '/^ *```bash/{f=1; b=""; next} /^ *```/{ if (f && b ~ /ISSUE=/) printf "%s", b; f=0; next } f{ b = b $0 "\n" }' \
-    | grep -E '^ *(ISSUE=|REC=|gh api|if \[)'
+    | grep -vE '^ *#|<plugin>'
 }
 
 install_fake_gh() {
@@ -186,7 +188,7 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
   install_fake_gh
   out="$(run_step_cmds step5 'Refs #7 の続き')"
   [ "$(printf '%s\n' "$out" | sed -n 1p)" = "仕様化判断: しない" ]
-  [ "$(printf '%s\n' "$out" | sed -n 2p)" = "仕様レビュー: REQUEST_CHANGES" ]
+  [ "$(printf '%s\n' "$out" | sed -n 2p)" = "SR_NG" ]   # 最新が REQUEST_CHANGES なので不可
   grep -q 'repos/o/r/issues/7/comments' "$GH_LOG"
   ! grep -q 'repos/o/r/issues/42/comments' "$GH_LOG" || return 1
 }
