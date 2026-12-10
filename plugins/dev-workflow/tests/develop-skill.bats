@@ -777,14 +777,11 @@ refute() {
 
 # --- PR トークン上限（#288。spec: dev-workflow-pr-token-budget） ---
 
-@test "token budget: SKILL.md has one section that measures before every spawn / SendMessage / Codex delegation" {
+@test "token budget: main runs the measure before Codex delegation (spawn / SendMessage are measured by the hook)" {
   s="$(develop_procedures)"
   [ -n "$s" ] || { echo "no PR トークン上限 section"; return 1; }
   grep -qF 'scripts/pr-token-measure.sh' <<<"$s"
-  grep -q 'spawn する直前' <<<"$s"
-  grep -q 'op:role-resume.*で再開する直前' <<<"$s"
   grep -q 'Codex executor へ委譲する直前' <<<"$s"
-  grep -q '役割と executor を問わず毎回' <<<"$s"
   # 1 ループの工程から参照されている
   sed -n '/^## 1 ループ/,/^## モデル/p' "$SKILL" | grep -q 'references/pr-token-budget.md'
 }
