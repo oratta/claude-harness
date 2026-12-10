@@ -4,6 +4,7 @@
 #
 #   通知     DEV_WORKFLOW_CONTEXT_CAP（既定 150000）超  → PostToolUse で additionalContext を出す
 #   強制停止 DEV_WORKFLOW_CONTEXT_HARD_CAP（既定 220000）超 → PreToolUse で編集系を deny する
+#   経過時間 最初の起動から 10 分の区切りごとに一度 → PostToolUse で additionalContext を出す（#2078）
 #   全解除   DEV_WORKFLOW_CONTEXT_TRIPWIRE=off
 #
 # 理由: 本体が SendMessage で再開する直前にしか測られないので、1 起動の中で膨らむぶんは
@@ -21,7 +22,7 @@
 #   対象トランスクリプトの最後の assistant レコードの
 #   input_tokens + cache_creation_input_tokens + cache_read_input_tokens
 #
-# fail-open: 判定できないときは何も出力せず exit 0。この hook は install 先の全セッションで
+# fail-open: 判定できないときは何も出力せず exit 0（PostToolUse で経過時間の通知があればそれだけを出す）。この hook は install 先の全セッションで
 # 発火するので、判定を失敗させて全ユーザーのツール実行を止めてはならない。
 set -uo pipefail
 
@@ -58,23 +59,38 @@ fi
 # -I（隔離モード）で起動し、PYTHON* の環境変数・ユーザー site・カレントディレクトリを検索パスに使わない。
 PY_SRC=""
 IFS= read -r -d '' PY_SRC <<'PY' || true
-import importlib.util, json, os, sys, time
+import datetime, fcntl, importlib.util, json, os, stat, sys, tempfile, time
 from pathlib import Path
 sys.dont_write_bytecode = True
 
 TAIL = 256 * 1024        # 末尾だけ読む。環境変数化しない（design Decision 5）
 ENTRY_BUDGET = 200       # 探索で走査するディレクトリエントリの上限
 SCAN_SEC = 0.020         # 探索に費やす時間の上限
+ELAPSED_SLOT_SEC = 600   # 経過時間を見せる区切り（10 分）。環境変数化しない（#2078）
 
+# 上限超の通知。2 行目（強制停止の線）は hard と計測値で 3 通りに書き分ける（#2078）。
+# 拒否の予告は hard > cap かつ計測値 > hard のときだけ（拒否の境界は PreToolUse の ctx > hard のまま）。
 NOTIFY = (
     "[dev-workflow 途中計測] このサブエージェントのコンテキストは {ctx} tokens で、"
     "上限 DEV_WORKFLOW_CONTEXT_CAP={cap} を超えた。\n"
-    "次のツールを呼ばずに今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・"
+    "{hard_line}\n"
+    "残りで今の工程を終えられるかを判断し、終えられるならそのまま続けて工程の終わりで return する。"
+    "足りなければ次のツールを呼ばずに今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・"
     "埋めた決定・残作業）を列挙して return せよ。\n"
     "return の 1 行目は、そのとき進めていた tasks グループの項目がすべて済んでいれば「工程完了:」、"
     "1 つでも残っていれば「工程中断:」にする"
     "（tasks.md が無い場合は本体から渡された作業項目、G は pr-review-gate の手順 1〜5 を 1 グループとみなす）。"
 )
+
+
+def hard_line(ctx, cap, hard):
+    if hard <= cap:
+        return (f"強制停止の線 DEV_WORKFLOW_CONTEXT_HARD_CAP={hard} が上限以下の設定なので、"
+                "強制停止は働かない。")
+    if ctx > hard:
+        return (f"強制停止の線 DEV_WORKFLOW_CONTEXT_HARD_CAP={hard} を超えたので残り 0 tokens。"
+                "編集のツール（Edit・Write・NotebookEdit）と Bash は拒否される。")
+    return f"強制停止の線 DEV_WORKFLOW_CONTEXT_HARD_CAP={hard} まで残り {hard - ctx} tokens。"
 
 STOP = (
     "[dev-workflow 強制停止] このサブエージェントのコンテキストは {ctx} tokens で、"
@@ -83,6 +99,11 @@ STOP = (
     "作業ツリー {cwd} の変更は commit できないまま残る。commit は本体が行う。"
     "編集済みファイルの一覧と、この作業ツリーのパス（{cwd}）を return に書いて締めよ。"
     "return の 1 行目は必ず「工程中断:」にする（拒否された時点で予定していた作業が残っているため）。"
+)
+
+ELAPSED = (
+    "[dev-workflow 経過時間] このサブエージェントは最初の起動（{start} UTC）から {minutes} 分たった。\n"
+    "残りの作業をこの進み方で終えられるかを見て進め方を決める。この通知だけを理由に今の作業を止めない。"
 )
 
 REVALIDATE = (
@@ -165,6 +186,103 @@ def measure(path):
     return None
 
 
+def parse_start(value):
+    """開始時刻の文字列を UTC の aware な datetime にする。解釈できない・UTC にできなければ None。"""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        t = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            return None
+        return t.astimezone(datetime.timezone.utc)
+    except Exception:
+        return None
+
+
+def elapsed_notice(path, key):
+    """最初の起動（対象トランスクリプトの先頭のレコードの timestamp）から 10 分の区切りをまたいで
+    まだ見せていなければ、通知の文を返して区切りを記録する。開始時刻が読めない・10 分未満・
+    同じ区切りを見せ済み・区切りの記録を読めない／書けないときは None（fail-open。他の判定は変えない）。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.readline()             # 先頭のレコードは長さで切らない（#2078 F5）
+        start = json.loads(head).get("timestamp")
+    except Exception:
+        return None
+    t0 = parse_start(start)                 # UTC にできない時刻はここで落とす（#2078 F4）
+    if t0 is None:
+        return None
+    sec = (datetime.datetime.now(datetime.timezone.utc) - t0).total_seconds()
+    if sec < ELAPSED_SLOT_SEC:
+        return None
+    slot = int(sec // ELAPSED_SLOT_SEC)
+    text = ELAPSED.format(start=t0.strftime("%Y-%m-%d %H:%M"), minutes=int(sec // 60))
+    # TMPDIR が指定されていれば（空文字も含めて）そこだけを使い、別の一時領域に逃げない。
+    # 既定の一時領域を選ぶのは未設定のときだけ（#2078 F6）
+    if "TMPDIR" in os.environ:
+        base = os.environ["TMPDIR"]
+        if not base:
+            return None
+    else:
+        base = tempfile.gettempdir()
+    if not os.path.isdir(base):
+        return None
+    state_dir = os.path.join(base, "dev-workflow-context-tripwire")
+    state = os.path.join(state_dir, "elapsed-%s-%s.json" % (session_id, key))
+    try:
+        try:
+            os.mkdir(state_dir, 0o700)
+        except FileExistsError:
+            pass
+        # 共有の一時領域なので、自分の持ち物の本物のディレクトリだけを使う（symlink・他人の物は見送る）
+        st = os.lstat(state_dir)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            return None
+        lock = os.open(state + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except Exception:
+        return None
+    try:
+        # 確認から記録までをセッションと agent ごとに排他にする（#2078 F2）。待たない:
+        # 取れなければ経過時間の通知だけを見送る（hook の fail-open を保つ）
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return None
+        shown = 0
+        missing = False
+        try:
+            with open(state, encoding="utf-8") as f:
+                rec = json.load(f)
+        except FileNotFoundError:
+            missing = True                  # 記録が無い = このセッションと agent で初めて
+        except Exception:
+            return None                     # あるのに読めない・解釈できない。上書きもしない
+        if not missing:
+            # 読めた値は null も含めて必ず確かめる。初回扱いはファイルが無いときだけ（#2078 F3）
+            if not isinstance(rec, dict):
+                return None
+            rec_slot = rec.get("slot")
+            if parse_start(rec.get("start")) is None or isinstance(rec_slot, bool) \
+                    or not isinstance(rec_slot, int) or rec_slot <= 0:
+                return None
+            if rec.get("start") == start:
+                shown = rec_slot
+        if slot <= shown:
+            return None
+        try:
+            tmp = "%s.%d.tmp" % (state, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"start": start, "slot": slot}, f)
+            os.replace(tmp, state)
+        except Exception:
+            return None                     # 書けなければ毎回出し続けないよう見せない
+        return text
+    except Exception:
+        return None
+    finally:
+        os.close(lock)                      # 閉じればロックも外れる
+
+
 try:
     payload = json.load(sys.stdin)
 except Exception:
@@ -200,16 +318,28 @@ else:
 if not target:
     sys.exit(0)
 
+# 経過時間は使用量・閾値と独立に決める（PostToolUse だけ）。使用量や閾値が得られずに
+# 判定を見送るときも、経過時間の通知だけは出す（#2078）。
+elapsed = elapsed_notice(target, agent_id if is_child else "role") if event == "PostToolUse" else None
+
+
+def done():
+    """上限超・強制停止の判定を見送って終える。経過時間の通知があればそれだけを出す。"""
+    if elapsed:
+        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": elapsed}})
+    sys.exit(0)
+
+
 measurement = measure(target)
 if measurement is None:
-    sys.exit(0)
+    done()
 
 ctx, model = measurement
 
 
 def resolver_unavailable(error):
     print(f"context-tripwire: resolver_unavailable: {type(error).__name__}: {error}", file=sys.stderr)
-    sys.exit(0)
+    done()
 
 
 # 共通処理との境界。取得・callable 確認・呼出し・必須結果の取り出しと診断の準備を終えてから出力する
@@ -230,7 +360,7 @@ try:
     resolved = resolve(model, env)
 except ValueError as error:
     print(f"context-tripwire: {error}", file=sys.stderr)
-    sys.exit(0)
+    done()
 except Exception as error:
     resolver_unavailable(error)
 try:
@@ -256,7 +386,7 @@ for line in stderr_lines:
     print(line, file=sys.stderr)
 if cap <= 0 or hard <= 0:
     print(f"context-tripwire: invalid_hook_threshold: cap={cap}, hard={hard}; 両方に正数が必要", file=sys.stderr)
-    sys.exit(0)
+    done()
 
 # 本人に届く再検証通知（exit 0 の stderr は Claude に届かないので additionalContext にも入れる）。
 # 診断だけでは締め・拒否を要求しない。
@@ -265,13 +395,11 @@ if revalidations:
     notice = REVALIDATE.format(items="\n".join(revalidations), guide=guide)
 
 if event == "PostToolUse":
-    if ctx > cap:
-        text = NOTIFY.format(ctx=ctx, cap=cap)
-        if notice:
-            text += "\n\n" + notice
-        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})
-    elif notice:
-        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": notice}})
+    # 並びは 上限超の通知 → 経過時間の通知 → 再検証通知。どれも無ければ stdout は空
+    parts = [NOTIFY.format(ctx=ctx, cap=cap, hard_line=hard_line(ctx, cap, hard))] if ctx > cap else []
+    parts += [x for x in (elapsed, notice) if x]
+    if parts:
+        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n\n".join(parts)}})
     sys.exit(0)
 
 # --- PreToolUse（強制停止）---

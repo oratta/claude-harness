@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,7 +114,7 @@ def claude_usage_evidence(snapshot_path, now):
         return {'account': active, 'margin': None, 'fetched_at': slot.get('observed_at')}
     usable = row['status'] == 'ok'
     return {'account': active, 'margin': row['margin'] if usable else None,
-            'used_pct': row['used_pct'],
+            'used_pct': row['used_pct'], 'five_hour_pct': row.get('five_hour_pct'),
             'weekly_reset_at': row['weekly_reset_at'],
             'fetched_at': row['observed_at']}
 
@@ -396,6 +397,13 @@ def _run_usage_probe(snapshot_path):
 
 
 def automatic_selection(mapping, now=None, *, claude_available=True):
+    selected, selection, _ = automatic_selection_inputs(
+        mapping, now, claude_available=claude_available)
+    return selected, selection
+
+
+def automatic_selection_inputs(mapping, now=None, *, claude_available=True):
+    """automatic_selection plus the usage it read, for the limit-stop route to reuse."""
     config_dir, snapshot_path = usage_paths()
     multiplier = spare_pace_multiplier()
     _run_usage_probe(snapshot_path)
@@ -421,7 +429,84 @@ def automatic_selection(mapping, now=None, *, claude_available=True):
         'reason': reason,
         'claude': {'account': claude['account'], 'margin': claude['margin'],
                    'fetched_at': claude['fetched_at']},
-        'codex': codex}
+        'codex': codex}, {'now': now, 'claude': claude, 'codex_enabled': codex_enabled,
+                          'usages': usages}
+
+
+# #2092: a role stopped at a usage limit moves to another account instead of waiting. Only these
+# reasons move a role; every other failure is still reported as the stop reason.
+STOP_REASONS = ('quota_headroom_insufficient', 'quota_exhausted', 'quota_exhausted_during_run',
+                'claude_usage_limit')
+DEFAULT_QUOTA_MARGIN = 5
+
+
+def check_stop_args(args, legacy, profile):
+    if not args.stopped and args.stop_reason is None:
+        return
+    if legacy or profile:
+        raise RuntimeError('stopped cannot move an explicit profile or account/model request')
+    if not args.stopped:
+        raise RuntimeError('stop-reason requires stopped')
+    if args.stop_reason not in STOP_REASONS:
+        raise RuntimeError('stopped requires stop-reason, one of ' + ', '.join(STOP_REASONS))
+    for item in args.stopped:
+        provider, separator, account = item.partition(':')
+        if not separator or provider not in ('claude', 'codex') or not account:
+            raise RuntimeError('stopped must be claude:ACCOUNT or codex:ACCOUNT')
+
+
+def worker_quota_check():
+    """codex-worker.py's quota_check, loaded without reading or writing bytecode."""
+    path = ROOT / 'scripts/codex-worker.py'
+    module = types.ModuleType('codex_worker_quota')
+    module.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), 'exec'), module.__dict__)
+    return module.quota_check
+
+
+def _rolled_windows(windows, now):
+    # A window past its reset is 0% until the next reset, which moves on by whole windows.
+    rolled = []
+    for window in windows:
+        window = dict(window) if isinstance(window, dict) else {}
+        mins, reset = window.get('minutes'), window.get('reset_at')
+        if type(mins) is int and mins > 0 and type(reset) is int and reset <= now:
+            span = mins * 60
+            window.update(used_percent=0, reset_at=reset + ((now - reset) // span + 1) * span)
+        rolled.append(window)
+    return rolled
+
+
+def limit_stop_target(stopped, stopped_provider, inputs, mapping, *, margin, claude_available):
+    """The provider:account to move a stopped role to, or None when no account passes.
+
+    Same provider as the stopped role first (keeps the writer/reviewer split), then the larger
+    margin, then declaration order.
+    """
+    now, claude = inputs['now'], inputs['claude']
+    candidates = []
+    if inputs['codex_enabled']:
+        quota_check = worker_quota_check()
+        for order, name in enumerate(mapping):
+            value = inputs['usages'].get(name)
+            if 'codex:' + name in stopped or not isinstance(value, dict):
+                continue
+            row = codex_usage_row(value, now, name)
+            windows = value.get('windows')
+            if row is None or not isinstance(windows, list):
+                continue
+            if quota_check(_rolled_windows(windows, now), margin, 1, now) is None:
+                candidates.append(('codex', row['margin'], order, 'codex:' + name))
+    active = claude['account']
+    weekly, five = claude.get('used_pct'), claude.get('five_hour_pct')
+    if (claude_available and active is not None and claude['margin'] is not None
+            and not stopped & {'claude:' + active, 'claude:current'}
+            and all(usage_view.finite_number(v) and v < 100 for v in (weekly, five))):
+        candidates.append(('claude', claude['margin'], len(mapping), 'claude:' + active))
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda c: (c[0] != stopped_provider, -c[1], c[2]))
+    return best[3]
 
 
 def bind_codex_account(config, account, accounts):
@@ -790,6 +875,7 @@ def build_request(args):
         raise RuntimeError('profile cannot be combined with account/model; profile-file requires profile')
     if legacy and not (args.account and args.model):
         raise RuntimeError('legacy request requires both account and model')
+    check_stop_args(args, legacy, profile)
     # The legacy pair goes around the tiers, so only the other forms need the table, except
     # that a writer role is checked against its cap (whether to read it is decided by name).
     phase_role = PHASES[args.phase][0]
@@ -825,7 +911,11 @@ def build_request(args):
         selection = {'selection_mode': 'explicit', 'configuration': 'legacy',
                      'reason': 'explicit-account-model'}
     else:
-        selected, selection = automatic_selection(mapping, claude_available=claude_available)
+        if args.stopped:
+            selected, selection, inputs = automatic_selection_inputs(
+                mapping, claude_available=claude_available)
+        else:
+            selected, selection = automatic_selection(mapping, claude_available=claude_available)
         config = load_profile(selected, None, None)
         config = bind_codex_account(config, selection['codex']['account'], set(mapping))
         state = {'cwd': str(cwd), 'execution_config': config,
@@ -840,6 +930,25 @@ def build_request(args):
             and claude_available and selected == 'codex-standard'):
         # The selected profile stays in the evidence. Only the gate's execution entry changes.
         execution = {'role': role} | load_profile('claude-default', None, None)['roles'][role]
+    if args.stopped:
+        # Only the stopped phase's executor and account change; the configuration stays the
+        # evidence for later phases, which select again without --stopped.
+        stopped = list(args.stopped)
+        target = limit_stop_target(
+            set(stopped), execution['executor'], inputs, mapping,
+            margin=DEFAULT_QUOTA_MARGIN if args.quota_margin_pct is None else args.quota_margin_pct,
+            claude_available=claude_available)
+        selection = {'selection_mode': 'limit-stop', 'configuration': selected,
+                     'reason': 'limit-stop:' + args.stop_reason, 'stopped': stopped,
+                     'switched_to': target}
+        if target is None:
+            return {'status': 'blocked', 'launchable': False, 'phase': args.phase,
+                    'request_kind': args.request_kind, 'role': execution['role'],
+                    'error': 'limit-stop: no account passes the pre-launch check',
+                    'selection': selection}
+        provider, _, account = target.partition(':')
+        execution = dict(execution, executor=provider,
+                         account='current' if provider == 'claude' else account)
     # Decide before constructing a prompt or writing an executable request. An all-Codex
     # configuration (including the legacy pair) cannot silently launch a Claude exception.
     exception = args.request_kind in EXCEPTION_KINDS
@@ -922,6 +1031,10 @@ def main():
     request.add_argument('--account-home-file',
                          help='flat JSON object of account name to CODEX_HOME')
     request.add_argument('--quota-margin-pct', type=float)
+    request.add_argument('--stopped', action='append', default=[], metavar='PROVIDER:ACCOUNT',
+                         help='account a role stopped on at a usage limit; repeatable')
+    request.add_argument('--stop-reason',
+                         help='why it stopped: ' + ', '.join(STOP_REASONS))
     request.add_argument('--pre-class', action='append', default=[], choices=PRE_CLASSES,
                          help='pre-classification of the work; repeatable')
     request.add_argument('--design-judgment', action='store_true')
