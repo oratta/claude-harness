@@ -121,7 +121,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       Draft PR の起動指示に `読込元plugin-root: <読んだ SKILL.md から解決したroot>` を 1 行で渡す
       記録先の用意（Draft PR 経路）→ 読込元の版の必須検査 → 仕様化判断の記録 → 分割判定 → 仕様シナリオを投稿 → return「仕様できた」
       仕様化しない判定なら → (3) へ直行（TDD → PR）
-      「する」なら W は記録先に `仕様シナリオ` を投稿し、本体は R1 に `仕様シナリオ` を渡して (2) の仕様レビューを通す（正本: `references/spec-decision.md`・`references/roles/worker/spec.md`）
+      「する」なら W は記録先に `仕様シナリオ` を投稿する。本体は事前分類に当たれば R1 に `仕様シナリオ` を渡し (2) を通し、外れれば R1 を起こさず `仕様レビュー: 省略`・`理由:` を出して (3) へ（後で当たれば R1 を起こす。正本: `references/spec-decision.md`・`references/roles/worker/spec.md`）
 (2) R1 を spawn（model: `request` が返した `model`。既定 opus。マージ条件・層間契約・課金/法務に触れれば `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider） として spawn する。聖域パスだけでは上げない）:
       references/roles/spec-reviewer.md に従って別コンテキストで仕様レビュー → 結果を記録先にコメント → return
       dev-workflow:decider で起こした R1 は gh を実行できないので投稿せず return し、本体が同じ書式で代理投稿する
@@ -132,7 +132,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       （既定 2 周＝初回＋差分 1 回。2 周目以降の周の終わりに BLOCKER が残れば、`references/fix-check.md` を Read し、その節「レビューの周を主に聞かずに続ける（直し方の判定）」の判定を通す。
        残った BLOCKER がすべて直し方が決まっているもので PR トークン上限の内側（`pr-token-budget.sh` が exit 2 でない）なら、主に聞かず次の周を回す（W を `段: spec` で再開 → R1 に差分再レビュー。その周の R1 の結果を受け取ったら、`references/fix-check.md` の「続行と事後報告」の書式で事後報告を記録先に投稿する）。
        方針の選び直しが要るなら needs-approval を付けて本体がオーナーに 1 アクションで依頼し、`references/handover.md` どおり引き継ぎを残す）
-      R1 の APPROVE が記録先に記録されるまで W を apply に進めない（再開しない）
+      R1 の APPROVE が記録先に記録されるまで W を apply に進めない（再開しない。理由つきの `省略` は除く）
 (3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前の計測は [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応に従う。欠測・上限超を検知したあとの扱いは `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」が正本。正本を読むまで手渡さない）。
       (3) は 2 回の return に分かれる:
       (3a) 再開指示に `段: implement` を書く。apply（TDD。仕様シナリオをテストにしてから実装）→ `changed-tests-check.py` → return「工程完了: 実装＋verify」
@@ -149,7 +149,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       本体は次に指示する工程を、自分が (3a) を指示したか (3b) を指示したかで決め、工程名の文字列照合では決めない。
       (3a) の return に `区切り:` の行があるか、`pr-token-measure.sh` が exit 2 なら、`references/epic-granularity.md`「動いている時の PR の区切り」を Read して、4 つのきっかけと `pr-split-check.sh` で区切りの PR を出すかを決める。
 (4) G を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`） で段ごとに名前付き spawn（model: `request` が返した `model`。既定 sonnet。G の仕事は照合・ラベル操作で、欠陥探索は needs-reviewer で本体が起こすレビュアー（従来経路では Codex）が担う）:
-      `原因: 変えるテストの記録漏れ` は W を `段: spec` で再開、R1 は足した `変えるテスト:` の行だけ、G はゲートの開始として起こす
+      `原因: 変えるテストの記録漏れ` は W を `段: spec` で再開、訂正後の `仕様シナリオ` に事前分類を当て直し、当たれば R1 は足した `変えるテスト:` の行だけ、外れれば `仕様レビュー: 省略`・`理由:` を出し直す。G はゲートの開始として起こす
       段ごとに新しい G を起こす（段は 前提確認と重さ判定・照合と振り分け・合格処理・保留の解除 の 4 つ。1 体は 1 段だけを担当する。
            起こす時点と渡すものの表は gate-runner.md「段ごとの起動と入力」）。名前は `G-<PR>-<prepare|triage|pass|hold>-<n>`（n はその PR・その段で
            起こした回数）、description は `G: <段> for PR #N (#issue)`（先頭の `G:` を残す。役割別集計がこの接頭辞で判定する）
@@ -239,7 +239,7 @@ unmanned で複数 change に割れた場合（W が change 単位で子 issue �
 
 unmanned で W の return に質問文・理由が含まれるとき、本体（憲法のメイン自身）が受け取り、質問を Discord へ代理送信する。記録先の `needs-approval` を維持してそのサイクルを終了する。
 
-**仕様化判断の記録と仕様レビューは unmanned でも免除しない**（同じ書式で記録先に記録し、R1 の APPROVE まで W を apply に進めない）。
+**仕様化判断の記録と仕様レビューは unmanned でも免除しない**（同じ書式で記録先に記録し、R1 の APPROVE か理由つきの省略まで W を apply に進めない）。
 
 W・R1 の起動指示の実行モードには interactive と書く（channel でも interactive 側で分岐し、主への質問は return を受けた本体が行う）。channel の読み替えは `references/channel.md`、エピックの方式は `references/epic.md` を場面別の必読入口から読む。
 
