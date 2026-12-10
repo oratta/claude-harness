@@ -54,8 +54,8 @@ light_section() {
     printf '%s\n' "$row" | grep -q "$phrase"
   done
 }
-@test "loop: only light path permits main edits and bypasses workers" {
-  grep 'Edit でコードを書かない' "$SKILL" | grep -q '例外は軽い通し方だけ'
+@test "loop: main decides on workers by the 3 criteria and light path bypasses workers" {
+  grep -q 'W を起こすかは 3 基準.*で本体が決める' "$SKILL"
   line="$(grep '^     軽い通し方なら' "$SKILL")"
   printf '%s\n' "$line" | grep -q 'W を起こさず本体が直して G の工程'
   printf '%s\n' "$line" | grep -q 'light-path.md'
