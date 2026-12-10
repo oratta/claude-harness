@@ -3,7 +3,10 @@
 # changed-tests-check.py（issue #1977・#2041）— base にある既存のテストファイルの書き換えを、記録先の最新の
 # `仕様シナリオ` の `変えるテスト:` の行とファイル単位で突き合わせる。テストの言語を読まない。
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/changed-tests-check.py"
   REPO="$BATS_TEST_TMPDIR/repo"

@@ -10,8 +10,10 @@
 bats_require_minimum_version 1.5.0
 
 load lib/gate-docs
+load ../../../tests/lib/git-isolate
 
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   export LC_ALL=C.UTF-8
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   TRIAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
