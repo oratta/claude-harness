@@ -271,10 +271,12 @@ no_flow_rule() {
   [ "$(printf '%s\n' "$rows" | grep -c .)" -eq 1 ] || { echo "the yes row is not exactly one: $rows"; return 1; }
   sec_has "$rows" '`変えるテストの確認: 一致`'
   sec_has "$rows" 'APPROVE'
+  sec_has "$rows" '理由つきの `省略`'
   sec_has "$rows" 'シナリオの形'
   sec_has "$rows" '`openspec/` の差分の有無は見ない'
   if printf '%s\n' "$rows" | grep -qF 'archive'; then echo "the yes row still asks for archive"; return 1; fi
   if grep -qF -- '--flow' "$f"; then echo "pass.md still passes --flow"; return 1; fi
+  grep -F '`仕様レビュー: 省略`' "$f" | grep -F '`理由:`' | grep -qF 'MERGE_CONDITION'
 }
 
 @test "scenario-flow: pass.md plain 'yes' row does not apply to a scenario PR" {
@@ -282,6 +284,35 @@ no_flow_rule() {
   for k in '（`通し方:` の行なし）' '通し方: シナリオ' '通し方: 文言合わせ' 'pass-wording' '未 archive'; do
     if grep -qF -- "$k" "$f"; then echo "pass.md still has: $k"; return 1; fi
   done
+}
+
+@test "scenario-flow: pass.md reads the latest of APPROVE, REQUEST_CHANGES and skip with one jq" {
+  line=$(grep -F 'APPROVE|REQUEST_CHANGES|省略' "$GATE/stages/pass.md" | grep -F "jq -r '")
+  [ "$(printf '%s\n' "$line" | grep -c .)" -eq 1 ] || { echo "not exactly one jq line: $line"; return 1; }
+  prog=$(printf '%s\n' "$line" | sed -E "s/.*jq -r '([^']*)'.*/\1/")
+  [ -n "$prog" ] && [ "$prog" != "$line" ]
+  # (a) 理由つきの省略だけ
+  run jq -r "$prog" <<<'[[{"body":"仕様レビュー: 省略\n理由: x"}]]'
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | sed -n 1p)" = "仕様レビュー: 省略" ]
+  [ "$(printf '%s\n' "$output" | sed -n 2p)" = "理由: x" ]
+  # (b) 古い APPROVE のあとの理由の無い省略は、省略が返る（古い APPROVE は返らない）
+  run jq -r "$prog" <<<'[[{"body":"仕様レビュー: APPROVE"}],[{"body":"仕様レビュー: 省略"}]]'
+  [ "$status" -eq 0 ]
+  [ "$output" = "仕様レビュー: 省略" ]
+  # (c) 省略のあとの REQUEST_CHANGES
+  run jq -r "$prog" <<<'[[{"body":"仕様レビュー: 省略\n理由: x"},{"body":"仕様レビュー: REQUEST_CHANGES\n直す点"}]]'
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | sed -n 1p)" = "仕様レビュー: REQUEST_CHANGES" ]
+  # (d) コメントなし
+  run jq -r "$prog" <<<'[[]]'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "scenario-flow: declarations.md and finish.md accept the skip in the scenario declaration" {
+  grep -qF '仕様レビュー: <APPROVE | 省略>（' "$GATE/declarations.md"
+  grep -qF '仕様レビュー: <APPROVE | 省略>（' "$REF/roles/worker/finish.md"
 }
 
 @test "scenario-flow: pass.md states the scope of the scenario pass check" {
