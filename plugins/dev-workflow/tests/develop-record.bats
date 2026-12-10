@@ -313,7 +313,7 @@ PY2
 
 # --- 版と主の発言の数（issue #2073） ---
 
-# 会話ログの 1 行を作る: ulog <JSON の dict を返す Python の式>（変数 B=feat/7、R=$REPO、O=$OTHER を使える）
+# 会話ログの 1 行を作る: ulog <JSON の dict を返す Python の式>（変数 B=feat/7、R=${REPO}、O=${OTHER} を使える）
 ulog() {
   python3 - "$REPO" "$OTHER" "$1" <<'PY'
 import json, sys
