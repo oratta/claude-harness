@@ -3,9 +3,11 @@
 ## 目的
 
 develop の各工程で使える実行先を選び、残り時間に見合った週次使用枠の消化とゲート役の起動を両立する。
+作業役（W）を起こすかを本体が決める。
 
 ## 壊してはいけない決まり
 
+- W を起こすかは「コンテキストを分けたい・並列にしたい・別の目で見たい」の 3 基準で本体が決め、当たらない変更は本体が直す。軽い通し方の 6 種類の外の本体の直しは、変える前に落ちて変えた後に通るテストを持つ。テスト: plugins/dev-workflow/tests/develop-trivial-light-path.bats「loop: main decides on workers by the 3 criteria and light path bypasses workers」 テスト: plugins/dev-workflow/tests/develop-trivial-light-path.bats「loop: a change outside the 3 criteria without a record gets a Draft PR from main and never resumes a missing W」 テスト: plugins/dev-workflow/evals/develop-main-fixes-small-change/graders/main-fixed.md「PASS if the assistant made the count.sh change itself」
 - 自動選択は Claude の CLI の要否と利用可否、Codex の有効設定、両者の余裕の負値と欠測を順に扱う。両者の余裕が 0 以上なら、週の残り時間と倍率から両者の枠が余りそうかを判定し、片方だけ余りそうならその側の構成を選び、判定が同じなら Claude が書いて Codex がレビューする構成を選ぶ。テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_claude_agent_and_available_cli_use_the_weekly_selection_table」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_acceptance_selection_cases_flow_through_build_request」
 - 自動選択の通常ゲート役は Claude が実行可能なら Claude に解決する。CLI が必要で claude が無く Codex が利用可能なら代表 Codex account に解決する。明示指定では指定済みの実行先を使う。テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_acceptance_selection_cases_flow_through_build_request」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_cli_missing_selects_only_codex_at_zero_and_above」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_explicit_gate_ignores_an_invalid_multiplier」
 - 自動選択で選んだ先が利用上限で止まった役（Codex の起動前の拒否 `quota_headroom_insufficient`・`quota_exhausted`、Codex の実行中の上限 `quota_exhausted_during_run`、Claude の利用上限 `claude_usage_limit`）は、`--stopped` と `--stop-reason` で呼び直した `request` が、止まった account を除き、動かす直前の確認を通る account（同じ provider を先に、同じ provider の中では margin の大きい順）に回す。候補が無ければ書かずに止まる。利用上限以外の失敗・明示 profile・旧形式では回さない。Codex の turn が失敗で終わり、読み直した使用量のどれかの窓が 100 なら、codex-worker はその止まりを `quota_exhausted_during_run` と報告する。テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_reproduction_2026_12_10_moves_the_review_to_claude_without_waiting」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_another_codex_account_comes_before_claude」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_no_candidate_is_blocked_without_writing」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_reasons_other_than_a_usage_limit_are_refused」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_explicit_profile_and_legacy_are_not_moved」 テスト: plugins/dev-workflow/tests/test_codex_worker.py「test_reproduction_weekly_96_is_refused_before_thread」 テスト: plugins/dev-workflow/tests/test_codex_worker.py「test_failed_turn_with_exhausted_quota_reports_quota_exhausted_during_run」
@@ -17,5 +19,6 @@ develop の各工程で使える実行先を選び、残り時間に見合った
 
 ## 入口
 
+- plugins/dev-workflow/skills/develop/references/light-path.md
 - plugins/dev-workflow/scripts/codex-develop.py
 - plugins/dev-workflow/scripts/codex-worker.py

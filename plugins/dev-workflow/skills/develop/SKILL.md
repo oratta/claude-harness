@@ -6,7 +6,7 @@ version: 2.1.0
 
 # develop — 入口を問わない標準開発ワークフロー（本体＝オーケストレータ）
 
-このスキルは「開発の進め方」を毎回同じに通すための正本で、本体（このスキルを読んでいるメインセッション）は**作業を自分ではせず、役割別のサブエージェントを起こして回す**。役割は W・R1・G・V の 4 つを使う（V は画面確認が要るときだけ）:
+このスキルは「開発の進め方」を毎回同じに通すための正本で、本体（このスキルを読んでいるメインセッション）は**3 基準に当たる作業は役割別のサブエージェントに回す**。役割は W・R1・G・V の 4 つを使う（V は画面確認が要るときだけ）:
 
 | 役割 | 名前 | 指示書 | 担当 |
 |---|---|---|---|
@@ -21,12 +21,12 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 
 ## 本体の骨格（詳細は操作前に読み直す）
 
-- **本体は Edit でコードを書かない。** テスト・実装・仕様は W が編集する。例外は軽い通し方だけ（`references/light-path.md`）。
+- **W を起こすかは 3 基準（文脈を分ける・並列・別の目）で本体が決める。** 当たらなければ本体が直す（`references/light-path.md`）。
 - **本体はレビューを代行しない。** R1・G・レビュアーは本体が別コンテキストで起こす。W に孫の spawn を指示しない。
 - 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」。archive はせず、紙に決まりを足して Draft PR と仕様宣言を書く） → G。仕様化しない場合と軽い通し方の例外は「1 ループ」と `references/light-path.md` に従う。
 - コンパクト後も、操作前に本文の該当節と正本を必ず Read し直す。spawn・再開・Codex 委譲前は `references/pr-token-budget.md`、G の結果は Status 表、W の空 return・通常 return 内の拒否報告は `references/worker-recovery.md`、役割の起動・再開は plugin の `references/codex-develop.md` が入口。
 - **起動時に必ず読むのは `skills/develop/SKILL.md`・`commands/develop.md`・`references/codex-develop.md`（plugin ルートから）の 3 ファイルだけ。** ほかの参照文書は、読むと定めた節の条件が成立した時点で、その節が範囲を定めていればそこだけ（ファイル全体と定めていれば全体）を読み、条件の成立前にまとめて `cat` しない。各節が定める Read・確認（工程直前の読み直し・コンパクト後の読み直し・注意書きコメントの投稿者確認・主の返事の引き継ぎ確認）は条件が成立した時点で従来どおり行い、この 4 つの規則はそれらを省く理由にならない。
-- **本体は、親エピックの本体にも、W を起こす前に対象リポジトリのソース・テスト・差分の中身を読んで調べない。** 要る調査は W かサブエージェントに任せる。軽い通し方と、既存の節が定める作業ツリー・HEAD の状態の確認（有無と一致の確かめ）は除く。
+- **本体は、親エピックの本体にも、W を起こす前に対象リポジトリのソース・テスト・差分の中身を読んで調べない。** 要る調査は W かサブエージェントに任せる。本体の直しと、既存の節が定める作業ツリー・HEAD の状態の確認（有無と一致の確かめ）は除く。
 - **issue・PR は必要な項目だけ取り、コメントは 1 行目と投稿者の `author_association` の一覧から選んで読む。** 1 行目が決まった書式でない人間のコメントも、一覧で中身が分からなければ読む。大きくて保存ファイルに回った出力は、必要な行だけ読み、全部を読み直さない。
 
 <!-- startup-core-end -->
@@ -65,7 +65,7 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 
 禁止事項（本体がこれをやると、別コンテキストの網が全部外れる）:
 
-- **本体は Edit でコードを書かない。** 例外は軽い通し方だけ（`references/light-path.md`）。テスト・実装・仕様ファイルの編集はすべて W の仕事。本体が「小さいから」と直接直した瞬間に、その変更は R1 / G の別コンテキストレビューを通らずに PR に乗る
+- **本体は 3 基準に当たる変更を自分で Edit しない。** 当たらない変更は本体が直す（記録・PR・G は省かない。落ちるテストの要否は `references/light-path.md`）
 - **本体はレビューを代行しない。** 仕様レビューは R1、PR レビューは G（と G が要求したレビュアー）が行う。本体が W の return を読んで「よさそう」と判断することはレビューではない
 - **W が孫を呼ぶ必要がある工程を設けない。** 別コンテキストを要する工程（R1・G・G のレビュアー）はすべて本体が起こす。W の指示書に「サブエージェントを spawn せよ」と書かない
 
@@ -95,7 +95,7 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 
 - **issue があればそれを記録先にする**（番号・URL・自然文マッチ。`/develop` の 5 分岐は `commands/develop.md`）。エピックの子は子 issue が記録先
 - **無ければ issue を切らない。** 本体が worktree を用意し、W が worktree 直後に空 commit（`git commit --allow-empty`）を積んで push し、`gh pr create --draft` で Draft PR を開いてそれを記録先にする（GitHub の "open a draft PR early" の慣行）。この Draft PR は**仕様化判断を記録する前**に存在していなければならない — 記録先が無い状態で判定を先に進めない（手順は `references/roles/worker/spec.md`「記録先の用意」）
-- **入口 0 の例外**: 軽い通し方だけ本体が Draft PR を作る。整理 → 判定 → Draft PR → 判断の記録（`references/light-path.md`）
+- **入口 0 の例外**: 軽い通し方と 3 基準に当たらない変更は本体が Draft PR を作る。整理 → 判定 → Draft PR → 判断の記録（`references/light-path.md`）
 - Draft PR を記録先にするときの PR 本文の決まり（受け入れ条件は PR 本文に書く・PR 本文に `Closes #N` / `Fixes #N` / `Refs #N` の issue 参照を書かない。エピックの子は `Closes #子` を書く）は、`references/roles/worker/spec.md`「記録先の用意」が正本
 - 記録先確定直後・仕様化判断と編集の前に `python3 <plugin-root>/scripts/develop-procedure-freshness.py check --loaded-plugin-root <plugin-root> --record <記録先URL>` を実行し、exit 1 で停止。`references/procedure-freshness.md` を Read
 - 仕様化判断（`仕様化判断: する|しない`）・仕様レビュー結果（`仕様レビュー: APPROVE|REQUEST_CHANGES`）は記録先のコメントに置く（書式の正本は `references/roles/spec-reviewer.md`「判断記録の契約」）
@@ -116,6 +116,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
 ```
 (0) 記録先を確定する（入口 0）。直後に読込元の版を必須検査し、worktree を用意する
      軽い通し方なら W を起こさず本体が直して G の工程へ（`references/light-path.md`）
+     3 基準に当たらない変更も本体が直す（落ちるテスト・記録先の Draft PR・(1)〜(3) も本体。failed・fix でも存在しない W を再開しない）
 (1) W を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:worker`） で名前付き spawn（起動指示は `段: spec`。model: `request` が返した `model`。入力は「Role profile の選択」節、既定と上限は「モデル」節の表の W の行）:
       Draft PR の起動指示に `読込元plugin-root: <読んだ SKILL.md から解決したroot>` を 1 行で渡す
       記録先の用意（Draft PR 経路）→ 読込元の版の必須検査 → 仕様化判断の記録 → 分割判定 → 仕様シナリオを投稿 → return「仕様できた」
