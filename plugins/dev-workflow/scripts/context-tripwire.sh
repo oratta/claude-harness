@@ -59,7 +59,7 @@ fi
 # -I（隔離モード）で起動し、PYTHON* の環境変数・ユーザー site・カレントディレクトリを検索パスに使わない。
 PY_SRC=""
 IFS= read -r -d '' PY_SRC <<'PY' || true
-import datetime, fcntl, importlib.util, json, os, sys, tempfile, time
+import datetime, fcntl, importlib.util, json, os, stat, sys, tempfile, time
 from pathlib import Path
 sys.dont_write_bytecode = True
 
@@ -224,13 +224,24 @@ def elapsed_notice(path, key):
     state_dir = os.path.join(base, "dev-workflow-context-tripwire")
     state = os.path.join(state_dir, "elapsed-%s-%s.json" % (session_id, key))
     try:
-        os.makedirs(state_dir, exist_ok=True)
-        lock = os.open(state + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            os.mkdir(state_dir, 0o700)
+        except FileExistsError:
+            pass
+        # 共有の一時領域なので、自分の持ち物の本物のディレクトリだけを使う（symlink・他人の物は見送る）
+        st = os.lstat(state_dir)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            return None
+        lock = os.open(state + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     except Exception:
         return None
     try:
-        # 確認から記録までをセッションと agent ごとに排他にする（#2078 F2）
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        # 確認から記録までをセッションと agent ごとに排他にする（#2078 F2）。待たない:
+        # 取れなければ経過時間の通知だけを見送る（hook の fail-open を保つ）
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return None
         shown = 0
         try:
             with open(state, encoding="utf-8") as f:

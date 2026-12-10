@@ -140,7 +140,7 @@ develop のトークンしきい値を固定モデル ID と判断時の実測�
 
 ### Requirement: 文脈計測の上書きは呼出元の優先順位と正数条件を守る
 
-CLI は `--cap` > 文脈上限 env > モデル行 / fallback、hook は各文脈 env > モデル行 / fallback で解決しなければならない（MUST）。各呼出元は使う指標の env だけを渡し、CLI の有効な `--cap` は同 env を遮蔽する（MUST）。env は空白だけを未設定、前後空白付き ASCII 非負整数を有効とし、`--cap` は従来の ASCII 数字列だけとする（MUST）。CLI の 0 は有効、hook は cap / hard のどちらかが 0 なら stdout 空・exit 0 の fail-open とし、`hard <= cap` なら PreToolUse は拒否しない（MUST）。拒否しない場合の stdout は、再検証通知が無ければ空、あれば診断だけの JSON とする（診断の要件に従う）。
+CLI は `--cap` > 文脈上限 env > モデル行 / fallback、hook は各文脈 env > モデル行 / fallback で解決しなければならない（MUST）。各呼出元は使う指標の env だけを渡し、CLI の有効な `--cap` は同 env を遮蔽する（MUST）。env は空白だけを未設定、前後空白付き ASCII 非負整数を有効とし、`--cap` は従来の ASCII 数字列だけとする（MUST）。CLI の 0 は有効、hook は cap / hard のどちらかが 0 なら stdout 空・exit 0 の fail-open とし（PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON・exit 0）、`hard <= cap` なら PreToolUse は拒否しない（MUST）。拒否しない場合の stdout は、再検証通知が無ければ空、あれば診断だけの JSON とする（診断の要件に従う）。
 
 守備範囲: 入力元は利用者の `--cap`・env と同梱表・共通処理。優先順位・形式・正数条件・大小関係の誤適用を拾う。再検証通知がある場合の stdout 例外は拒否・締めの境界を変えない。有効な `--cap 100` に隠れる不正 env `abc` や未使用指標の不正 env は許容する。入力の穴の完全封鎖は完了条件にしない。
 
@@ -157,7 +157,7 @@ CLI は `--cap` > 文脈上限 env > モデル行 / fallback、hook は各文脈
 #### Scenario: CLI と hook の 0 の違いを保持する
 
 - **WHEN** CLI の `--cap` または文脈上限 env を 0 にし、hook は cap のみ 0・hard のみ 0・両方 0 の各ケースを実行する
-- **THEN** CLI は `cap=0` と `ctx > 0` の判定を返す。hook は両イベントとも stdout 空・exit 0 で、正数条件違反の理由を stderr に出す。既定値への置き換えや 0 による通知・拒否は行わない
+- **THEN** CLI は `cap=0` と `ctx > 0` の判定を返す。hook は両イベントとも stdout 空・exit 0 で（ただし PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON。以下同じ）、正数条件違反の理由を stderr に出す。既定値への置き換えや 0 による通知・拒否は行わない
 
 #### Scenario: 関係ない env が文脈計測を無効にしない
 
@@ -177,7 +177,8 @@ hook は、利用する文脈指標に `revalidation_required` があるとき�
 
 再検証通知を受けた本人は、この通知だけを理由に今の作業を止めず、自分で再検証も始めず、次の return に再検証が要る旨（要求モデル・根拠モデル・対象指標）を書く。通知文はこの動きを明示する（MUST）。
 
-hook の stdout は次のとおりとする。この一覧は、解決が成功し正数条件を満たしたあとに当てる。解除・計測不能・解決失敗・正数条件違反では stdout 空が優先し、診断は stderr だけに出す（MUST）。
+hook の stdout は次のとおりとする。この一覧は、解決が成功し正数条件を満たしたあとに当てる。解除・計測不能・解決失敗・正数条件違反では stdout 空が優先し、診断は stderr だけに出す（MUST）。例外として、計測不能（usage が無い）・解決失敗・正数条件違反でも、PostToolUse で経過時間の通知が出る条件（dev-workflow-execution-strategy の要件「サブエージェントに最初の起動からの経過時間を 10 分ごとに見せる」）を満たすときは、経過時間の通知だけの単一 JSON（`hookSpecificOutput` の `hookEventName` と `additionalContext` のみ）を stdout に出して exit 0 とし、stderr の診断は変えない（MUST）。解除（`DEV_WORKFLOW_CONTEXT_TRIPWIRE=off`）と PreToolUse は例外にしない。
+- 再検証通知が無く閾値以内で、PostToolUse で経過時間の通知が出る条件を満たす場合: 経過時間の通知だけを持つ単一 JSON。exit 0。
 - 再検証通知が無く閾値以内、または拒否も通知もしない場合: 空。
 - 再検証通知があり、閾値以内（cap 内の両イベント、cap 超 hard 以内の PreToolUse、`hard <= cap` の PreToolUse を含む）: 当該イベントの `hookEventName` と再検証通知だけを持つ単一 JSON。exit 0。
 - cap 超の PostToolUse: 既存の通知本文をそのまま保ち、別段落で再検証通知を追記した単一 JSON。
@@ -221,17 +222,17 @@ hook の stdout は次のとおりとする。この一覧は、解決が成功�
 #### Scenario: 壊れた表でも隠れた値を使わない
 
 - **WHEN** 一時プラグインの表を欠損または不正 JSON にして、測定可能なログで両スクリプトを実行する（CLI の有効な `--cap` がある場合も含む）
-- **THEN** CLI は `error` の JSON と exit 1、hook は stdout 空・exit 0、両 stderr に invalid_table と理由を返す。env や定数だけで測定成功・通知・拒否を返さない
+- **THEN** CLI は `error` の JSON と exit 1、hook は stdout 空・exit 0（ただし PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON。以下同じ）、両 stderr に invalid_table と理由を返す。env や定数だけで測定成功・通知・拒否を返さない
 
 #### Scenario: 不正な関連 env では理由付き fail-open
 
 - **WHEN** CLI の文脈上限 env または hook の文脈上限 / 強制停止 env に `-1`・`1.5`・`abc` をそれぞれ渡し、CLI の `--cap` は指定しない
-- **THEN** CLI は exit 1、hook は stdout 空・exit 0 で、stderr に invalid_override・env 名・理由を出す。モデル既定値へ黙って戻らない
+- **THEN** CLI は exit 1、hook は stdout 空・exit 0 で（ただし PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON。以下同じ）、stderr に invalid_override・env 名・理由を出す。モデル既定値へ黙って戻らない
 
 #### Scenario: 共通部品をロードできなくても hook は拒否しない
 
 - **WHEN** 一時プラグインから共通処理を取り除き、測定可能なログで両スクリプトを実行する
-- **THEN** CLI は `error` の JSON と exit 1、hook は stdout 空・exit 0 で、stderr に resolver_unavailable と原因を出す。未捕捉例外で出力契約を壊さない
+- **THEN** CLI は `error` の JSON と exit 1、hook は stdout 空・exit 0 で（ただし PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON。以下同じ）、stderr に resolver_unavailable と原因を出す。未捕捉例外で出力契約を壊さない
 
 #### Scenario: 判定する対象が無い既存の終了経路を保つ
 
@@ -241,7 +242,7 @@ hook の stdout は次のとおりとする。この一覧は、解決が成功�
 #### Scenario: ロードできても解決 API が使えなければ拒否も未捕捉例外もない
 
 - **WHEN** ロード可能な一時の共通処理モジュールで、①解決関数の欠損、②非 callable、③呼出し時の `RuntimeError`、④必須キーを欠く戻り値のそれぞれを用意し、測定可能なログで両スクリプトを実行する（CLI の有効な `--cap` がある場合も含む）
-- **THEN** CLI は `error` 文字列を持つ 1 行 JSON と exit 1、hook は PreToolUse・PostToolUse とも stdout 空・exit 0 で、stderr に呼出元名・resolver_unavailable・原因を出す。stdout にも stderr にも traceback は出ず、既存の invalid_table / invalid_override の検査は変わらない。④の場合、stderr は呼出元名・resolver_unavailable・原因の行だけで、その前に fallback や再検証の診断を出さない
+- **THEN** CLI は `error` 文字列を持つ 1 行 JSON と exit 1、hook は PreToolUse・PostToolUse とも stdout 空・exit 0 で（ただし PostToolUse で経過時間の通知が出る条件を満たすときは、経過時間の通知だけの単一 JSON。以下同じ）、stderr に呼出元名・resolver_unavailable・原因を出す。stdout にも stderr にも traceback は出ず、既存の invalid_table / invalid_override の検査は変わらない。④の場合、stderr は呼出元名・resolver_unavailable・原因の行だけで、その前に fallback や再検証の診断を出さない
 
 ### Requirement: 累計計測は数えたリクエストのモデルで共通の値を引く
 

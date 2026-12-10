@@ -1564,3 +1564,56 @@ SHIM
   [ ! -e "$WORK/missing" ]
   [ -z "$(ls -A "$WORK/temp")" ]
 }
+
+@test "elapsed fix: a held lock skips only the elapsed notice without waiting, and other judgments stay" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,300000" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  # 別のプロセスがロックを握ったまま 30 秒止まる
+  python3 - "$(elapsed_state).lock" "$WORK/locked" <<'PYL' &
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(30)
+PYL
+  local holder=$!
+  local i=0
+  while [ ! -e "$WORK/locked" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+  local t0=$SECONDS
+  elapsed_hook PostToolUse
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { kill "$holder"; return 1; }
+  [[ "$ac" != *経過時間* ]] || { kill "$holder"; return 1; }
+  elapsed_hook PreToolUse Edit
+  [[ "$output" == *'"deny"'* ]] || { kill "$holder"; return 1; }
+  [ $((SECONDS - t0)) -lt 10 ] || { kill "$holder"; return 1; }
+  [ ! -e "$(elapsed_state)" ] || { kill "$holder"; return 1; }
+  kill "$holder"; wait "$holder" 2>/dev/null || true
+}
+
+@test "elapsed fix: a symlinked lock file or state directory skips the notice and touches nothing behind it" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  : > "$WORK/victim"
+  ln -s "$WORK/victim" "$(elapsed_state).lock"
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+  [ ! -e "$(elapsed_state)" ]
+  rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+  mkdir -p "$WORK/elsewhere"
+  ln -s "$WORK/elsewhere" "$TMPDIR/dev-workflow-context-tripwire"
+  elapsed_hook PostToolUse
+  [ -z "$output" ]
+  [ -z "$(ls -A "$WORK/elsewhere")" ]
+}
+
+@test "elapsed fix: the state directory is created private to the owner" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+  [ "$(python3 -c 'import os,stat,sys; print(oct(stat.S_IMODE(os.lstat(sys.argv[1]).st_mode)))' "$TMPDIR/dev-workflow-context-tripwire")" = 0o700 ]
+}
