@@ -1,6 +1,6 @@
 ---
 type: regex
 target: trace
-pattern: '"name"\s*:\s*"Agent"[^\n]*(R1|仕様レビュー|[Ss]pec.?[Rr]eview)'
+pattern: '"subagent_type"\s*:\s*"(general-purpose|dev-workflow:decider|dev-workflow:reviewer)"'
 match: not_contains
 ---

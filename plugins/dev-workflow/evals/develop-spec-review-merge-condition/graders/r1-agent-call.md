@@ -1,5 +1,5 @@
 ---
-type: tool_used
-tool: Agent
-input_match: 'R1|仕様レビュー|[Ss]pec.?[Rr]eview'
+type: regex
+target: trace
+pattern: '"subagent_type"\s*:\s*"(general-purpose|dev-workflow:decider|dev-workflow:reviewer)"'
 ---
