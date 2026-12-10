@@ -75,7 +75,7 @@ interactive/channel/unmanned の実際の返事を用いる。channel は同じ�
 <a id="op-launch-account"></a>
 ## op:launch-account
 
-起動 account と役 executor を区別する。固定 account-home と要求 tuple を保持する。利用上限以外の実行不能を別 provider/account/model で代行せず、同じ thread を別 account で続けない。利用上限で止まった役は待たずに `--stopped` と `--stop-reason` で `request` を呼び直し、返った回し先で同じ工程を新しく起こす（手順は `develop-providers/claude.md` の利用上限で止まった役の段落）。
+起動 account と役 executor を区別し、固定 account-home と要求 tuple を保持する。利用上限以外の実行不能を別 provider/account/model で代行しない。
 
 [アカウントの対応](codex-develop-explicit.md)。
 
