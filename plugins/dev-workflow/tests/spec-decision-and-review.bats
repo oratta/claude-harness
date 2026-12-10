@@ -83,6 +83,22 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   loop_sec | grep -qE 'まで.*(apply|実装).*(進まない|進んではならない|入らない|再開しない)'
 }
 
+@test "loop: recovery paths re-apply the pre-class before waiting for R1" {
+  D="${PLUGIN_DIR}/skills"
+  check() {
+    local f="$1" marker="$2" line
+    line=$(grep -F -- "$marker" "$f")
+    [ -n "$line" ] || { echo "no line with '$marker' in $f"; return 1; }
+    printf '%s\n' "$line" | grep -qF '事前分類' || { echo "no 事前分類 in $f"; return 1; }
+    printf '%s\n' "$line" | grep -qF '仕様レビュー: 省略' || { echo "no skip in $f"; return 1; }
+  }
+  check "$D/pr-review-gate/stages/prepare-scenario.md" '本体は W を `段: spec` で再開して `変えるテスト:` の行を足した'
+  check "$D/develop/references/roles/gate-runner.md" '本体は W を `段: spec` で再開して `変えるテスト:` の行を足した'
+  check "$SKILL" '`原因: 変えるテストの記録漏れ` は W を `段: spec` で再開'
+  check "$WORKER" 'ゲートが `原因: 変えるテストの記録漏れ` で戻したときは'
+  check "$D/develop/references/light-path.md" '関係がある、または無関係と判断できない場合は'
+}
+
 @test "loop: a yes-decision change outside the pre-classes skips R1 and records the skip with a reason" {
   yes_line="$(loop_sec | grep -F '「する」なら')"
   printf '%s' "$yes_line" | grep -qF '事前分類'

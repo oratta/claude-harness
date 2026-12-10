@@ -6,7 +6,7 @@ version: 2.1.0
 
 # develop — 入口を問わない標準開発ワークフロー（本体＝オーケストレータ）
 
-このスキルは「開発の進め方」を毎回同じに通すための正本で、本体（このスキルを読んでいるメインセッション）は**作業を自分ではせず、役割別のサブエージェントを起こして回す**。役割は W・R1・G・V の 4 つを使う（V は画面確認が要るときだけ）:
+このスキルは「開発の進め方」を毎回同じに通すための正本で、本体（このスキルを読んでいるメインセッション）は**3 基準に当たる作業は自分でせず、役割別のサブエージェントを起こして回す**。役割は W・R1・G・V の 4 つを使う（V は画面確認が要るときだけ）:
 
 | 役割 | 名前 | 指示書 | 担当 |
 |---|---|---|---|
@@ -23,7 +23,7 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 
 - **W を起こすかは 3 基準（文脈を分ける・並列・別の目）で本体が決める。** 当たらなければ本体が直す（`references/light-path.md`）。
 - **本体はレビューを代行しない。** R1・G・レビュアーは本体が別コンテキストで起こす。W に孫の spawn を指示しない。
-- 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」。archive はせず、紙に決まりを足して Draft PR と仕様宣言を書く） → G。仕様化しない場合と軽い通し方の例外は「1 ループ」と `references/light-path.md` に従う。
+- 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」だが archive はしない） → G。仕様化しない場合と軽い通し方の例外は「1 ループ」と `references/light-path.md` に従う。
 - コンパクト後も、操作前に本文の該当節と正本を必ず Read し直す。G の結果は Status 表、W の空 return・通常 return 内の拒否報告は `references/worker-recovery.md`、役割の起動・再開は plugin の `references/codex-develop.md` が入口。
 - **起動時に必ず読むのは `skills/develop/SKILL.md`・`commands/develop.md`・`references/codex-develop.md`（plugin ルートから）の 3 ファイルだけ。** ほかの参照文書は、読むと定めた節の条件が成立した時点で、その節が範囲を定めていればそこだけ（ファイル全体と定めていれば全体）を読み、条件の成立前にまとめて `cat` しない。各節が定める Read・確認（工程直前の読み直し・コンパクト後の読み直し・注意書きコメントの投稿者確認・主の返事の引き継ぎ確認）は条件が成立した時点で従来どおり行い、この 4 つの規則はそれらを省く理由にならない。
 - **本体は、親エピックの本体にも、W を起こす前に対象リポジトリのソース・テスト・差分の中身を読んで調べない。** 要る調査は W かサブエージェントに任せる。本体の直しと、既存の節が定める作業ツリー・HEAD の状態の確認（有無と一致の確かめ）は除く。
@@ -65,7 +65,7 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 
 禁止事項（本体がこれをやると、別コンテキストの網が全部外れる）:
 
-- **本体は 3 基準に当たる変更を自分で Edit しない。** テスト・実装・仕様の編集は W の仕事。当たらない変更は本体が直すが、記録・PR・G は省かず、軽い通し方の 6 種類の外なら変える前に落ちるテストを持たせる（`references/light-path.md`）
+- **本体は 3 基準に当たる変更を自分で Edit しない。** 当たらない変更は本体が直す（記録・PR・G は省かない。落ちるテストの要否は `references/light-path.md`）
 - **本体はレビューを代行しない。** 仕様レビューは R1、PR レビューは G（と G が要求したレビュアー）が行う。本体が W の return を読んで「よさそう」と判断することはレビューではない
 - **W が孫を呼ぶ必要がある工程を設けない。** 別コンテキストを要する工程（R1・G・G のレビュアー）はすべて本体が起こす。W の指示書に「サブエージェントを spawn せよ」と書かない
 
@@ -95,7 +95,7 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 
 - **issue があればそれを記録先にする**（番号・URL・自然文マッチ。`/develop` の 5 分岐は `commands/develop.md`）。エピックの子は子 issue が記録先
 - **無ければ issue を切らない。** 本体が worktree を用意し、W が worktree 直後に空 commit（`git commit --allow-empty`）を積んで push し、`gh pr create --draft` で Draft PR を開いてそれを記録先にする（GitHub の "open a draft PR early" の慣行）。この Draft PR は**仕様化判断を記録する前**に存在していなければならない — 記録先が無い状態で判定を先に進めない（手順は `references/roles/worker/spec.md`「記録先の用意」）
-- **入口 0 の例外**: 軽い通し方だけ本体が Draft PR を作る。整理 → 判定 → Draft PR → 判断の記録（`references/light-path.md`）
+- **入口 0 の例外**: 軽い通し方と 3 基準に当たらない変更は本体が Draft PR を作る。整理 → 判定 → Draft PR → 判断の記録（`references/light-path.md`）
 - Draft PR を記録先にするときの PR 本文の決まり（受け入れ条件は PR 本文に書く・PR 本文に `Closes #N` / `Fixes #N` / `Refs #N` の issue 参照を書かない。エピックの子は `Closes #子` を書く）は、`references/roles/worker/spec.md`「記録先の用意」が正本
 - 記録先確定直後・仕様化判断と編集の前に `python3 <plugin-root>/scripts/develop-procedure-freshness.py check --loaded-plugin-root <plugin-root> --record <記録先URL>` を実行し、exit 1 で停止。`references/procedure-freshness.md` を Read
 - 仕様化判断（`仕様化判断: する|しない`）・仕様レビュー結果（`仕様レビュー: APPROVE|REQUEST_CHANGES`）は記録先のコメントに置く（書式の正本は `references/roles/spec-reviewer.md`「判断記録の契約」）
@@ -111,17 +111,17 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
 
 1 issue（または 1 Draft PR）につき次を回す。各工程の担い手と、本体が次に誰を起こすかの判断材料を書く。
 
-下の各工程の spawn・[op:role-resume](../../references/develop-operations.md#op-role-resume) による再開の直前は hook が PR トークンを測る（exit 2 なら止まる）。Codex 委譲の直前の計測と入力ファイルの書き直しは `references/pr-token-budget.md`「計測」。
+下の各工程の spawn・[op:role-resume](../../references/develop-operations.md#op-role-resume) による再開の直前は hook が PR トークンを測る（exit 2 なら止まる）。Codex 委譲の前の計測と入力ファイルは `references/pr-token-budget.md`「計測」。
 
 ```
 (0) 記録先を確定する（入口 0）。直後に読込元の版を必須検査し、worktree を用意する
      軽い通し方なら W を起こさず本体が直して G の工程へ（`references/light-path.md`）
-     3 基準に当たらない変更も本体が直す（落ちるテストを持たせる）
+     3 基準に当たらない変更も本体が直す（落ちるテスト・記録先の Draft PR・(1)〜(3) も本体。failed・fix でも存在しない W を再開しない）
 (1) W を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:worker`） で名前付き spawn（起動指示は `段: spec`。model: `request` が返した `model`。入力は「Role profile の選択」節、既定と上限は「モデル」節の表の W の行）:
       Draft PR の起動指示に `読込元plugin-root: <読んだ SKILL.md から解決したroot>` を 1 行で渡す
       記録先の用意（Draft PR 経路）→ 読込元の版の必須検査 → 仕様化判断の記録 → 分割判定 → 仕様シナリオを投稿 → return「仕様できた」
       仕様化しない判定なら → (3) へ直行（TDD → PR）
-      「する」なら W は記録先に `仕様シナリオ` を投稿する。本体は事前分類（マージ条件・層間契約・課金/法務）に当たれば R1 に `仕様シナリオ` を渡し (2) を通し、当たらなければ R1 を起こさず記録先に `仕様レビュー: 省略`・`理由:` の 2 行を投稿して (3) へ（後で当たると分かれば R1 を起こす。正本: `references/spec-decision.md`・`references/roles/worker/spec.md`）
+      「する」なら W は記録先に `仕様シナリオ` を投稿する。本体は事前分類に当たれば R1 に `仕様シナリオ` を渡し (2) を通し、外れれば R1 を起こさず `仕様レビュー: 省略`・`理由:` を出して (3) へ（後で当たれば R1 を起こす。正本: `references/spec-decision.md`・`references/roles/worker/spec.md`）
 (2) R1 を spawn（model: `request` が返した `model`。既定 opus。マージ条件・層間契約・課金/法務に触れれば `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider） として spawn する。聖域パスだけでは上げない）:
       references/roles/spec-reviewer.md に従って別コンテキストで仕様レビュー → 結果を記録先にコメント → return
       dev-workflow:decider で起こした R1 は gh を実行できないので投稿せず return し、本体が同じ書式で代理投稿する
@@ -149,7 +149,7 @@ worktree は**本体が用意する**。[op:workspace-prepare](../../references/
       本体は次に指示する工程を、自分が (3a) を指示したか (3b) を指示したかで決め、工程名の文字列照合では決めない。
       (3a) の return に `区切り:` の行があるか、`pr-token-measure.sh` が exit 2 なら、`references/epic-granularity.md`「動いている時の PR の区切り」を Read して、4 つのきっかけと `pr-split-check.sh` で区切りの PR を出すかを決める。
 (4) G を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`） で段ごとに名前付き spawn（model: `request` が返した `model`。既定 sonnet。G の仕事は照合・ラベル操作で、欠陥探索は needs-reviewer で本体が起こすレビュアー（従来経路では Codex）が担う）:
-      `原因: 変えるテストの記録漏れ` は W を `段: spec` で再開、R1 は足した `変えるテスト:` の行だけ、G はゲートの開始として起こす
+      `原因: 変えるテストの記録漏れ` は W を `段: spec` で再開、訂正後の `仕様シナリオ` に事前分類を当て直し、当たれば R1 は足した `変えるテスト:` の行だけ、外れれば `仕様レビュー: 省略`・`理由:` を出し直す。G はゲートの開始として起こす
       段ごとに新しい G を起こす（段は 前提確認と重さ判定・照合と振り分け・合格処理・保留の解除 の 4 つ。1 体は 1 段だけを担当する。
            起こす時点と渡すものの表は gate-runner.md「段ごとの起動と入力」）。名前は `G-<PR>-<prepare|triage|pass|hold>-<n>`（n はその PR・その段で
            起こした回数）、description は `G: <段> for PR #N (#issue)`（先頭の `G:` を残す。役割別集計がこの接頭辞で判定する）

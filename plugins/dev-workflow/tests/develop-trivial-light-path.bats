@@ -450,3 +450,10 @@ printf 'SELECTED=%s\n' \"\$DEC\""
   printf '%s\n' "$section" | grep '修正後の待ちへ戻る前' | grep '今回の W' | grep '無関係' | grep 'push せず工程完了' | grep -qF 'next --unrelated'
   printf '%s\n' "$section" | grep 'next --unrelated' | grep '前' | grep '今回の工程完了' | grep -qF '新しい手渡し可'
 }
+
+@test "loop: a change outside the 3 criteria without a record gets a Draft PR from main and never resumes a missing W" {
+  grep -qF '3 基準に当たらない変更で当てないなら' "$CRITERIA"
+  grep -qF '存在しない W を再開しない' "$CRITERIA"
+  grep '入口 0 の例外' "$SKILL" | grep -qF '3 基準に当たらない'
+  if grep -qF '作業を自分ではせず' "$SKILL"; then echo "SKILL.md still says the main session does no work itself"; return 1; fi
+}
