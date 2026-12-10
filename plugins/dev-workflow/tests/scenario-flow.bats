@@ -271,10 +271,12 @@ no_flow_rule() {
   [ "$(printf '%s\n' "$rows" | grep -c .)" -eq 1 ] || { echo "the yes row is not exactly one: $rows"; return 1; }
   sec_has "$rows" '`変えるテストの確認: 一致`'
   sec_has "$rows" 'APPROVE'
+  sec_has "$rows" '理由つきの `省略`'
   sec_has "$rows" 'シナリオの形'
   sec_has "$rows" '`openspec/` の差分の有無は見ない'
   if printf '%s\n' "$rows" | grep -qF 'archive'; then echo "the yes row still asks for archive"; return 1; fi
   if grep -qF -- '--flow' "$f"; then echo "pass.md still passes --flow"; return 1; fi
+  grep -F '`仕様レビュー: 省略`' "$f" | grep -F '`理由:`' | grep -qF 'MERGE_CONDITION'
 }
 
 @test "scenario-flow: pass.md plain 'yes' row does not apply to a scenario PR" {

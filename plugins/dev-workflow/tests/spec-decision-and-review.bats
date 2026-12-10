@@ -83,6 +83,16 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   loop_sec | grep -qE 'まで.*(apply|実装).*(進まない|進んではならない|入らない|再開しない)'
 }
 
+@test "loop: a yes-decision change outside the pre-classes skips R1 and records the skip with a reason" {
+  yes_line="$(loop_sec | grep -F '「する」なら')"
+  printf '%s' "$yes_line" | grep -qF '事前分類'
+  printf '%s' "$yes_line" | grep -qF 'R1 を起こさず'
+  printf '%s' "$yes_line" | grep -qF '`仕様レビュー: 省略`'
+  printf '%s' "$yes_line" | grep -qF '`理由:`'
+  printf '%s' "$yes_line" | grep -qF 'R1 を起こす'
+  loop_sec | grep -E 'まで.*apply.*進めない' | grep -qF '理由つきの `省略`'
+}
+
 @test "worker: degraded path (openspec CLI only) also returns for the review" {
   if grep -qF 'openspec CLI' "$WORKER"; then echo "worker/spec.md still has the openspec CLI path"; return 1; fi
   grep -F '投稿したら本体に return し' "$WORKER" | grep -q '仕様レビュー'
