@@ -6,7 +6,10 @@
 # （pull 部の dirty スキップ・ff-only は repo-sync.sh と同型の枯れたパターン）。
 # テスト名は ASCII のみ（bats はマルチバイトのテスト名を扱えない）。
 
+load lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SYNC="$REPO_ROOT/scripts/sync.sh"
   FAKE_CLAUDE="$(mktemp -d)"
