@@ -1461,3 +1461,106 @@ PYO
   [ -z "$output" ]
   [ ! -e "$TMPDIR/dev-workflow-context-tripwire" ]
 }
+
+# ---------- 経過時間の通知の直し（#2078 ゲート 1 周目の F2〜F6） ----------
+
+# 先頭のレコードを任意の timestamp と本文の長さで置く: $1=timestamp $2=本文のバイト数 $3..=assistant の (input,cache_create,cache_read)
+make_raw_timed_transcript() {
+  local ts="$1" pad="$2"; shift 2
+  mkdir -p "$SUBAGENTS"
+  local f="$SUBAGENTS/agent-${AGENT_ID}.jsonl"
+  TS="$ts" PAD="$pad" python3 - "$f" <<'PYR'
+import json, os, sys
+rec = {"timestamp": os.environ["TS"], "type": "user", "isSidechain": True, "cwd": "/tmp/x",
+       "message": {"role": "user", "content": "x" * int(os.environ["PAD"])}}
+with open(sys.argv[1], "w") as fh:
+    fh.write(json.dumps(rec) + "\n")
+PYR
+  local triple i c r
+  for triple in "$@"; do
+    IFS=, read -r i c r <<<"$triple"
+    printf '{"type":"assistant","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":%s,"cache_creation_input_tokens":%s,"cache_read_input_tokens":%s,"output_tokens":10}}}\n' "$i" "$c" "$r" >> "$f"
+  done
+}
+
+ago_ts() {
+  python3 -c 'import datetime,sys; t=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(seconds=int(sys.argv[1])); print(t.strftime("%Y-%m-%dT%H:%M:%S.000Z"))' "$1"
+}
+
+@test "elapsed fix: two PostToolUse calls racing on the same slot show the notice only once" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  # 記録の置き換え（os.replace）の直前で 1.5 秒止まる python3 を PATH の先に置き、2 つの呼び出しの読みと書きを重ねる
+  mkdir -p "$WORK/shim"
+  local real_py; real_py="$(command -v python3)"
+  cat > "$WORK/shim/python3" <<SHIM
+#!/usr/bin/env bash
+if [ "\$1" = "-I" ] && [ "\$2" = "-c" ]; then
+  src="\$3"; shift 3
+  exec "$real_py" -I -c "import sys, time
+def _slow(ev, args):
+    if ev == 'os.rename':
+        time.sleep(1.5)
+sys.addaudithook(_slow)
+\$src" "\$@"
+fi
+exec "$real_py" "\$@"
+SHIM
+  chmod +x "$WORK/shim/python3"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  PATH="$WORK/shim:$PATH" "$SCRIPT" < "$WORK/payload.json" > "$WORK/out1" 2>/dev/null &
+  local p1=$!
+  PATH="$WORK/shim:$PATH" "$SCRIPT" < "$WORK/payload.json" > "$WORK/out2" 2>/dev/null &
+  local p2=$!
+  wait "$p1"; wait "$p2"
+  local shown=0 o
+  for o in "$WORK/out1" "$WORK/out2"; do
+    grep -q '経過時間' "$o" && shown=$((shown + 1))
+  done
+  [ "$shown" -eq 1 ]
+}
+
+@test "elapsed fix: a slot record without a valid start or a positive integer slot suppresses the notice and is kept" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  local rec
+  for rec in '{}' '{"slot": 1}' '{"start": 123, "slot": 1}' '{"start": "not-a-time", "slot": 1}' \
+             '{"start": "2026-01-01T00:00:00Z"}' '{"start": "2026-01-01T00:00:00Z", "slot": 0}' \
+             '{"start": "2026-01-01T00:00:00Z", "slot": true}' '{"start": "2026-01-01T00:00:00Z", "slot": "1"}'; do
+    printf '%s' "$rec" > "$(elapsed_state)"
+    elapsed_hook PostToolUse
+    [ -z "$output" ] || { echo "notice shown for $rec: $output"; return 1; }
+    [ "$(cat "$(elapsed_state)")" = "$rec" ] || { echo "overwritten: $rec"; return 1; }
+  done
+}
+
+@test "elapsed fix: a start time that cannot be converted to UTC drops only the elapsed notice" {
+  setup_elapsed
+  make_raw_timed_transcript "0001-01-01T00:00:00+01:00" 2 "0,0,160000"
+  elapsed_hook PostToolUse
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == "[dev-workflow 途中計測]"* ]] || return 1
+  [[ "$ac" != *経過時間* ]] || return 1
+  [ ! -e "$(elapsed_state)" ]
+}
+
+@test "elapsed fix: a first record larger than 1 MiB still gives its timestamp" {
+  setup_elapsed
+  make_raw_timed_transcript "$(ago_ts 1530)" $((1024 * 1024 + 4096)) "1000,0,0"
+  elapsed_hook PostToolUse
+  assert_elapsed_only 25
+}
+
+@test "elapsed fix: an unusable TMPDIR skips the notice instead of falling back to another temp dir" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$WORK/temp"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  run --separate-stderr env TMPDIR="$WORK/missing" TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$WORK/missing" ]
+  [ -z "$(ls -A "$WORK/temp")" ]
+}

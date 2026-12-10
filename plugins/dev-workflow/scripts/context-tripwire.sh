@@ -59,7 +59,7 @@ fi
 # -I（隔離モード）で起動し、PYTHON* の環境変数・ユーザー site・カレントディレクトリを検索パスに使わない。
 PY_SRC=""
 IFS= read -r -d '' PY_SRC <<'PY' || true
-import datetime, importlib.util, json, os, sys, tempfile, time
+import datetime, fcntl, importlib.util, json, os, sys, tempfile, time
 from pathlib import Path
 sys.dont_write_bytecode = True
 
@@ -67,7 +67,6 @@ TAIL = 256 * 1024        # 末尾だけ読む。環境変数化しない（desig
 ENTRY_BUDGET = 200       # 探索で走査するディレクトリエントリの上限
 SCAN_SEC = 0.020         # 探索に費やす時間の上限
 ELAPSED_SLOT_SEC = 600   # 経過時間を見せる区切り（10 分）。環境変数化しない（#2078）
-HEAD_MAX = 1024 * 1024   # 先頭のレコードを読む上限
 
 # 上限超の通知。2 行目（強制停止の線）は hard と計測値で 3 通りに書き分ける（#2078）。
 # 拒否の予告は hard > cap かつ計測値 > hard のときだけ（拒否の境界は PreToolUse の ctx > hard のまま）。
@@ -187,53 +186,83 @@ def measure(path):
     return None
 
 
+def parse_start(value):
+    """開始時刻の文字列を UTC の aware な datetime にする。解釈できない・UTC にできなければ None。"""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        t = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            return None
+        return t.astimezone(datetime.timezone.utc)
+    except Exception:
+        return None
+
+
 def elapsed_notice(path, key):
     """最初の起動（対象トランスクリプトの先頭のレコードの timestamp）から 10 分の区切りをまたいで
     まだ見せていなければ、通知の文を返して区切りを記録する。開始時刻が読めない・10 分未満・
     同じ区切りを見せ済み・区切りの記録を読めない／書けないときは None（fail-open。他の判定は変えない）。"""
     try:
         with open(path, "rb") as f:
-            head = f.readline(HEAD_MAX)
+            head = f.readline()             # 先頭のレコードは長さで切らない（#2078 F5）
         start = json.loads(head).get("timestamp")
-        if not isinstance(start, str) or not start:
-            return None
-        t0 = datetime.datetime.fromisoformat(start.replace("Z", "+00:00"))
-        if t0.tzinfo is None:
-            return None
     except Exception:
+        return None
+    t0 = parse_start(start)                 # UTC にできない時刻はここで落とす（#2078 F4）
+    if t0 is None:
         return None
     sec = (datetime.datetime.now(datetime.timezone.utc) - t0).total_seconds()
     if sec < ELAPSED_SLOT_SEC:
         return None
     slot = int(sec // ELAPSED_SLOT_SEC)
-    state_dir = os.path.join(tempfile.gettempdir(), "dev-workflow-context-tripwire")
-    state = os.path.join(state_dir, "elapsed-%s-%s.json" % (session_id, key))
-    shown = 0
-    try:
-        with open(state, encoding="utf-8") as f:
-            rec = json.load(f)
-        if not isinstance(rec, dict):
-            return None
-        if rec.get("start") == start:
-            shown = rec.get("slot")
-            if isinstance(shown, bool) or not isinstance(shown, int):
-                return None
-    except FileNotFoundError:
-        shown = 0                           # 記録が無い = このセッションと agent で初めて
-    except Exception:
-        return None                         # あるのに読めない・解釈できない。上書きもしない
-    if slot <= shown:
+    text = ELAPSED.format(start=t0.strftime("%Y-%m-%d %H:%M"), minutes=int(sec // 60))
+    # TMPDIR が指定されていればそこだけを使い、別の一時領域に逃げない（#2078 F6）
+    base = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    if not os.path.isdir(base):
         return None
+    state_dir = os.path.join(base, "dev-workflow-context-tripwire")
+    state = os.path.join(state_dir, "elapsed-%s-%s.json" % (session_id, key))
     try:
         os.makedirs(state_dir, exist_ok=True)
-        tmp = "%s.%d.tmp" % (state, os.getpid())
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"start": start, "slot": slot}, f)
-        os.replace(tmp, state)
+        lock = os.open(state + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     except Exception:
-        return None                         # 書けなければ毎回出し続けないよう見せない
-    return ELAPSED.format(start=t0.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M"),
-                          minutes=int(sec // 60))
+        return None
+    try:
+        # 確認から記録までをセッションと agent ごとに排他にする（#2078 F2）
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        shown = 0
+        try:
+            with open(state, encoding="utf-8") as f:
+                rec = json.load(f)
+        except FileNotFoundError:
+            rec = None                      # 記録が無い = このセッションと agent で初めて
+        except Exception:
+            return None                     # あるのに読めない・解釈できない。上書きもしない
+        if rec is not None:
+            # 記録の start と slot を比べる前に確かめる（#2078 F3）
+            if not isinstance(rec, dict):
+                return None
+            rec_slot = rec.get("slot")
+            if parse_start(rec.get("start")) is None or isinstance(rec_slot, bool) \
+                    or not isinstance(rec_slot, int) or rec_slot <= 0:
+                return None
+            if rec.get("start") == start:
+                shown = rec_slot
+        if slot <= shown:
+            return None
+        try:
+            tmp = "%s.%d.tmp" % (state, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"start": start, "slot": slot}, f)
+            os.replace(tmp, state)
+        except Exception:
+            return None                     # 書けなければ毎回出し続けないよう見せない
+        return text
+    except Exception:
+        return None
+    finally:
+        os.close(lock)                      # 閉じればロックも外れる
 
 
 try:
