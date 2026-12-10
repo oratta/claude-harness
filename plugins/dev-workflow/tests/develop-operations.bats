@@ -93,7 +93,7 @@ root = Path(os.environ['PLUGIN_DIR'])
 s = importlib.util.spec_from_file_location('check', root/'scripts/check-develop-operations.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 commands = [h['command'] for groups in json.loads((root/'hooks/hooks.json').read_text())['hooks'].values() for group in groups for h in group['hooks']]
 registered = {c.split('${CLAUDE_PLUGIN_ROOT}/')[1].split('"')[0] for c in commands}
-assert len(registered) == 16
+assert len(registered) == 15
 assert registered <= m.discover(root)
 with tempfile.TemporaryDirectory() as tmp:
     copy = Path(tmp)/'plugin'; shutil.copytree(root, copy)

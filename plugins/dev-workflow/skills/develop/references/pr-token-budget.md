@@ -1,4 +1,4 @@
-# PR トークン上限（spawn・再開の前は hook が、Codex 委譲の前は本体が測る）
+# PR トークン上限（spawn・再開・Codex 委譲の前に毎回測る）
 
 記録先ごとの累計に上限を掛ける（#288）。
 
@@ -15,23 +15,12 @@
 
 **Codex の消費の記録**: その記録先のために Codex を呼んだら、そのたびに記録先へ 1 行目が `Codex 消費: <thread_id> <tokens>` のコメントを投稿する。executor が `codex` の役割へ委譲したときは codex-worker の結果 JSON の `thread_id` と `usage.total.totalTokens` を書く（`usage` が null か `usage.total.totalTokens` が読めないときは `<tokens>` を `-` と書く）。G が full レビューで Bash から Codex を呼んだときは、G が return に書いた Codex thread の thread_id を使い、`<tokens>` を `-` と書く。結果 JSON を受け取れなかった委譲と、G が thread_id を取れなかった呼び出しは記録できず、上限の外になる。コメントの 2 行目以降に印を書く（1 行目の形は変えない。executor が `codex` の W は、その委譲の工程・試行と `codex:<登録名>`。G の full レビュー分は工程 `impl-review`）。executor が `codex` の委譲は、結果 JSON の `started_at` を `開始=`、`ended_at` を `終了=` に写す（例: `開始=2026-10-19T23:50:00Z 終了=2026-10-20T00:10:00Z`）。キーが無いか `null` なら、そのキーを印から省き、推測で埋めない。G の full レビュー分は時刻が取れないので `開始=` `終了=` を書かない。
 
-**計測**: その記録先のためにサブエージェントを [op:role-start](../../../references/develop-operations.md#op-role-start) で起こす直前と、[op:role-resume](../../../references/develop-operations.md#op-role-resume) で再開する直前は、hook（`scripts/pr-token-guard.sh`。hooks.json の PreToolUse）が役割を問わず測る。本体は手順書を読み直さない。hook は description（再開は会話記録の、同じ名前で最後に起こしたときの description）の `#N` で下の入力ファイルを探して `pr-token-measure.sh` を呼び、exit 2 なら起動・再開を止めて理由を本体に返す（下の「exit 2（上限超）」に従う）。測れない（exit 1）ときは止めずに通し、理由を文脈に差し込むので、本体は下の「exit 1」どおり記録先にコメントする。Codex executor へ委譲する直前は hook が働かないので、本体が次を 1 行で走らせる。
+**計測**: その記録先のためにサブエージェントを spawn する直前、[op:role-resume](../../../references/develop-operations.md#op-role-resume) で再開する直前、および Codex executor へ委譲する直前に、役割と executor を問わず毎回次を実行する。
 
 ```bash
 scripts/pr-token-measure.sh --repo <owner>/<repo> <記録先番号> [PR 番号] \
   --codex-home <account 対応表の各 CODEX_HOME>... [--session-records <外部 JSONL>] [--cap <新上限>]
 ```
-
-**hook の入力ファイル**: 本体は、記録先を決めたとき（`develop 開始` の投稿の時点）・PR 番号が分かったとき・account と CODEX_HOME の対応表を受け取ったとき・外部の session-records（claude-role-launch の登録先 JSONL）を使い始めたときに、次で `<git common dir>/dev-workflow/pr-token-inputs/<記録先番号>.json` を書き直す（毎回全部の値を渡す。同じリポジトリのどの worktree からも同じファイルを読む）。
-
-```bash
-scripts/pr-token-inputs.sh --repo <owner>/<repo> --record <記録先番号> [--number <PR 番号>] \
-  [--codex-home <account 対応表の各 CODEX_HOME>]... [--session-records <外部 JSONL>]
-```
-
-hook は入力ファイルを 2 段で探す。まず description の番号 N ごとに `<N>.json` を見て中の `record` が N と一致するものを、無ければ同じディレクトリの `<数字>.json` のうちファイル名と `record` が一致し `numbers` に description のどれかの番号があるものを集め、記録先がちょうど 1 つならそれを使う（2 つ以上なら測れない扱い）。使う入力ファイルがあれば、その `numbers` の全部を集計に、`record` の最新の `PR トークン上限:`（投稿者が OWNER・MEMBER・COLLABORATOR のもの。番号から読むときも同じ）を `--cap` に（無ければ `--cap` を省き、下の解決順に任せる）、`repo`・`codex_homes`・`session_records` をそのまま使う（`repo` が `gh repo view` の値と違えば測れない扱い）。無ければ repo を `gh repo view` で解決し（できなければ測れない扱い）、description の全番号を集計に、上限は `(#N)` の番号、番号が 1 つならその番号、括弧なしで 2 つ以上なら上限のコメントのある番号の最新値の最小から読み、`codex_homes` は既定だけで session-records は渡さない。例: `G: gate for PR #400 (#288)` は #400 と #288 を合計し、上限は #288 から読む。
-
-**hook の守備範囲**: 守らないものは、入力ファイルを書く前・書き忘れたあとの、既定以外の CODEX_HOME の Codex 消費と外部 session-records の消費（その間は上限を超えても通しうる）と、description に番号を書かずに起こしたサブエージェントと、サブエージェントが入力ファイルを意図して書き換えること（協力的なエージェントの書き間違いは拾う）。未知の入力をすべて塞ぐことを完了条件にしない。
 
 `pr-token-measure.sh` は各番号の `Codex 消費:` コメントを全ページ取得し、`pr-token-budget.sh` を `--codex-records` 付きで呼んで、その stdout（1 行 JSON）と exit code（0 / 2 / 1）をそのまま返す。取得に失敗したら `pr-token-budget.sh` を呼ばず、stderr に理由を出して exit 1 で終わる。
 
