@@ -402,25 +402,65 @@ class AuthWatch:
         return False
 
 
-def quota_available(result, margin, inflight):
-    # Bucket selection follows statusline-codex.py; unlike display, reject malformed windows.
+def quota_windows(result):
+    """The windows of an account/rateLimits/read result, or None for a malformed bucket.
+
+    Bucket selection follows statusline-codex.py. Windows keep the server's values unchecked;
+    quota_check decides whether they can be read.
+    """
     buckets = result.get('rateLimitsByLimitId')
     bucket = buckets.get('codex') if isinstance(buckets, dict) else result.get('rateLimits')
-    require(isinstance(bucket, dict) and bucket.get('limitId') in (None, 'codex'), 'quota_unknown')
-    found = False
+    if not (isinstance(bucket, dict) and bucket.get('limitId') in (None, 'codex')):
+        return None
+    windows = []
     for name in ('primary', 'secondary'):
         window = bucket.get(name)
         if window is None:
             continue
-        require(isinstance(window, dict), 'quota_unknown')
-        pct, mins, reset = (window.get(k) for k in ('usedPercent', 'windowDurationMins', 'resetsAt'))
-        require(type(pct) in (int, float) and math.isfinite(pct) and 0 <= pct <= 100 and
-                type(mins) is int and mins > 0 and type(reset) is int and reset > time.time(), 'quota_unknown')
-        require(pct < 100, 'quota_exhausted')
+        if not isinstance(window, dict):
+            return None
+        windows.append({'minutes': window.get('windowDurationMins'),
+                        'used_percent': window.get('usedPercent'),
+                        'reset_at': window.get('resetsAt')})
+    return windows
+
+
+def quota_check(windows, margin, inflight, now):
+    """The one rule for "can Codex run now": None, or the refusal's error kind.
+
+    codex-develop.py calls this same function on its cached windows when it picks an account
+    to move a stopped role to, so the choosing side and the running side cannot disagree.
+    """
+    if not windows:
+        return 'quota_unknown'
+    for window in windows:
+        pct, mins, reset = (window.get(k) for k in ('used_percent', 'minutes', 'reset_at'))
+        if not (type(pct) in (int, float) and math.isfinite(pct) and 0 <= pct <= 100 and
+                type(mins) is int and mins > 0 and type(reset) is int and reset > now):
+            return 'quota_unknown'
+        if pct >= 100:
+            return 'quota_exhausted'
         # Reserve margin for every request counted in inflight.
-        require(pct + margin*inflight <= 100, 'quota_headroom_insufficient')
-        found = True
-    require(found, 'quota_unknown')
+        if pct + margin*inflight > 100:
+            return 'quota_headroom_insufficient'
+    return None
+
+
+def quota_available(result, margin, inflight):
+    windows = quota_windows(result)
+    require(windows is not None, 'quota_unknown')
+    error = quota_check(windows, margin, inflight, time.time())
+    require(error is None, error)
+
+
+def quota_exhausted_now(rpc):
+    """After a failed turn: whether a window is used up (the turn stopped at the usage limit)."""
+    try:
+        windows = quota_windows(rpc.request('account/rateLimits/read', {}))
+    except Exception:
+        return False
+    return bool(windows) and any(
+        type(w['used_percent']) in (int, float) and w['used_percent'] >= 100 for w in windows)
 
 
 # Rpc.close waits up to three times this long: after closing stdin, after SIGTERM, after SIGKILL.
@@ -665,6 +705,10 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
                     return ('failed', '', str(error))
             error_kind = ('auth_profile_changed' if changed else
                           'unsupported_server_request' if rpc.unsupported else None)
+            if status == 'failed' and error_kind is None and quota_exhausted_now(rpc):
+                # A turn that stops at the usage limit is told apart by reading the usage again,
+                # not by the server's message, whose wording can change.
+                error_kind = 'quota_exhausted_during_run'
             if status == 'failed' and error_kind is None:
                 error_kind = 'turn_failed'
                 # Only server messages are safe here; exception text can contain credentials.
