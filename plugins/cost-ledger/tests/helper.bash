@@ -5,7 +5,11 @@
 # CLAUDE_CONFIG_DIR を一時ディレクトリに向けて合成ログだけを読ませる。実環境の
 # ~/.claude は一切読まない。
 
+source "$(dirname "${BASH_SOURCE[0]}")/../../../tests/lib/git-isolate.bash"
+
 cl_setup() {
+  # テストが作る git リポジトリに、実行者の署名の強制と hook を持ち込まない（#147）
+  git_isolate_config
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "$PLUGIN_DIR/../.." && pwd)"
   CL="$PLUGIN_DIR/scripts/cost_ledger.py"

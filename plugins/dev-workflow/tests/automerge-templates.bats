@@ -11,7 +11,10 @@
 #
 # spec: dev-workflow-automerge-templates
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   TPL="${PLUGIN_DIR}/templates/auto-merge"
   WF="${TPL}/.github/workflows/auto-merge.yml"

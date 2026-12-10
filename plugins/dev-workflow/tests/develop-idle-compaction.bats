@@ -1,11 +1,15 @@
 #!/usr/bin/env bats
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   SCRIPT="$BATS_TEST_DIRNAME/../scripts/develop-idle-compaction.py"
   FIXTURE="$(mktemp -d)"
   TEST_HOME="$FIXTURE/home"
   mkdir -p "$TEST_HOME/.claude" "$FIXTURE/repo"
   git -C "$FIXTURE/repo" init -q
+  git -C "$FIXTURE/repo" config core.excludesFile /dev/null # 実行者のグローバルの ignore を持ち込まない（#147）
   WORKTREE="$FIXTURE/repo"
   SETTINGS="$WORKTREE/.claude/settings.local.json"
 }

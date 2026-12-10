@@ -6,7 +6,10 @@
 #
 # spec: openspec/changes/add-pr-token-budget（dev-workflow-pr-token-budget）
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   unset DEVELOP_ROLE
   bats_require_minimum_version 1.5.0
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
