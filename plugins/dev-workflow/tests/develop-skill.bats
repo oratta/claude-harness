@@ -107,7 +107,7 @@ refute() {
 
 @test "orchestrator: main never edits code nor performs reviews itself" {
   generated="$(section '本体の役割')"
-  grep -q 'Edit でコードを書かない' <<<"$generated"
+  grep -q '3 基準に当たる変更を自分で Edit しない' <<<"$generated"
   generated="$(section '本体の役割')"
   grep -qE 'レビュー.*代行しない' <<<"$generated"
   generated="$(section '本体の役割')"
