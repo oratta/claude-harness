@@ -115,7 +115,7 @@ def projects_dir():
     return os.path.join(config_dir(), "projects")
 
 
-SHA40 = re.compile(r"^[0-9a-f]{40}$")
+SHA40 = re.compile(r"[0-9a-f]{40}")  # fullmatch で使う
 
 
 def harness_sha():
@@ -133,13 +133,13 @@ def harness_sha():
             sha = gh(f"repos/{src['repo']}/commits/{parts[2]}").get("sha")
         except (OSError, ValueError, AttributeError, GhError):
             return MISSING
-        return sha if isinstance(sha, str) and SHA40.match(sha) else MISSING
+        return sha if isinstance(sha, str) and SHA40.fullmatch(sha) else MISSING
     try:
         p = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
     except Exception:
         return MISSING
     sha = p.stdout.strip()
-    return sha if p.returncode == 0 and SHA40.match(sha) else MISSING
+    return sha if p.returncode == 0 and SHA40.fullmatch(sha) else MISSING
 
 
 _repo_cache = {}
@@ -207,11 +207,21 @@ def queued_line(d):
     return att.get("prompt") if isinstance(att.get("prompt"), str) else None
 
 
-def user_text(d):
-    """type:"user" でサイドチェーン・isMeta・ツールの結果でなく、origin が無いか human の行なら本文（他は None）。"""
+def user_line(d):
+    """type:"user" でサイドチェーン・isMeta・ツールの結果でなく、origin が無いか human の行か（本文の形は問わない）。"""
     if d.get("type") != "user" or d.get("isSidechain") is True or d.get("isMeta") is True:
-        return None
+        return False
     if "origin" in d and not (isinstance(d.get("origin"), dict) and d["origin"].get("kind") == "human"):
+        return False
+    content = (d.get("message") if isinstance(d.get("message"), dict) else {}).get("content")
+    if isinstance(content, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in content):
+        return False
+    return True
+
+
+def user_text(d):
+    """user_line に当たり、本文が文字列かテキストだけの並びなら本文（他は None）。"""
+    if not user_line(d):
         return None
     content = (d.get("message") if isinstance(d.get("message"), dict) else {}).get("content")
     if isinstance(content, str):
@@ -223,8 +233,8 @@ def user_text(d):
 
 
 def human_input(d):
-    """セッションの最初の人の入力の候補か（転送・親の頭などの除外に当たってもよい）。"""
-    return queued_line(d) is not None or user_text(d) is not None
+    """セッションの最初の人の入力の候補か（転送・親の頭などの除外に当たってもよい。画像付きなど本文の形は問わない）。"""
+    return queued_line(d) is not None or user_line(d)
 
 
 def is_owner(d):
@@ -263,7 +273,8 @@ def from_transcripts(branches, repo_id):
             continue
         ctx = None  # 直前の gitBranch と cwd の両方を持つ行の (gitBranch, cwd)
         first_seen = False
-        for line in text.splitlines():
+        # JSONL の行は \n だけで割る（splitlines は本文の U+2028 などでも割り、JSON を途中で切る）
+        for line in text.split("\n"):
             try:
                 d = json.loads(line)
             except ValueError:

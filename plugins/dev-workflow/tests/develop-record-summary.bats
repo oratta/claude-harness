@@ -331,3 +331,35 @@ PY
   grep -qF 'repos/o/r/issues/1/timeline' "${WORK}/calls"
   ! grep -qF 'repos/o/r/issues/2/timeline' "${WORK}/calls" || return 1
 }
+
+# レビュー指摘 F3: harness_sha は 40 桁の 16 進（大文字も可）か欠測だけ。末尾の改行は通さない。範囲との照合は小文字で
+@test "summary: harness_sha with a trailing newline is skipped, and an upper-case sha is kept and matched in the range" {
+  mkgit
+  upper="$(printf '%s' "$C3" | tr 'a-f' 'A-F')"
+  {
+    setrec 1 "{\"harness_sha\":\"$C3\\n\"}"
+    setrec 2 "{\"harness_sha\":\"$upper\"}"
+    setrec 3 "{\"harness_sha\":\"$C3\"}"
+  } > "${WORK}/r.txt"
+  run --separate-stderr python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}"
+  [ "$status" -eq 0 ]
+  has '## o/r（記録 2 件）'
+  printf '%s\n' "$stderr" | grep -qxF '読み飛ばした: 数でも欠測でもない値 1 件'
+  run --separate-stderr python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}" --harness-git "$G" --harness-from "$C3" --harness-to "$C3"
+  [ "$status" -eq 0 ]
+  has '## o/r（記録 2 件）'
+  printf '%s\n' "$stderr" | grep -qxF '読み飛ばした: 数でも欠測でもない値 1 件'
+}
+
+# レビュー指摘 F5: 空の --harness-to は rev を解けないものとして exit 1（省略したときだけ HEAD）
+@test "summary: an empty --harness-to or --harness-from exits 1 with no tables" {
+  mkgit
+  run --separate-stderr python3 "$SCRIPT" --records "${FIX}/records.txt" "${CONF[@]}" --harness-git "$G" --harness-to ''
+  [ "$status" -eq 1 ]
+  [ -n "$stderr" ]
+  ! printf '%s\n' "$output" | grep -qF '###' || return 1
+  run --separate-stderr python3 "$SCRIPT" --records "${FIX}/records.txt" "${CONF[@]}" --harness-git "$G" --harness-from ''
+  [ "$status" -eq 1 ]
+  [ -n "$stderr" ]
+  ! printf '%s\n' "$output" | grep -qF '###' || return 1
+}

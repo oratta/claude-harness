@@ -446,3 +446,36 @@ cache_plugin() {
   [ "$status" -eq 0 ]
   [ "$(val owner_messages)" = '"欠測"' ]
 }
+
+# レビュー指摘 F1: 画像付きの最初の依頼も最初の人の入力として引く（本文の判定は数える側だけで使う）
+@test "write: a first request with an image is the first input of the session and the next owner line is counted" {
+  {
+    ulog 'u([{"type":"text","text":"please build it"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}])'
+    ulog 'u("one more thing")'                                    # 数える
+  } > "${PROJ}/p/s2.jsonl"
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val owner_messages)" = 1 ]
+}
+
+# レビュー指摘 F2: 会話ログは改行（\n）だけで行に割る。本文の U+2028 などで割らない
+@test "write: a raw U+2028 inside a user line or a response does not split the transcript line" {
+  rm -f "${PROJ}/p/s1.jsonl"
+  python3 - "$REPO" > "${PROJ}/p/s2.jsonl" <<'PY'
+import json, sys
+R = sys.argv[1]
+def u(text):
+    return {"type": "user", "isSidechain": False, "gitBranch": "feat/7", "cwd": R, "timestamp": "2026-12-05T09:00:00.000Z",
+            "message": {"role": "user", "content": text}}
+a = {"type": "assistant", "isSidechain": False, "gitBranch": "feat/7", "cwd": R, "timestamp": "2026-12-05T09:01:00.000Z",
+     "requestId": "r9", "message": {"id": "r9", "content": [{"type": "text", "text": "a b\x85c"}],
+     "usage": {"input_tokens": 1, "cache_creation_input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": 4}}}
+for d in (u("start"), u("more text end"), a):
+    print(json.dumps(d, ensure_ascii=False))
+PY
+  grep -qF "$(printf '\342\200\250')" "${PROJ}/p/s2.jsonl"
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val owner_messages)" = 1 ]
+  [ "$(val tokens_main)" = 10 ]
+}

@@ -48,7 +48,7 @@ MISSING = "欠測"
 NUMERIC = ["estimate_lines", "experiences", "impl_lines", "total_lines", "pr_count", "tokens_main",
            "tokens_sub", "tokens_codex", "active_sec", "idle_sec", "idle_count", "spec_reviews", "pr_reviews"]
 FIXED = ["v", "repo", "record", "epic", "merged_at", "prs", "splits"] + NUMERIC
-SHA40 = re.compile(r"^[0-9a-f]{40}$")
+SHA40 = re.compile(r"[0-9a-fA-F]{40}")  # fullmatch で使う（$ は末尾の改行を通すため）
 FIX_DAYS = 14
 UNKNOWN_VERSION = "版が分からない"
 BANDS = [0, 20, 50, 100, 200, 400, 800, 1600]
@@ -114,7 +114,7 @@ def check(rec):
             return "数でも欠測でもない値"
     # 任意の鍵（issue #2073）。あれば形を確かめる
     if "harness_sha" in rec and not (rec["harness_sha"] == MISSING or
-                                     (isinstance(rec["harness_sha"], str) and SHA40.match(rec["harness_sha"]))):
+                                     (isinstance(rec["harness_sha"], str) and SHA40.fullmatch(rec["harness_sha"]))):
         return "数でも欠測でもない値"
     if "owner_messages" in rec and not (is_num(rec["owner_messages"]) or rec["owner_messages"] == MISSING):
         return "数でも欠測でもない値"
@@ -185,10 +185,10 @@ def collect(lines, wanted_repos, since, until, skipped, force_repo=None, version
             continue
         if versions is not None:
             sha = rec.get("harness_sha")
-            if not isinstance(sha, str) or not SHA40.match(sha):
+            if not isinstance(sha, str) or not SHA40.fullmatch(sha):
                 skipped[UNKNOWN_VERSION] = skipped.get(UNKNOWN_VERSION, 0) + 1
                 continue
-            if sha not in versions:
+            if sha.lower() not in versions:
                 continue
         rec = dict(rec)
         rec["_repo"] = repo
@@ -422,9 +422,11 @@ def solve_versions(git_dir, rev_from, rev_to):
         raise SystemExit(f"develop-record-summary: not a git work tree: {git_dir}")
 
     def solve(rev):
+        if not rev:
+            raise SystemExit(f"develop-record-summary: cannot solve an empty rev in {git_dir}")
         p = subprocess.run(["git", "-C", git_dir, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
                            capture_output=True, text=True)
-        if p.returncode != 0 or not SHA40.match(p.stdout.strip()):
+        if p.returncode != 0 or not SHA40.fullmatch(p.stdout.strip()):
             raise SystemExit(f"develop-record-summary: cannot solve the rev in {git_dir}: {rev}")
         return p.stdout.strip()
     to = solve(rev_to)
@@ -473,7 +475,8 @@ def main():
     versions = None
     ranged = a.harness_from is not None or a.harness_to is not None
     if ranged:
-        versions = solve_versions(a.harness_git, a.harness_from, a.harness_to or "HEAD")
+        harness_to = "HEAD" if a.harness_to is None else a.harness_to
+        versions = solve_versions(a.harness_git, a.harness_from, harness_to)
 
     skipped = {}
     per_repo = []
@@ -502,7 +505,7 @@ def main():
             per_repo.append((r, recs))
 
     if ranged:
-        print(f"版の範囲: {a.harness_from or ''}..{a.harness_to or 'HEAD'}")
+        print(f"版の範囲: {a.harness_from or ''}..{harness_to}")
         print()
     for name, recs in per_repo:
         report(f"{name}（記録 {len(recs)} 件）", recs, limits)
