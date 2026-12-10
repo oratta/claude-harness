@@ -353,7 +353,9 @@ Fable 以外の `model` は、要件「実行役の種別は対応表の上限�
 
 PostToolUse で計測値が `DEV_WORKFLOW_CONTEXT_CAP`（既定 150000）を超えていたら、hook は `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"…"}}` を stdout に出して exit 0 で終わらなければならない（MUST）。素の文字列を stdout に出して exit 0 とする形にしてはならない（MUST NOT）— PostToolUse の exit 0 の stdout はトランスクリプト表示（ctrl+o）にしか出ずモデルには届かないため、その形では通知が永久に無音になる。
 
-`additionalContext` は次をすべて含まなければならない（MUST）: 計測値と `DEV_WORKFLOW_CONTEXT_CAP` の値 ／ 今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・埋めた決定・残作業）を列挙して return せよという指示 ／ **return の 1 行目の書き分け**（そのとき進めていた tasks グループの項目がすべて済んでいれば `工程完了:`、1 つでも残っていれば `工程中断:`）。この通知は役割で出し分けないため、`tasks.md` を持たない受け手にも届く。したがって「tasks グループ」の指すものを本文の中で一意にしなければならない（MUST）: **`tasks.md` が無い場合は本体から渡された作業項目、G は pr-review-gate の手順 1〜5 を 1 グループとみなす**。
+`additionalContext` は次をすべて含まなければならない（MUST）: 計測値と `DEV_WORKFLOW_CONTEXT_CAP` の値 ／ 強制停止の線の状態（`DEV_WORKFLOW_CONTEXT_HARD_CAP` が `DEV_WORKFLOW_CONTEXT_CAP` より大きいときは、その値と強制停止の線までの残りのトークン数。計測値が hard 以上なら残りは 0 ／ hard 以下の設定では強制停止が働かない旨だけを書き、残りの数字と拒否の予告を書かない）／ 残りで今の工程を終えられるかを判断し、終えられるならそのまま続けて工程の終わりで return し、足りなければ今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・埋めた決定・残作業）を列挙して return せよという指示 ／ **return の 1 行目の書き分け**（そのとき進めていた tasks グループの項目がすべて済んでいれば `工程完了:`、1 つでも残っていれば `工程中断:`）。この通知は役割で出し分けないため、`tasks.md` を持たない受け手にも届く。したがって「tasks グループ」の指すものを本文の中で一意にしなければならない（MUST）: **`tasks.md` が無い場合は本体から渡された作業項目、G は pr-review-gate の手順 1〜5 を 1 グループとみなす**。
+
+編集のツールと Bash が拒否されることの予告は、`DEV_WORKFLOW_CONTEXT_HARD_CAP` が `DEV_WORKFLOW_CONTEXT_CAP` より大きく、かつ計測値が `DEV_WORKFLOW_CONTEXT_HARD_CAP` を超えるときだけ書かなければならない（MUST）。計測値が hard と同じときは残り 0 と書き、拒否の予告は書かない（拒否の境界は下の要件のとおり「超えたとき」のまま変えない）。
 
 利用する文脈指標の再検証通知がある場合は、この `additionalContext` の既存本文を変えずに保ち、別段落で再検証通知を追記してよい（MAY。本文の保持は MUST）。再検証通知の文面・出力規則は dev-workflow-token-thresholds の文脈計測の診断の要件に従う。
 
@@ -375,6 +377,11 @@ PostToolUse で計測値が `DEV_WORKFLOW_CONTEXT_CAP`（既定 150000）を超�
 
 - **WHEN** 再検証通知が出る未知モデルで、計測値が `DEV_WORKFLOW_CONTEXT_CAP` を超える PostToolUse payload を渡し、出力を解析する
 - **THEN** `additionalContext` は再検証通知が無い場合の本文をそのまま含み、そのあとの別段落に再検証通知を持つ。単一 JSON・exit 0
+
+#### Scenario: 通知は強制停止の線までの残りを数字で見せる
+
+- **WHEN** `DEV_WORKFLOW_CONTEXT_CAP=150000`・`DEV_WORKFLOW_CONTEXT_HARD_CAP=220000` で、計測値 160000 の PostToolUse payload を渡す
+- **THEN** `additionalContext` に 160000・150000・220000 と残り 60000 tokens が数字で入り、今の工程を終えられるかを判断する指示を含み、拒否の予告は含まない。計測値が 220000 ちょうどなら残り 0 で拒否の予告なし、220001 なら残り 0 と拒否の予告が入る。hard が cap 以下の設定では強制停止が働かない旨だけが入り、残りの数字と拒否の予告は入らない
 
 #### Scenario: 役割で出し分けない
 

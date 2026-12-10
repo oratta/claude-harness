@@ -66,15 +66,29 @@ TAIL = 256 * 1024        # 末尾だけ読む。環境変数化しない（desig
 ENTRY_BUDGET = 200       # 探索で走査するディレクトリエントリの上限
 SCAN_SEC = 0.020         # 探索に費やす時間の上限
 
+# 上限超の通知。2 行目（強制停止の線）は hard と計測値で 3 通りに書き分ける（#2078）。
+# 拒否の予告は hard > cap かつ計測値 > hard のときだけ（拒否の境界は PreToolUse の ctx > hard のまま）。
 NOTIFY = (
     "[dev-workflow 途中計測] このサブエージェントのコンテキストは {ctx} tokens で、"
     "上限 DEV_WORKFLOW_CONTEXT_CAP={cap} を超えた。\n"
-    "次のツールを呼ばずに今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・"
+    "{hard_line}\n"
+    "残りで今の工程を終えられるかを判断し、終えられるならそのまま続けて工程の終わりで return する。"
+    "足りなければ次のツールを呼ばずに今の工程を締め、成果（編集済みファイル・通ったテスト・判明した事実・"
     "埋めた決定・残作業）を列挙して return せよ。\n"
     "return の 1 行目は、そのとき進めていた tasks グループの項目がすべて済んでいれば「工程完了:」、"
     "1 つでも残っていれば「工程中断:」にする"
     "（tasks.md が無い場合は本体から渡された作業項目、G は pr-review-gate の手順 1〜5 を 1 グループとみなす）。"
 )
+
+
+def hard_line(ctx, cap, hard):
+    if hard <= cap:
+        return (f"強制停止の線 DEV_WORKFLOW_CONTEXT_HARD_CAP={hard} が上限以下の設定なので、"
+                "強制停止は働かない。")
+    if ctx > hard:
+        return (f"強制停止の線 DEV_WORKFLOW_CONTEXT_HARD_CAP={hard} を超えたので残り 0 tokens。"
+                "編集のツール（Edit・Write・NotebookEdit）と Bash は拒否される。")
+    return f"強制停止の線 DEV_WORKFLOW_CONTEXT_HARD_CAP={hard} まで残り {hard - ctx} tokens。"
 
 STOP = (
     "[dev-workflow 強制停止] このサブエージェントのコンテキストは {ctx} tokens で、"
@@ -266,7 +280,7 @@ if revalidations:
 
 if event == "PostToolUse":
     if ctx > cap:
-        text = NOTIFY.format(ctx=ctx, cap=cap)
+        text = NOTIFY.format(ctx=ctx, cap=cap, hard_line=hard_line(ctx, cap, hard))
         if notice:
             text += "\n\n" + notice
         emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})

@@ -286,6 +286,9 @@ assert "return" in ac, ac                      # 締めて return せよ
 assert "工程完了:" in ac and "工程中断:" in ac, ac   # return の 1 行目の書き分け
 assert "pr-review-gate" in ac, ac              # tasks.md が無い受け手のための一意化
 assert len(ac.splitlines()) <= 6, ac           # 出力は数行に抑える
+assert "DEV_WORKFLOW_CONTEXT_HARD_CAP=220000" in ac, ac   # hard の値（#2078）
+assert "残り 0 tokens" in ac, ac               # hard を超えたら残りは 0
+assert "拒否される" in ac, ac                  # hard > cap かつ計測値 > hard のときだけの拒否の予告
 PY
 }
 
@@ -1137,4 +1140,75 @@ role_hook() {
   role_hook PreToolUse Edit
   assert_hook_json PreToolUse deny
   assert_context_diagnostics
+}
+
+# ---------- 上限超の通知が残りを見せる（#2078） ----------
+
+# 上限超の通知の additionalContext を取り出す（PostToolUse は拒否しない）
+notify_text() {
+  echo "$output" | python3 -c 'import json,sys; h=json.load(sys.stdin)["hookSpecificOutput"]; assert "permissionDecision" not in h, h; print(h["additionalContext"])'
+}
+
+@test "remaining: between cap and hard the notification shows usage, cap, hard and the remaining tokens" {
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,160000" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"160000 tokens"* ]] || return 1
+  [[ "$ac" == *"DEV_WORKFLOW_CONTEXT_CAP=150000"* ]] || return 1
+  [[ "$ac" == *"DEV_WORKFLOW_CONTEXT_HARD_CAP=220000"* ]] || return 1
+  [[ "$ac" == *"残り 60000 tokens"* ]] || return 1
+  [[ "$ac" == *"今の工程を終えられるかを判断"* ]] || return 1
+  [[ "$ac" == *"今の工程を締め"* ]] || return 1
+  [[ "$ac" == *"工程完了:"*"工程中断:"*"pr-review-gate"* ]] || return 1
+  [[ "$ac" != *拒否* ]] || return 1
+  [ "$(printf '%s\n' "$ac" | wc -l)" -le 6 ]
+}
+
+@test "remaining: at exactly the hard cap the remaining is 0, no denial is announced and edits still pass" {
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,220000" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"残り 0 tokens"* ]] || return 1
+  [[ "$ac" != *拒否* ]] || return 1
+  for tool in Edit Bash; do
+    run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PreToolUse "$AGENT_ID" "$tool" "git status")'"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+}
+
+@test "remaining: above the hard cap the notification announces denial and PreToolUse still denies" {
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,220001" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"残り 0 tokens"* ]] || return 1
+  [[ "$ac" == *"拒否される"* ]] || return 1
+  for tool in Edit Write NotebookEdit Bash; do
+    run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PreToolUse "$AGENT_ID" "$tool" "git status")'"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c 'import json,sys; h=json.load(sys.stdin)["hookSpecificOutput"]; assert h["permissionDecision"]=="deny"; r=h["permissionDecisionReason"]; assert r.startswith("[dev-workflow 強制停止]") and "220001 tokens" in r and "commit は本体" in r and "工程中断:" in r'
+  done
+}
+
+@test "remaining: with hard <= cap the notification says the hard stop is off and shows no remaining or denial" {
+  export DEV_WORKFLOW_CONTEXT_CAP=220000 DEV_WORKFLOW_CONTEXT_HARD_CAP=150000
+  make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,300000" >/dev/null
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
+  [ "$status" -eq 0 ]
+  local ac
+  ac="$(notify_text)"
+  [[ "$ac" == *"300000 tokens"* ]] || return 1
+  [[ "$ac" == *"強制停止は働かない"* ]] || return 1
+  [[ "$ac" != *"残り "[0-9]* ]] || return 1   # 残りのトークン数を出さない
+  [[ "$ac" != *拒否* ]] || return 1
+  [[ "$ac" == *"今の工程を締め"*"工程完了:"* ]] || return 1
+  run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PreToolUse "$AGENT_ID" Edit)'"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
