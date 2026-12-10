@@ -14,6 +14,10 @@ import time
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
+from git_isolate import setUpModule  # noqa: E402,F401
+
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-worker.py'
 DEVELOP = SCRIPT.parent / 'codex-develop.py'
 spec = importlib.util.spec_from_file_location('codex_worker', SCRIPT)
