@@ -52,7 +52,7 @@ claude plugin eval plugins/<プラグイン> --case <お題名> --runs <回数> 
 
 お題が scaffold を使うなら `--scaffold --allow-tools "Bash(git *)"` を足す。`--output-dir` と `--report` を作業ツリーの外に向けると、`evals/results/` に何も残らない。前後で比べるときは、お題の失敗の状況・採点項目・モデル・回数・`--ablation`・`--threshold`・付けるフラグをそろえ、比べたい文だけを変える。
 
-合格の回数は、`--json` の出力から次のコマンドで数える（`bash count.sh <出力先>.json <お題名> <回数>` のように、ファイルに保存して引数 3 つで呼ぶ）。数えるのはそのお題の `cases[].arms.with[]` の各回で、1 回の合格は `passed` が true かつ `error` が null かつ `skippedPaidGraders` が false のとき（`passed` は `--threshold 1`、つまり全採点項目の通過）。`partial` が true（費用上限での部分実行。exit 2）・回数が指定に届かない・`error` のある回・有料の採点を飛ばした回があれば、「判定しない」と出して exit 2 で終わる。そのときは結果を使わず取り直す。`aggregates.passRate` は部分実行や error の回を区別できないので使わない。
+合格の回数は、`--json` の出力から次のコマンドで数える（`bash count.sh <出力先>.json <お題名> <回数>` のように、ファイルに保存して引数 3 つで呼ぶ）。数えるのはそのお題の `cases[].arms.with[]` の各回で、1 回の合格は `passed` が true かつ `error` が null かつ `skippedPaidGraders` が false のとき（`passed` は `--threshold 1`、つまり全採点項目の通過）。判定するのは、`partial` が false で、各回に `error`（値が null）と `skippedPaidGraders`（値が false）の欄があり、回数が指定と同じときだけ。`partial` が true（費用上限での部分実行。exit 2）・回数が指定に届かない・`error` のある回・有料の採点を飛ばした回があるか、これらの欄が欠けているか型が違う（null や 0 など）なら、合格を数えずに「判定しない」と出して exit 2 で終わる。そのときは結果を使わず取り直す。`aggregates.passRate` は部分実行や error の回を区別できないので使わない。
 
 <!-- pass-count:begin -->
 ```
@@ -61,9 +61,9 @@ import json, sys
 path, case, runs = sys.argv[1], sys.argv[2], int(sys.argv[3])
 d = json.load(open(path, encoding='utf-8'))
 arm = next((c['arms'].get('with', []) for c in d['cases'] if c['name'] == case), [])
-errs = [r for r in arm if r.get('error') is not None or r.get('skippedPaidGraders')]
-if d.get('partial') or len(arm) != runs or errs:
-    print(f'判定しない: partial={d.get("partial")} 回数={len(arm)}/{runs} error か採点の省略={len(errs)}')
+errs = [r for r in arm if 'error' not in r or r['error'] is not None or r.get('skippedPaidGraders') is not False]
+if d.get('partial') is not False or len(arm) != runs or errs:
+    print(f'判定しない: partial={d.get("partial")} 回数={len(arm)}/{runs} error か採点の省略か欄の欠け={len(errs)}')
     sys.exit(2)
 n = sum(1 for r in arm if r.get('passed') is True)
 print(f'{case}: {runs} 回中 {n} 回合格（費用 {d["costUsd"]:.2f} USD）')
