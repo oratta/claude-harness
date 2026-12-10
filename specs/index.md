@@ -19,6 +19,7 @@
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow のエピックの委任（禁止の一覧）](dev-workflow-epic-delegation.md)
   - [dev-workflow の安定版（stable ブランチとタグ）](dev-workflow-stable-release.md)
+  - [dev-workflow の途中計測（上限超の通知と経過時間の通知）](dev-workflow-context-tripwire.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
