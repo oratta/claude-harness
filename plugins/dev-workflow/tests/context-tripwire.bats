@@ -1617,3 +1617,145 @@ PYL
   assert_elapsed_only 25
   [ "$(python3 -c 'import os,stat,sys; print(oct(stat.S_IMODE(os.lstat(sys.argv[1]).st_mode)))' "$TMPDIR/dev-workflow-context-tripwire")" = 0o700 ]
 }
+
+# ---------- 経過時間の通知の直し（#2078 ゲート 2 周目の F1・F3・F6。場合分けの全域） ----------
+
+@test "elapsed axis F1: every PostToolUse condition carries the elapsed notice, PreToolUse and off never do" {
+  setup_elapsed
+  threshold_plugin
+  unset DEV_WORKFLOW_CONTEXT_CAP DEV_WORKFLOW_CONTEXT_HARD_CAP
+  local f="$SUBAGENTS/agent-${AGENT_ID}.jsonl" ac
+  # 再検証通知のある閾値以内: 経過時間 → 再検証の順
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  threshold_record "$f" '"new-model"' 100 append
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  python3 - "$ac" <<'PYO'
+import sys
+p = sys.argv[1].split("\n\n")
+assert len(p) == 2, p
+assert p[0].startswith("[dev-workflow 経過時間]") and "から 25 分" in p[0], p
+assert p[1].startswith("[dev-workflow 再検証通知]"), p
+PYO
+  # 上限超だけ（再検証なし）: 上限超 → 経過時間
+  rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  threshold_record "$f" '"claude-sonnet-5-5"' 350 append
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  python3 - "$ac" <<'PYO'
+import sys
+p = sys.argv[1].split("\n\n")
+assert len(p) == 2, p
+assert p[0].startswith("[dev-workflow 途中計測]") and p[1].startswith("[dev-workflow 経過時間]"), p
+PYO
+  # 解決の失敗（壊れた表）・hard だけ 0: 経過時間の通知だけ
+  local mode
+  for mode in table hardzero; do
+    rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+    cp "$TABLE" "$WORK/table.bak"
+    case "$mode" in
+      table) printf '{' > "$TABLE" ;;
+      hardzero) export DEV_WORKFLOW_CONTEXT_HARD_CAP=0 ;;
+    esac
+    make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+    threshold_record "$f" '"claude-sonnet-5-5"' 9999 append
+    elapsed_hook PostToolUse
+    assert_elapsed_only 25
+    [ -n "$stderr" ]
+    # PreToolUse は例外にしない（同じ条件で stdout 空）
+    rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+    elapsed_hook PreToolUse Edit
+    [ -z "$output" ] || { echo "PreToolUse output in $mode: $output"; return 1; }
+    cp "$WORK/table.bak" "$TABLE"
+    unset DEV_WORKFLOW_CONTEXT_HARD_CAP
+  done
+  # usage が無いときの PreToolUse も空
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  elapsed_hook PreToolUse Edit
+  [ -z "$output" ]
+  # 全解除は例外にしない
+  rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  run --separate-stderr env DEV_WORKFLOW_CONTEXT_TRIPWIRE=off "$SCRIPT" < "$WORK/payload.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$TMPDIR/dev-workflow-context-tripwire" ]
+}
+
+@test "elapsed axis F3: only a missing slot record is a first time; every other read result is checked and never overwritten" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,160000" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  local rec ac
+  # 読めた JSON の全型（オブジェクト以外）と、オブジェクトの start・slot の欠落・不正
+  for rec in 'null' 'true' 'false' '0' '1' '1.5' '"x"' '[]' '[1]' \
+             '{"start": null, "slot": 1}' '{"start": "2026-01-01T00:00:00", "slot": 1}' \
+             '{"start": "2026-01-01T00:00:00Z", "slot": null}' '{"start": "2026-01-01T00:00:00Z", "slot": 1.5}' \
+             '{"start": "2026-01-01T00:00:00Z", "slot": -1}' '{"start": "2026-01-01T00:00:00Z", "slot": [1]}'; do
+    printf '%s' "$rec" > "$(elapsed_state)"
+    elapsed_hook PostToolUse
+    ac="$(notify_text)"
+    [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { echo "cap notice lost for $rec"; return 1; }
+    [[ "$ac" != *経過時間* ]] || { echo "notice shown for $rec: $ac"; return 1; }
+    [ "$(cat "$(elapsed_state)")" = "$rec" ] || { echo "overwritten: $rec"; return 1; }
+  done
+  # 読取失敗（権限なし）
+  printf '{"start": "2026-01-01T00:00:00Z", "slot": 1}' > "$(elapsed_state)"
+  chmod 000 "$(elapsed_state)"
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  chmod 600 "$(elapsed_state)"
+  [[ "$ac" != *経過時間* ]] || return 1
+  [ "$(cat "$(elapsed_state)")" = '{"start": "2026-01-01T00:00:00Z", "slot": 1}' ]
+  # 正常なオブジェクト（開始時刻が違う）: 比較に進み、初回として見せて記録を置き換える
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+  python3 - "$(elapsed_state)" <<'PYS'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["slot"] == 2 and d["start"] != "2026-01-01T00:00:00Z", d
+PYS
+  # 正常なオブジェクト（同じ開始時刻・同じ区切り）: 黙る
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  [[ "$ac" != *経過時間* ]] || return 1
+  # ファイル欠損: 初回
+  rm -f "$(elapsed_state)"
+  elapsed_hook PostToolUse
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+}
+
+@test "elapsed axis F6: only an unset TMPDIR picks the default temp dir; every unusable TMPDIR skips only the elapsed notice" {
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,160000" >/dev/null
+  mkdir -p "$WORK/temp" "$WORK/ro"
+  : > "$WORK/plainfile"
+  chmod 500 "$WORK/ro"
+  payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
+  local v ac
+  for v in "" "$WORK/missing" "$WORK/plainfile" "$WORK/ro"; do
+    run --separate-stderr env TMPDIR="$v" TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+    [ "$status" -eq 0 ]
+    ac="$(notify_text)"
+    [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { echo "cap notice lost for TMPDIR='$v'"; return 1; }
+    [[ "$ac" != *経過時間* ]] || { echo "notice shown for TMPDIR='$v'"; return 1; }
+    [ -z "$(ls -A "$WORK/temp")" ] || { echo "fell back to TEMP for TMPDIR='$v'"; return 1; }
+  done
+  chmod 700 "$WORK/ro"
+  [ -z "$(ls -A "$WORK/ro")" ]
+  [ ! -e "$WORK/missing" ]
+  # 書けるディレクトリ: そこに作る
+  mkdir -p "$WORK/ok"
+  run --separate-stderr env TMPDIR="$WORK/ok" TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+  [ -d "$WORK/ok/dev-workflow-context-tripwire" ]
+  [ -z "$(ls -A "$WORK/temp")" ]
+  # 未設定: 既定の一時領域（ここでは TEMP）を選ぶ
+  run --separate-stderr env -u TMPDIR TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
+  ac="$(notify_text)"
+  [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
+  [ -d "$WORK/temp/dev-workflow-context-tripwire" ]
+}

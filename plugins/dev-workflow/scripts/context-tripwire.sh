@@ -217,8 +217,14 @@ def elapsed_notice(path, key):
         return None
     slot = int(sec // ELAPSED_SLOT_SEC)
     text = ELAPSED.format(start=t0.strftime("%Y-%m-%d %H:%M"), minutes=int(sec // 60))
-    # TMPDIR が指定されていればそこだけを使い、別の一時領域に逃げない（#2078 F6）
-    base = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    # TMPDIR が指定されていれば（空文字も含めて）そこだけを使い、別の一時領域に逃げない。
+    # 既定の一時領域を選ぶのは未設定のときだけ（#2078 F6）
+    if "TMPDIR" in os.environ:
+        base = os.environ["TMPDIR"]
+        if not base:
+            return None
+    else:
+        base = tempfile.gettempdir()
     if not os.path.isdir(base):
         return None
     state_dir = os.path.join(base, "dev-workflow-context-tripwire")
@@ -243,15 +249,16 @@ def elapsed_notice(path, key):
         except OSError:
             return None
         shown = 0
+        missing = False
         try:
             with open(state, encoding="utf-8") as f:
                 rec = json.load(f)
         except FileNotFoundError:
-            rec = None                      # 記録が無い = このセッションと agent で初めて
+            missing = True                  # 記録が無い = このセッションと agent で初めて
         except Exception:
             return None                     # あるのに読めない・解釈できない。上書きもしない
-        if rec is not None:
-            # 記録の start と slot を比べる前に確かめる（#2078 F3）
+        if not missing:
+            # 読めた値は null も含めて必ず確かめる。初回扱いはファイルが無いときだけ（#2078 F3）
             if not isinstance(rec, dict):
                 return None
             rec_slot = rec.get("slot")
