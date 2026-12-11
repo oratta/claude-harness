@@ -189,7 +189,24 @@ class RuntimeTests(unittest.TestCase):
                     module.guard_environment()
                 config.write_text(pinned.replace('"main"', '"wrong-ref"'))
                 assert_stopped()
-                paths = ['.claude-plugin', 'plugins/dev-workflow', 'plugins/capability-registry']
+                other = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                            '-c', 'commit.gpgsign=false', 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD',
+                            '-m', 'other')
+                git('update-ref', 'refs/remotes/origin/ahead', other)
+                git('update-ref', 'refs/tags/release', revision)
+                git('update-ref', 'refs/remotes/origin/split', revision)
+                git('update-ref', 'refs/tags/split', other)
+                for ref, passes in ((revision, True), ('refs/heads/main', True),
+                                    ('refs/tags/release', True), (other, False),
+                                    ('ahead', False), ('split', False)):
+                    with self.subTest(ref=ref):
+                        config.write_text(pinned.replace('"main"', json.dumps(ref)))
+                        module.guard_environment() if passes else assert_stopped()
+                config.write_text(valid)
+                git('config', '--add', 'remote.origin.url', source + '-other')
+                assert_stopped()
+                git('config', '--replace-all', 'remote.origin.url', source)
+                paths =['.claude-plugin', 'plugins/dev-workflow', 'plugins/capability-registry']
                 git('sparse-checkout', 'set', *paths)
                 configured_paths = ['./.claude-plugin/', *paths[1:]]
                 sparse = valid.replace('[plugins.', f'sparse_paths = {json.dumps(configured_paths)}\n[plugins.')
@@ -210,6 +227,17 @@ class RuntimeTests(unittest.TestCase):
                 receipt.write_text('{"source": "different", ' + json.dumps(record)[1:])
                 assert_stopped()
                 receipt.write_text(json.dumps(record))
+                for linked in (receipt, origin/'.git/objects'):
+                    with self.subTest(linked=linked.name):
+                        outside = self.root/('outside-' + linked.name)
+                        linked.rename(outside)
+                        linked.symlink_to(outside, target_is_directory=outside.is_dir())
+                        try:
+                            assert_stopped()
+                        finally:
+                            linked.unlink()
+                            outside.rename(linked)
+                module.guard_environment()
                 git('remote', 'set-url', 'origin', source + '-other')
                 assert_stopped()
                 git('remote', 'set-url', 'origin', source)
