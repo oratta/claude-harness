@@ -69,7 +69,7 @@ develop の外で本体自身が読んでいて `request` を通らないとき�
 
 次のどれかに当たったら手を止め、ここまでの成果（編集済みファイル・通ったテスト・判明した事実）を捨てずに本体へ返す。続けるより、計画や役を変えたほうが安く済むため。
 
-1. 【規模超過】増えた作業が別のユーザー体験・別リポジトリ・承認待ちなら止まり、増えた作業・条件・成果を返す。容量・量・個数では止めず同じ issue で続け、PR の区切りは本体が決める（正本: `<plugin>/skills/develop/references/epic-granularity.md`）。
+1. 【規模超過】増えた作業が別のユーザー体験・別リポジトリ・承認待ちなら止まり、増えた作業・条件・成果を返す。容量・量の不明・個数では止めず同じ issue で続け、PR の区切りは本体が決める（正本: `<plugin>/skills/develop/references/epic-granularity.md`）。
 2. 【失敗ループ】同じテストが 2 連続で落ちた、または同じ箇所を 2 回書き直した。原因が判断側か実行側かで、決める役か実行役の一方だけを上げる。段と格の表は、このテンプレートの節「失敗ループの段と格（注入しない）」。
 3. 【仕様の発明】指示に無い仕様上の決定を自分で埋めた回数が 2 回に達した。埋めた決定を列挙し、局所的なら [op:owner-ask](../references/develop-operations.md#op-owner-ask)、構造に及ぶなら issue にして主に返す。unmanned は needs-approval を付けてサイクルを終える。
 4. 【コンテキスト上限】サブエージェントの再開前の計測か、起動の途中の hook（`context-tripwire.sh`）が上限を超えた。モデルは変えない。扱いは `<plugin>/skills/develop/references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」と `<plugin>/skills/develop/references/return-declaration.md`。
