@@ -26,7 +26,7 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 - 本体はレビューを代行しない。R1・G・レビュアーは本体が別コンテキストで起こし、W に孫の spawn を指示しない（W はサブエージェントを起こせない）。
 - 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」。archive はせず、紙に決まりを足して Draft PR と仕様宣言を書く） → G。順序に意味があるのは、判断の記録より先に実装すると後から「飛ばした」と区別できず、仕様宣言より先に G を起こすと照合する宣言が無いから。仕様化しない場合と軽い通し方は「1 ループ」と `references/light-path.md`。
 - コンパクト後は hook（`develop-compact-reread.sh`）が読み直しを促す。操作の前には、その操作を扱う本文の節と、節が指す正本を Read する。G の結果は Status 表、W の空 return・通常 return 内の拒否報告は `references/worker-recovery.md`、役割の起動・再開は plugin の `references/codex-develop.md` が入口。
-- 起動時に読むのは `skills/develop/SKILL.md`・`commands/develop.md`・`references/codex-develop.md`（plugin ルートから）の 3 ファイルだけ。ほかの参照文書は、それを読むと定めた節の条件が成り立った時点で、定めた範囲だけを読む（先にまとめて `cat` すると起動のたびに文脈を使う）。
+- 起動時に読むのは `skills/develop/SKILL.md`・`commands/develop.md`・`references/codex-develop.md`（plugin ルートから）の 3 ファイルだけ。ほかの参照文書は、それを読むと定めた節の条件が成り立った時点で、定めた範囲だけを読む（先にまとめて `cat` すると起動のたびに文脈を使う）。各節が定める Read・確認は条件が成り立った時点で行い、この規則はそれを省く理由にならない。
 - 本体は、W を起こす前に対象リポジトリのソース・テスト・差分の中身を読んで調べない（親エピックの本体も同じ）。調査は W かサブエージェントに任せる。本体が直す変更と、作業ツリー・HEAD の状態の確認は除く。
 - issue・PR は要る項目だけ取り、コメントは 1 行目と投稿者の `author_association` の一覧から選んで読む。1 行目が決まった書式でない人間のコメントも、一覧で中身が分からなければ読む。保存ファイルに回った大きな出力は要る行だけ読む。
 
@@ -45,7 +45,8 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 | 主の返事を待って止まる前・保留中の記録先を再開するとき | `references/handover.md`（節「保留で止まるときの引き継ぎ」） |
 | PR トークンの開始・dispatch・消費の印を書く前 | `references/pr-token-budget.md` |
 | コンテキスト上限・手渡し・`工程中断:` の扱い | `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」 |
-| エピックの子（`nested`）が主の返事を待って止まる前 | `references/epic-child-stop.md`（60 分以上待ちうるときは `references/child-background-wait.md`） |
+| エピックの子（`nested`）が主の返事を待って止まる前・`親エピック #` か `主の返事（親エピック #` で始まる入力を受けたとき | `references/epic-child-stop.md` |
+| エピックの子（`nested`）の本体が agent・CI・[op:role-wait](../../references/develop-operations.md#op-role-wait) の期限通知・Codex を 60 分以上待ちうるとき（開始・延長の前） | `references/child-background-wait.md` |
 | エピックの場面 | `references/epic.md`（節「エピックの扱い」） |
 | channel に決まった直後 | `references/channel.md` |
 
@@ -167,7 +168,7 @@ W の空 return、または通常 return（`工程完了:` / `工程中断:`）�
 | G（`dev-workflow:gate-runner`） | 中位（`sonnet`） | 上げない（G の仕事は照合とラベル操作で、欠陥探索はレビュアーが担う） |
 | V（画面確認役。`general-purpose`） | 中位（`sonnet`） | 上げない |
 | 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | `dev-workflow:decider` 固定。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く |
-| G が要求するレビュアー | 上位（`opus`） | 既定は `dev-workflow:reviewer`。マージ条件・層間契約・課金/法務に触れるときは `--pre-class` で `dev-workflow:decider` |
+| G が要求するレビュアー | 上位（`opus`） | 既定は `dev-workflow:reviewer`。マージ条件・層間契約・課金/法務に触れるときは `--pre-class` で `dev-workflow:decider`。従来経路では G の `needs-reviewer` の推奨モデルに従い、adapter 経路では `request` が返した `model` を使う（推奨モデルは参考値） |
 
 Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う。週の枠が限られていて、手を動かす役に使うと判断に回す分が無くなるため。失敗の判断側・実行側の分け方は `templates/escalation-tripwires.md`。コンテキスト上限は昇格の理由にならない。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す。
 

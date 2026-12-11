@@ -278,8 +278,8 @@ PY2
 }
 
 @test "procedure: the loop end calls develop-record.py write before mark and goes on when it fails" {
-  f="${PLUGIN_DIR}/skills/develop/SKILL.md"
-  sec="$(awk '/^## ループの終わり/{p=1;next} /^## /{p=0} p' "$f")"
+  # #2077: ループの終わりは references/loop-end.md へ移した
+  sec="$(cat "${PLUGIN_DIR}/skills/develop/references/loop-end.md")"
   printf '%s' "$sec" | grep -qF 'scripts/develop-record.py write --repo <owner/repo> --record <記録先番号> --pr <最後の PR の URL>'
   printf '%s' "$sec" | grep -qF '区切りの PR'
   printf '%s' "$sec" | grep -qF '止まらずに'
