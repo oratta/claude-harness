@@ -51,7 +51,8 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 }
 
 @test "mode table / unmanned: decision record is not exempt" {
-  mode_sec | grep -qE '(仕様化判断|判定の記録).*免除しない'
+  # #2077: 「免除しない」を「省かない」に言い換えた
+  mode_sec | grep -qE '(仕様化判断|判定の記録).*(免除しない|省かない)'
 }
 
 @test "references: latest-one rule and PR->issue resolution rule with PR-comment fallback" {
@@ -72,7 +73,8 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   if loop_sec | grep -qF 'openspec new change'; then echo "loop still runs openspec new change"; return 1; fi
   ff="$(loop_sec | grep -n '仕様シナリオを投稿' | head -1 | cut -d: -f1)"
   rev="$(loop_sec | grep -n '仕様レビュー' | head -1 | cut -d: -f1)"
-  apply="$(loop_sec | grep -n 'apply' | head -1 | cut -d: -f1)"
+  # #2077: (3a) の `段: implement` が実装の入口（apply の語は使わなくなった）
+  apply="$(loop_sec | grep -n '`段: implement`' | head -1 | cut -d: -f1)"
   [ -n "$ff" ] && [ -n "$rev" ] && [ -n "$apply" ]
   [ "$ff" -lt "$rev" ] && [ "$rev" -lt "$apply" ]
 }
@@ -80,7 +82,7 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 @test "loop: references spec-reviewer.md and blocks apply until APPROVE is recorded" {
   loop_sec | grep -q 'references/roles/spec-reviewer.md'
   loop_sec | grep -q 'APPROVE'
-  loop_sec | grep -qE 'まで.*(apply|実装).*(進まない|進んではならない|入らない|再開しない)'
+  loop_sec | grep -qE 'まで.*(apply|実装).*(進まない|進めない|進んではならない|入らない|再開しない)'
 }
 
 @test "loop: recovery paths re-apply the pre-class before waiting for R1" {
@@ -90,11 +92,13 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
     line=$(grep -F -- "$marker" "$f")
     [ -n "$line" ] || { echo "no line with '$marker' in $f"; return 1; }
     printf '%s\n' "$line" | grep -qF '事前分類' || { echo "no 事前分類 in $f"; return 1; }
+    [ "${3:-}" = "no-skip" ] && return 0
     printf '%s\n' "$line" | grep -qF '仕様レビュー: 省略' || { echo "no skip in $f"; return 1; }
   }
   check "$D/pr-review-gate/stages/prepare-scenario.md" '本体は W を `段: spec` で再開して `変えるテスト:` の行を足した'
   check "$D/develop/references/roles/gate-runner.md" '本体は W を `段: spec` で再開して `変えるテスト:` の行を足した'
-  check "$SKILL" '`原因: 変えるテストの記録漏れ` は W を `段: spec` で再開'
+  # #2077: 本文の (4) は 1 行に縮め、省略の中身は gate-runner.md（上で検査）にだけ残した
+  check "$SKILL" '`原因: 変えるテストの記録漏れ` は W を `段: spec` で再開' no-skip
   check "$WORKER" 'ゲートが `原因: 変えるテストの記録漏れ` で戻したときは'
   check "$D/develop/references/light-path.md" '関係がある、または無関係と判断できない場合は'
 }
@@ -102,11 +106,11 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 @test "loop: a yes-decision change outside the pre-classes skips R1 and records the skip with a reason" {
   yes_line="$(loop_sec | grep -F '「する」なら')"
   printf '%s' "$yes_line" | grep -qF '事前分類'
-  printf '%s' "$yes_line" | grep -qF 'R1 を起こさず'
-  printf '%s' "$yes_line" | grep -qF '`仕様レビュー: 省略`'
+  # #2077: 「当たれば R1 を起こし、外れれば省略」に言い換えた
+  printf '%s' "$yes_line" | grep -qF '事前分類に当たれば R1 を起こし'
+  printf '%s' "$yes_line" | grep -qF '外れれば `仕様レビュー: 省略`'
   printf '%s' "$yes_line" | grep -qF '`理由:`'
-  printf '%s' "$yes_line" | grep -qF 'R1 を起こす'
-  loop_sec | grep -E 'まで.*apply.*進めない' | grep -qF '理由つきの `省略`'
+  loop_sec | grep -E 'まで.*実装.*進めない' | grep -qF '理由つきの省略'
 }
 
 @test "worker: degraded path (openspec CLI only) also returns for the review" {
@@ -115,7 +119,10 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 }
 
 @test "loop: interactive multi-change handling reviews each change" {
-  grep -qE 'change ごと.*仕様レビュー|仕様レビュー.*change ごと' "$SKILL" "$WORKER"
+  # #2077: 本文は「change ごとに (1)〜(3) を回す」と書き、(2) が仕様レビュー
+  grep -F 'change ごと' "$SKILL" | grep -qF '(1)〜(3) を回す'
+  loop_sec | grep -E '^\(2\) ' | grep -qF 'R1'
+  loop_sec | grep -qF '仕様レビュー →'
 }
 
 # --- Requirement: 仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む ---
@@ -151,7 +158,11 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   [ -n "$step2" ] || { echo "no step (2)"; return 1; }
   for token in '直し方が決まっている' '主に聞かず次の周を回す' '方針の選び直し' '`pr-token-budget.sh` が exit 2'; do
     grep -qF "$token" "$REF" || { echo "spec-reviewer.md lacks: $token"; return 1; }
-    echo "$step2" | grep -qF "$token" || { echo "SKILL.md (2) lacks: $token"; return 1; }
+  done
+  # #2077: (2) は fix-check.md を Read する案内に縮め、続ける条件の中身は fix-check.md に移した
+  echo "$step2" | grep -qF '`references/fix-check.md` を Read して続けるかを決める' || { echo "SKILL.md (2) lacks the fix-check pointer"; return 1; }
+  for token in '直し方が決まっている' '主に聞かず次の周を回' '方針の選び直し' '`pr-token-budget.sh` が exit 2'; do
+    grep -qF "$token" "$FIX_CHECK" || { echo "fix-check.md lacks: $token"; return 1; }
   done
   # 判定と書式の正本は develop の references/fix-check.md の節（#1222 で SKILL.md から移した）で、spec-reviewer.md は書式を再掲しない
   grep -F 'レビューの周を主に聞かずに続ける（直し方の判定）' "$REF" | grep -qF 'references/fix-check.md'
@@ -355,16 +366,16 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 
 @test "condition check (#1121): SKILL.md (2) points at the section and passes the condition answers" {
   s="$(step2_sec)"
-  line="$(echo "$s" | grep -F '残った指摘の条件を確かめる')"
+  # #2077: (2) は fix-check.md を Read する 1 行に縮め、節の中身は fix-check.md と spec-reviewer.md で読む
+  line="$(echo "$s" | grep -F '`references/fix-check.md` を Read')"
   [ -n "$line" ] || { echo "no line"; return 1; }
-  echo "$line" | grep -qF '`references/fix-check.md`'
-  echo "$line" | grep -qF 'Read'
-  echo "$line" | grep -qF '直し方の判定の前'
-  echo "$line" | grep -qF '成り立つ予定が無い指摘は判定に回さず捨てる'
-  echo "$s" | grep -F '`## 条件の答え`' | grep -qF '依頼文に入れ'
-  echo "$s" | grep -F '`## 条件の答え`' | grep -qF 'エピックの本文（エピックの子でなければ記録先の本文）'
-  echo "$s" | grep -F '`## 条件の答え`' | grep -qF 'エピックの子ならエピックの番号も書く'
-  echo "$line" | grep -qF 'NOTE に `後で成り立つ:` の行がある'
+  echo "$line" | grep -qF '`条件の問い:`'
+  echo "$line" | grep -qF '`後で成り立つ:`'
+  section "$FIX_CHECK" '残った指摘の条件を確かめる' | grep -qF '成り立つ予定が無い指摘は判定に回さず捨てる'
+  grep -F 'R1 に当て直しを頼む' "$REF" | grep -qF 'W の再開と決める役より先に'
+  echo "$s" | grep -F '`## 条件の答え`' | grep -qF '依頼文には記録先（エピックの子ならエピック）の本文'
+  grep -F '`## 条件の答え`' "$REF" | grep -F 'エピックの本文（エピックの子でなければ記録先の本文）' | grep -qF '本体が依頼文に入れる'
+  grep -F '`## 条件の答え`' "$REF" | grep -qF 'エピックの子なら経路によらずエピックの番号も依頼文に書く'
 }
 
 @test "references: result comment format and posting steps live in spec-reviewer.md" {
@@ -392,7 +403,8 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   grep -qF '入力文に貼り付けて渡す' "$REF"
   # SKILL.md の 1 ループ (2) と「本体がやること」にも同じ例外がある
   grep -qF 'その return は本体が同じ書式で代理投稿する' "$SKILL"
-  grep -qF '投稿せず return し、本体が同じ書式で代理投稿する' "$SKILL"
+  # #2077: (2) の行は「decider の R1 は本体が代理投稿」に縮めた
+  loop_sec | grep -qF '（decider の R1 は本体が代理投稿）'
 }
 
 @test "review model: reserve only for automatic runs, exhausted for all paths" {
