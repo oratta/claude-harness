@@ -15,6 +15,8 @@ SessionStart フックがここにあるためで、ワークツリー専用と�
 | SessionStart（startup / resume / clear） | `session-proc-mark.sh` | 親をたどってセッションの持ち主の Claude Code プロセスを見つけ、`export CLAUDE_SESSION_PROC_MARK=<claude_pid>.<start_token>` を `CLAUDE_ENV_FILE` に 1 行追記する。Bash ツールから起動したプロセスは、ツールの種類を問わずこの目印を環境変数として引き継ぐ |
 | SessionStart（前回から 10 分以上たっていれば） | 同上 → `session-proc-reaper.sh --sweep` | 持ち主（PID と開始時刻の組）がもういない目印のプロセスを止める。KILL やクラッシュで SessionEnd が走らなかったセッションの分を拾う |
 | SessionEnd | `session-proc-end.sh` → `session-proc-reaper.sh --session-end <mark>` | フックは目印を計算して後始末を切り離して起動し、すぐ戻る（SessionEnd の持ち時間は 1.5 秒で、プラグインの `timeout` では延びない）。後始末は持ち主の Claude Code の終了を最大 30 秒待ち、終了していればその目印のプロセスを止める。`/clear` や `/resume` で同じプロセスが続いていれば止めない |
+| PostToolUse（Bash。裏に回った呼び出しだけ） | `session-proc-mark.sh` | 裏に回った Bash のシェルの子孫のうち環境変数が読めないもの（`tail` 等）を記録する（下の「裏に回した Bash の下に残る tail」）。裏に回っていない呼び出しは文字列の判定だけで抜ける |
+| SubagentStop | `session-proc-end.sh` → `session-proc-reaper.sh --subagent-stop <mark> <agent_id>` | そのサブエージェントが記録したもののうち、記録したシェルがもう終わったものを止める。フックは切り離して起動してすぐ戻る |
 
 `start_token` は `LC_ALL=C TZ=UTC ps -o lstart=` から英数字以外を除いたもの（`TZ=UTC` は、`lstart` が `TZ` の現地時刻で出て環境ごとにずれるのを防ぐ）。`LC_ALL=C` を外すと macOS では曜日や日付の書式がロケールで
 変わり、目印付けと生存判定が別のロケールで走ったときに、生きている持ち主を「もういない」と判定して動いているセッションの
@@ -24,6 +26,21 @@ dev サーバーを止めてしまう。
 同じ目印を、子孫として加えたものは同じコマンド名・同じ親 PID を持っているかを読み直し、違えば送らない（PID の使い回し対策）。
 送る順は子を親より先にする（親を先に止めると、環境変数が読めない子は親 PID が 1 に変わって読み直しで外れ、止まらずに残るため）。
 TERM を無視する読めない子は、親が TERM で先に終わると同じ理由で KILL されずに残る（止めない側に倒れる限界。wt-clean が最後に拾う）。
+セッション終了時と掃除は、目印で選んだものに、下の記録から選んだもの（同じ PID・同じ開始時刻・同じコマンド名で生きているもの）を足して止める。
+
+## 裏に回した Bash の下に残る tail（記録）
+
+Bash ツールのシェルは目印を引数の中で export するので、シェルの下の `tail`・`grep`・`/bin/sleep` のような OS 付属の
+プロセスは、目印を継いでいても環境変数が読めず、目印でたどれない。裏に回した `tail -n +1 -f <file> | grep -m1 DONE` を
+TaskStop で止めるとシェルだけが終わり、`tail` は親 PID 1 で残り続けていた。そこで、裏に回した時点で子孫を記録しておく。
+
+- **いつ記録するか**: PostToolUse（Bash）で、`tool_input.run_in_background` が真か `tool_response.backgroundTaskId` がある呼び出し（時間切れで裏に回ったものも含む）だけ。入力の文字列に `"backgroundTaskId"` も `"run_in_background"[[:space:]]*:[[:space:]]*true` も無ければ、reaper を読み込まず JSON も解かずに抜ける。当たったら JSON を解いて確かめ直す。会話には何も出さない
+- **どのシェルか**: 持ち主の Claude Code の直接の子でプロセスグループのリーダーのシェルのうち、引数の最初の `eval '` と最後の `' < /dev/null` に挟まれた部分が、`tool_input.command` を Claude Code の引用の形（`'` → `'"'"'`、改行 → `\012`）にしたものと完全に一致するもの。完全一致が無いときだけ、引用符・空白・`\ooo` を除いて比べ直す（そのときも完全一致。一方が他方を含むだけでは一致としない）
+- **何を記録するか**: そのシェルの子孫のうち、環境変数が読めないものだけを経由して届く読めないもの。シェル自身、環境変数が読めるもの（目印を持つ dev サーバー、`CLAUDE_SESSION_PROC_MARK=` で外したもの）とその配下は記録しない（目印を持つものは今までどおり目印の側でセッション終了時に止まる）
+- **どこに**: ログと同じディレクトリの `session-proc-ledger/<mark>` に 1 行 1 プロセス。行は `<pid> <開始時刻> <シェルの pid> <シェルの開始時刻> <持ち主の欄> <comm>`。持ち主の欄は入力の `agent_id`（サブエージェント）、無ければ `main`。一致するシェルが 2 本以上（同じコマンドの並行起動）か `agent_id` の形が合わなければ `-`（セッション終了時だけ止める）
+- **SubagentStop で止める範囲**: 持ち主の欄がそのサブエージェントの `agent_id` と同じで、記録したシェル（PID と開始時刻）がもういないものだけ。シェルが生きているもの（裏のタスクがまだ動いている）、`main` と `-` の記録、別のサブエージェントの記録は止めない。記録のファイルは書き換えない。入力に `agent_id` が無い・空なら何もしない
+- **セッション終了時と掃除**: 持ち主の終了を確かめてから記録のものも止め、その目印の記録のファイルを消す。掃除は、目印を持つプロセスが 1 本も残っていなくても、持ち主のいない目印の記録のファイルがあれば処理して消す
+- **止まらないもの**: 前景のコマンドが `&` で切り離したもの（シェルがすぐ終わり、記録の機会が無い）、記録したあとに生まれた子、目印を持つ dev サーバーとその配下（SubagentStop では止まらず、セッション終了時に目印の側で止まる）、引数に `NAME=` の語を持つ中間のプロセスの配下（例: `grep` が zsh の関数として ugrep をサブシェルで動かす環境では、そのサブシェルが読めるものになり、配下は記録されない。`tail` はシェルの直接の子なので記録され、`tail` が止まれば `grep` 側は入力が終わって抜ける）。シェルの引数の形が変わって一致するシェルが見つからないときは記録せず、ログに `record-miss` を残す（止め漏れは今までと同じ状態に戻るだけで、誤って止めることはない）
 
 ## 止まるもの・止まらないもの
 
@@ -63,10 +80,13 @@ CLAUDE_SESSION_PROC_MARK= nohup npm run dev >/tmp/dev.log 2>&1 &
 2026-09-25T01:23:45Z TERM pid=12345 comm=node mark=88032.FriSep251011182026 trigger=session-end
 2026-09-25T01:23:48Z KILL pid=12346 comm=workerd mark=88032.FriSep251011182026 trigger=session-end
 2026-09-25T01:30:00Z none mark=- trigger=sweep
+2026-12-04T02:00:00Z TERM pid=23456 comm=tail mark=88032.FriSep251011182026 trigger=subagent-stop
+2026-12-04T02:00:00Z record-miss mark=88032.FriSep251011182026 agent=main trigger=post-tool-use
 ```
 
 - 場所: `${CLAUDE_PLUGIN_DATA}/session-devserver-cleanup.log`。`CLAUDE_PLUGIN_DATA` が無ければ `~/.claude/logs/session-devserver-cleanup.log`。1MB を超えたら 1 世代だけ `.1` に回す
-- 種類: `TERM` / `KILL`（送った信号）、`GONE`（送る直前の読み直しで別のプロセスになっていた・もういなかった）、`none`（止めるものが無かった。`reason=owner-alive` は持ち主がまだ生きていたので止めなかった）、`no-owner`（フックが持ち主の Claude Code を見つけられず、目印を付けなかった・後始末を起動しなかった）
+- 種類: `TERM` / `KILL`（送った信号）、`GONE`（送る直前の読み直しで別のプロセスになっていた・もういなかった）、`none`（止めるものが無かった。`reason=owner-alive` は持ち主がまだ生きていたので止めなかった）、`no-owner`（フックが持ち主の Claude Code を見つけられず、目印を付けなかった・後始末を起動しなかった）、`record-miss`（裏に回った Bash の呼び出しに一致するシェルが見つからず記録しなかった。続くなら Claude Code のシェルの引数の形が変わった）
+- `trigger`: `session-end`（セッション終了時）、`sweep`（掃除）、`subagent-stop`（サブエージェントの終了時。記録のうちそのサブエージェントのものを処理したときだけ書く。記録が 1 件も無ければ何も書かない。記録はあったが止めるものが無ければ `none mark=<mark> agent=<agent_id> trigger=subagent-stop`）、`post-tool-use`（記録。書くのは `record-miss` と `no-owner` だけで、記録できたときは書かない）
 - `comm` は `ps -o comm=` の basename。macOS の Homebrew の `python3` は `Python` になる（`Python.app` の実行ファイルに exec するため）
 - 掃除の間隔を判定するスタンプファイル `session-devserver-cleanup.sweep-stamp` もログと同じディレクトリに置く
 
@@ -79,6 +99,6 @@ CLAUDE_SESSION_PROC_MARK= nohup npm run dev >/tmp/dev.log 2>&1 &
 | `SESSION_REAPER_OWNER_WAIT_SECS` | 30 | 後始末が持ち主の終了を待つ上限 |
 | `SESSION_REAPER_TERM_GRACE_SECS` | 3 | TERM から生存確認までの待ち |
 | `SESSION_REAPER_SWEEP_INTERVAL_SECS` | 600 | 掃除の最小間隔 |
-| `SESSION_REAPER_PS_FIXTURE_DIR` | 未設定 | `ps` を実行せず、このディレクトリの固定出力（`ps-env.txt` / `ps-comm.txt` / `lstart.txt`）を読む。このときは信号を送らず `DRY` 行をログに書くだけ |
+| `SESSION_REAPER_PS_FIXTURE_DIR` | 未設定 | `ps` を実行せず、このディレクトリの固定出力（`ps-env.txt` / `ps-comm.txt` / `lstart.txt` / `ps-args.txt`（pid ppid pgid command。記録のシェル探し））を読む。このときは信号を送らず `DRY` 行をログに書くだけ |
 | `SESSION_REAPER_LOG_DIR` | 未設定 | ログとスタンプファイルの置き場所 |
 | `SESSION_REAPER_HOOK_PID` | フック自身の PID | 持ち主の Claude Code を探し始める PID |

@@ -5,6 +5,8 @@
 #
 #   SessionStart -> scripts/session-proc-mark.sh   (目印を CLAUDE_ENV_FILE に追記し、掃除を切り離して起動)
 #   SessionEnd   -> scripts/session-proc-end.sh    (目印を計算し、後始末を切り離して起動)
+#   PostToolUse  -> scripts/session-proc-mark.sh   (Bash。裏に回った呼び出しのシェルの子孫を記録)
+#   SubagentStop -> scripts/session-proc-end.sh    (そのサブエージェントの記録のうちシェルが終わったものを止める)
 #   本体         -> scripts/session-proc-reaper.sh (--session-end <mark> / --sweep)
 #
 # 判定の分岐は SESSION_REAPER_PS_FIXTURE_DIR の固定 ps 出力で確かめる。固定出力を
@@ -38,7 +40,10 @@ teardown() {
   # 切り離した後始末・掃除（setsid 済みで bats のプロセスグループの外）を、このテストの
   # 目印・ログディレクトリで絞って回収する。
   if [ -n "${REAL_MARK:-}" ]; then
-    pkill -KILL -f "session-proc-reaper.sh --session-end ${REAL_MARK}" 2>/dev/null || true
+    local p
+    for p in $(pgrep -f "session-proc-reaper.sh --session-end ${REAL_MARK}" 2>/dev/null); do
+      kill -KILL "$p" 2>/dev/null || true
+    done
   fi
   wt_kill_tracked_pids
 }
@@ -656,10 +661,478 @@ alive() { kill -0 "$1" 2>/dev/null; }
 }
 
 # ---------------------------------------------------------------------------
+# 2 記録（PostToolUse で裏に回った Bash のシェルの子孫を記録する）
+# ---------------------------------------------------------------------------
+
+# 持ち主がもういない目印（555 は lstart.txt に無い）
+GONE_MARK="555.FriSep251011182026"
+
+# ツールのシェルを含む固定出力。400 は `tail | grep` を裏で走らせたシェル（読めない子 401・402、
+# 目印を空にした node 403 とその子 404、目印を持つ node 405 とその子 406）。410/415 は `make test` と
+# `maketest`、420 は引用符と改行を含むコマンド、430/431 は同じコマンドの並行起動、440 はグループの
+# リーダーでないもの、450 は持ち主の子でないもの、460 は空白の数だけが違うもの。
+make_tool_fixture() {
+  rm -rf "$FIX"
+  mkdir -p "$FIX"
+  cat >"$FIX/ps-args.txt" <<'EOF'
+  100     1   100 /Users/x/.local/bin/claude
+  400   100   400 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snap.sh 2>/dev/null || true && export CLAUDE_SESSION_PROC_MARK=100.FriSep251011182026 && eval 'tail -n +1 -f /s/t.log | grep -m1 DONE' < /dev/null && pwd -P >| /tmp/claude-1-cwd
+  410   100   410 /bin/zsh -c export X=1 && eval 'make test' < /dev/null && pwd -P >| /tmp/claude-2-cwd
+  415   100   415 /bin/zsh -c export X=1 && eval 'maketest' < /dev/null && pwd -P >| /tmp/claude-3-cwd
+  420   100   420 /bin/zsh -c export X=1 && eval 'echo '"'"'a b'"'"'\012sleep 60' < /dev/null && pwd -P >| /tmp/claude-4-cwd
+  430   100   430 /bin/zsh -c export X=1 && eval 'sleep 77' < /dev/null && pwd -P >| /tmp/claude-5-cwd
+  431   100   431 /bin/zsh -c export X=1 && eval 'sleep 77' < /dev/null && pwd -P >| /tmp/claude-6-cwd
+  440   100   400 /bin/zsh -c export X=1 && eval 'sleep 88' < /dev/null && pwd -P >| /tmp/claude-7-cwd
+  450   999   450 /bin/zsh -c export X=1 && eval 'sleep 99' < /dev/null && pwd -P >| /tmp/claude-8-cwd
+  460   100   460 /bin/zsh -c export X=1 && eval 'printf x;  sleep 66' < /dev/null && pwd -P >| /tmp/claude-9-cwd
+  690   100   690 /bin/sh -c hook
+  700   690   690 bash session-proc-mark.sh
+EOF
+  cat >"$FIX/ps-env.txt" <<EOF
+  100     1 /Users/x/.local/bin/claude HOME=/Users/x PATH=/bin
+  400   100 /bin/zsh -c export CLAUDE_SESSION_PROC_MARK=${M} && eval tail
+  401   400 /usr/bin/tail -n +1 -f /s/t.log
+  402   400 /usr/bin/grep -m1 DONE
+  403   400 node empty.js CLAUDE_SESSION_PROC_MARK= PATH=/bin
+  404   403 /bin/sleep 30
+  405   400 node dev.js CLAUDE_SESSION_PROC_MARK=${M} PATH=/bin
+  406   405 /bin/sh -c esbuild
+  410   100 /bin/zsh -c export X=1 && eval make test
+  411   410 /usr/bin/make test
+  415   100 /bin/zsh -c export X=1 && eval maketest
+  416   415 /usr/bin/make
+  420   100 /bin/zsh -c export X=1 && eval echo
+  421   420 /bin/sleep 60
+  430   100 /bin/zsh -c export X=1 && eval sleep 77
+  432   430 /bin/sleep 77
+  431   100 /bin/zsh -c export X=1 && eval sleep 77
+  433   431 /bin/sleep 77
+  440   100 /bin/zsh -c export X=1 && eval sleep 88
+  441   440 /bin/sleep 88
+  450   999 /bin/zsh -c export X=1 && eval sleep 99
+  451   450 /bin/sleep 99
+  460   100 /bin/zsh -c export X=1 && eval printf
+  461   460 /bin/sleep 66
+  690   100 /bin/sh -c hook
+  700   690 bash session-proc-mark.sh PATH=/bin
+EOF
+  : >"$FIX/ps-comm.txt"
+  : >"$FIX/lstart.txt"
+  local p c
+  for p in 100:/Users/x/.local/bin/claude 400:/bin/zsh 401:/usr/bin/tail 402:/usr/bin/grep 403:node \
+    404:/bin/sleep 405:node 406:/bin/sh 410:/bin/zsh 411:/usr/bin/make 415:/bin/zsh 416:/usr/bin/make \
+    420:/bin/zsh 421:/bin/sleep 430:/bin/zsh 432:/bin/sleep 431:/bin/zsh 433:/bin/sleep 440:/bin/zsh \
+    441:/bin/sleep 450:/bin/zsh 451:/bin/sleep 460:/bin/zsh 461:/bin/sleep 690:/bin/sh 700:bash; do
+    c=${p#*:}; p=${p%%:*}
+    printf '  %s S %s\n' "$p" "$c" >>"$FIX/ps-comm.txt"
+    if [ "$p" = 100 ]; then
+      printf '  100 Fri Sep 25 10:11:18 2026\n' >>"$FIX/lstart.txt"
+    else
+      printf '  %s Fri Dec  4 10:%02d:00 2026\n' "$p" "$((p % 60))" >>"$FIX/lstart.txt"
+    fi
+  done
+  export SESSION_REAPER_PS_FIXTURE_DIR="$FIX"
+}
+
+# 固定出力での開始時刻
+tok() { reaper_fn srp_start_token "$1"; }
+
+# コマンド $1 を記録する（持ち主 100、目印 M、持ち主の欄 $2）
+record_cmd() { # <command> <agent>
+  local cmdf="${BATS_TEST_TMPDIR}/cmd"
+  printf '%s' "$1" >"$cmdf"
+  reaper_fn srp_record "$M" 100 "$2" "$cmdf"
+}
+
+LEDGER() { printf '%s/session-proc-ledger/%s' "$LOGDIR" "${1:-$M}"; }
+
+@test "record: exactly one matching shell -> its unreadable descendants are recorded with the agent" {
+  make_tool_fixture
+  run record_cmd 'tail -n +1 -f /s/t.log | grep -m1 DONE' a1
+  [ "$status" -eq 0 ]
+  cat "$(LEDGER)"
+  [ "$(wc -l <"$(LEDGER)" | tr -d ' ')" = 2 ]
+  grep -qx "401 $(tok 401) 400 $(tok 400) a1 /usr/bin/tail" "$(LEDGER)"
+  grep -qx "402 $(tok 402) 400 $(tok 400) a1 /usr/bin/grep" "$(LEDGER)"
+  # 記録できたときはログに書かない
+  [ ! -s "$LOG" ]
+}
+
+@test "record: the shell itself, empty-mark child and its subtree, marked node and its /bin/sh are not recorded" {
+  make_tool_fixture
+  record_cmd 'tail -n +1 -f /s/t.log | grep -m1 DONE' a1
+  for p in 400 403 404 405 406; do
+    run grep -q "^$p " "$(LEDGER)"
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "record: two shells with the same command -> all descendants recorded with owner '-'" {
+  make_tool_fixture
+  record_cmd 'sleep 77' a1
+  cat "$(LEDGER)"
+  grep -q "^432 .* 430 .* - /bin/sleep$" "$(LEDGER)"
+  grep -q "^433 .* 431 .* - /bin/sleep$" "$(LEDGER)"
+  run grep -q ' a1 ' "$(LEDGER)"
+  [ "$status" -ne 0 ]
+}
+
+@test "record: no shell -> record-miss logged, nothing recorded" {
+  make_tool_fixture
+  record_cmd 'sleep 5' a1
+  [ ! -e "$(LEDGER)" ]
+  grep -q "record-miss mark=${M} agent=a1 trigger=post-tool-use" "$LOG"
+}
+
+@test "record: 'make' does not match a shell running 'make test' or 'maketest' (exact and normalized paths)" {
+  make_tool_fixture
+  record_cmd 'make' main
+  [ ! -e "$(LEDGER)" ]
+  grep -q "record-miss mark=${M} agent=main" "$LOG"
+  # 逆向きも含みで一致しない: 'make test' は 'make test' のシェルにだけ当たる
+  record_cmd 'make test' main
+  grep -q "^411 " "$(LEDGER)"
+  run grep -q "^416 " "$(LEDGER)"
+  [ "$status" -ne 0 ]
+}
+
+@test "record: command with quotes and a newline matches the shell's quoted form" {
+  make_tool_fixture
+  record_cmd "echo 'a b'
+sleep 60" a1
+  grep -q "^421 .* 420 .* a1 /bin/sleep$" "$(LEDGER)"
+  [ "$(wc -l <"$(LEDGER)" | tr -d ' ')" = 1 ]
+}
+
+@test "record: normalized comparison is used only when no exact match exists" {
+  make_tool_fixture
+  record_cmd 'printf x; sleep 66' a1
+  grep -q "^461 .* 460 .* a1 /bin/sleep$" "$(LEDGER)"
+}
+
+@test "record: a non-leader shell and a shell under another parent are not candidates" {
+  make_tool_fixture
+  record_cmd 'sleep 88' a1
+  record_cmd 'sleep 99' a1
+  [ ! -e "$(LEDGER)" ]
+  [ "$(grep -c 'record-miss' "$LOG")" = 2 ]
+}
+
+# --- mark.sh（PostToolUse） ---
+
+post_input() { # <shape>
+  local cmd='tail -n +1 -f /s/t.log | grep -m1 DONE'
+  case "$1" in
+    fg)      printf '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"%s","description":"x"},"tool_response":{"stdout":"","stderr":"","interrupted":false}}' "$cmd" ;;
+    spaced)  printf '{"session_id":"s","hook_event_name": "PostToolUse","tool_name":"Bash","tool_input":{"command":"%s","run_in_background": true},"tool_response":{"stdout":""},"agent_id":"a1"}' "$cmd" ;;
+    compact) printf '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"%s","run_in_background":true},"tool_response":{"stdout":""},"agent_id":"a1"}' "$cmd" ;;
+    taskid)  printf '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"%s","timeout":120000},"tool_response":{"stdout":"partial","backgroundTaskId":"b1x2","timedOutAfterMs":120000}}' "$cmd" ;;
+    fakebg)  printf '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"echo \\"run_in_background\\":true","run_in_background":false},"tool_response":{"stdout":""}}' ;;
+  esac
+}
+
+@test "mark.sh PostToolUse: foreground call writes nothing, outputs nothing, exit 0" {
+  make_tool_fixture
+  run env SESSION_REAPER_HOOK_PID=700 "$MARK_SH" < <(post_input fg)
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$(LEDGER)" ]
+  [ ! -e "$LOG" ]
+  [ ! -e "$LOGDIR/session-devserver-cleanup.sweep-stamp" ]
+}
+
+@test "mark.sh PostToolUse: 'run_in_background' in the text but false in JSON -> nothing recorded" {
+  make_tool_fixture
+  run env SESSION_REAPER_HOOK_PID=700 "$MARK_SH" < <(post_input fakebg)
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$(LEDGER)" ]
+}
+
+@test "mark.sh PostToolUse: spaced, compact and backgroundTaskId inputs are recorded silently" {
+  make_tool_fixture
+  local shape
+  for shape in spaced compact taskid; do
+    rm -rf "$LOGDIR"
+    run env SESSION_REAPER_HOOK_PID=700 "$MARK_SH" < <(post_input "$shape")
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    echo "shape=$shape"; cat "$(LEDGER)"
+    grep -q "^401 .* 400 .* /usr/bin/tail$" "$(LEDGER)"
+    grep -q "^402 .* 400 .* /usr/bin/grep$" "$(LEDGER)"
+    # PostToolUse では掃除のスタンプを見ない（作らない）
+    [ ! -e "$LOGDIR/session-devserver-cleanup.sweep-stamp" ]
+  done
+  # agent_id があれば持ち主の欄に、無ければ main
+  grep -q ' main /usr/bin/tail$' "$(LEDGER)"
+}
+
+@test "mark.sh PostToolUse: agent_id is written to the owner column" {
+  make_tool_fixture
+  env SESSION_REAPER_HOOK_PID=700 "$MARK_SH" < <(post_input compact)
+  grep -q ' a1 /usr/bin/tail$' "$(LEDGER)"
+}
+
+# ---------------------------------------------------------------------------
+# 3 記録からの停止（固定出力。信号は送らず DRY 行だけ）
+# ---------------------------------------------------------------------------
+
+@test "ledger session-end: owner gone -> recorded pids with the same start time are stopped, ledger removed" {
+  make_tool_fixture
+  mkdir -p "$LOGDIR/session-proc-ledger"
+  printf '401 %s 400 %s a1 /usr/bin/tail\n402 WrongTok 400 %s a1 /usr/bin/grep\n' \
+    "$(tok 401)" "$(tok 400)" "$(tok 400)" >"$(LEDGER "$GONE_MARK")"
+  run env SESSION_REAPER_OWNER_WAIT_SECS=0 "$REAPER" --session-end "$GONE_MARK"
+  [ "$status" -eq 0 ]
+  cat "$LOG"
+  grep -q "DRY pid=401 comm=tail mark=${GONE_MARK} trigger=session-end" "$LOG"
+  run grep -q "pid=402 " "$LOG"
+  [ "$status" -ne 0 ]
+  [ ! -e "$(LEDGER "$GONE_MARK")" ]
+}
+
+@test "ledger session-end: owner alive -> nothing stopped and the ledger is kept" {
+  make_tool_fixture
+  mkdir -p "$LOGDIR/session-proc-ledger"
+  printf '401 %s 400 %s a1 /usr/bin/tail\n' "$(tok 401)" "$(tok 400)" >"$(LEDGER)"
+  run env SESSION_REAPER_OWNER_WAIT_SECS=0 "$REAPER" --session-end "$M"
+  [ "$status" -eq 0 ]
+  grep -q "none mark=${M} trigger=session-end reason=owner-alive" "$LOG"
+  run grep -q "DRY" "$LOG"
+  [ "$status" -ne 0 ]
+  [ -s "$(LEDGER)" ]
+}
+
+@test "ledger sweep: a ledger of a gone owner is processed even without marked processes; live owner's is kept" {
+  make_tool_fixture
+  mkdir -p "$LOGDIR/session-proc-ledger"
+  printf '421 %s 420 %s main /bin/sleep\n' "$(tok 421)" "$(tok 420)" >"$(LEDGER "$GONE_MARK")"
+  printf '401 %s 400 %s a1 /usr/bin/tail\n' "$(tok 401)" "$(tok 400)" >"$(LEDGER)"
+  run "$REAPER" --sweep
+  [ "$status" -eq 0 ]
+  cat "$LOG"
+  grep -q "DRY pid=421 comm=sleep mark=${GONE_MARK} trigger=sweep" "$LOG"
+  run grep -q "pid=401 " "$LOG"
+  [ "$status" -ne 0 ]
+  [ ! -e "$(LEDGER "$GONE_MARK")" ]
+  [ -s "$(LEDGER)" ]
+}
+
+# ---------------------------------------------------------------------------
+# 4 サブエージェント終了時の停止
+# ---------------------------------------------------------------------------
+
+# a1 のシェルが終わった記録（421。シェル 499 は一覧に無い）、a1 のシェルが生きている記録（401）、
+# main・-・a2 のシェルが終わった記録
+write_subagent_ledger() {
+  mkdir -p "$LOGDIR/session-proc-ledger"
+  {
+    printf '401 %s 400 %s a1 /usr/bin/tail\n' "$(tok 401)" "$(tok 400)"
+    printf '421 %s 499 GoneShellTok a1 /bin/sleep\n' "$(tok 421)"
+    printf '432 %s 499 GoneShellTok main /bin/sleep\n' "$(tok 432)"
+    printf '433 %s 499 GoneShellTok - /bin/sleep\n' "$(tok 433)"
+    printf '441 %s 499 GoneShellTok a2 /bin/sleep\n' "$(tok 441)"
+  } >"$(LEDGER)"
+}
+
+@test "subagent-stop: only a1's records whose shell is gone are stopped; ledger untouched" {
+  make_tool_fixture
+  write_subagent_ledger
+  local before
+  before=$(cat "$(LEDGER)")
+  run "$REAPER" --subagent-stop "$M" a1
+  [ "$status" -eq 0 ]
+  cat "$LOG"
+  grep -q "DRY pid=421 comm=sleep mark=${M} trigger=subagent-stop" "$LOG"
+  [ "$(grep -c 'DRY' "$LOG")" = 1 ]
+  [ "$(cat "$(LEDGER)")" = "$before" ]
+}
+
+@test "subagent-stop: no records for the agent -> nothing logged" {
+  make_tool_fixture
+  write_subagent_ledger
+  run "$REAPER" --subagent-stop "$M" a9
+  [ "$status" -eq 0 ]
+  [ ! -e "$LOG" ]
+}
+
+@test "subagent-stop: records exist but nothing to stop -> one 'none' line with trigger=subagent-stop" {
+  make_tool_fixture
+  mkdir -p "$LOGDIR/session-proc-ledger"
+  printf '401 %s 400 %s a1 /usr/bin/tail\n' "$(tok 401)" "$(tok 400)" >"$(LEDGER)"
+  run "$REAPER" --subagent-stop "$M" a1
+  [ "$status" -eq 0 ]
+  grep -q "none mark=${M} agent=a1 trigger=subagent-stop" "$LOG"
+}
+
+@test "subagent-stop: malformed agent_id or reserved values are refused" {
+  make_tool_fixture
+  for a in main - '' 'a b'; do
+    run "$REAPER" --subagent-stop "$M" "$a"
+    [ "$status" -eq 2 ]
+  done
+}
+
+@test "end.sh SubagentStop: detached stop for the agent, returns within 1.5s" {
+  make_tool_fixture
+  write_subagent_ledger
+  local t0 t1
+  t0=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+  run env SESSION_REAPER_HOOK_PID=700 "$END_SH" \
+    < <(printf '{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"a1","agent_type":"x","stop_hook_active":false}')
+  t1=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  perl -e 'exit(($ARGV[1] - $ARGV[0]) < 1.5 ? 0 : 1)' "$t0" "$t1"
+  wait_for_log "DRY pid=421 comm=sleep mark=${M} trigger=subagent-stop" 10
+}
+
+@test "end.sh SubagentStop: no agent_id -> nothing stopped, nothing logged" {
+  make_tool_fixture
+  write_subagent_ledger
+  run env SESSION_REAPER_HOOK_PID=700 "$END_SH" \
+    < <(printf '{"session_id":"s","hook_event_name":"SubagentStop","stop_hook_active":false}')
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run env SESSION_REAPER_HOOK_PID=700 "$END_SH" \
+    < <(printf '{"session_id":"s","hook_event_name":"SubagentStop","agent_id":""}')
+  [ "$status" -eq 0 ]
+  sleep 1
+  [ ! -e "$LOG" ]
+}
+
+# ---------------------------------------------------------------------------
+# 3 / 4 実プロセス（macOS。このテストが起動したものだけが対象）
+# ---------------------------------------------------------------------------
+
+# 偽の持ち主（comm が claude の perl）を起動し、その直接の子として Claude Code のツールのシェルと
+# 同じ形の bash（グループのリーダー、`eval '<コマンド>' < /dev/null` の引数）を起動する。
+# シェルの下で `tail -n +1 -f <file> | grep -m1 DONE` が動く。
+start_owner_with_tool_shell() {
+  [ "$(uname -s)" = Darwin ] || skip "real tool-shell test runs on macOS"
+  command -v perl >/dev/null 2>&1 || skip "perl unavailable"
+  TLOG="${BATS_TEST_TMPDIR}/t.log"
+  : >"$TLOG"
+  TCMD="tail -n +1 -f ${TLOG} | grep -m1 DONE"
+  local q=${TCMD//\'/\'\"\'\"\'}
+  ( wt_close_inherited_fds && exec -a "${BATS_TEST_TMPDIR}/bin/claude" perl -e '
+      $SIG{CHLD} = "IGNORE";
+      my $p = fork; die unless defined $p;
+      if ($p == 0) { setpgrp(0, 0); exec "/bin/bash", "-c", $ARGV[0]; exit 127 }
+      sleep 300;' -- "export CLAUDE_SESSION_PROC_MARK=x && eval '${q}' < /dev/null && pwd -P >| /dev/null" ) &
+  OWNER_PID=$!
+  wt_track_pid "$OWNER_PID"
+  local i=0
+  SHELL_PID="" TAIL_PID="" GREP_PID=""
+  while [ "$i" -lt 25 ]; do
+    SHELL_PID=$(pgrep -P "$OWNER_PID" bash | head -1)
+    if [ -n "$SHELL_PID" ]; then
+      TAIL_PID=$(pgrep -P "$SHELL_PID" tail | head -1)
+      GREP_PID=$(pgrep -P "$SHELL_PID" grep | head -1)
+    fi
+    [ -n "$TAIL_PID" ] && [ -n "$GREP_PID" ] && break
+    sleep 0.2
+    i=$((i + 1))
+  done
+  [ -n "$SHELL_PID" ] && wt_track_pid "$SHELL_PID"
+  [ -n "$TAIL_PID" ] && wt_track_pid "$TAIL_PID"
+  [ -n "$GREP_PID" ] && wt_track_pid "$GREP_PID"
+  [ -n "$TAIL_PID" ] && [ -n "$GREP_PID" ]
+  [ "$(ps -o comm= -p "$OWNER_PID")" = "${BATS_TEST_TMPDIR}/bin/claude" ] || skip "argv[0] is not reported as comm"
+  REAL_MARK="${OWNER_PID}.$(bash -c '. "$REAPER"; srp_start_token '"$OWNER_PID")"
+  export OWNER_PID REAL_MARK
+}
+
+record_real() { # <agent>
+  local cmdf="${BATS_TEST_TMPDIR}/cmd"
+  printf '%s' "$TCMD" >"$cmdf"
+  reaper_fn srp_record "$REAL_MARK" "$OWNER_PID" "$1" "$cmdf"
+}
+
+wait_gone() { # <pid>
+  local i=0
+  while alive "$1" && [ "$i" -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
+  ! alive "$1"
+}
+
+@test "real ledger: tail under a background tool shell is recorded (shell itself is not)" {
+  wt_require_process_listing
+  start_owner_with_tool_shell
+  record_real a1
+  cat "$(LEDGER "$REAL_MARK")"
+  grep -q "^${TAIL_PID} [A-Za-z0-9]* ${SHELL_PID} [A-Za-z0-9]* a1 " "$(LEDGER "$REAL_MARK")"
+  run grep -q "^${SHELL_PID} " "$(LEDGER "$REAL_MARK")"
+  [ "$status" -ne 0 ]
+}
+
+@test "real ledger: after the shell is stopped (TaskStop), subagent-stop stops the orphaned tail" {
+  wt_require_process_listing
+  start_owner_with_tool_shell
+  record_real a1
+  # シェルが生きている間は止めない
+  run env SESSION_REAPER_TERM_GRACE_SECS=1 "$REAPER" --subagent-stop "$REAL_MARK" a1
+  [ "$status" -eq 0 ]
+  alive "$TAIL_PID"
+  kill -TERM "$SHELL_PID"
+  wait_gone "$SHELL_PID"
+  [ "$(ps -o ppid= -p "$TAIL_PID" | tr -d ' ')" = 1 ]
+  run env SESSION_REAPER_TERM_GRACE_SECS=1 "$REAPER" --subagent-stop "$REAL_MARK" a1
+  [ "$status" -eq 0 ]
+  cat "$LOG"
+  wait_gone "$TAIL_PID"
+  grep -Eq " TERM pid=${TAIL_PID} comm=tail mark=${REAL_MARK} trigger=subagent-stop" "$LOG"
+  # 別のサブエージェントの終了では止まらない（a2 は記録が無く、ログにも書かない）
+  run grep -q 'agent=a2' "$LOG"
+  [ "$status" -ne 0 ]
+}
+
+@test "real ledger: subagent-stop for another agent leaves the orphaned tail; session-end stops it after the owner exits" {
+  wt_require_process_listing
+  start_owner_with_tool_shell
+  record_real a1
+  kill -TERM "$SHELL_PID"
+  wait_gone "$SHELL_PID"
+  run "$REAPER" --subagent-stop "$REAL_MARK" a2
+  [ "$status" -eq 0 ]
+  alive "$TAIL_PID"
+  # 持ち主が生きている間は session-end も止めず、記録も消さない
+  run env SESSION_REAPER_OWNER_WAIT_SECS=1 "$REAPER" --session-end "$REAL_MARK"
+  [ "$status" -eq 0 ]
+  alive "$TAIL_PID"
+  [ -s "$(LEDGER "$REAL_MARK")" ]
+  kill -KILL "$OWNER_PID"
+  sleep 0.2
+  run env SESSION_REAPER_OWNER_WAIT_SECS=5 SESSION_REAPER_TERM_GRACE_SECS=1 \
+    "$REAPER" --session-end "$REAL_MARK"
+  [ "$status" -eq 0 ]
+  cat "$LOG"
+  wait_gone "$TAIL_PID"
+  grep -Eq " TERM pid=${TAIL_PID} comm=tail mark=${REAL_MARK} trigger=session-end" "$LOG"
+  [ ! -e "$(LEDGER "$REAL_MARK")" ]
+}
+
+@test "real ledger: a recorded pid whose start time differs is not stopped" {
+  wt_require_process_listing
+  start_owner_with_tool_shell
+  record_real a1
+  kill -TERM "$SHELL_PID"
+  wait_gone "$SHELL_PID"
+  local f
+  f=$(LEDGER "$REAL_MARK")
+  awk '{ $2 = "MonJan11000002001"; print }' "$f" >"$f.new" && mv "$f.new" "$f"
+  run env SESSION_REAPER_TERM_GRACE_SECS=1 "$REAPER" --subagent-stop "$REAL_MARK" a1
+  [ "$status" -eq 0 ]
+  sleep 0.3
+  alive "$TAIL_PID"
+  run grep -q "pid=${TAIL_PID} " "$LOG"
+  [ "$status" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
 # 1.7 配線
 # ---------------------------------------------------------------------------
 
-@test "hooks.json: SessionStart runs session-proc-mark.sh and SessionEnd runs session-proc-end.sh" {
+@test "hooks.json: SessionStart/PostToolUse(Bash) run session-proc-mark.sh, SessionEnd/SubagentStop run session-proc-end.sh" {
   run python3 -c "
 import json
 d = json.load(open('${HOOKS_JSON}'))['hooks']
@@ -668,6 +1141,10 @@ end = [h['command'] for g in d['SessionEnd'] for h in g['hooks']]
 assert any(c == '\"\${CLAUDE_PLUGIN_ROOT}/scripts/session-proc-mark.sh\"' for c in start), start
 assert any(c == '\"\${CLAUDE_PLUGIN_ROOT}/scripts/session-proc-end.sh\"' for c in end), end
 assert all(g.get('matcher') == 'startup|resume|clear' for g in d['SessionStart']), d['SessionStart']
+post = [(g.get('matcher'), h['command'], h.get('timeout')) for g in d['PostToolUse'] for h in g['hooks']]
+assert ('Bash', '\"\${CLAUDE_PLUGIN_ROOT}/scripts/session-proc-mark.sh\"', 10) in post, post
+sub = [(h['command'], h.get('timeout')) for g in d['SubagentStop'] for h in g['hooks']]
+assert ('\"\${CLAUDE_PLUGIN_ROOT}/scripts/session-proc-end.sh\"', 5) in sub, sub
 "
   echo "$output"
   [ "$status" -eq 0 ]
