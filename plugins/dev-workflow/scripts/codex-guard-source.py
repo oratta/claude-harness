@@ -2,7 +2,7 @@
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
@@ -136,7 +136,7 @@ def git_clone_revision(origin, registration):
     sparse_paths = registration.get('sparse_paths', [])
     if sparse_paths:
         paths = os.fsdecode(git(origin, 'sparse-checkout', 'list')).splitlines()
-        if set(paths) != set(sparse_paths):
+        if {PurePosixPath(path) for path in paths} != {PurePosixPath(path) for path in sparse_paths}:
             fail('source_unverified')
     ref = registration.get('ref')
     if ref is None:
@@ -153,9 +153,11 @@ def git_clone_revision(origin, registration):
         candidates = {'refs/remotes/origin/' + ref, 'refs/tags/' + ref}
     refs = git(origin, 'for-each-ref', '--format=%(refname)', '--', *sorted(candidates))
     matches = candidates.intersection(os.fsdecode(refs).splitlines())
-    if len(matches) != 1:
+    revisions = {git(origin, 'rev-parse', '--verify', match + '^{commit}').strip().decode()
+                 for match in matches}
+    if len(revisions) != 1:
         fail('source_unverified')
-    return git(origin, 'rev-parse', '--verify', matches.pop() + '^{commit}').strip().decode()
+    return revisions.pop()
 
 
 def in_use_entry(plugin, path):

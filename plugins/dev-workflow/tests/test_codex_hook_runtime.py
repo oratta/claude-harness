@@ -181,6 +181,7 @@ class RuntimeTests(unittest.TestCase):
                 assert_stopped()
                 git('update-ref', 'refs/remotes/origin/main', revision)
                 git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+                git('update-ref', 'refs/tags/origin/main', revision)
                 module.guard_environment()
                 pinned = valid.replace('[plugins.', 'ref = "main"\n[plugins.')
                 for ref in ('main', 'origin/main', 'refs/remotes/origin/main'):
@@ -190,7 +191,8 @@ class RuntimeTests(unittest.TestCase):
                 assert_stopped()
                 paths = ['.claude-plugin', 'plugins/dev-workflow', 'plugins/capability-registry']
                 git('sparse-checkout', 'set', *paths)
-                sparse = valid.replace('[plugins.', f'sparse_paths = {json.dumps(paths)}\n[plugins.')
+                configured_paths = ['./.claude-plugin/', *paths[1:]]
+                sparse = valid.replace('[plugins.', f'sparse_paths = {json.dumps(configured_paths)}\n[plugins.')
                 config.write_text(sparse)
                 module.guard_environment()
                 config.write_text(sparse.replace('"plugins/dev-workflow"', '"plugins/other"'))
