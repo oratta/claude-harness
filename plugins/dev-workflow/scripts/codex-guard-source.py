@@ -97,21 +97,47 @@ def codex_registration(plugin, registry, marketplace):
     if registration['source_type'] != 'git':
         fail('source_unverified')
 
-    # Use the checkout managed by this Codex home, bound to the current registration
-    # by Codex's install record. Never fetch or search for another checkout here.
+    # Use the checkout managed by this Codex home. Never fetch or search for another checkout.
     origin = registry.parent/'.tmp/marketplaces'/marketplace
-    record = json.loads(regular_bytes(origin/'.codex-marketplace-install.json'))
-    if (record['source_type'] != 'git'
-            or record['source'] != registration['source']
-            or record['ref_name'] != registration.get('ref_name')
-            or record['sparse_paths'] != registration.get('sparse_paths', [])
-            or not isinstance(record['revision'], str)
-            or not re.fullmatch(r'[0-9a-f]{40}', record['revision'])):
+    if origin.resolve() != origin or not origin.is_dir():
         fail('source_unverified')
     urls = git(origin, 'config', '--local', '--null', '--get-all', 'remote.origin.url')
     if urls != os.fsencode(registration['source']) + b'\0':
         fail('source_unverified')
+    receipt = origin/'.codex-marketplace-install.json'
+    if not os.path.lexists(receipt):
+        return origin, git_clone_revision(origin, registration)
+    record = json.loads(regular_bytes(receipt))
+    if (record['source_type'] != 'git'
+            or record['source'] != registration['source']
+            or record['ref_name'] != registration.get('ref')
+            or record['sparse_paths'] != registration.get('sparse_paths', [])
+            or not isinstance(record['revision'], str)
+            or not re.fullmatch(r'[0-9a-f]{40}', record['revision'])):
+        fail('source_unverified')
     return origin, record['revision']
+
+
+def git_clone_revision(origin, registration):
+    # A fresh full clone can have Git refs but no install record before marketplace upgrade.
+    if registration.get('sparse_paths'):
+        fail('source_unverified')
+    ref = registration.get('ref')
+    if ref is None:
+        candidates = {'refs/remotes/origin/HEAD'}
+    elif re.fullmatch(r'[0-9a-f]{40}', ref):
+        return ref
+    elif ref.startswith('refs/heads/'):
+        candidates = {'refs/remotes/origin/' + ref.removeprefix('refs/heads/')}
+    elif ref.startswith('refs/tags/'):
+        candidates = {ref}
+    else:
+        candidates = {'refs/remotes/origin/' + ref, 'refs/tags/' + ref}
+    refs = git(origin, 'for-each-ref', '--format=%(refname)', '--', *sorted(candidates))
+    matches = candidates.intersection(os.fsdecode(refs).splitlines())
+    if len(matches) != 1:
+        fail('source_unverified')
+    return git(origin, 'rev-parse', '--verify', matches.pop() + '^{commit}').strip().decode()
 
 
 def in_use_entry(plugin, path):

@@ -179,6 +179,15 @@ class RuntimeTests(unittest.TestCase):
                 config.write_text(valid)
                 receipt = origin/'.codex-marketplace-install.json'
                 assert_stopped()
+                git('update-ref', 'refs/remotes/origin/main', revision)
+                git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+                module.guard_environment()
+                pinned = valid.replace('[plugins.', 'ref = "main"\n[plugins.')
+                config.write_text(pinned)
+                module.guard_environment()
+                config.write_text(pinned.replace('"main"', '"wrong-ref"'))
+                assert_stopped()
+                config.write_text(valid)
                 record = dict(source_type='git', source=source, ref_name=None, sparse_paths=[],
                               revision=revision)
                 for field, wrong in [('source_type', 'local'), ('source', source + '-other'),

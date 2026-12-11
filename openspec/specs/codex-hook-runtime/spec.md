@@ -22,7 +22,7 @@ Codex 用の既存拒否判定を本体と worker の実際の起動へ届け、
 
 checkout/marketplace/cache の配置を区別し、runtime helper と adapter は同じ確認済み配布元の secret guard と Python sibling を解決しなければならない（MUST）。cache では導入元・版・内容を照合し、任意の環境上書きや別版への探索を使ってはならない（MUST NOT）。未対応配置と対応する起動手順は CODEX-WORKER.md に明記する（MUST）。
 
-Codex のローカルおよび Git marketplace の cache も対象とする。実読込 cache を所有する Codex home の導入情報から、実 cache と plugin ID を唯一の登録元へ結び付け、marketplace の定義と登録された checkout の commit を照合する（MUST）。Git 登録では、同じ home 内の Codex 管理 checkout の導入記録を読み、設定された取得元・ref・sparse paths、checkout の origin URL と HEAD が一致することを確かめる（MUST）。cache の追跡ファイル相当の集合・内容と、同じ配布元の secret-guard.sh/.py の実体・内容を同一 commit で確認する（MUST）。`local` の名前、試験用の候補証跡、別 home や比較用 checkout の指定だけで出所を認めてはならない（MUST NOT）。既存の Claude cache と checkout/marketplace の出所確認を弱めてはならない（MUST NOT）。
+Codex のローカルおよび Git marketplace の cache も対象とする。実読込 cache を所有する Codex home の導入情報から、実 cache と plugin ID を唯一の登録元へ結び付け、marketplace の定義と登録された checkout の commit を照合する（MUST）。Git 登録では、同じ home 内の Codex 管理 checkout の導入記録を読み、設定された取得元・ref・sparse paths、checkout の origin URL と HEAD が一致することを確かめる（MUST）。導入記録がまだない通常の clone では、origin URL と、登録された ref（未指定なら origin の既定ブランチ）が指すコミットと HEAD を照合する（MUST）。cache の追跡ファイル相当の集合・内容と、同じ配布元の secret-guard.sh/.py の実体・内容を同一 commit で確認する（MUST）。`local` の名前、試験用の候補証跡、別 home や比較用 checkout の指定だけで出所を認めてはならない（MUST NOT）。既存の Claude cache と checkout/marketplace の出所確認を弱めてはならない（MUST NOT）。
 
 Claude の版別 dev-workflow cache では、Claude がルート直下に作る実ディレクトリ `.in_use` と、その直下にある通常ファイル（プロセスごとの記録）を、従来の通常ファイル形式と同様に、配布物との内容照合から除外しなければならない（MUST）。ルート直下の `.in_use` 自体がリンクの場合と、`.in_use` の中のリンクは除外せず、既存の照合に従う。配布元の確認、追跡ファイルの照合、および既存の除外対象外の余分なファイルの拒否は維持する（MUST）。
 

@@ -14,7 +14,7 @@ MINIMAL_CONFIG = 'cli_auth_credentials_store = "file"\n[features]\napps = false\
 CLI_TRUST_ARGS = ['--dangerously-bypass-hook-trust']
 THREAD_CONFIG = {'bypass_hook_trust': True}
 # Verify the resolver itself before letting it inspect an installed cache.
-RESOLVER_SHA256 = 'f751c28af2175804a64d1413b3ad5a3899e81a7d14636fa3b604c72940288c8a'
+RESOLVER_SHA256 = 'a1d07164ce518784930a869c76ee26aeac7b2317fa53bfa424c2a04f8f96d12e'
 
 
 def guard_environment():
