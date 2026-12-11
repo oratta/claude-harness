@@ -236,7 +236,8 @@ deleg_sec() { awk -v h="## $1" '/^## /{f=($0 == h)} f' "$DELEG"; }
   c="$(grep -F -- '- **記録を残す止まり**' "$CHILD")"
   grep -qF '有効な `聖域の委任:` の記録' <<<"$c"
   grep -qF '受け入れ条件どおりの聖域のファイルの変更では止まらず' <<<"$c"
-  sk="$(grep -F '本体・W・G が主に聞くのは' "$SKILL")"
+  # 主に聞く理由の段落は develop の SKILL.md から references/owner-decisions.md へ移した
+  sk="$(grep -F '本体・W・G が主に聞くのは' "$PLUGIN_DIR/skills/develop/references/owner-decisions.md")"
   grep -qF '有効な `聖域の委任:` の記録' <<<"$sk"
   b="$(grep -F -- '- 聖域の変更・破壊的な git 操作の止まり' "$DELEG")"
   grep -qF '有効な `聖域の委任:` の記録がある issue の受け入れ条件どおりの変更は、子が止まらない' <<<"$b"
@@ -300,7 +301,8 @@ deleg_sec() { awk -v h="## $1" '/^## /{f=($0 == h)} f' "$DELEG"; }
   c="$(grep -F -- '- **記録を残す止まり**' "$CHILD")"
   grep -qF '`owner-reply-check.sh <セッション ID> <原文>`' <<<"$c"
   grep -qF '`主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>`' <<<"$c"
-  sk="$(grep -F '本体・W・G が主に聞くのは' "$SKILL")"
+  # 主に聞く理由の段落は develop の SKILL.md から references/owner-decisions.md へ移した
+  sk="$(grep -F '本体・W・G が主に聞くのは' "$PLUGIN_DIR/skills/develop/references/owner-decisions.md")"
   grep -qF '`owner-reply-check.sh <セッション ID> <原文>`' <<<"$sk"
   grep -qF '`主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>`' <<<"$sk"
   # ゲートは親経由の行と直接の行の両方を数える

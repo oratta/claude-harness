@@ -160,12 +160,14 @@ no_flow_rule() {
   f="$DEV/SKILL.md"
   if grep -qF 'spec-flow.sh' "$f"; then echo "SKILL.md still names spec-flow.sh"; return 1; fi
   has "$f" '`原因: 変えるテストの記録漏れ`'
-  has "$f" '足した `変えるテスト:` の行だけ'
-  has "$f" 'ゲートの開始として起こす'
+  # 本文の (4) は 1 行に縮め、R1 が見る範囲と G の起こし方は参照文書にだけ置いた
+  has "$REF/roles/spec-reviewer.md" '足した `変えるテスト:` の行だけ'
+  has "$REF/roles/gate-runner.md" 'ゲートの開始として起こし'
 }
 
 @test "scenario-flow: SKILL.md defines the scenario flow by the scenario line of a yes decision" {
-  line=$(grep -F 'R1 に `仕様シナリオ` を渡し' "$DEV/SKILL.md")
+  line=$(grep -F '事前分類に当たれば R1 を起こし' "$DEV/SKILL.md")
+  [ -n "$line" ] || { echo "no R1 line"; return 1; }
   sec_has "$line" '「する」'
   for k in '通し方: シナリオ' '通し方: 文言合わせ' 'FLOW=' 'openspec new change' 'openspec validate' 'openspec archive' 'openspec --version'; do
     if grep -qF -- "$k" "$DEV/SKILL.md"; then echo "SKILL.md still has: $k"; return 1; fi
@@ -173,10 +175,11 @@ no_flow_rule() {
 }
 
 @test "scenario-flow: SKILL.md prerequisites limit the openspec CLI rule to FLOW=openspec" {
-  t=$(section "$DEV/SKILL.md" '^## 前提' '^## [^前]')
-  [ -n "$t" ] || { echo "no prerequisites section"; return 1; }
+  # 節「前提」は消したので、frontmatter のあとの本文全体に openspec の CLI の決まりが無いことを見る
+  t=$(awk 'n>=2 {print} /^---$/ {n++}' "$DEV/SKILL.md")
+  [ -n "$t" ] || { echo "no body"; return 1; }
   for k in 'openspec' 'FLOW=' 'opsx'; do
-    if printf '%s\n' "$t" | grep -qF -- "$k"; then echo "prerequisites still have: $k"; return 1; fi
+    if printf '%s\n' "$t" | grep -qF -- "$k"; then echo "SKILL.md body still has: $k"; return 1; fi
   done
 }
 

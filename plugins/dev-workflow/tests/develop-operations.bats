@@ -242,7 +242,9 @@ for name in ('SKILL.md', 'references/channel.md', 'references/entry.md', 'refere
     # owner-ask includes channel delivery; forbidding the whole operation would also
     # forbid the channel question that the original procedure explicitly requires.
     assert not re.search(r'\[op:owner-ask\]\([^)]+\)[）]? (?:は使わない|を呼ばない|を呼ばず)', text), name
-    assert 'interactive 用の質問画面' in text, name
+    # SKILL.md の実行モードの表は「チャンネルで聞く」に縮め、例外の中身は channel.md に任せた。
+    if name != 'SKILL.md':
+        assert 'interactive 用の質問画面' in text, name
 PY
   [ "$status" -eq 0 ]
 }

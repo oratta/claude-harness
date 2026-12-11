@@ -4483,7 +4483,8 @@ infer_ready() {
 }
 
 @test "skill: prerequisites table has an orca row with the subagent fallback" {
-  p="$(section '前提' | grep -F '**`orca`**')"
+  # SKILL.md の節「前提」は消し、経路の決め方は epic-loop.md の段落にだけ置いた
+  p="$(grep -F '**経路の決め方**' "$EPIC")"
   [ -n "$p" ]
   printf '%s\n' "$p" | grep -qF 'Orca 管理外'
   printf '%s\n' "$p" | grep -qF 'サブエージェント方式'
@@ -4506,7 +4507,7 @@ infer_ready() {
   printf '%s\n' "$e" | grep -F '親エピックからの注意書き:' | grep -F '起動し直したセッション' | grep -qF 'W・R1・G'
   printf '%s\n' "$e" | grep -F 'note not posted to' | grep -qF '投稿'
   # 規則は epic.md にだけあるので、起動し直した子にも SKILL.md の案内が epic.md を読ませる（#1243 の F1）
-  section 'エピックの扱い' | grep -F '`親エピックからの注意書き:` で始まるコメントがあるとき' | grep -qF '起動し直した'
+  section 'エピックの扱い' | grep -F '`親エピックからの注意書き:` のコメントがあるとき' | grep -qF '起動し直した'
 }
 
 @test "skill: the parent's note is followed only when its author is an owner, member or collaborator" {
@@ -4629,7 +4630,8 @@ REFS
   grep -qF 'isolation: "worktree"' "$PLUGIN_DIR/references/develop-providers/claude.md"
   grep -F '**別セッション方式とサブエージェント方式に共通**' "$refs/epic.md"
   ! grep -qF '両経路に共通' "$refs/epic.md" || return 1
-  grep -F 'follow-up の issue を作る前に読む' "$SKILL" | grep -qF '「別セッション方式とサブエージェント方式に共通」' || return 1
+  # SKILL.md は範囲外の問題を見つけたときに epic.md を読む案内だけを持ち、共通の節の名前は epic.md 側で見る
+  section 'エピックの扱い' | grep -F 'エピックの子が範囲外の問題を見つけたとき' | grep -qF 'references/epic.md' || return 1
   ! grep -qF '「両経路に共通」' "$SKILL" || return 1
 }
 
@@ -6448,7 +6450,7 @@ worker_slots() { cat "$PLUGIN_DIR/skills/develop/references/epic-worker-slots.md
 
 @test "skill: each W per change inside one child uses its own slot" {
   printf '%s\n' "$(worker_slots)" | grep -qF 'change ごとに W を並列に起こすときは、その W ごとに 1 枠を使う'
-  grep -qF '並列可能なら W を並列に起こす（エピックの子のときは `references/epic-worker-slots.md` の枠に従う）' "$SKILL"
+  grep -qF '（エピックの子は `references/epic-worker-slots.md` の枠に従う）' "$SKILL"
 }
 
 # --- wait --resolve: 通す返事を起動し直すかを表で決める ---
