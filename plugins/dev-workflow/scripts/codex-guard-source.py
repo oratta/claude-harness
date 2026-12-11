@@ -7,7 +7,7 @@ import re
 import subprocess
 
 
-# The unversioned Codex local install contains this resolver. Bind its installed
+# The unversioned Codex install contains this resolver. Bind its installed
 # bytes to the guard pair so a guard-only commit cannot change its dependencies.
 LOCAL_GUARD_SHA256 = {
     'secret-guard.sh': 'c3701c9036811c08217a40804bffc4b72857a718544aa517a625581525a54f3c',
@@ -28,7 +28,7 @@ def bytecode_cache(path):
 
 def migrated_command_skill(directory, tracked, workflow):
     # Codex writes source-command-<name>/SKILL.md from commands/<name>.md when it installs a
-    # local plugin. Its wording follows the Codex version and no hook depends on it.
+    # plugin. Its wording follows the Codex version and no hook depends on it.
     match = re.fullmatch(r'source-command-(.+)', directory.name)
     skill = directory/'SKILL.md'
     return (match is not None and not directory.is_symlink()
@@ -90,10 +90,28 @@ def codex_registration(plugin, registry, marketplace):
         fail('source_unverified')
     config = tomllib.loads(config_path.read_text())
     registration = config['marketplaces'][marketplace]
-    if (registration['source_type'] != 'local'
-            or config['plugins']['dev-workflow@' + marketplace]['enabled'] is not True):
+    if config['plugins']['dev-workflow@' + marketplace]['enabled'] is not True:
         fail('source_unverified')
-    return Path(registration['source'])
+    if registration['source_type'] == 'local':
+        return Path(registration['source']), None
+    if registration['source_type'] != 'git':
+        fail('source_unverified')
+
+    # Use the checkout managed by this Codex home, bound to the current registration
+    # by Codex's install record. Never fetch or search for another checkout here.
+    origin = registry.parent/'.tmp/marketplaces'/marketplace
+    record = json.loads(regular_bytes(origin/'.codex-marketplace-install.json'))
+    if (record['source_type'] != 'git'
+            or record['source'] != registration['source']
+            or record['ref_name'] != registration.get('ref_name')
+            or record['sparse_paths'] != registration.get('sparse_paths', [])
+            or not isinstance(record['revision'], str)
+            or not re.fullmatch(r'[0-9a-f]{40}', record['revision'])):
+        fail('source_unverified')
+    urls = git(origin, 'config', '--local', '--null', '--get-all', 'remote.origin.url')
+    if urls != os.fsencode(registration['source']) + b'\0':
+        fail('source_unverified')
+    return origin, record['revision']
 
 
 def in_use_entry(plugin, path):
@@ -116,7 +134,7 @@ def cache_source(plugin):
         if claude:
             origin, registered_revision = claude_registration(plugin, registry, marketplace)
         else:
-            origin = codex_registration(plugin, registry, marketplace)
+            origin, registered_revision = codex_registration(plugin, registry, marketplace)
         if not origin.is_absolute():
             fail('source_unverified')
         origin = origin.resolve()
@@ -124,7 +142,7 @@ def cache_source(plugin):
             fail('source_unverified')
         revision = git(origin, 'rev-parse', 'HEAD').strip().decode()
         if (not re.fullmatch(r'[0-9a-f]{40}', revision)
-                or (claude and registered_revision != revision)):
+                or ((claude or registered_revision is not None) and registered_revision != revision)):
             fail('version_mismatch')
         manifest_path = Path('.claude-plugin/marketplace.json')
         manifest = json.loads((origin/manifest_path).read_text())

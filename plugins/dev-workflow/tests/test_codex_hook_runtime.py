@@ -117,14 +117,17 @@ class RuntimeTests(unittest.TestCase):
     def test_codex_local_cache_uses_its_own_home_registration(self):
         self.check_registered_cache(codex=True)
 
+    def test_codex_git_cache_uses_its_own_managed_checkout(self):
+        self.check_registered_cache(codex=True, codex_git=True)
+
     def test_cache_uses_only_the_registered_matching_marketplace(self):
         self.check_registered_cache(codex=False)
 
-    def check_registered_cache(self, codex):
+    def check_registered_cache(self, codex, codex_git=False):
         home = self.root/('codex' if codex else 'claude')
         registry = home/'plugins'
         marketplace = 'oratta-claude-harness'
-        origin = registry/'marketplaces'/marketplace
+        origin = (home/'.tmp' if codex_git else registry)/'marketplaces'/marketplace
         for name in ('dev-workflow', 'capability-registry'):
             shutil.copytree(ROOT/'plugins'/name, origin/'plugins'/name,
                             ignore=shutil.ignore_patterns('__pycache__'))
@@ -166,12 +169,39 @@ class RuntimeTests(unittest.TestCase):
 
         if codex:
             config = home/'config.toml'
-            valid = (f'[marketplaces.{marketplace}]\nsource_type = "local"\n'
-                     f'source = {json.dumps(str(origin))}\n'
+            source_type = 'git' if codex_git else 'local'
+            source = 'https://github.com/oratta/claude-harness.git' if codex_git else str(origin)
+            valid = (f'[marketplaces.{marketplace}]\nsource_type = "{source_type}"\n'
+                     f'source = {json.dumps(source)}\n'
                      f'[plugins."dev-workflow@{marketplace}"]\nenabled = true\n')
+            if codex_git:
+                git('remote', 'add', 'origin', source)
+                config.write_text(valid)
+                receipt = origin/'.codex-marketplace-install.json'
+                assert_stopped()
+                record = dict(source_type='git', source=source, ref_name=None, sparse_paths=[],
+                              revision=revision)
+                for field, wrong in [('source_type', 'local'), ('source', source + '-other'),
+                                     ('ref_name', 'other'), ('sparse_paths', ['plugins']),
+                                     ('revision', '0'*40), ('revision', None)]:
+                    with self.subTest(field=field, wrong=wrong):
+                        receipt.write_text(json.dumps(dict(record, **{field: wrong})))
+                        assert_stopped()
+                receipt.write_text(json.dumps(record))
+                git('remote', 'set-url', 'origin', source + '-other')
+                assert_stopped()
+                git('remote', 'set-url', 'origin', source)
+                before = origin.with_name('moved')
+                origin.rename(before)
+                origin.symlink_to(before, target_is_directory=True)
+                try:
+                    assert_stopped()
+                finally:
+                    origin.unlink()
+                    before.rename(origin)
             for bad in ('', valid + f'\n[marketplaces.{marketplace}]\n',
-                        valid.replace('"local"', '"remote"'), valid.replace('true', 'false'),
-                        valid.replace(str(origin), 'relative')):
+                        valid.replace(f'"{source_type}"', '"remote"'), valid.replace('true', 'false'),
+                        valid.replace(source, 'relative')):
                 config.write_text(bad)
                 assert_stopped()
             config.write_text(valid.replace('true', 'false'))
