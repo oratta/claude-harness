@@ -73,7 +73,7 @@ W は、流れが `scenario` で仕様化すると判定したとき、`仕様�
 - **THEN** シナリオの流れの入力（受け入れ条件・最新の `仕様シナリオ` のコメント・書き換える前のテスト）と、`変えるテスト:` の行の要否を受け入れ条件から見る観点と、既存 spec との整合を探さないことが書かれている
 
 ### Requirement: シナリオの流れの実装はシナリオをテストにする
-流れが `scenario` のとき、W は `仕様シナリオ` のコメントのシナリオをテストにしてから実装しなければならない（MUST）。手順書の変更は文言のテストを書く（MUST）。`openspec validate` は実行せず、(3a) の return にはその旨を書く（MUST）。
+流れが `scenario` のとき、W は `仕様シナリオ` のコメントのシナリオをテストにしてから実装しなければならない（MUST）。`openspec validate` は実行せず、(3a) の return にはその旨を書く（MUST）。
 
 #### Scenario: 実装の手順書にシナリオの流れがある
 - **WHEN** `skills/develop/references/roles/worker/implement.md` を読む

@@ -54,8 +54,8 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   head -3 "$HANDOVER" | grep -qF '引き継ぎを書く 5 つの場面'
   head -3 "$HANDOVER" | grep -qF '仕様レビューの条件の問い'
   head -3 "$HANDOVER" | grep -qF '区切りの PR のマージ'
-  grep -F '引き継ぎを書く 5 つの場面' "$SKILL" | grep -qF '仕様レビューの条件の問い'
-  grep -F '引き継ぎを書く 5 つの場面' "$SKILL" | grep -qF '区切りの PR のマージ'
+  # #2077: SKILL.md は場面ごとに読む参照文書の表で handover.md を指す。5 場面の列挙は handover.md の冒頭が持つ
+  grep -F '`references/handover.md`' "$SKILL" | grep -qF '主の返事を待って止まる前'
   ! grep -qF '引き継ぎを書く 4 つの場面' "$SKILL" "$HANDOVER" || return 1
 }
 

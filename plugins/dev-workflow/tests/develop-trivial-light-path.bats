@@ -435,7 +435,8 @@ printf 'SELECTED=%s\n' \"\$DEC\""
 @test "ci handover entry: failed dispatch and read occasions invalidate before instructions" {
   local failed occasions section
   failed="$(LC_ALL=C awk '/^## failed$/{f=1;next} /^## /{f=0} f' "$PLUGIN_DIR/skills/develop/references/gate-result.md")"
-  occasions="$(LC_ALL=C awk '/^## 保留で止まるときの引き継ぎ/{f=1;next} /^## /{f=0} f' "$SKILL")"
+  # SKILL.md の節「保留で止まるときの引き継ぎ」は handover.md へ移し、この場面は SKILL.md の「場面 → 読む」の表の行で読む（#2077）
+  occasions="$(grep -F '最新 CI 用引き継ぎが可' "$SKILL")"
   for section in "$failed" "$occasions"; do
     printf '%s\n' "$section" |
       grep -F '最新 CI 用引き継ぎが可' |

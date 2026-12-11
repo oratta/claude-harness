@@ -4483,7 +4483,8 @@ infer_ready() {
 }
 
 @test "skill: prerequisites table has an orca row with the subagent fallback" {
-  p="$(section '前提' | grep -F '**`orca`**')"
+  # SKILL.md の節「前提」は消し、経路の決め方は epic-loop.md の段落にだけ置いた
+  p="$(grep -F '**経路の決め方**' "$EPIC")"
   [ -n "$p" ]
   printf '%s\n' "$p" | grep -qF 'Orca 管理外'
   printf '%s\n' "$p" | grep -qF 'サブエージェント方式'
@@ -4506,7 +4507,7 @@ infer_ready() {
   printf '%s\n' "$e" | grep -F '親エピックからの注意書き:' | grep -F '起動し直したセッション' | grep -qF 'W・R1・G'
   printf '%s\n' "$e" | grep -F 'note not posted to' | grep -qF '投稿'
   # 規則は epic.md にだけあるので、起動し直した子にも SKILL.md の案内が epic.md を読ませる（#1243 の F1）
-  section 'エピックの扱い' | grep -F '`親エピックからの注意書き:` で始まるコメントがあるとき' | grep -qF '起動し直した'
+  section 'エピックの扱い' | grep -F '`親エピックからの注意書き:` のコメントがあるとき' | grep -qF '起動し直した'
 }
 
 @test "skill: the parent's note is followed only when its author is an owner, member or collaborator" {
@@ -4535,7 +4536,8 @@ infer_ready() {
 }
 
 @test "skill: the end of a loop never asks about worktree cleanup and marks the workspace last" {
-  e="$(section 'ループの終わり')"
+  # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した
+  e="$(cat "$PLUGIN_DIR/skills/develop/references/loop-end.md")"
   [ -n "$e" ]
   printf '%s\n' "$e" | grep -F 'worktree の片付けを提案も質問もしない' | grep -qF '完了報告'
   printf '%s\n' "$e" | grep -qF '/wt-clean'
@@ -4545,11 +4547,12 @@ infer_ready() {
   printf '%s\n' "$e" | grep -F '`done` で呼び直す' | grep -qF '済んだ'
   printf '%s\n' "$e" | grep -F '呼ばない' | grep -F 'マージされていない' | grep -qF 'Draft PR'
   printf '%s\n' "$e" | grep -qF '端末を閉じて'
-  grep -n "worktree" "$SKILL" | grep -qF 'worktree の片付けを提案も質問もしない'
+  grep -n "worktree" "$SKILL" | grep -qF 'worktree の片付けは提案も質問もしない'
 }
 
 @test "skill: the end of a loop tells what the parent's reap needs to clean a PR-less child" {
-  e="$(section 'ループの終わり')"
+  # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した
+  e="$(cat "$PLUGIN_DIR/skills/develop/references/loop-end.md")"
   l="$(printf '%s\n' "$e" | grep -F 'epic-dispatch.sh reap')"
   [ -n "$l" ]
   printf '%s\n' "$l" | grep -F 'PR が無く' | grep -F 'issue が閉じて' | grep -qF 'リモートの今の main'
@@ -4559,7 +4562,8 @@ infer_ready() {
 # spec: dev-workflow-develop（エピックの子の完了報告は、主がこのセッションで次にすることを 1 行目に書く）
 
 @test "skill: an epic child's completion report starts with what the owner does next in this session" {
-  e="$(section 'ループの終わり')"
+  # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した
+  e="$(cat "$PLUGIN_DIR/skills/develop/references/loop-end.md")"
   l="$(printf '%s\n' "$e" | grep -F '主がこのセッションで次にすること:')"
   [ -n "$l" ]
   printf '%s\n' "$l" | grep -F '`nested`' | grep -qF '1 行目'
@@ -4626,7 +4630,8 @@ REFS
   grep -qF 'isolation: "worktree"' "$PLUGIN_DIR/references/develop-providers/claude.md"
   grep -F '**別セッション方式とサブエージェント方式に共通**' "$refs/epic.md"
   ! grep -qF '両経路に共通' "$refs/epic.md" || return 1
-  grep -F 'follow-up の issue を作る前に読む' "$SKILL" | grep -qF '「別セッション方式とサブエージェント方式に共通」' || return 1
+  # SKILL.md は範囲外の問題を見つけたときに epic.md を読む案内だけを持ち、共通の節の名前は epic.md 側で見る
+  section 'エピックの扱い' | grep -F 'エピックの子が範囲外の問題を見つけたとき' | grep -qF 'references/epic.md' || return 1
   ! grep -qF '「両経路に共通」' "$SKILL" || return 1
 }
 
@@ -6336,7 +6341,8 @@ notified_in_place() {
 
 # spec: dev-workflow-develop（エピックの子は主にマージを頼むとき、マージ後の連絡を頼まない）
 @test "skill: the end of a loop tells an epic child not to ask the owner to report the merge back" {
-  e="$(section 'ループの終わり')"
+  # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した
+  e="$(cat "$PLUGIN_DIR/skills/develop/references/loop-end.md")"
   l="$(printf '%s\n' "$e" | grep -F 'マージしたらこのタブは放っておいてよい。記録先が閉じれば親が完了にしてワークツリーを片付ける')"
   [ -n "$l" ]
   printf '%s\n' "$l" | grep -F '`nested`' | grep -qF 'マージしたら教えてください'
@@ -6444,7 +6450,7 @@ worker_slots() { cat "$PLUGIN_DIR/skills/develop/references/epic-worker-slots.md
 
 @test "skill: each W per change inside one child uses its own slot" {
   printf '%s\n' "$(worker_slots)" | grep -qF 'change ごとに W を並列に起こすときは、その W ごとに 1 枠を使う'
-  grep -qF '並列可能なら W を並列に起こす（エピックの子のときは `references/epic-worker-slots.md` の枠に従う）' "$SKILL"
+  grep -qF '（エピックの子は `references/epic-worker-slots.md` の枠に従う）' "$SKILL"
 }
 
 # --- wait --resolve: 通す返事を起動し直すかを表で決める ---

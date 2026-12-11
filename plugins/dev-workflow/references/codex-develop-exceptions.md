@@ -9,6 +9,12 @@ V が起動不可なら本体は「実行不能」と request の error を (3b)
 
 引き継ぎ判定の入力は G の return の前 HEAD・新しい HEAD・前の宣言・EVIDENCE_PR_CHANGED= のファイルだけから作り、作業の文脈は渡さない。
 
+## V（画面確認役）の起こし方
+
+develop の (3a) の return が `画面確認: 要る — <開く URL か起動手順> / <見る点>` のときに使う（`画面確認: 不要` なら V を起こさず (3b) へ）。request が許可したときだけ、V を [op:role-start](develop-operations.md#op-role-start)（担当種別 `general-purpose`）・返却 model、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。W の `画面確認:` の行と worktree パスを渡し、`isolation` は付けない。
+
+V の合格は観測を (3b) の W に渡す。不合格なら (3a) に戻し、同じ画面確認の 2 回目の不合格は本体が失敗ループと数える。V は再開せず、再確認は新しい V を起こす。
+
 ## 通常レビューへの復帰
 
 旧一時書き込みレビュー待ちにはこの節を適用する。主の再実行は求めない。待ちの所有者は本体。G は役を起こさず、固定 HEAD・不足する確認・理由を本体へ返す。

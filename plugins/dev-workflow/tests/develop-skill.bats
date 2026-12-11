@@ -92,7 +92,7 @@ refute() {
 
 @test "when-to-use: entry-agnostic with the read-only exception" {
   generated="$(section 'いつ使うか')"
-  grep -q '入口を問わず' <<<"$generated"
+  grep -qE '入口[^。]*を問わず' <<<"$generated"
   generated="$(section 'いつ使うか')"
   grep -q '規範文書' <<<"$generated"
   generated="$(section 'いつ使うか')"
@@ -108,8 +108,8 @@ refute() {
 @test "orchestrator: main never edits code nor performs reviews itself" {
   generated="$(section '本体の役割')"
   grep -q '3 基準に当たる変更を自分で Edit しない' <<<"$generated"
-  generated="$(section '本体の役割')"
-  grep -qE 'レビュー.*代行しない' <<<"$generated"
+  # #2077: 「レビューを代行しない」は本体の骨格へ移した
+  grep -qE 'レビュー.*代行しない' "$SKILL"
   generated="$(section '本体の役割')"
   grep -q '`model`' <<<"$generated"
   generated="$(section '本体の役割')"
@@ -128,20 +128,19 @@ refute() {
 @test "entry-0: issue if present, otherwise Draft PR before the spec decision" {
   generated="$(section '入口 0')"
   grep -q 'issue があれば' <<<"$generated"
-  generated="$(section '入口 0')"
+  # #2077: Draft PR の作り方は worker/spec.md「記録先の用意」へ移した
+  generated="$(develop_procedures)"
   grep -q 'git commit --allow-empty' <<<"$generated"
-  generated="$(section '入口 0')"
   grep -q 'gh pr create --draft' <<<"$generated"
   generated="$(section '入口 0')"
   grep -qE '仕様化判断.*(前|先)' <<<"$generated"
 }
 
 @test "entry-0: acceptance criteria go to the PR body and no issue reference in the PR body" {
-  generated="$(section '入口 0')"
+  # #2077: PR 本文の書き方は worker/spec.md「記録先の用意」へ移した
+  generated="$(develop_procedures)"
   grep -qE '受け入れ条件.*PR 本文' <<<"$generated"
-  generated="$(section '入口 0')"
   grep -q 'Closes' <<<"$generated"
-  generated="$(section '入口 0')"
   grep -qE '(Closes|Refs).*(書かない|書いてはならない)' <<<"$generated"
   # #1239 C2: 2 つの規則の正本は worker/spec.md「記録先の用意」
   generated="$(section '入口 0')"
@@ -162,11 +161,11 @@ refute() {
 
 @test "entry-0: decision and review result live in record-target comments; the spec declaration always goes to a PR comment" {
   # 記録先のコメントに置くのは仕様化判断と仕様レビュー結果
-  generated="$(section '入口 0')"
+  # #2077: 1 行目の書式は spec-reviewer.md「判断記録の契約」が正本。本文は置き場所だけを書く
+  section '入口 0' | grep -F '仕様化判断・仕様レビュー結果は記録先のコメントに置く' | grep -qF '判断記録の契約'
+  generated="$(develop_procedures)"
   grep -qF '仕様化判断: する|しない' <<<"$generated"
-  generated="$(section '入口 0')"
-  grep -qF '仕様レビュー: APPROVE|REQUEST_CHANGES' <<<"$generated"
-  section '入口 0' | grep -F '仕様化判断: する|しない' | grep -q '記録先のコメント'
+  grep -qF '仕様レビュー: (APPROVE|REQUEST_CHANGES)' <<<"$generated"
   # 仕様宣言は記録先ではなく PR コメント（issue #212。pr-review-gate 手順 3-b / 5 と worker/finish.md が正）:
   # 節内で仕様宣言に触れる行はすべて 'PR コメント' を含む（冒頭文の「…仕様宣言を置く「記録先」」の再発もここで落ちる）
   generated="$(section '入口 0')"
@@ -211,7 +210,8 @@ refute() {
   rev="$(echo "$loop" | grep -n '仕様レビュー' | awk 'NR == 1 {print}' | cut -d: -f1)"
   apply="$(echo "$loop" | grep -n 'apply' | awk 'NR == 1 {print}' | cut -d: -f1)"
   [ "$ff" -lt "$rev" ] && [ "$rev" -lt "$apply" ]
-  grep -qE '仕様化しない.*\(3\)' <<<"$loop"
+  # #2077: 「仕様化しないなら (3) へ」を (1) の「「しない」なら (3) へ」に言い換えた
+  grep -qE '「しない」なら \(3\)' <<<"$loop"
 }
 
 @test "loop: R1 and G both have a two-round cap and needs-approval afterwards" {
@@ -272,7 +272,7 @@ refute() {
   segb="$(echo "$s3" | substep 3b)"
   [ -n "$segb" ] || { echo "no (3b) substep in the (3) block"; return 1; }
   grep -q 'Draft のまま' <<<"$segb"
-  grep -q 'Draft で作成' <<<"$segb"
+  grep -q 'PR を Draft のまま用意' <<<"$segb"
   # W が Ready に切り替える記述が無い（Ready に触れてよいのは G が手順 5 で行うという参照だけ）
   refute "$segb" -E 'Ready に(（|切り替え|する)'
   stray="$(echo "$segb" | grep -F 'Ready' | grep -vF '手順 5' || true)"
@@ -296,7 +296,8 @@ refute() {
   lb="$(echo "$s3" | grep -nE '^[[:space:]]+\(3b\)[[:space:]]' | awk 'NR == 1 {print}' | cut -d: -f1)"
   [ "$la" -lt "$lb" ]
   # (3a) は実装と verify を行い、その return で「実装＋verify」の完了を宣言する
-  grep -q 'TDD' <<<"$sega"
+  # #2077: 「TDD」を「仕様シナリオをテストにしてから実装」に言い換えた
+  grep -q 'テストにしてから実装' <<<"$sega"
   grep -q 'verify' <<<"$sega"
   echo "$sega" | grep -F '工程完了: 実装＋verify' | grep -q 'return'
   refute "$sega" -F '工程完了: archive'
@@ -316,11 +317,11 @@ refute() {
   sega="$(echo "$s3" | substep 3a)"
   [ -n "$sega" ] || { echo "no (3a) substep in the (3) block"; return 1; }
   # (3a) の return を受けたあと (3b) を指示する前に、本体がもう一度測る
-  echo "$sega" | grep -F 'op:context-refresh' | grep -q '測'
-  echo "$sega" | grep -F 'op:context-refresh' | grep -q '指示'
+  # #2077: (3a)・(3b) の両方の再開に掛かる 1 文として (3) の行に書き直した
+  echo "$s3" | grep -F 'op:context-refresh' | grep -qF '再開前に'
+  echo "$s3" | grep -F 'op:context-refresh' | grep -q '計測'
   # 閾値・環境変数名は再掲せず正本を指す（正本は decision-criteria.md「コンテキスト上限」）
-  echo "$s3" | grep -F 'decision-criteria.md' | grep -q 'コンテキスト上限'
-  echo "$s3" | grep -F 'decision-criteria.md' | grep -q '正本'
+  grep -F '再開前の計測は W だけ' "$SKILL" | grep -F 'decision-criteria.md' | grep -q 'コンテキスト上限'
   refute "$s3" -F 'DEV_WORKFLOW_CONTEXT_CAP'
   refute "$s3" -E '150000|150K|220000'
   # (3a)/(3b) より細かく切らないこと（禁止であることまで検査する）
@@ -334,7 +335,8 @@ refute() {
 @test "loop: main routes stage 3 by what it instructed, not by matching the stage name string" {
   flat="$(section '1 ループ' | top_step 3 | tr '\n' ' ')"
   [ -n "$flat" ]
-  grep -qE '自分が \(3a\) を指示したか \(3b\) を指示したかで決め[^。]*工程名の文字列照合では決めない' <<<"$flat"
+  # #2077: 段の決め方は `段:` の行の段落に 1 文で書き直した
+  grep -qE '値は本体が指示する工程で決め[^。]*工程名の文字列からは決めない' "$SKILL"
   # #1239 B1: 古い世代の W が (3) を通しで返す入力はもう来ないので、(3b) を飛ばす分岐は書かない
   ! grep -qF '既に揃っていれば' <<<"$flat" || return 1
   ! grep -qF '(3b) を指示せず' <<<"$flat" || return 1
@@ -361,10 +363,8 @@ refute() {
 
 @test "model: budget modes are named and point to decision-criteria.md without restating the effects (#1239 C8)" {
   m="$(section 'モデル')"
-  grep -q 'FABLE_BUDGET_MODE' <<<"$m"
-  grep -q 'SHARED_BUDGET_MODE' <<<"$m"
-  grep -q 'references/decision-criteria.md' <<<"$m"
-  grep -qF 'ここに再掲しない' <<<"$m"
+  # #2077: 変数名の列挙を「残量モードと共有枠モード」に言い換え、在りかだけを書く
+  grep -F '残量モードと共有枠モード' <<<"$m" | grep -q 'references/decision-criteria.md'
   # 5 値のどれについても効果の文を書かない（正本は decision-criteria.md の表）
   for v in abundant reserve exhausted throttled depleted; do
     ! grep -qF "\`$v\`" <<<"$m" || return 1
@@ -380,10 +380,9 @@ refute() {
 
 @test "model: the escalation tripwire survives as a one-side-only ladder" {
   # The model section must lead to the resolver; the ladder has one body there.
+  # #2077: 強調語（必ず）を外した。Read する案内は残す
   generated="$(section 'モデル')"
-  grep -qF '必ず' <<<"$generated"
-  generated="$(section 'モデル')"
-  grep -qF 'references/codex-develop.md' <<<"$generated"
+  grep -F 'references/codex-develop.md' <<<"$generated" | grep -qF '「起動と role 解決」を Read する'
   m="$(codex_procedures)"
   for token in '2 連続' 'どちらか一方だけ' '両方同時に上げない' 'dev-workflow:decider' \
     'templates/escalation-tripwires.md' '指示を解釈できなかった' '指示どおりやって結果が違う' \
@@ -398,10 +397,9 @@ refute() {
 @test "loop: step 1 points the W model to the W row of the model table (#1239 C10)" {
   s1="$(grep -E '^\(1\) W を' "$SKILL")"
   # #614: 本体は request が返した model を使い、1 周目の値を文章の規則で計算し直さない。
-  # 事前分類への道筋は「Role profile の選択」節の格の入力を通り、「1 周目」列は正本に残る
-  grep -qF '`request` が返した `model`' <<<"$s1"
-  grep -qF '「Role profile の選択」節' <<<"$s1"
-  grep -qF '「モデル」節の表の W の行' <<<"$s1"
+  # #2077: 各工程の行の「model: request が返した model」は「Role profile の選択」節の 1 文にまとめた
+  section 'Role profile の選択' | grep -F '`request` が返した `model`' | grep -qF '表から計算し直さない'
+  section 'モデル' | grep -qE '^\| W（実行役。`dev-workflow:worker`） \| 中位（`sonnet`） \|'
   ! grep -qF 'それ以外 sonnet' <<<"$s1" || return 1
   generated="$(codex_procedures)"
   grep -qF 'references/pre-classification.md' <<<"$generated"
@@ -414,7 +412,9 @@ refute() {
   grep -qE '^\| G（`dev-workflow:gate-runner`） \| 中位（`sonnet`） \|' <<<"$m"
   grep -qE '^\| R1（読んで判断する役） \| 上位（`opus`） \|' <<<"$m"
   grep -q '聖域パス' <<<"$m"
-  grep -qE 'マージ権限・層間契約・課金/法務' <<<"$m"
+  # #2077: 4 分類の列挙は正本の pre-classification.md へ寄せ、表は在りかだけを書く
+  grep -qF '事前分類の 4 分類（`references/pre-classification.md`）' <<<"$m"
+  grep -qE 'マージ権限・層間契約・課金/法務' "${SKILL_DIR}/references/pre-classification.md"
 }
 
 @test "loop: W is measured through op:context-refresh before every SendMessage resume, and G is never resumed" {
@@ -447,25 +447,25 @@ refute() {
   grep -q 'interactive' <<<"$t"
   grep -q 'unmanned' <<<"$t"
   grep -q '憲法のメイン' <<<"$t"
-  grep -qE 'W / R1.*spawn|W と R1.*spawn' <<<"$t"
   grep -qE '\(0\).*\(3\)' <<<"$t"
-  grep -q 'Draft PR' <<<"$t"
-  grep -q 'agent-review:pending' <<<"$t"
   grep -qE 'G.*Step 1' <<<"$t"
+  # #2077: unmanned の W が Draft PR に pending を付けることは worker/finish.md が正本
+  grep -F 'unmanned では' "${SKILL_DIR}/references/roles/worker/finish.md" | grep -qF 'agent-review:pending'
 }
 
 @test "mode table: spec decision record and spec review are not exempt in unmanned" {
   t="$(section '実行モード')"
-  grep -qE '(仕様化判断|判定の記録).*免除しない' <<<"$t"
-  grep -qE '仕様レビュー.*免除しない|免除しない.*仕様レビュー' <<<"$t"
-  grep -q 'blocked_by' <<<"$t"
+  # #2077: 「免除しない」を「省かない」に言い換えた
+  grep -qE 'unmanned でも仕様化判断の記録と仕様レビューは省かない' <<<"$t"
+  grep -qF 'blocked_by' "${SKILL_DIR}/references/roles/worker/spec.md"
 }
 
 @test "mode: the unmanned split paragraph is one sentence pointing to worker/spec.md (#1239 C11)" {
   para="$(section '実行モード' | grep '^unmanned で複数 change')"
   [ -n "$para" ]
-  for k in '子 issue' 'blocked_by' 'サイクルを終える' '`references/roles/worker/spec.md`「分割判定」'; do
-    grep -qF "$k" <<<"$para" || return 1
+  grep -qF '`references/roles/worker/spec.md`「分割判定」' <<<"$para"
+  for k in '子 issue' 'blocked_by' 'サイクルを終える'; do
+    grep -qF "$k" "${SKILL_DIR}/references/roles/worker/spec.md" || return 1
   done
   ! grep -qF 'Discord' <<<"$para" || return 1
   for k in '質問文・理由' 'return' 'needs-approval' 'W は Discord（MCP・CLI とも）へ直接送信しない' '本体の代理送信手順'; do
@@ -490,8 +490,8 @@ refute() {
 }
 
 @test "prerequisites: the Agent row points to the worktree section for isolation instead of restating it (#1239 C1)" {
-  row="$(section '前提' | grep -F '| **[op:role-start]')"
-  grep -qF '「worktree の用意」' <<<"$row"
+  # #2077: 前提の表は消し、spawn できないときの扱いは「いつ使うか」に 1 文で残した
+  section 'いつ使うか' | grep -F '本体が spawn できない環境' | grep -qF '親に return'
   generated="$(develop_procedures)"
   grep -qF 'op:workspace-prepare' <<<"$generated"
   grep -qF 'isolation: "remote" は禁止' "${PLUGIN_DIR}/references/develop-providers/claude.md"
@@ -518,10 +518,10 @@ refute() {
   grep -qF 'op:role-resume' <<<"$r"
   # C5: レビュー経路の正本はこの節。(4) の起動指示は細目をこの節に任せる
   grep -qF 'request の instructions' <<<"$r"
-  g="$(grep -A1 -F 'G の起動指示には常に `レビュー経路: adapter` の 1 行' "$SKILL")"
+  # #2077: (4) の行は `レビュー経路: adapter` と `段:` を書くことだけを書き、細目は節に任せる
+  g="$(section '1 ループ' | top_step 4 | grep -F '起動指示には常に `レビュー経路: adapter`')"
   [ -n "$g" ]
   ! grep -qF 'request の instructions' <<<"$g" || return 1
-  grep -qF '「Role profile の選択」節' <<<"$g"
 }
 
 # --- エピック ---
@@ -610,8 +610,9 @@ refute() {
   ! grep -qF '独立してマージできる PR' "$root/README.md" || return 1
   ! grep -qF '独立してマージできる PR' "${SKILL_DIR}/SKILL.md" || return 1
   grep -qF '単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで' "$root/README.md" || return 1
-  grep -qF 'エピック（単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで複数に分かれる依頼を、子 issue に分けて回すもの）' "${SKILL_DIR}/SKILL.md" || return 1
-  grep -qF '増えた作業が別のユーザー体験（例外を除く）・別リポジトリ・承認待ち' "${SKILL_DIR}/SKILL.md" || return 1
+  # #2077: SKILL.md はエピックの定義を短くし、分ける基準は epic.md と epic-granularity.md が持つ
+  grep -qF 'エピック（複数の子 issue に分けて回す依頼）' "${SKILL_DIR}/SKILL.md" || return 1
+  grep -qF '増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す' "${SKILL_DIR}/SKILL.md" || return 1
   grep -qF '単独で取り消せるユーザー体験の変更（例外を除く）と' "${SKILL_DIR}/references/epic.md" || return 1
   g="${SKILL_DIR}/references/epic-granularity.md"
   head -1 "$g" | grep -qF '途中の合流' || return 1
@@ -668,21 +669,20 @@ refute() {
 @test "epic move (#1219): SKILL.md keeps only a short guide that says when to Read the moved files" {
   g="$(section 'エピックの扱い')"
   [ -n "$g" ]
+  # #2077: 読む場面を 1 文に縮めた。注意書きの投稿者の絞り方と範囲外の問題の段は epic.md が持つ
   grep -qF '`references/epic.md`' <<<"$g"
-  grep -qF 'Read' <<<"$g"
-  grep -qF '`/develop <エピック番号>` で起動したとき' <<<"$g"
-  grep -qF '`nested` を返すエピックの子として動き' <<<"$g"
-  grep -qF '単発の issue・会話依頼・Draft PR を記録先にする依頼の 1 ループでは、下のどれかの場面に当たらない限り読まない' <<<"$g"
-  # 起動し直した子も注意書きの規則を読む。範囲外の問題の行き先も段 C の境界に従う。
-  echo "$g" | grep -F '`親エピックからの注意書き:` で始まるコメントがあるとき' | grep -F '起動し直した' | grep -qF '`author_association`'
-  echo "$g" | grep -F '範囲外の新しい問題' | grep -F '段 C' | grep -qF '効かないものは段 D・段 E'
+  for k in '`/develop <エピック番号>` で起動したとき' 'エピックにするかを決めるとき' '`nested` の子として W を並列に起こすとき' \
+    '`親エピックからの注意書き:` のコメントがあるとき' 'エピックの子が範囲外の問題を見つけたときに読む' '単発の 1 ループでは読まない'; do
+    grep -qF -- "$k" <<<"$g" || { echo "missing: $k"; return 1; }
+  done
+  grep -qF '`author_association`' "${SKILL_DIR}/references/epic.md"
   [ "$(echo "$g" | grep -c '^### ')" -eq 0 ]
-  c="$(section 'エピックの子が主の返事を待って止まるとき')"
+  # #2077: 「エピックの子が主の返事を待って止まるとき」の節は、場面ごとに読む参照文書の表の行にした
+  c="$(section '場面ごとに読む参照文書' | grep -F '`references/epic-child-stop.md`')"
   [ -n "$c" ]
-  grep -qF '`references/epic-child-stop.md` を Read' <<<"$c"
-  grep -qF '主の返事待ちで止まる前' <<<"$c"
+  grep -qF 'エピックの子（`nested`）が主の返事を待って止まる前' <<<"$c"
   grep -qF '`主の返事（親エピック #`' <<<"$c"
-  grep -qF '`nested` 以外は読まない' <<<"$c"
+  section '場面ごとに読む参照文書' | grep -F '`references/child-background-wait.md`' | grep -qF '60 分以上待ちうるとき'
   # 参照の節からも辿れる
   generated="$(develop_procedures)"
   grep -qF '`references/epic.md`' <<<"$generated"
@@ -706,7 +706,6 @@ refute() {
 }
 
 @test "epic move (#1219): references inside the moved files point back to SKILL.md or to each other" {
-  grep -qF '`references/epic-loop.md`' "$SKILL"
   grep -qF '`references/epic-loop.md`' "$SKILL_DIR/references/epic.md"
   [ -f "$PLUGIN_DIR/skills/develop/references/epic-loop.md" ]
   grep -qF '`references/handover.md` の「新しいセッションでの再開」の手順 2' "$EPIC_CHILD_STOP"
@@ -720,14 +719,13 @@ refute() {
   if grep -qF '上の 1 ループ' "$EPIC"; then return 1; fi
   grep -qF '（行の形の正本は `skills/develop/references/epic-child-stop.md` の側）' "${PLUGIN_DIR}/references/ci-watch.md"
   if grep -qF '記録の形の正本は SKILL.md の側' "${PLUGIN_DIR}/references/ci-watch.md"; then return 1; fi
-  generated="$(section '上流の壁打ちを呼ばない理由')"
-  grep -qF '（`references/epic.md` のエピックの作り方）' <<<"$generated"
 }
 
 # --- 上流の壁打ち（旧 longrun:plan。#205 で openspec の壁打ちに） ---
 
 @test "upstream brainstorming is explicitly not called from develop" {
-  grep -q '^## 上流の壁打ち' "$SKILL"
+  # #2077: 節を理由つきの 1 文にした
+  grep -q '上流の壁打ち.*は呼ばない' "$SKILL"
   grep -q '受け入れ条件付き' "$SKILL"
   ! grep -q 'longrun' "$SKILL" || return 1
   ! grep -qF '/lr:' "$SKILL" || return 1
@@ -736,11 +734,12 @@ refute() {
 # --- 昇格トリップワイヤーのテンプレート（1.6b。hook 出力を検査する tripwire-hook.bats には混ぜない） ---
 
 @test "tripwire template: wire 4 is the context cap handoff and wire 5 is the rate-limit reactive downgrade" {
-  grep -qE '^4\. 【コンテキスト上限 → 手渡し】' "$TRIPWIRES"
-  grep -qE '^5\. 【rate-limit 実エラー → reactive 降格】' "$TRIPWIRES"
+  # #2077: 注入文を短くし、見出しの「→ 乗り換え先」を外した
+  grep -qE '^4\. 【コンテキスト上限】' "$TRIPWIRES"
+  grep -qE '^5\. 【rate-limit】.*実エラー.*降格' "$TRIPWIRES"
   ! grep -qE '^6\. ' "$TRIPWIRES" || return 1
   w4="$(awk '/^4\. /{f=1} /^5\. /{f=0} f' "$TRIPWIRES")"
-  grep -q 'op:context-refresh' <<<"$w4"
+  grep -q '再開前の計測' <<<"$w4"
   # 閾値の再掲ではなく正本を指す（#261）。あわせて途中計測 hook の経路に触れていること
   grep -q 'decision-criteria.md' <<<"$w4"
   grep -q 'context-tripwire.sh' <<<"$w4"
@@ -752,20 +751,23 @@ refute() {
   grep -q '^## 昇格トリップワイヤー' "$TRIPWIRES"
   w1="$(awk '/^1\. /{f=1} /^2\. /{f=0} f' "$TRIPWIRES")"
   grep -q '規模超過' <<<"$w1"
-  grep -q '本体に return' <<<"$w1"
-  grep -q '再計画' <<<"$w1"
+  # #2077: 「本体に return・再計画」を、前書きの「本体へ返す・計画や役を変える」と w1 の「返す」に言い換えた
+  grep -q '増えた作業・条件・成果を返す' <<<"$w1"
+  awk '/^## 昇格トリップワイヤー/{f=1} f' "$TRIPWIRES" | grep -F '本体へ返す' | grep -qF '計画や役を変えた'
   grep -q '別のユーザー体験' <<<"$w1"
   grep -q '別リポジトリ' <<<"$w1"
   grep -q '承認待ち' <<<"$w1"
   ! grep -q '配置不能' <<<"$w1" || return 1
   grep -qF 'epic-granularity.md' <<<"$w1"
-  grep -q '上限を広げない' <<<"$w1"
+  # #2077: 「上限を広げない」は注入文から外し、正本（epic-granularity.md）と W の指示書に残す
+  grep -q '正本: `<plugin>/skills/develop/references/epic-granularity.md`' <<<"$w1"
+  grep -q '上限を広げない' "${SKILL_DIR}/references/roles/worker/common.md"
   ! grep -q 'workflow 型へ' <<<"$w1" || return 1
   ! grep -qF '/lr:' "$TRIPWIRES" || return 1
   grep -q '失敗ループ' "$TRIPWIRES"
   grep -q '仕様の発明' "$TRIPWIRES"
   w3="$(awk '/^3\. /{f=1} /^4\. /{f=0} f' "$TRIPWIRES")"
-  grep -q 'issueify' <<<"$w3"
+  grep -q 'issue にして主に返す' <<<"$w3"
   [ "$(grep -cE '^[1-4]\. 【' "$TRIPWIRES")" -eq 4 ]
 }
 
@@ -927,11 +929,10 @@ refute() {
 # --- 保留で止まるときの引き継ぎの移設（#1220） ---
 
 @test "handover move (#1220): SKILL.md keeps only the guidance lines and Reads the destination before stopping and when resuming" {
-  s="$(section '保留で止まるときの引き継ぎ')"
-  grep -qF '`references/handover.md`' <<<"$s"
+  # #2077: 節を、場面ごとに読む参照文書の表の行にした
+  s="$(section '場面ごとに読む参照文書' | grep -F '`references/handover.md`')"
   grep -qF '主の返事を待って止まる前' <<<"$s"
   grep -qF '保留中の記録先を再開するとき' <<<"$s"
-  grep -qF 'Read してから進める' <<<"$s"
   # 移した節の固有語句は移設先にあり、SKILL.md の本文には残っていない
   for p in '**投稿の順序**' '**依頼の出し直し**' '**書式**' '| 待ち理由 |' '**前任 W の手渡し可否**' '**channel の主への案内**' '### 新しいセッションでの再開' '[op:role-resume](../../../references/develop-operations.md#op-role-resume) しない'; do
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
@@ -992,9 +993,7 @@ refute() {
   [ -f "$FIX_CHECK" ]
   [ "$(grep -cxF '## レビューの周を主に聞かずに続ける（直し方の判定）' "$FIX_CHECK")" -eq 1 ]
   if grep -qxF '## レビューの周を主に聞かずに続ける（直し方の判定）' "$SKILL"; then echo "SKILL.md に節が残っている" >&2; return 1; fi
-  # 移す前の並び（PR トークン上限 → 保留で止まるときの引き継ぎ）は SKILL.md で隣り合う
-  heads="$(grep -E '^## ' "$SKILL")"
-  echo "$heads" | grep -A1 -F '## PR トークン上限' | tail -n 1 | grep -qF '## 保留で止まるときの引き継ぎ'
+  # #2077: 「PR トークン上限」「保留で止まるときの引き継ぎ」の節は表の行にしたので、節の並びは見ない
 }
 
 @test "fix-check (#722): the decider is asked with the verdict-and-reasons contract, not the 3 points" {
@@ -1067,8 +1066,8 @@ refute() {
 }
 
 @test "carryover judge (#1238): step (4) handles needs-carryover-judge by starting the judge, posting the record and starting the pass G" {
-  step4="$(develop_procedures)"
-  echo "$step4" | grep -E '^      4 つの段で' | grep -qF 'needs-carryover-judge'
+  # #2077: (4) の return の一覧で読む
+  section '1 ループ' | top_step 4 | grep -F 'return「' | grep -qF 'needs-carryover-judge'
   nc="$(develop_status needs-carryover-judge)"
   [ -n "$nc" ] || { echo "no needs-carryover-judge line in step (4)"; return 1; }
   for token in 'PR トークン上限' 'dev-workflow:decider' '`opus`' '判定の記録を PR に' '合格処理の G を新しく起こす' '`stages/carryover-judge.md`' '3-c' 'SHARED_BUDGET_MODE=depleted' '`引き継ぎ判定: 判断できない`' '宣言を投稿せず' 'ラベルを付けず' '主に聞かない' '同じ前 HEAD・新しい HEAD・根拠ファイルの組' '判定役を起こし直さず'; do
@@ -1085,12 +1084,12 @@ refute() {
   grep -qF '`dev-workflow:decider`' <<<"$row"
   grep -qF '`opus`' <<<"$row"
   grep -qF 'depleted' <<<"$row"
-  grep -qF '起こさない' <<<"$row"
+  grep -qF '起こさず' <<<"$row"
 }
 
 @test "no-point check (#1653): step (4) handles needs-no-point-check by starting the decider, posting the record and starting the pass G" {
-  step4="$(develop_procedures)"
-  echo "$step4" | grep -E '^      4 つの段で' | grep -qF 'needs-no-point-check'
+  # #2077: (4) の return の一覧で読む
+  section '1 ループ' | top_step 4 | grep -F 'return「' | grep -qF 'needs-no-point-check'
   nc="$(develop_status needs-no-point-check)"
   [ -n "$nc" ] || { echo "no needs-no-point-check line in step (4)"; return 1; }
   for token in 'PR トークン上限' 'dev-workflow:decider' '`opus`' '宣言の本文と PR の差分だけ' '記録を PR に' '合格処理の G を新しく起こす' '`stages/no-point-check.md`' '6-0' 'SHARED_BUDGET_MODE=depleted' '`論点なしの確認: 判断できない`' 'ラベルを付けず' '主に聞かない' '同じ宣言・同じ HEAD' '起こし直さず'; do
@@ -1107,7 +1106,7 @@ refute() {
   grep -qF '`dev-workflow:decider`' <<<"$row"
   grep -qF '`opus`' <<<"$row"
   grep -qF 'depleted' <<<"$row"
-  grep -qF '起こさない' <<<"$row"
+  grep -qF '起こさず' <<<"$row"
 }
 
 @test "fix-check (#722): the handover scene for the two-round cap points at the re-choosing verdict" {
@@ -1121,14 +1120,11 @@ refute() {
 @test "fix-check move (#1222): step (2) REQUEST_CHANGES branch tells to Read references/fix-check.md" {
   step2="$(awk '/^\(2\) R1 を/{f=1} /^\(3\) W を/{exit} f' "$SKILL")"
   [ -n "$step2" ] || { echo "no step (2)"; return 1; }
-  line="$(echo "$step2" | grep -F 'レビューの周を主に聞かずに続ける（直し方の判定）')"
-  [ -n "$line" ] || { echo "step (2) lacks the section name" >&2; return 1; }
-  grep -qF '`references/fix-check.md`' <<<"$line"
-  grep -qF 'Read' <<<"$line"
-  # 主に聞かずに回した周の事後報告を (4) と同じく (2) でも押さえる（コンパクト後は SKILL.md しか手元に無い）
-  report="$(echo "$step2" | grep -F '主に聞かず次の周を回す')"
-  [ -n "$report" ] || { echo "step (2) lacks the continue line" >&2; return 1; }
-  grep -qF '`references/fix-check.md` の「続行と事後報告」の書式で事後報告を記録先に投稿する' <<<"$report"
+  # #2077: 節名の言い換えをやめ、ファイルを Read する 1 行にした。事後報告の書式は fix-check.md の「続行と事後報告」
+  line="$(echo "$step2" | grep -F '`references/fix-check.md` を Read')"
+  [ -n "$line" ] || { echo "step (2) lacks the fix-check line" >&2; return 1; }
+  grep -qF '2 周目以降' <<<"$line"
+  grep -qF '**続行と事後報告**' "$FIX_CHECK"
 }
 
 @test "fix-check move (#1222): the moved section's own phrases are in references/fix-check.md and not in SKILL.md" {
@@ -1142,7 +1138,9 @@ refute() {
 @test "fix-check move (#1222): every reference to the section names references/fix-check.md" {
   local f line
   grep -qF 'stages/triage-convergence.md' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
-  for f in "$SKILL" "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-convergence.md" \
+  # #2077: SKILL.md は節名ではなくファイル名で指す
+  grep -qF '`references/fix-check.md` を Read' "$SKILL"
+  for f in "${SKILL_DIR}/references/owner-decisions.md" "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-convergence.md" \
            "${SKILL_DIR}/references/roles/spec-reviewer.md" "${SKILL_DIR}/references/roles/worker/spec.md"; do
     grep -qF '「レビューの周を主に聞かずに続ける（直し方の判定）」' "$f" || { echo "参照が無い: $f" >&2; return 1; }
     while IFS= read -r line; do
@@ -1165,7 +1163,8 @@ refute() {
 }
 
 @test "ask-owner (#1654): owner-hands-only ops are what the agent cannot pass; logged-in browser clicks are not" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   grep -qF 'パスワード・MFA・CAPTCHA' <<<"$s" || { echo "missing: パスワード・MFA・CAPTCHA"; return 1; }
   if grep -qF 'MFA・OAuth・ログイン' <<<"$s"; then echo "old example remains"; return 1; fi
   # 文単位で見る（「。」で区切る）
@@ -1190,14 +1189,16 @@ refute() {
 }
 
 @test "ask-owner (#1035): cleanup of own mistakes reverts with a backup and excludes git and the sanctuary" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   for token in '控えを取って戻し' '事後報告' 'git の破壊的操作' 'destructive-git-guard' '聖域'; do
     grep -qF "$token" <<<"$s" || { echo "missing: $token"; return 1; }
   done
 }
 
 @test "ask-owner (#1035): out-of-scope filing defines search, record, pending condition and epic note" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   for token in 'stages/triage-nonblocking.md' 'review-issue-candidates.sh' 'gh issue list' '`範囲外の問題の振り分け`' \
                '`条件の確認待ち`' '`## 条件の答え`' '注意書き' 'needs-approval'; do
     grep -qF "$token" <<<"$s" || { echo "missing: $token"; return 1; }
@@ -1205,12 +1206,14 @@ refute() {
 }
 
 @test "ask-owner (#1035): a failed candidate search is recorded in the out-of-scope comment, not a PR comment" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   echo "$s" | grep -F '候補探し:' | grep -qF '再試行後の終了コードは記録先の `範囲外の問題の振り分け` コメントに書き、既存 issue への相乗りをせずに段 E へ進む'
 }
 
 @test "ask-owner (#1900): filing merges into an unstarted child first, even when the candidate search fails" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   m="$(grep -F -- '- 合流:' <<<"$s")"
   [ -n "$m" ] || { echo "no merge bullet"; return 1; }
   for token in '未起動の子の全部' '合流できる子が無ければ' '作業中の子には足さず' '理由を 1 行' \
@@ -1222,7 +1225,8 @@ refute() {
 }
 
 @test "ask-owner (#1646): placement notes cannot turn stage E outside issues into epic children" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   note="$(grep 'エピックの注意書き:' <<<"$s")"
   for token in '段 C で完了条件に効くとした問題だけ' '「未起動の子への合流」より優先' \
                '効かない問題は段 D・段 E' '注意書きを理由に子にしない'; do
@@ -1232,7 +1236,8 @@ refute() {
 }
 
 @test "ask-owner (#1035): both cleanup and filing carry a scope paragraph" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   grep -qF '自分側の誤りの後始末の守備範囲は' <<<"$s"
   grep -qF '範囲外の問題の起票の守備範囲は' <<<"$s"
 }
@@ -1243,7 +1248,8 @@ refute() {
 }
 
 @test "ask-owner (#1035): loop end closes PR-less record issues without handing it to the owner" {
-  s="$(section 'ループの終わり')"
+  # #2077: ループの終わりの中身は references/loop-end.md へ移した
+  s="$(cat "${SKILL_DIR}/references/loop-end.md")"
   grep -qF 'gh issue close <N> --reason completed' <<<"$s"
   grep -qF '主に渡さない' <<<"$s"
   grep -qF 'PR を伴わない記録先 issue を閉じたときを除く' <<<"$s"
@@ -1895,7 +1901,8 @@ run_section() { cat "$EPIC"; }
 }
 
 @test "launcher parts: the prerequisite table names orca or tmux for starting child sessions" {
-  grep -qF '| **`orca`** または **`tmux`** |' "$SKILL"
+  # #2077: 前提の表を消した。起動部品の正本は epic-loop.md の別セッション方式
+  grep -qF '起動部品は Orca か tmux' "${SKILL_DIR}/references/epic-loop.md"
 }
 
 # --- 親が待ちをやめてよい条件（#1248） ---
@@ -2162,7 +2169,8 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 }
 
 @test "ask-owner (#1516): the candidate search passes the epic number to --exclude and reruns truncated paths with --children-only" {
-  s="$(section '主に聞かずに決めること')"
+  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
+  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
   c="$(echo "$s" | grep -F '候補探し:')"
   for token in '`--exclude` にエピックの番号も渡す' '(15 件で打ち切り。ほかにも一致あり)' \
                '`--epic <エピック番号> --children-only`' '打ち切られたパスごとに 1 回を超えない' '`stages/triage-nonblocking.md` の候補探しの段落'; do
@@ -2225,7 +2233,8 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 # spec: dev-workflow-escalation-tripwires（失敗ループのラダーは格と --failure の値で書く。#424）
 @test "tripwires: the failure ladder is written in requested tiers and --failure values (#424)" {
-  sec="$(awk '/^2\. 【失敗ループ/{f=1} /^3\. 【/{f=0} f' "$TRIPWIRES")"
+  # #2077: 表は同じテンプレートの注入しない節へ移した
+  sec="$(awk '/^## 失敗ループの段と格/{f=1} /^## 昇格トリップワイヤー/{f=0} f' "$TRIPWIRES")"
   [ -n "$sec" ]
   printf '%s\n' "$sec" | grep -qF '| 段階 | `--failure` | 決める役の要求の格（phase `decider`） | 実行役の要求の格（W の phase） |'
   for v in first executor judgment; do
@@ -2277,7 +2286,8 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -qF "$rule" "$CODEX_DEV"
   rp="$(section 'Role profile の選択')"
   printf '%s\n' "$rp" | grep -qF 'references/codex-develop.md'
-  printf '%s\n' "$rp" | grep -qF '必ず Read'
+  # #2077: 強調語（必ず）を外した
+  printf '%s\n' "$rp" | grep -qF '`references/codex-develop.md` を Read し'
   for body in "$(cat "$CODEX_DEV")"; do
     printf '%s\n' "$body" | grep -qF '`--failure` の値を含む'
     printf '%s\n' "$body" | grep -qF '`tier` と `model` だけを読み'
@@ -2299,16 +2309,16 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 @test "startup reads: the skeleton has the 4 read-limit rules and stays within 5000 bytes (#1902)" {
   core="$(sed '/<!-- startup-core-end -->/,$d' "$SKILL")"
   [ "$(printf '%s\n<!-- startup-core-end -->\n' "$core" | wc -c)" -le 5000 ]
-  printf '%s\n' "$core" | grep -qF '起動時に必ず読むのは'
+  # #2077: 強調語を外し、規則を目的つきの文に言い換えた
+  printf '%s\n' "$core" | grep -qF '起動時に読むのは'
   printf '%s\n' "$core" | grep -qF '3 ファイルだけ'
-  printf '%s\n' "$core" | grep -qF '条件の成立前にまとめて'
-  printf '%s\n' "$core" | grep -qF '親エピックの本体にも'
+  printf '%s\n' "$core" | grep -qF '先にまとめて `cat` すると'
+  printf '%s\n' "$core" | grep -qF '親エピックの本体も同じ'
   printf '%s\n' "$core" | grep -qF '対象リポジトリのソース・テスト・差分の中身を読んで調べない'
   printf '%s\n' "$core" | grep -qF '軽い通し方'
   printf '%s\n' "$core" | grep -qF '作業ツリー・HEAD の状態の確認'
   printf '%s\n' "$core" | grep -qF '`author_association` の一覧から選んで読む'
-  printf '%s\n' "$core" | grep -qF '保存ファイルに回った出力は'
-  printf '%s\n' "$core" | grep -qF '全部を読み直さない'
+  printf '%s\n' "$core" | grep -qF '保存ファイルに回った大きな出力は要る行だけ読む'
 }
 
 @test "startup reads: the 3 files named in SKILL.md match the startup budget file (#1902)" {
@@ -2323,8 +2333,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 @test "startup reads: the rules do not excuse skipping the per-section Reads (#1902)" {
   core="$(sed '/<!-- startup-core-end -->/,$d' "$SKILL")"
-  printf '%s\n' "$core" | grep -qF '各節が定める Read・確認'
-  printf '%s\n' "$core" | grep -qF '条件が成立した時点で従来どおり行い'
+  printf '%s\n' "$core" | grep -qF '各節が定める Read・確認は条件が成り立った時点で行い'
   printf '%s\n' "$core" | grep -qF '省く理由にならない'
 }
 
@@ -2370,7 +2379,8 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 split_section() { awk '/^### 動いている時の PR の区切り/{f=1} /^## /{f=0} f' "${SKILL_DIR}/references/epic-granularity.md"; }
 
 @test "pr split (#1958): SKILL.md points to the four triggers and the check" {
-  grep -F '`区切り:` の行があるか' "$SKILL" | grep -F 'epic-granularity.md' | grep -qF '4 つのきっかけと `pr-split-check.sh`'
+  # #2077: (3a) の行は区切りの節を Read する案内だけにした。4 つのきっかけと検査は節が持つ
+  grep -F '`区切り:` の行か' "$SKILL" | grep -F 'epic-granularity.md' | grep -qF '「動いている時の PR の区切り」を Read'
   s="$(split_section)"
   for k in '1. 待ち' '2. 実装の差分' '3. main の変更' '4. PR トークン上限' 'bash scripts/pr-split-check.sh' \
     '`head_is_boundary` が true' '切れる区切りが無いときだけ' '`段の切れ目` があれば'; do
@@ -2400,12 +2410,14 @@ split_section() { awk '/^### 動いている時の PR の区切り/{f=1} /^## /{
 }
 
 @test "pr split (#1958): go-on in the same session takes the same branch" {
-  grep -F '区切りの PR のマージを頼むとき' "$SKILL" | grep -qF '同じセッションの「続けて」も `references/handover.md` の区切りの PR のマージの分岐を通す'
+  # #2077: ループの終わりは references/loop-end.md へ移した
+  grep -F '区切りの PR のマージを頼むとき' "${SKILL_DIR}/references/loop-end.md" | grep -qF '同じセッションの「続けて」も `references/handover.md` の区切りの PR のマージの分岐を通す'
   split_section | grep -qF '同じセッションで「続けて」と打たれたときも、handover.md の区切りの PR のマージの分岐'
 }
 
 @test "pr split (#1958): loop end does not mark on a split PR merge and asks for the signal" {
-  s="$(section 'ループの終わり')"
+  # #2077: ループの終わりは references/loop-end.md へ移した
+  s="$(cat "${SKILL_DIR}/references/loop-end.md")"
   printf '%s' "$s" | grep -qF '記録先を閉じる PR（本文の最初の参照が `Closes` か `Fixes`）がマージ済みなら'
   printf '%s' "$s" | grep -qF '区切りの PR（最初の参照が `Refs`）のマージでも呼ばず、残りの項目へ進む'
   l="$(printf '%s' "$s" | grep -F '区切りの PR のマージを頼むときはこの決まりを当てず')"

@@ -184,16 +184,17 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 # ===== develop SKILL.md（1.3） =====
 
 @test "develop (#392): reviewer model source differs between legacy and adapter routes" {
-  row="$(grep -F '| G が要求するレビュアー（読んで判断する役） |' "$DEVELOP")"
+  row="$(grep -F '| G が要求するレビュアー |' "$DEVELOP")"
   [ -n "$row" ] || { echo "reviewer model row missing"; return 1; }
-  grep -qF '従来経路では G の `needs-reviewer` の推奨モデルに従う' <<<"$row"
-  grep -qF 'adapter 経路では `request` が返した `model` を使い' <<<"$row"
+  grep -qF '従来経路では G の `needs-reviewer` の推奨モデルに従い' <<<"$row"
+  grep -qF 'adapter 経路では `request` が返した `model` を使う' <<<"$row"
   grep -qF '推奨モデルは参考値' <<<"$row"
 }
 
 @test "develop (#395): defect discovery names the adapter reviewer and legacy Codex" {
-  s="$(step4)"
-  grep -qF '欠陥探索は needs-reviewer で本体が起こすレビュアー（従来経路では Codex）が担う' <<<"$s"
+  # #2077: G の行の理由に縮めた。従来経路で G が Codex を呼ぶことは gate-runner.md の表が持つ
+  grep -F '| G（`dev-workflow:gate-runner`） |' "$DEVELOP" | grep -qF '欠陥探索はレビュアーが担う'
+  grep -F '| `レビュー経路: adapter` |' "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md" | grep -qF '`codex exec`'
 }
 
 @test "develop (#385): Role profile section always writes the adapter route line and never writes the legacy value" {
@@ -206,8 +207,9 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 @test "develop (#554): Role profile section writes the route line on every stage G and treats a missing line as legacy" {
   s="$(section "$DEVELOP" 'Role profile の選択')"
   grep -qF '段ごとに新しく起こす G と、手渡しで起こす後任 G のすべて' <<<"$s"
-  grep -qF '起動指示に行が無い G は従来経路' <<<"$s"
-  grep -qF 'どの段の起動指示でも行を省略しない' <<<"$s"
+  # #2077: 「行が無い G は従来経路として動くので、どの段でも省略しない」の 1 文に言い換えた
+  grep -qF '行が無い G は従来経路' <<<"$s"
+  grep -qF 'どの段でも省略しない' <<<"$s"
   ! grep -qF '起動済みの同一 G' <<<"$s" || return 1
 }
 
@@ -215,7 +217,8 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
   s="$(startup_step4)"
   [ -n "$s" ] || { echo "no (4) block"; return 1; }
   grep -qF '常に `レビュー経路: adapter`' <<<"$s"
-  grep -qF '`レビュー経路: 従来` は書かない' <<<"$s"
+  # #2077: 従来の値を書かないことは「Role profile の選択」節の 1 か所にまとめた（上のテストが読む）
+  ! grep -qF '`レビュー経路: 従来` を書く' <<<"$s" || return 1
 }
 
 @test "develop (#385): step (4) re-selects phase review, records dispatch before starting the reviewer, and hands results to G" {
@@ -296,10 +299,9 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 }
 
 @test "develop (#385): prerequisites table Codex CLI row separates the adapter route from the legacy route" {
-  row="$(grep -F '| **Codex CLI** |' "$DEVELOP")"
-  [ -n "$row" ] || { echo "Codex CLI row missing"; return 1; }
-  grep -qE 'adapter 経路.*`needs-reviewer`.*phase `review` で投げ先を選び直す' <<<"$row"
-  grep -qE '従来経路.*G が full レビューを Bash から' <<<"$row"
+  # #2077: 前提の表を消した。adapter 経路は (4) の行、従来経路は gate-runner.md の表が持つ
+  startup_step4 | grep -qE '`?needs-reviewer`? では本体が phase `review` で投げ先を選び直'
+  grep -F '| `レビュー経路: 従来`' "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md" | grep -qF 'G の Bash から Codex を直接呼ぶ'
 }
 
 @test "Codex reviewer observations travel independently to either fresh gate" {
