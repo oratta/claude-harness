@@ -9,6 +9,7 @@
 - cost-ledger — plugins/cost-ledger/
   - 仕様書はまだない
 - dev-workflow — plugins/dev-workflow/
+  - [dev-workflow の Codex の hook が使う配布元の照合](dev-workflow-codex-hook-source.md)
   - [dev-workflow の役の投げ先](dev-workflow-role-selection.md)
   - [dev-workflow の仕様の流れ](dev-workflow-spec-flow.md)
   - [dev-workflow の関係するテストの選び方](dev-workflow-related-tests.md)

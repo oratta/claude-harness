@@ -117,14 +117,17 @@ class RuntimeTests(unittest.TestCase):
     def test_codex_local_cache_uses_its_own_home_registration(self):
         self.check_registered_cache(codex=True)
 
+    def test_codex_git_cache_uses_its_own_managed_checkout(self):
+        self.check_registered_cache(codex=True, codex_git=True)
+
     def test_cache_uses_only_the_registered_matching_marketplace(self):
         self.check_registered_cache(codex=False)
 
-    def check_registered_cache(self, codex):
+    def check_registered_cache(self, codex, codex_git=False):
         home = self.root/('codex' if codex else 'claude')
         registry = home/'plugins'
         marketplace = 'oratta-claude-harness'
-        origin = registry/'marketplaces'/marketplace
+        origin = (home/'.tmp' if codex_git else registry)/'marketplaces'/marketplace
         for name in ('dev-workflow', 'capability-registry'):
             shutil.copytree(ROOT/'plugins'/name, origin/'plugins'/name,
                             ignore=shutil.ignore_patterns('__pycache__'))
@@ -166,12 +169,98 @@ class RuntimeTests(unittest.TestCase):
 
         if codex:
             config = home/'config.toml'
-            valid = (f'[marketplaces.{marketplace}]\nsource_type = "local"\n'
-                     f'source = {json.dumps(str(origin))}\n'
+            source_type = 'git' if codex_git else 'local'
+            source = 'https://github.com/oratta/claude-harness.git' if codex_git else str(origin)
+            valid = (f'[marketplaces.{marketplace}]\nsource_type = "{source_type}"\n'
+                     f'source = {json.dumps(source)}\n'
                      f'[plugins."dev-workflow@{marketplace}"]\nenabled = true\n')
+            if codex_git:
+                git('remote', 'add', 'origin', source)
+                config.write_text(valid)
+                receipt = origin/'.codex-marketplace-install.json'
+                assert_stopped()
+                git('update-ref', 'refs/remotes/origin/main', revision)
+                git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+                git('update-ref', 'refs/tags/origin/main', revision)
+                module.guard_environment()
+                pinned = valid.replace('[plugins.', 'ref = "main"\n[plugins.')
+                for ref in ('main', 'origin/main', 'refs/remotes/origin/main'):
+                    config.write_text(pinned.replace('"main"', json.dumps(ref)))
+                    module.guard_environment()
+                config.write_text(pinned.replace('"main"', '"wrong-ref"'))
+                assert_stopped()
+                other = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                            '-c', 'commit.gpgsign=false', 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD',
+                            '-m', 'other')
+                git('update-ref', 'refs/remotes/origin/ahead', other)
+                git('update-ref', 'refs/tags/release', revision)
+                git('update-ref', 'refs/remotes/origin/split', revision)
+                git('update-ref', 'refs/tags/split', other)
+                for ref, passes in ((revision, True), ('refs/heads/main', True),
+                                    ('refs/tags/release', True), (other, False),
+                                    ('ahead', False), ('split', False)):
+                    with self.subTest(ref=ref):
+                        config.write_text(pinned.replace('"main"', json.dumps(ref)))
+                        module.guard_environment() if passes else assert_stopped()
+                config.write_text(valid)
+                git('config', '--add', 'remote.origin.url', source + '-other')
+                assert_stopped()
+                git('config', '--replace-all', 'remote.origin.url', source)
+                paths =['.claude-plugin', 'plugins/dev-workflow', 'plugins/capability-registry']
+                git('sparse-checkout', 'set', *paths)
+                configured_paths = ['./.claude-plugin/', *paths[1:]]
+                sparse = valid.replace('[plugins.', f'sparse_paths = {json.dumps(configured_paths)}\n[plugins.')
+                config.write_text(sparse)
+                module.guard_environment()
+                config.write_text(sparse.replace('"plugins/dev-workflow"', '"plugins/other"'))
+                assert_stopped()
+                git('sparse-checkout', 'disable')
+                config.write_text(valid)
+                record = dict(source_type='git', source=source, ref_name=None, sparse_paths=[],
+                              revision=revision)
+                for field, wrong in [('source_type', 'local'), ('source', source + '-other'),
+                                     ('ref_name', 'other'), ('sparse_paths', ['plugins']),
+                                     ('revision', '0'*40), ('revision', None)]:
+                    with self.subTest(field=field, wrong=wrong):
+                        receipt.write_text(json.dumps(dict(record, **{field: wrong})))
+                        assert_stopped()
+                receipt.write_text('{"source": "different", ' + json.dumps(record)[1:])
+                assert_stopped()
+                receipt.write_text(json.dumps(record))
+                for linked in (receipt, origin/'.git/objects'):
+                    with self.subTest(linked=linked.name):
+                        outside = self.root/('outside-' + linked.name)
+                        linked.rename(outside)
+                        linked.symlink_to(outside, target_is_directory=outside.is_dir())
+                        try:
+                            assert_stopped()
+                        finally:
+                            linked.unlink()
+                            outside.rename(linked)
+                module.guard_environment()
+                git('remote', 'set-url', 'origin', source + '-other')
+                assert_stopped()
+                git('remote', 'set-url', 'origin', source)
+                before = origin.with_name('moved')
+                origin.rename(before)
+                origin.symlink_to(before, target_is_directory=True)
+                try:
+                    assert_stopped()
+                finally:
+                    origin.unlink()
+                    before.rename(origin)
+                git_dir = origin/'.git'
+                external_git_dir = self.root/'git-metadata'
+                git_dir.rename(external_git_dir)
+                git_dir.symlink_to(external_git_dir, target_is_directory=True)
+                try:
+                    assert_stopped()
+                finally:
+                    git_dir.unlink()
+                    external_git_dir.rename(git_dir)
             for bad in ('', valid + f'\n[marketplaces.{marketplace}]\n',
-                        valid.replace('"local"', '"remote"'), valid.replace('true', 'false'),
-                        valid.replace(str(origin), 'relative')):
+                        valid.replace(f'"{source_type}"', '"remote"'), valid.replace('true', 'false'),
+                        valid.replace(source, 'relative')):
                 config.write_text(bad)
                 assert_stopped()
             config.write_text(valid.replace('true', 'false'))
