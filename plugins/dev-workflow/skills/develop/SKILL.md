@@ -39,10 +39,11 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 | 場面 | 読む |
 |---|---|
 | 工程の前（新セッション・compact 後も） | `references/reply-after-idle.md`「開始時の設定」（節「開始時の idle compaction 設定」） |
-| 役割の起動・再開の直前 | 同じ実読込 plugin の `references/codex-develop.md`（節「Role profile の選択」） |
+| 役割の起動・再開の直前（既定構成を含む全経路） | 同じ実読込 plugin の `references/codex-develop.md`（節「Role profile の選択」） |
 | 主に聞くか自分で決めるか迷ったとき | `references/owner-decisions.md`（節「主に聞かずに決めること」） |
 | 記録先の PR がマージされた・記録先を閉じる・完了報告を書く | `references/loop-end.md`（節「ループの終わり」） |
 | 主の返事を待って止まる前・保留中の記録先を再開するとき | `references/handover.md`（節「保留で止まるときの引き継ぎ」） |
+| failed 後の W の起動／再開前で、最新 CI 用引き継ぎが可のとき | `references/handover.md`「起動／再開前の無効化と再許可」。不可を投稿し、投稿成功後だけ指示する |
 | PR トークンの開始・dispatch・消費の印を書く前 | `references/pr-token-budget.md` |
 | コンテキスト上限・手渡し・`工程中断:` の扱い | `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」 |
 | エピックの子（`nested`）が主の返事を待って止まる前・`親エピック #` か `主の返事（親エピック #` で始まる入力を受けたとき | `references/epic-child-stop.md` |
@@ -81,7 +82,8 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 判断と結果を置く「記録先」を最初に確定する。後の工程の記録をすべてここに置くので、無いまま判定を進めない。
 
 - issue があればそれを記録先にする（`/develop` の 5 分岐は `commands/develop.md`）。エピックの子は子 issue が記録先
-- 無ければ issue を切らず、W が Draft PR を開いて記録先にする（手順は `references/roles/worker/spec.md`「記録先の用意」）。軽い通し方と 3 基準に当たらない変更は本体が Draft PR を作る（`references/light-path.md`）
+- 無ければ issue を切らず、W が Draft PR を開いて記録先にする（手順は `references/roles/worker/spec.md`「記録先の用意」）
+- 入口 0 の例外: 軽い通し方と 3 基準に当たらない変更は本体が Draft PR を作る。整理 → 判定 → Draft PR → 判断の記録（`references/light-path.md`）
 - 記録先確定の直後・仕様化判断と編集の前に `python3 <plugin-root>/scripts/develop-procedure-freshness.py check --loaded-plugin-root <plugin-root> --record <記録先URL>` を実行し、exit 1 で止まる（`references/procedure-freshness.md`）
 - 仕様化判断・仕様レビュー結果は記録先のコメントに置く（書式は `references/roles/spec-reviewer.md`「判断記録の契約」）。仕様宣言は、pr-review-gate 手順 5 が PR の HEAD に紐づけて照合するので、記録先が issue でも PR コメントに置く
 
@@ -97,7 +99,7 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
 
 ```
 (0) 記録先を確定する（入口 0）。直後に読込元の版を検査し、worktree を用意する
-     軽い通し方・3 基準に当たらない変更は W を起こさず本体が直して G へ（`references/light-path.md`）
+     軽い通し方なら（3 基準に当たらない変更も）W を起こさず本体が直して G の工程へ（`references/light-path.md`）
 (1) W を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:worker`）で名前付き spawn（起動指示は `段: spec`）
       Draft PR の起動指示に `読込元plugin-root: <読んだ SKILL.md から解決したroot>` を 1 行で渡す
       記録先の用意 → 版の検査 → 仕様化判断の記録 → 分割判定 → 仕様シナリオを投稿 → return
@@ -112,11 +114,11 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
 (3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前に [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応で計測する）
       (3a) `段: implement`。仕様シナリオをテストにしてから実装 → `changed-tests-check.py` → return「工程完了: 実装＋verify」
            （検査コマンドと各 exit code、`changed-tests-check.py` の exit code、`画面確認:` の行）
-           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を Read し、許可時だけ V を起こす
+           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を必ず Read し、`request --request-kind visual-check` を通す。許可時だけ V を起こす（起こし方はそのファイル）。起動不可も実行不能で、V を起こさず理由を (3b) の W に渡す（画面証拠は書かず保留経路へ）
            `区切り:` の行か `pr-token-measure.sh` の exit 2 があれば `references/epic-granularity.md`「動いている時の PR の区切り」を Read
       (3b) `段: finish`。紙に決まりを足す → PR を Draft のまま用意 → 仕様宣言を PR コメントに書く → return「工程完了: archive＋PR＋仕様宣言」
       (3) をこれより細かく切らない（手渡しごとに読み直しの固定分を払い、実装の途中で交代すると設計意図を再発明する）
-(4) G を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`）で段ごとに名前付き spawn（既定 sonnet）
+(4) G を [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:gate-runner`）で名前付き spawn し、段ごとに新しい G を起こす（既定 sonnet）
       段は 前提確認と重さ判定・照合と振り分け・合格処理・保留の解除 の 4 つで、1 体は 1 段だけ（gate-runner.md「段ごとの起動と入力」）
       名前は `G-<PR>-<prepare|triage|pass|hold>-<n>`、description は `G: <段> for PR #N (#issue)`
       起動指示には常に `レビュー経路: adapter` と `段: <段の名前>` の行を書き、2 つ目以降の段は前の段の `## Gate Result` をそのまま貼る
@@ -159,7 +161,7 @@ W の空 return、または通常 return（`工程完了:` / `工程中断:`）�
 
 ## モデル
 
-モデルの起動・再開（失敗ループを含む）を扱う前に、`../../references/codex-develop.md` の「起動と role 解決」を Read する。格と model の対応は `references/model-tier-map.json`、残量モードと共有枠モードの優先順位は `references/decision-criteria.md`。
+モデルの起動・再開（失敗ループを含む）を扱う前に、`../../references/codex-develop.md` の「起動と role 解決」を Read する。格と model の対応は `references/model-tier-map.json`、残量モードと共有枠モード（`FABLE_BUDGET_MODE`・`SHARED_BUDGET_MODE`）の優先順位は `references/decision-criteria.md`。例外役も共通 request の許可時だけ、表の格の model を使う。
 
 | 役割 | 既定の格 | 上げる条件 |
 |---|---|---|
@@ -167,7 +169,7 @@ W の空 return、または通常 return（`工程完了:` / `工程中断:`）�
 | R1（読んで判断する役） | 上位（`opus`） | マージ条件・層間契約・課金/法務に触れるときは `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`）として起こす（`general-purpose` に `model: fable` を付けない。聖域パスだけでは上げない） |
 | G（`dev-workflow:gate-runner`） | 中位（`sonnet`） | 上げない（G の仕事は照合とラベル操作で、欠陥探索はレビュアーが担う） |
 | V（画面確認役。`general-purpose`） | 中位（`sonnet`） | 上げない |
-| 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | `dev-workflow:decider` 固定。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く |
+| 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | 上位固定（`dev-workflow:decider`）。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く（判定役も確認役も起こさない） |
 | G が要求するレビュアー | 上位（`opus`） | 既定は `dev-workflow:reviewer`。マージ条件・層間契約・課金/法務に触れるときは `--pre-class` で `dev-workflow:decider`。従来経路では G の `needs-reviewer` の推奨モデルに従い、adapter 経路では `request` が返した `model` を使う（推奨モデルは参考値） |
 
 Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う。週の枠が限られていて、手を動かす役に使うと判断に回す分が無くなるため。失敗の判断側・実行側の分け方は `templates/escalation-tripwires.md`。コンテキスト上限は昇格の理由にならない。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す。

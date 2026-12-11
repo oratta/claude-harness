@@ -189,7 +189,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   step3="$(awk '/^\(3\) W を .*op:role-resume.*で再開/{f=1} f&&/^\(4\) /{exit} f' "${PLUGIN_DIR}/skills/develop/SKILL.md")"
   grep -qF 'これより細かく' <<<"$step3"
   grep -q '固定分' <<<"$step3"
-  grep -qF 'Red のまま止まったテストから再出発' <<<"$step3"
+  grep -qF '実装の途中で交代すると設計意図を再発明する' <<<"$step3"
   if grep -qF '理由の正本は references/roles/worker.md' <<<"$step3"; then echo "SKILL.md の (3) が worker.md を理由の正本として指している" >&2; return 1; fi
 }
 
@@ -435,7 +435,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF 'G 自身は選び直さない' "$real_gate"
   grep -F '| G（`dev-workflow:gate-runner`）' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '中位（`sonnet`）'
   grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '上位（`opus`）'
-  grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '担当種別 `dev-workflow:decider`'
+  grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '`--pre-class` で `dev-workflow:decider`'
   ! gate_scope | grep -q 'マージ条件・聖域・層間契約' || return 1
   ! gate_scope | grep -q '聖域・層間契約による' || return 1
   ! gate_scope | grep -qE '実装品質起因なら.*`model: fable`' || return 1
@@ -559,7 +559,7 @@ $(cat "$rd")"
 @test "SKILL.md forbids isolation: remote for W / G" {
   grep -qF 'op:workspace-prepare' "${PLUGIN_DIR}/skills/develop/SKILL.md"
   grep -qF 'isolation: "remote" は禁止' "${PLUGIN_DIR}/references/develop-providers/claude.md"
-  grep -qF 'remote 分離は禁止' "${PLUGIN_DIR}/skills/develop/SKILL.md"
+  grep -qF 'remote 分離はしない' "${PLUGIN_DIR}/skills/develop/SKILL.md"
 }
 
 @test "gate-runner.md: commit is also main's job, not G's" {

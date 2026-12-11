@@ -682,7 +682,7 @@ refute() {
   [ -n "$c" ]
   grep -qF 'エピックの子（`nested`）が主の返事を待って止まる前' <<<"$c"
   grep -qF '`主の返事（親エピック #`' <<<"$c"
-  grep -qF '`references/child-background-wait.md`' <<<"$c"
+  section '場面ごとに読む参照文書' | grep -F '`references/child-background-wait.md`' | grep -qF '60 分以上待ちうるとき'
   # 参照の節からも辿れる
   generated="$(develop_procedures)"
   grep -qF '`references/epic.md`' <<<"$generated"

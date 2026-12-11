@@ -823,8 +823,10 @@ class WorktreeDocsTests(unittest.TestCase):
         for token in ('止まった理由:', 'ci-watch.md', '最終非空行',
                       '状態: 主の返事待ち — <対象 PR のマージ待ち>'):
             self.assertIn(token, merge_wait)
+        # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した。SKILL.md には節名と在りかだけが残る
         skill = (plugin/'skills/develop/SKILL.md').read_text()
-        end = skill.split('## ループの終わり', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('`references/loop-end.md`', skill.split('## ループの終わり', 1)[1].split('\n## ', 1)[0])
+        end = (plugin/'skills/develop/references/loop-end.md').read_text()
         for token in ('1 行目を', '主がこのセッションで次にすること:', '<どの画面で何をするか>',
                       'PR がマージされていないとき', 'は呼ばない',
                       'マージしたらこのタブは放っておいてよい', 'はPR のマージだけにする'):
