@@ -51,6 +51,15 @@ def fail(reason):
     raise SourceError('hook_runtime_dependency_' + reason)
 
 
+def unique_json_keys(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            fail('source_unverified')
+        record[key] = value
+    return record
+
+
 def git(root, *args):
     env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
     env['GIT_OPTIONAL_LOCKS'] = '0'
@@ -99,7 +108,11 @@ def codex_registration(plugin, registry, marketplace):
 
     # Use the checkout managed by this Codex home. Never fetch or search for another checkout.
     origin = registry.parent/'.tmp/marketplaces'/marketplace
-    if origin.resolve() != origin or not origin.is_dir():
+    git_dir = origin/'.git'
+    if any(path.resolve() != path or not path.is_dir() for path in (git_dir, git_dir/'objects')):
+        fail('source_unverified')
+    git_dirs = git(origin, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir')
+    if os.fsdecode(git_dirs).splitlines() != [str(git_dir), str(git_dir)]:
         fail('source_unverified')
     urls = git(origin, 'config', '--local', '--null', '--get-all', 'remote.origin.url')
     if urls != os.fsencode(registration['source']) + b'\0':
@@ -107,7 +120,7 @@ def codex_registration(plugin, registry, marketplace):
     receipt = origin/'.codex-marketplace-install.json'
     if not os.path.lexists(receipt):
         return origin, git_clone_revision(origin, registration)
-    record = json.loads(regular_bytes(receipt))
+    record = json.loads(regular_bytes(receipt), object_pairs_hook=unique_json_keys)
     if (record['source_type'] != 'git'
             or record['source'] != registration['source']
             or record['ref_name'] != registration.get('ref')
@@ -119,9 +132,12 @@ def codex_registration(plugin, registry, marketplace):
 
 
 def git_clone_revision(origin, registration):
-    # A fresh full clone can have Git refs but no install record before marketplace upgrade.
-    if registration.get('sparse_paths'):
-        fail('source_unverified')
+    # A fresh clone can have Git refs but no install record before marketplace upgrade.
+    sparse_paths = registration.get('sparse_paths', [])
+    if sparse_paths:
+        paths = os.fsdecode(git(origin, 'sparse-checkout', 'list')).splitlines()
+        if set(paths) != set(sparse_paths):
+            fail('source_unverified')
     ref = registration.get('ref')
     if ref is None:
         candidates = {'refs/remotes/origin/HEAD'}
@@ -129,8 +145,10 @@ def git_clone_revision(origin, registration):
         return ref
     elif ref.startswith('refs/heads/'):
         candidates = {'refs/remotes/origin/' + ref.removeprefix('refs/heads/')}
-    elif ref.startswith('refs/tags/'):
+    elif ref.startswith(('refs/tags/', 'refs/remotes/origin/')):
         candidates = {ref}
+    elif ref.startswith('origin/'):
+        candidates = {'refs/remotes/' + ref, 'refs/tags/' + ref}
     else:
         candidates = {'refs/remotes/origin/' + ref, 'refs/tags/' + ref}
     refs = git(origin, 'for-each-ref', '--format=%(refname)', '--', *sorted(candidates))

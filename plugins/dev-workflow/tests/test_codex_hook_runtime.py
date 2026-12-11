@@ -183,10 +183,19 @@ class RuntimeTests(unittest.TestCase):
                 git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
                 module.guard_environment()
                 pinned = valid.replace('[plugins.', 'ref = "main"\n[plugins.')
-                config.write_text(pinned)
-                module.guard_environment()
+                for ref in ('main', 'origin/main', 'refs/remotes/origin/main'):
+                    config.write_text(pinned.replace('"main"', json.dumps(ref)))
+                    module.guard_environment()
                 config.write_text(pinned.replace('"main"', '"wrong-ref"'))
                 assert_stopped()
+                paths = ['.claude-plugin', 'plugins/dev-workflow', 'plugins/capability-registry']
+                git('sparse-checkout', 'set', *paths)
+                sparse = valid.replace('[plugins.', f'sparse_paths = {json.dumps(paths)}\n[plugins.')
+                config.write_text(sparse)
+                module.guard_environment()
+                config.write_text(sparse.replace('"plugins/dev-workflow"', '"plugins/other"'))
+                assert_stopped()
+                git('sparse-checkout', 'disable')
                 config.write_text(valid)
                 record = dict(source_type='git', source=source, ref_name=None, sparse_paths=[],
                               revision=revision)
@@ -196,6 +205,8 @@ class RuntimeTests(unittest.TestCase):
                     with self.subTest(field=field, wrong=wrong):
                         receipt.write_text(json.dumps(dict(record, **{field: wrong})))
                         assert_stopped()
+                receipt.write_text('{"source": "different", ' + json.dumps(record)[1:])
+                assert_stopped()
                 receipt.write_text(json.dumps(record))
                 git('remote', 'set-url', 'origin', source + '-other')
                 assert_stopped()
@@ -208,6 +219,15 @@ class RuntimeTests(unittest.TestCase):
                 finally:
                     origin.unlink()
                     before.rename(origin)
+                git_dir = origin/'.git'
+                external_git_dir = self.root/'git-metadata'
+                git_dir.rename(external_git_dir)
+                git_dir.symlink_to(external_git_dir, target_is_directory=True)
+                try:
+                    assert_stopped()
+                finally:
+                    git_dir.unlink()
+                    external_git_dir.rename(git_dir)
             for bad in ('', valid + f'\n[marketplaces.{marketplace}]\n',
                         valid.replace(f'"{source_type}"', '"remote"'), valid.replace('true', 'false'),
                         valid.replace(source, 'relative')):
