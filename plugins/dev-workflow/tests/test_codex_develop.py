@@ -248,8 +248,9 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                                       result['tier_cap'], result['model']),
                                      ('中位', '中位', None, 'sol'))
                     request = json.loads(self.out.read_text())
-                    self.assertEqual((request['role'], request['account'], request['model']),
-                                     ('implement', entry['account'], 'sol'))
+                    self.assertEqual((request['role'], request['account'], request['model'],
+                                      request['request_kind']),
+                                     ('implement', entry['account'], 'sol', 'visual-check'))
                     self.assert_screen_checker_prompt(request['prompt'])
                     self.out.unlink()
 
@@ -264,7 +265,9 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                          ('request-written', 'codex', 'mapped', 'legacy-model'))
         self.assertIsNone(result['tier'])
         self.assertIsNone(result['tier_cap'])
-        self.assert_screen_checker_prompt(json.loads(self.out.read_text())['prompt'])
+        request = json.loads(self.out.read_text())
+        self.assertEqual(request['request_kind'], 'visual-check')
+        self.assert_screen_checker_prompt(request['prompt'])
 
     def test_automatic_codex_standard_visual_check_runs_on_codex(self):
         selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
@@ -275,7 +278,9 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             result = self.call_automatic('--request-kind', 'visual-check', accounts=('a',))
         self.assertEqual((result['status'], result['executor'], result['account']),
                          ('request-written', 'codex', 'a'))
-        self.assert_screen_checker_prompt(json.loads(self.out.read_text())['prompt'])
+        request = json.loads(self.out.read_text())
+        self.assertEqual(request['request_kind'], 'visual-check')
+        self.assert_screen_checker_prompt(request['prompt'])
 
     def test_visual_check_in_a_claude_configuration_needs_claude(self):
         for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
@@ -1868,6 +1873,27 @@ class LimitStop(RequestFixture, unittest.TestCase):
         self.assertEqual(result['selection']['switched_to'], 'claude:default')
         self.assertFalse(self.out.exists())
 
+    def test_a_stopped_codex_screen_checker_keeps_its_kind_on_another_codex_account(self):
+        # #2122: the worker copies the browser tools from the home the request names, so the
+        # moved request carries the kind and the other account's home.
+        usages = {'a': self.codex_usage(10, elapsed=60), 'b': self.codex_usage(20, elapsed=60)}
+        snapshot = self.claude_snapshot(margin=-0.5)
+        first = self.request(usages, '--request-kind', 'visual-check', phase='implement',
+                             snapshot=snapshot, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['status']),
+                         ('codex-standard', 'request-written'))
+        stopped = first['account']
+        other = ({'a', 'b'} - {stopped}).pop()
+        result = self.request(usages, '--request-kind', 'visual-check', '--stopped',
+                              'codex:' + stopped, '--stop-reason', 'quota_exhausted',
+                              phase='implement', snapshot=snapshot)
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('request-written', 'codex', other))
+        self.assertEqual(result['selection']['switched_to'], 'codex:' + other)
+        request = json.loads(self.out.read_text())
+        self.assertEqual((request['request_kind'], request['account'], request['codex_home']),
+                         ('visual-check', other, str((self.root / ('codex-' + other)).resolve())))
+
     def test_claude_passes_only_below_the_limit_in_both_windows(self):
         usages = {'a': self.codex_usage(96)}
         for weekly, five in ((99, 20), (40, 99), (100, 20), (40, 100), (40, None)):
@@ -2361,6 +2387,23 @@ class TierOutput(BudgetFixture, unittest.TestCase):
         self.assertEqual(request['model'], result['model'])
         request.pop('codex_home')
         self.assertEqual(worker_module.validate_request(request)['model'], 'sol')
+
+    def test_the_visual_check_request_file_adds_only_its_kind_and_the_worker_accepts_it(self):
+        linked = self.root / 'linked'
+        subprocess.run(['git', '-C', str(self.cwd), 'worktree', 'add', '-q', '-b', 'feature',
+                        str(linked)], check=True)
+        args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
+                '--cwd', str(linked), '--profile', 'codex-standard', '--request-kind', 'visual-check',
+                '--account-home', 'current=' + str(self.home), '--out', str(self.out)]
+        with patch.object(sys, 'argv', args):
+            result = m.main()
+        self.assertEqual(result['status'], 'request-written')
+        request = json.loads(self.out.read_text())
+        self.assertEqual(set(request), {'request_id', 'origin', 'account', 'cwd', 'model', 'role',
+                                        'prompt', 'effort', 'codex_home', 'request_kind'})
+        self.assertEqual((request['role'], request['request_kind']), ('implement', 'visual-check'))
+        request.pop('codex_home')
+        self.assertEqual(worker_module.validate_request(request)['request_kind'], 'visual-check')
 
 
 class LegacyForm(RequestFixture, unittest.TestCase):

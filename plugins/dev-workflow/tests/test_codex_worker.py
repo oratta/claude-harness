@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import shlex
+import shutil
 import sys
 import tempfile
 import time
@@ -41,6 +42,16 @@ def later(check,message):
   while not check():time.sleep(.05)
   os.write(1,(json.dumps(message)+'\n').encode())
  threading.Thread(target=run,daemon=True).start()
+def placed(root):
+ # Where the visual check's tools go; a link is recorded as such, never followed.
+ out={}
+ for base in ('.tmp/bundled-marketplaces','plugins'):
+  top=root/base
+  if not (top.exists() or top.is_symlink()):continue
+  for p in [top,*sorted(top.rglob('*'))]:
+   out[str(p.relative_to(root))]=('link' if p.is_symlink() else 'dir' if p.is_dir()
+    else p.read_bytes().decode('utf-8','replace'))
+ return out
 info={'path':tmp,'prefix':os.environ.get('TMPPREFIX'),
  'env':{k:os.environ.get(k) for k in watched},
  'child':subprocess.check_output([sys.executable,'-c','import os;print(os.environ.get("TMPDIR", ""))'],text=True).strip()}
@@ -50,6 +61,8 @@ for line in sys.stdin:
  m['runtimeConfig']=(runtime/'config.toml').read_text()
  m['runtimeAgents']=(runtime/'AGENTS.md').read_text()
  m['runtimeMode']=runtime.stat().st_mode & 0o777
+ m['runtimePlacements']=placed(runtime)
+ m['runtimePath']=str(runtime)
  m['runtimeHooks']=json.loads((runtime/'hooks.json').read_text()) if (runtime/'hooks.json').exists() else None
  m['serverArgs']=sys.argv[1:]
  m['guardEnv']={k:v for k,v in os.environ.items() if k.startswith(('DEV_WORKFLOW_', 'CAPABILITY_REGISTRY_'))}
@@ -623,6 +636,164 @@ class ForegroundTest(unittest.TestCase):
         self.assertIn('project_doc_max_bytes = 131072', call['runtimeConfig'])
         self.assertNotIn('external', call['runtimeConfig'])
         self.assertEqual(call['runtimeMode'], 0o700)
+
+    VISUAL_TOOLS = ('browser', 'chrome', 'computer-use', 'unified-computer-use')
+
+    def bundled(self, plugins=VISUAL_TOOLS, marketplace_json=True, marketplace=True):
+        # What the Codex desktop app leaves in an account's home (2026-12-14, CLI 0.177.0),
+        # plus the neighbours that must never be copied.
+        market = self.home/'.tmp/bundled-marketplaces/openai-bundled'
+        if marketplace:
+            (market/'.agents/plugins').mkdir(parents=True)
+            if marketplace_json:
+                (market/'.agents/plugins/marketplace.json').write_text('{"name":"openai-bundled"}')
+            (market/'plugins/browser').mkdir(parents=True)
+            (market/'plugins/browser/README').write_text('market browser')
+        (self.home/'.tmp/bundled-marketplaces/other-market').mkdir(parents=True)
+        (self.home/'.tmp/bundled-marketplaces/other-market/x').write_text('other market')
+        cache = self.home/'plugins/cache/openai-bundled'
+        for name in (*plugins, 'visualize'):
+            (cache/name/'1.0').mkdir(parents=True)
+            (cache/name/'1.0/plugin.json').write_text('plugin '+name)
+        (self.home/'plugins/cache/elsewhere/tool').mkdir(parents=True)
+        (self.home/'plugins/cache/elsewhere/tool/file').write_text('elsewhere')
+        for name in ('browser', 'computer-use'):
+            (self.home/name).mkdir()
+            (self.home/name/'state').write_text('state '+name)
+        (self.home/'chrome-native-hosts-v2.json').write_text('{}')
+        (self.home/'config.toml').write_text(
+            '[mcp_servers.node_repl]\ncommand="node"\n[marketplaces.flatmate]\nsource_type = "local"\n')
+        (self.home/'hooks.json').write_text('{"user":"hooks"}')
+        return cache
+
+    def tree(self, *roots):
+        # Every entry below the roots without following links: type, bytes, link target, mtime.
+        found = {}
+        for root in roots:
+            for directory, names, files in os.walk(root):
+                for name in names + files:
+                    p = Path(directory)/name
+                    # The fake server's own records in the fixture home are not the user's files.
+                    if Path(directory) == self.home and name.startswith(('calls', 'turned-')):
+                        continue
+                    info = p.lstat()
+                    if p.is_symlink():
+                        found[str(p)] = ('link', os.readlink(p), info.st_mtime_ns)
+                    elif p.is_dir():
+                        found[str(p)] = ('dir', info.st_mtime_ns)
+                    else:
+                        found[str(p)] = ('file', p.read_bytes(), info.st_mtime_ns)
+        return found
+
+    def copied(self, *plugins):
+        # What the runtime must hold: the marketplace and each plugin with every link followed.
+        expected = {'.tmp/bundled-marketplaces': 'dir', 'plugins': 'dir', 'plugins/cache': 'dir',
+                    'plugins/cache/openai-bundled': 'dir'}
+        for rel in ('.tmp/bundled-marketplaces/openai-bundled',
+                    *('plugins/cache/openai-bundled/'+name for name in plugins)):
+            expected[rel] = 'dir'
+            for directory, names, files in os.walk(self.home/rel, followlinks=True):
+                for name in names:
+                    expected[str((Path(directory)/name).relative_to(self.home))] = 'dir'
+                for name in files:
+                    p = Path(directory)/name
+                    expected[str(p.relative_to(self.home))] = p.read_text()
+        return expected
+
+    def test_visual_check_copies_the_bundled_browser_tools_into_the_runtime_only(self):
+        cache = self.bundled()
+        outside = self.root/'outside';outside.mkdir()
+        (outside/'linked.txt').write_text('linked file')
+        (outside/'assets').mkdir();(outside/'assets/icon').write_text('linked dir')
+        (cache/'browser/1.0/linked.txt').symlink_to(outside/'linked.txt')
+        (cache/'chrome/1.0/assets').symlink_to(outside/'assets')
+        before = self.tree(self.home, outside)
+        temporary = self.root/'t';temporary.mkdir()
+        self.env['TMPDIR'] = str(temporary)
+        self.assertEqual(self.run_cli(request_kind='visual-check')['status'], 'completed')
+        call = self.calls()[0]
+        placements = call['runtimePlacements']
+        self.assertEqual(placements, self.copied(*self.VISUAL_TOOLS))
+        self.assertEqual(placements['plugins/cache/openai-bundled/browser/1.0/linked.txt'], 'linked file')
+        self.assertEqual(placements['plugins/cache/openai-bundled/chrome/1.0/assets/icon'], 'linked dir')
+        self.assertNotIn('link', placements.values())
+        config = call['runtimeConfig']
+        self.assertIn('[marketplaces.openai-bundled]\nsource_type = "local"\nsource = '
+                      + json.dumps(call['runtimePath']+'/.tmp/bundled-marketplaces/openai-bundled')
+                      + '\n', config)
+        for name in self.VISUAL_TOOLS:
+            self.assertIn('[plugins."'+name+'@openai-bundled"]\nenabled = true\n', config)
+        self.assertEqual(config.count('[plugins.'), 4)
+        self.assertEqual(config.count('[marketplaces.'), 1)
+        for kept in ('cli_auth_credentials_store = "file"', '[features]\napps = false',
+                     'project_doc_max_bytes = 131072'):
+            self.assertIn(kept, config)
+        for absent in ('mcp_servers', 'node_repl', 'flatmate', 'visualize'):
+            self.assertNotIn(absent, config)
+        self.assertIsNotNone(call['runtimeHooks'])
+        self.assertEqual(self.tree(self.home, outside), before)
+        self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_one_of_the_four_tools_is_enough(self):
+        self.bundled(plugins=('chrome',))
+        self.assertEqual(self.run_cli(request_kind='visual-check')['status'], 'completed')
+        call = self.calls()[0]
+        self.assertEqual(call['runtimePlacements'], self.copied('chrome'))
+        self.assertIn('[plugins."chrome@openai-bundled"]\nenabled = true\n', call['runtimeConfig'])
+        self.assertEqual(call['runtimeConfig'].count('[plugins.'), 1)
+
+    def test_other_requests_get_no_browser_tools_for_any_role(self):
+        self.bundled()
+        before = self.tree(self.home)
+        for role in worker_module.ROLES:
+            job = 'plain-'+role
+            with self.subTest(role=role):
+                self.assertEqual(self.run_cli(job, role=role)['status'], 'completed')
+                call = self.calls(job)[0]
+                self.assertEqual(call['runtimePlacements'], {})
+                for absent in ('marketplaces', 'plugins', 'mcp_servers'):
+                    self.assertNotIn(absent, call['runtimeConfig'])
+        self.assertEqual(self.tree(self.home), before)
+
+    def test_request_kind_other_than_visual_check_on_implement_is_refused(self):
+        self.bundled()
+        temporary = self.root/'t';temporary.mkdir()
+        self.env['TMPDIR'] = str(temporary)
+        for job, fields in (('normal', {'request_kind':'normal'}), ('empty', {'request_kind':''}),
+                            ('number', {'request_kind':3}), ('null', {'request_kind':None}),
+                            ('review', {'request_kind':'visual-check', 'role':'review'}),
+                            ('writer', {'request_kind':'visual-check', 'role':'spec-write'})):
+            with self.subTest(job=job):
+                result = self.run_cli(job, code=2, **fields)
+                self.assertEqual(result['error_kind'], 'invalid_request_kind')
+                self.assertEqual(self.calls(job), [])
+        self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_missing_tools_stop_the_visual_check_before_the_server(self):
+        temporary = self.root/'t';temporary.mkdir()
+        self.env['TMPDIR'] = str(temporary)
+        # A link whose target is gone fails the copy, so it counts as tools that cannot be set up.
+        for job, setup in (('no-market', lambda: self.bundled(marketplace=False)),
+                           ('no-json', lambda: self.bundled(marketplace_json=False)),
+                           ('no-plugin', lambda: self.bundled(plugins=())),
+                           ('broken-link', lambda: (self.bundled()/'browser/1.0/gone').symlink_to(
+                               self.root/'absent-target'))):
+            with self.subTest(job=job):
+                for name in ('.tmp', 'plugins', 'browser', 'computer-use',
+                             'chrome-native-hosts-v2.json', 'config.toml', 'hooks.json'):
+                    path = self.home/name
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink(missing_ok=True)
+                setup()
+                before = self.tree(self.home)
+                result = self.run_cli(job, code=2, request_kind='visual-check')
+                self.assertEqual(result['error_kind'], 'visual_check_tools_unavailable')
+                self.assertIsNone(result['status'])
+                self.assertEqual(self.calls(job), [])
+                self.assertEqual(list(temporary.glob('codex-run-*')), [])
+                self.assertEqual(self.tree(self.home), before)
 
     def test_missing_or_broken_shared_instructions_stop_before_server(self):
         begin = '<!-- BEGIN claude-harness shared instructions -->\n'

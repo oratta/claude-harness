@@ -1041,6 +1041,10 @@ def build_request(args):
                                  coordinator=args.coordinator, request_kind=args.request_kind))
     if 'effort' in execution:
         request['effort'] = execution['effort']
+    if codex_visual_check:
+        # Only the screen checker's request names its kind: the worker copies the browser tools
+        # from this request's codex_home (the account a --stopped request moved to included).
+        request['request_kind'] = 'visual-check'
     if args.quota_margin_pct is not None:
         request['quota_margin_pct'] = args.quota_margin_pct
     out = Path(args.out).expanduser().resolve()

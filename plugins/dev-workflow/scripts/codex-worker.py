@@ -49,6 +49,17 @@ DROPPED_ENV = ('CODEX_HOME',
                'OPENAI_ORGANIZATION', 'OPENAI_PROJECT',
                'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')
 
+# The one place that names the visual check's browser tools (Codex CLI 0.177.0 on 2026-12-14):
+# the bundled marketplace and the plugins it installs, relative to an account's CODEX_HOME.
+# When a later Codex moves or renames them the copy finds nothing and the check reports
+# visual_check_tools_unavailable instead of running without tools.
+VISUAL_CHECK_KIND = 'visual-check'
+VISUAL_CHECK_MARKETPLACE = 'openai-bundled'
+VISUAL_CHECK_MARKETPLACE_DIR = Path('.tmp/bundled-marketplaces')/VISUAL_CHECK_MARKETPLACE
+VISUAL_CHECK_MARKETPLACE_FILE = Path('.agents/plugins/marketplace.json')
+VISUAL_CHECK_PLUGIN_DIR = Path('plugins/cache')/VISUAL_CHECK_MARKETPLACE
+VISUAL_CHECK_PLUGINS = ('browser', 'chrome', 'computer-use', 'unified-computer-use')
+
 
 class Rejected(Exception):
     pass
@@ -115,7 +126,8 @@ def git_common_dir(cwd):
 
 
 def validate_request(payload):
-    require(set(payload) <= {'request_id', 'origin', 'account', 'cwd', 'model', 'role', 'prompt', 'effort'}, 'unknown_request_field')
+    require(set(payload) <= {'request_id', 'origin', 'account', 'cwd', 'model', 'role', 'prompt', 'effort',
+                             'request_kind'}, 'unknown_request_field')
     for field in ('request_id', 'account', 'cwd', 'model', 'role', 'prompt'):
         require(isinstance(payload.get(field), str) and bool(payload[field].strip()), 'missing_'+field)
     require(re.fullmatch(r'[A-Za-z0-9_-]{1,100}', payload['request_id']), 'invalid_request_id')
@@ -123,6 +135,10 @@ def validate_request(payload):
     require(payload['role'] in ROLES, 'unsupported_role')
     if 'effort' in payload:
         require(isinstance(payload['effort'], str) and bool(payload['effort'].strip()), 'invalid_effort')
+    if 'request_kind' in payload:
+        # Only the screen checker names a kind, and it runs as implement (no sandbox, network).
+        require(payload['request_kind'] == VISUAL_CHECK_KIND and payload['role'] == 'implement',
+                'invalid_request_kind')
     cwd = Path(payload['cwd']).expanduser().resolve()
     require(cwd.is_dir() and cwd.stat().st_uid == os.getuid(), 'cwd_not_owned')
     def git(*args):
@@ -276,7 +292,32 @@ def shared_instructions(source):
     return data[start:stop+len(end)]
 
 
-def install_runtime(runtime, source, instructions):
+def install_visual_check_tools(runtime, source):
+    # Copy, never link: Codex may write below these places, and that must not reach the
+    # account's home. Links inside are followed, so a link whose target is gone fails the copy
+    # and counts as tools that cannot be set up. The account's config.toml is not read.
+    source = Path(source)
+    market = source/VISUAL_CHECK_MARKETPLACE_DIR
+    plugins = [name for name in VISUAL_CHECK_PLUGINS
+               if (source/VISUAL_CHECK_PLUGIN_DIR/name).is_dir()]
+    require((market/VISUAL_CHECK_MARKETPLACE_FILE).is_file() and plugins,
+            'visual_check_tools_unavailable')
+    try:
+        shutil.copytree(market, runtime/VISUAL_CHECK_MARKETPLACE_DIR)
+        for name in plugins:
+            shutil.copytree(source/VISUAL_CHECK_PLUGIN_DIR/name,
+                            runtime/VISUAL_CHECK_PLUGIN_DIR/name)
+    except OSError:
+        raise Rejected('visual_check_tools_unavailable') from None
+    sections = ['[marketplaces.'+VISUAL_CHECK_MARKETPLACE+']', 'source_type = "local"',
+                'source = '+json.dumps(str(runtime/VISUAL_CHECK_MARKETPLACE_DIR))]
+    for name in plugins:
+        sections += ['[plugins."'+name+'@'+VISUAL_CHECK_MARKETPLACE+'"]', 'enabled = true']
+    config = runtime/'config.toml'
+    config.write_text(config.read_text()+'\n'.join(sections)+'\n')
+
+
+def install_runtime(runtime, source, instructions, request_kind=None):
     (runtime/'auth.json').symlink_to(Path(source)/'auth.json')
     config = runtime/'config.toml'
     config.write_text('cli_auth_credentials_store = "file"\n[features]\napps = false\n')
@@ -286,10 +327,12 @@ def install_runtime(runtime, source, instructions):
     prepare_hooks(runtime)
     (runtime/'AGENTS.md').write_bytes(instructions)
     config.write_text('project_doc_max_bytes = 131072\n'+config.read_text())
+    if request_kind == VISUAL_CHECK_KIND:
+        install_visual_check_tools(runtime, source)
     return runtime
 
 
-def foreground_runtime(job, source, cwd, common):
+def foreground_runtime(job, source, cwd, common, request_kind=None):
     # The one runtime CODEX_HOME goes into the
     # caller's temporary area (TMPDIR when set, the platform default otherwise). What the
     # App Server and its children receive as TMPDIR/TMPPREFIX is untouched.
@@ -300,7 +343,7 @@ def foreground_runtime(job, source, cwd, common):
     runtime = base/job
     runtime.mkdir(mode=0o700)
     try:
-        return install_runtime(runtime, source, instructions)
+        return install_runtime(runtime, source, instructions, request_kind)
     except Exception:
         # The caller cannot own cleanup until this function returns the runtime.
         shutil.rmtree(base, ignore_errors=True)
@@ -869,7 +912,8 @@ def run(request_path):
         threading.Thread(target=watch_caller, args=(stop, caller, since), daemon=True).start()
         recorder = ForegroundRecorder(execution, stop)
         common = git_common_dir(payload['cwd'])
-        runtime = foreground_runtime(payload['request_id'], str(home), payload['cwd'], common)
+        runtime = foreground_runtime(payload['request_id'], str(home), payload['cwd'], common,
+                                     payload.get('request_kind'))
         runtime_identity_matches(runtime, account)
         rpc = Rpc(str(runtime), payload['cwd'])
         rpc.budget = recorder.budget
