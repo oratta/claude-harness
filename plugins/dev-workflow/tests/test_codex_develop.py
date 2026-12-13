@@ -1849,6 +1849,25 @@ class LimitStop(RequestFixture, unittest.TestCase):
                                  ('request-written', 'codex', 'a'))
                 self.assertEqual(result['selection']['switched_to'], 'codex:a')
 
+    def test_a_stopped_codex_screen_checker_moves_to_claude_at_its_own_tier(self):
+        # #2122: the automatic codex-standard runs the visual check on Codex; when that stops at
+        # a limit and the only other account is Claude, the request is the Claude V (sonnet).
+        usages = {'a': self.codex_usage(10, elapsed=60)}
+        snapshot = self.claude_snapshot(margin=-0.5)
+        first = self.request(usages, '--request-kind', 'visual-check', phase='implement',
+                             snapshot=snapshot, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['status'], first['executor']),
+                         ('codex-standard', 'request-written', 'codex'))
+        result = self.request(usages, '--request-kind', 'visual-check', '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_exhausted', phase='implement',
+                              snapshot=snapshot)
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('agent-required', 'claude', 'current'))
+        self.assertEqual((result['tier'], result['tier_cap'], result['model']),
+                         ('中位', None, 'sonnet'))
+        self.assertEqual(result['selection']['switched_to'], 'claude:default')
+        self.assertFalse(self.out.exists())
+
     def test_claude_passes_only_below_the_limit_in_both_windows(self):
         usages = {'a': self.codex_usage(96)}
         for weekly, five in ((99, 20), (40, 99), (100, 20), (40, 100), (40, None)):

@@ -993,10 +993,10 @@ def build_request(args):
     # (no sandbox, network on, for the browser tools); a configuration that uses Claude keeps
     # the existing Claude route.
     codex_visual_check = args.request_kind == 'visual-check' and not uses_claude
-    error = None
     if codex_visual_check:
         exception = False
-    elif exception and not uses_claude:
+    error = None
+    if exception and not uses_claude:
         error = args.request_kind + ': Claude-free configuration; owner confirmation required'
     elif (exception or execution['executor'] == 'claude') and not claude_available:
         error = args.request_kind + ': claude CLI is unavailable on PATH'
@@ -1014,7 +1014,9 @@ def build_request(args):
         execution = dict(execution, executor='claude', account='current', tier_cap=None)
     elif codex_visual_check:
         # Like the Claude V, the screen checker runs at its own tier: the entry's cap is for writers.
-        execution = dict(execution, executor='codex', tier_cap=None)
+        # The executor stays as resolved: the implement entry's Codex, or the account a
+        # --stopped request moved it to (Claude included, which then returns agent-required).
+        execution = dict(execution, tier_cap=None)
     # The legacy pair is the one way to pin a version, so no rule, mode or table touches it.
     tiers = (dict.fromkeys(('requested_tier', 'tier', 'tier_reason', 'tier_cap', 'executed_tier',
                             'budget_modes'))
