@@ -188,7 +188,7 @@ Claude role の Agent 呼び出しの `subagent_type` は、canonical role で�
 ### Requirement: 一時書き込みレビューと例外 3 種も共通 resolver を通す
 本体は、一時領域への書き込みが必要なテスト再実行レビュー、画面確認 V、引き継ぎ判定、論点なし確認のいずれも、起動前に `codex-develop.py request` を通さなければならない（MUST）。開始時の実行先指定と account-home を保持し、依頼の種類を識別できなければならない（MUST）。temp-write-review は通常の phase review と同じ role・executor・model・effort・account の解決に従い、Claude へ強制切替してはならない（MUST NOT）。残る例外 3 種の起動不可を無視して Claude を直接起動してはならない（MUST NOT）。
 
-依頼の分類と起動可否の守備範囲は、要件「Claude を使わない構成では残る例外 3 種を起動せず主への確認に回す」に従う。
+依頼の分類と起動可否の守備範囲は、要件「Claude を使わない構成では判定役 2 種を起動せず主への確認に回し、画面確認役は Codex で起こす」に従う。
 
 #### Scenario: 4 例外の各呼び出し元が resolver の結果に従う
 - **WHEN** 本体が一時書き込みレビューまたは残る例外 3 種のいずれかを要求する
@@ -202,10 +202,10 @@ Claude role の Agent 呼び出しの `subagent_type` は、canonical role で�
 - **WHEN** 開始時の構成で通常の PR レビュー役が Claude に解決し、一時書き込みレビューを要求する
 - **THEN** 同じ Claude の entry を使い、既存の実行可否と格の選択に従う。別の固定 model / account への切替は行わない
 
-### Requirement: Claude を使わない構成では残る例外 3 種を起動せず主への確認に回す
-`codex-standard` を含む Claude を使わない構成では、resolver は visual-check / carryover-judge / no-point-check に起動不可と役ごとの理由を返し、実行可能な依頼ファイルを作ってはならない（MUST NOT）。本体はこれらの Claude も代替の Codex 役も起動せず、既存の主への確認・保留経路に接続しなければならない（MUST）。未実行を品質合格と扱ってはならない（MUST NOT）。temp-write-review はこの非起動の対象に含めてはならない（MUST NOT）。
+### Requirement: Claude を使わない構成では判定役 2 種を起動せず主への確認に回し、画面確認役は Codex で起こす
+`codex-standard` を含む Claude を使わない構成では、resolver は carryover-judge / no-point-check に起動不可と役ごとの理由を返し、実行可能な依頼ファイルを作ってはならない（MUST NOT）。本体はこれらの Claude も代替の Codex 役も起動せず、既存の主への確認・保留経路に接続しなければならない（MUST）。visual-check は、resolver がその構成の implement の entry の Codex（request の role は `implement`、entry の `tier_cap` を当てず中位）で画面確認役の依頼ファイルを作り、本体が `codex-worker.py run` で起こさなければならない（MUST）。依頼の prompt は `skills/develop/references/roles/screen-checker.md` を正本にし、作業ツリーの編集・commit・push・GitHub への投稿を禁じなければならない（MUST）。未実行を品質合格と扱ってはならない（MUST NOT）。temp-write-review はこの非起動の対象に含めてはならない（MUST NOT）。
 
-守備範囲は、本体が指定する依頼種別と解決済み構成から、残る例外 3 種による Claude への迂回と未実行の合格扱いを止めること。一時書き込みを要する通常レビューを含め、通常解決できる依頼は通す。resolver はテスト本文を解析せず、誤申告や実行中の失敗をすべて検知する保証は持たない。分類の穴や呼び出し側の誤申告をすべて塞ぎ切ることを、この要件の完了条件にしない。
+守備範囲は、本体が指定する依頼種別と解決済み構成から、判定役 2 種による Claude への迂回と、画面確認を含む未実行の合格扱いを止めること。一時書き込みを要する通常レビューを含め、通常解決できる依頼は通す。resolver はテスト本文を解析せず、誤申告や実行中の失敗をすべて検知する保証は持たない。分類の穴や呼び出し側の誤申告をすべて塞ぎ切ることを、この要件の完了条件にしない。
 
 #### Scenario: 一時領域が必要なレビュー
 - **WHEN** codex-standard で、一時領域への書き込みを必要とするテストの独立再実行が要求される
@@ -213,7 +213,7 @@ Claude role の Agent 呼び出しの `subagent_type` は、canonical role で�
 
 #### Scenario: 画面確認が必要
 - **WHEN** codex-standard で W が画面確認を必要とする
-- **THEN** V を起動せず、実行不能の理由を次の W に渡し、画面証拠を作らず既存のゲートの保留経路へ進む
+- **THEN** resolver は `request-written` を返し、本体は Codex の画面確認役を起こして結果の `text` の 1 行目を V の return として読む。worker が exit 2・`error_kind` 付きで終わったとき、または 1 行目が `画面確認結果: (合格|不合格|実行不能)` に当たらないときは実行不能の理由を次の W に渡し、画面証拠を作らず既存のゲートの保留経路へ進む
 
 #### Scenario: 引き継ぎ判定または論点なし確認が必要
 - **WHEN** codex-standard で needs-carryover-judge または needs-no-point-check を受ける
@@ -221,7 +221,7 @@ Claude role の Agent 呼び出しの `subagent_type` は、canonical role で�
 
 #### Scenario: 書き込み不要な通常レビュー
 - **WHEN** codex-standard で一時領域への書き込みを必要としない通常レビューを依頼する
-- **THEN** 既存の独立した Codex PR レビュー役へ委譲し、残る例外 3 種の起動不可を適用しない
+- **THEN** 既存の独立した Codex PR レビュー役へ委譲し、判定役 2 種の起動不可を適用しない
 
 ### Requirement: worktree の版を Codex 本体で隔離検証する手順を持つ
 Codex 向け文書は、明示指定した worktree とログイン済み account home を使い、新しい一時 CODEX_HOME へ local marketplace と dev-workflow を導入する手順を提供しなければならない（MUST）。実ホームの設定・キャッシュを変えず、認証の中身を表示・複製・記録せず、インストール結果と読込元の一致を照合しなければならない（MUST）。端末固有の絶対パスを公開例に固定してはならない（MUST NOT）。共通の worktree 文書から案内し、既存の品質正本を参照する。
