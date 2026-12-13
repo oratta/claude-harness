@@ -41,7 +41,8 @@ PHASES = {
     'summarize': ('summarize', 'worker/common.md'),
 }
 # Exceptions retain the canonical phase/role settings, but need Claude's existing
-# verification route. Callers classify them before requesting a role.
+# verification route. Callers classify them before requesting a role. A Claude-free
+# configuration runs the visual check on Codex instead (#2122); the two judges stay blocked.
 EXCEPTION_KINDS = ('visual-check', 'carryover-judge', 'no-point-check')
 # The writers run with no OS sandbox and inherit the parent environment, exactly like the
 # Claude subagent each one mirrors, so they finish their own GitHub work. Every other role
@@ -68,6 +69,17 @@ BASE_TIERS = {'spec': '中位', 'implement': '中位', 'finish': '中位', 'gate
               'explore': '最安', 'summarize': '最安'}
 WRITER_PHASES = frozenset({'spec', 'implement', 'finish'})
 REVIEW_PHASES = frozenset({'spec-review', 'review'})
+# The screen checker reads the screen-checker instructions instead of the writer's, and never
+# writes: it needs only the implement entry's no-sandbox, network-on run for the browser tools.
+SCREEN_CHECK_DOCS = ('skills/develop/references/roles/screen-checker.md',
+                     'references/develop-operations.md')
+SCREEN_CHECK_TRANSPORT = '''This is the screen checker (V), run on the implement entry only for its browser access:
+never edit files in the cwd, never write to GitHub, push, or commit, and do not post to the record.
+Put screenshots and any other temporary files outside the cwd (under $TMPDIR or a `mktemp -d` directory).
+Use the browser / chrome / computer-use tools to open the page; if no tool can operate a browser,
+return `画面確認結果: 実行不能` with the reason.'''
+SCREEN_CHECK_RETURN = '''The first line of the result must be exactly one of `画面確認結果: (合格|不合格|実行不能)`,
+followed by the URL opened, the elements looked at and the observed values (or why it could not observe).'''
 PRE_CLASSES = ('sacred', 'merge', 'contract', 'billing')
 # A sacred path alone does not raise a reader: in repositories whose product is agent settings
 # nearly every change touches one, and raising them would spend most of the top tier.
@@ -184,9 +196,12 @@ def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claud
     # headroom result, so it has its own reason whatever the margins are.
     if not codex_enabled:
         return 'claude-default', 'codex-off'
-    if codex_margin is None or not likely_spare(codex, now, headroom_multiplier):
+    # Only a margin that cannot be read leaves the table (#2122). A negative margin is
+    # "not likely spare" in the table itself; the pre-launch quota check and the limit-stop
+    # retry are what keep an exhausted side from running.
+    if codex_margin is None:
         return 'claude-default', 'codex-headroom-unavailable'
-    if claude_margin is None or not likely_spare(claude, now, headroom_multiplier):
+    if claude_margin is None:
         return 'codex-standard', 'claude-headroom-unavailable'
     claude_spare = likely_spare(claude, now, multiplier)
     codex_spare = likely_spare(codex, now, multiplier)
@@ -771,7 +786,8 @@ def write(path, value):
     tmp.replace(path)
 
 
-def prompt(phase, instructions, state, *, plugin_root=None, coordinator="claude"):
+def prompt(phase, instructions, state, *, plugin_root=None, coordinator="claude",
+           request_kind='normal'):
     # plugin_root is only the displayed root (the budget measurement passes a fixed value so the
     # prompt length does not depend on the install location). Sources are always read from ROOT.
     role, source = PHASES[phase]
@@ -804,6 +820,11 @@ def prompt(phase, instructions, state, *, plugin_root=None, coordinator="claude"
     elif phase == 'review':
         docs.append('skills/pr-review-gate/stages/reviewer-brief.md')
     docs.append('references/develop-operations.md')
+    screen_check = request_kind == 'visual-check'
+    if screen_check:
+        # The screen checker's own instructions replace the phase's: a W instruction would
+        # tell it to edit, commit and push.
+        docs = list(SCREEN_CHECK_DOCS)
     provider = 'claude' if coordinator == 'claude' else 'codex'
     root_note = f'''Loaded plugin root: {plugin_root or ROOT}
 Read references/develop-operations.md and references/develop-providers/{provider}.md at that same root.
@@ -817,30 +838,43 @@ resolving them at that moment: `stages/foo.md` resolves to <Plugin root>/skills/
 and `skills/...` resolves to <Plugin root>/skills/... . Do not read details ahead of their condition.
 '''
     scratch_note = ''
-    if role in WRITER_ROLES:
+    if role in WRITER_ROLES and not screen_check:
         # #1608: a writer that is told only "work in the cwd" put scratchpad/ inside the worktree.
         scratch_note = '''Scratch files (notes, fetched data, drafts, logs, throwaway scripts) go outside the cwd: under $TMPDIR, or
 a directory made with `mktemp -d`. Never create scratchpad/ or any other directory for scratch files in the cwd;
 real work files stay in the cwd as usual.
 '''
+    if screen_check:
+        blocked_line = ('If the page cannot be observed (no browser tool, the page does not open), '
+                        'return `画面確認結果: 実行不能` with evidence.')
+        return_line = SCREEN_CHECK_RETURN
+    else:
+        blocked_line = 'If required verification/permissions/tools are unavailable return blocked with evidence.'
+        return_line = (
+            'Return a concise result with phase, artifacts, test commands and exit codes, review verdict where\n'
+            "applicable, and blockers. Reviewer: review the coordinator's fixed HEAD/artifacts only; do not edit them.")
+    if screen_check:
+        label_lines = ('Request kind: visual-check. Follow the screen-checker instructions below, not a worker phase:\n'
+                       'open the page, look at the requested points and report what is observed.')
+    else:
+        label_lines = '''Phase labels select role instructions, not an alternate workflow or mandatory sequence.
+The spec label includes the canonical decision whether specification is needed: it does not require
+creating a specification. Follow the same decision criteria and return contract as a canonical worker.'''
     text = f'''Codex delegated develop phase: {phase}. Role: {role}.
 The coordinator follows the canonical develop workflow; execute ONLY the requested assignment.
-Phase labels select role instructions, not an alternate workflow or mandatory sequence.
-The spec label includes the canonical decision whether specification is needed: it does not require
-creating a specification. Follow the same decision criteria and return contract as a canonical worker.
+{label_lines}
 The coordinator alone applies workflow prerequisites, reviews, checks and transitions.
 Account is fixed by the worker. Work only in {state['cwd']}.
 {root_note}{scratch_note}Do not spawn agents, invoke Claude, codex exec, or codex-companion. If an independent role is needed,
 return needs-reviewer/needs-decider with the exact request; the coordinator dispatches a fresh thread.
 Canonical operation names resolve through references/develop-operations.md and the host mapping.
 Use repository CLI equivalents for openspec only where available; do not pretend a hook ran.
-If required verification/permissions/tools are unavailable return blocked with evidence.
-{WRITER_TRANSPORT if role in WRITER_ROLES else PR_REVIEW_TRANSPORT if role in ('review', 'impl-review') else READER_TRANSPORT}
+{blocked_line}
+{SCREEN_CHECK_TRANSPORT if screen_check else WRITER_TRANSPORT if role in WRITER_ROLES else PR_REVIEW_TRANSPORT if role in ('review', 'impl-review') else READER_TRANSPORT}
 Never merge or enable auto-merge. Do not claim quality success from transport completion.
 Fresh context: do not apply Claude transcript counters or assume usage=0 means empty context.
 References below retain quality criteria; Claude model names/escalation are not Codex model selection.
-Return a concise result with phase, artifacts, test commands and exit codes, review verdict where
-applicable, and blockers. Reviewer: review the coordinator's fixed HEAD/artifacts only; do not edit them.
+{return_line}
 
 REQUEST:
 {instructions}
@@ -955,8 +989,14 @@ def build_request(args):
     config = state.get('execution_config')
     uses_claude = config is not None and any(
         entry['executor'] == 'claude' for entry in config['roles'].values())
+    # A Claude-free configuration runs the visual check on Codex with the implement entry
+    # (no sandbox, network on, for the browser tools); a configuration that uses Claude keeps
+    # the existing Claude route.
+    codex_visual_check = args.request_kind == 'visual-check' and not uses_claude
     error = None
-    if exception and not uses_claude:
+    if codex_visual_check:
+        exception = False
+    elif exception and not uses_claude:
         error = args.request_kind + ': Claude-free configuration; owner confirmation required'
     elif (exception or execution['executor'] == 'claude') and not claude_available:
         error = args.request_kind + ': claude CLI is unavailable on PATH'
@@ -972,6 +1012,9 @@ def build_request(args):
         # The four existing exception routes use Claude even when the phase's ordinary
         # reviewer/decider is Codex. Keep the selected configuration intact for later roles.
         execution = dict(execution, executor='claude', account='current', tier_cap=None)
+    elif codex_visual_check:
+        # Like the Claude V, the screen checker runs at its own tier: the entry's cap is for writers.
+        execution = dict(execution, executor='codex', tier_cap=None)
     # The legacy pair is the one way to pin a version, so no rule, mode or table touches it.
     tiers = (dict.fromkeys(('requested_tier', 'tier', 'tier_reason', 'tier_cap', 'executed_tier',
                             'budget_modes'))
@@ -992,7 +1035,8 @@ def build_request(args):
     request = dict(request_id='develop-' + uuid.uuid4().hex, origin='manual',
                    account=execution['account'], model=tiers['model'], cwd=str(cwd), role=role,
                    codex_home=mapping[execution['account']],
-                   prompt=prompt(args.phase, 'Dispatch HEAD: ' + head + '\n' + Path(args.input).read_text(), state, coordinator=args.coordinator))
+                   prompt=prompt(args.phase, 'Dispatch HEAD: ' + head + '\n' + Path(args.input).read_text(), state,
+                                 coordinator=args.coordinator, request_kind=args.request_kind))
     if 'effort' in execution:
         request['effort'] = execution['effort']
     if args.quota_margin_pct is not None:
