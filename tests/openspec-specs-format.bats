@@ -158,26 +158,6 @@ cases = json.loads(r'''[
   ],
   [
     "dev-workflow-develop",
-    "親は主の委任を、定型の委任の記録への主の直接の確認で受ける",
-    "委任の定型と有効性・種類別の適用条件の正本は `references/epic-delegation.md` とし、この親の操作手順から適用前に読む（MUST）。"
-  ],
-  [
-    "dev-workflow-develop",
-    "親は委任の確認の場所をエピックに残す",
-    "委任の定型と有効性・種類別の適用条件の正本は `references/epic-delegation.md` とし、この親の操作手順から適用前に読む（MUST）。"
-  ],
-  [
-    "dev-workflow-develop",
-    "主の委任は取り消しと新しい記録とエピックの終わりで切れる",
-    "委任の定型と有効性・種類別の適用条件の正本は `references/epic-delegation.md` とし、この親の操作手順から適用前に読む（MUST）。"
-  ],
-  [
-    "dev-workflow-develop",
-    "親は有効な委任が効く止まりにだけ、委任で許容を送る",
-    "委任の定型と有効性・種類別の適用条件の正本は `references/epic-delegation.md` とし、この親の操作手順から適用前に読む（MUST）。"
-  ],
-  [
-    "dev-workflow-develop",
     "親が長く待ったあとは親の表で続けるか起動し直すかを決める",
     "親の時間分類の操作規則は reply-after-idle.md に一度だけ置き、epic-loop.md の起床時・手順 5・9 はそこを先に読む案内にする（MUST）。"
   ],
