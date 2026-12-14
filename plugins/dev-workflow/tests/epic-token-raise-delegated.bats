@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 #
-# 委任中（`主の委任: 禁止の一覧`）の PR トークン上限の引き上げ: epic-cap-raise.sh --delegated。
+# 子の禁止の一覧で token-cap が許されているときの PR トークン上限の引き上げ: epic-cap-raise.sh --delegated（値なし）。
 # 1 回目は子の見込みで主に聞かずに広げ、2 回目以降は親の見積もり直しの記録をエピックに残し、
-# 全モデル週次枠が depleted か導出できないときは広げない。委任していないエピックは今までどおり権限の天井で止まる。
+# 全モデル週次枠が depleted か導出できないときは広げない。子の一覧に token-cap があれば書かずに止まり、--delegated なしは今までどおり権限の天井で止まる。
 # gh と pr-token-measure.sh はスタブにする。呼ばれた引数は $CALLS に追記され、投稿の本文は posted-<番号> に残る。
 #
 # 記録先: https://github.com/oratta/claude-harness/issues/2019
@@ -15,7 +15,9 @@ setup() {
   SD="${WORK}/scripts"
   mkdir -p "$SD" "${WORK}/references" "${WORK}/bin"
   # 呼ばれるものを一緒に写す（導出できないケースはここから usage_view.py だけを除く）
-  cp "${PLUGIN_DIR}/scripts/epic-cap-raise.sh" "$SD/" 2>/dev/null || true
+  cp "${PLUGIN_DIR}/scripts/epic-cap-raise.sh" "${PLUGIN_DIR}/scripts/epic-denylist.sh" "${PLUGIN_DIR}/scripts/epic-state.sh" "$SD/" 2>/dev/null || true
+  cp -R "${PLUGIN_DIR}/scripts/denylist-presets" "$SD/"
+  export EPIC_STATE_ROOT="${WORK}/state"
   cp "${PLUGIN_DIR}/scripts/token_thresholds.py" "${PLUGIN_DIR}/scripts/usage_view.py" "$SD/"
   cp "${PLUGIN_DIR}/references/"{token-thresholds,pr-split-thresholds}.json "${WORK}/references/"
   SCRIPT="${SD}/epic-cap-raise.sh"
@@ -59,14 +61,20 @@ SH
 teardown() { rm -rf "$WORK"; }
 
 DURL="https://x/issues/9#issuecomment-100"
-# deleg <URL> <1 行目> [投稿者]
-deleg() { printf '{"a":"%s","u":"%s","b":"%s\\nエピック: #9"}\n' "${3:-OWNER}" "$1" "$2" >> "$EPIC_JSON"; }
-deleg_ok() { deleg "$DURL" "主の委任: 禁止の一覧"; }
+# エピック o/r#9 の禁止の一覧を状態ディレクトリに直接置く（<プリセット名>。最新の `禁止の一覧` のコメントの URL は DURL）
+denylist() {
+  local d="${EPIC_STATE_ROOT}/o.r-9/denylist"
+  mkdir -p "$d"
+  grep -v '^#' "${PLUGIN_DIR}/scripts/denylist-presets/$1.txt" > "$d/epic.txt"
+  echo "$1" > "$d/preset"; echo "$DURL" > "$d/comment-url"
+}
+# 子 #5 の一覧で token-cap が許されている（delegate）
+deleg_ok() { denylist delegate; }
 # 委任で上げた上限のコメント（子の記録先）
-deleg_cap() { printf '{"a":"OWNER","u":"https://x/c","b":"PR トークン上限: %s\\n決めた人: 親エピック #9 の判断（主の委任の内。主の承認ではない）\\n委任: %s\\n見込み: %s\\n決めた時点の合計: 1\\n停止の記録: なし"}\n' "$1" "$DURL" "$1" >> "$CHILD_JSON"; }
+deleg_cap() { printf '{"a":"OWNER","u":"https://x/c","b":"PR トークン上限: %s\\n決めた人: 親エピック #9 の判断（禁止の一覧で token-cap が許された内。主の承認ではない）\\n委任: %s\\n見込み: %s\\n決めた時点の合計: 1\\n停止の記録: なし"}\n' "$1" "$DURL" "$1" >> "$CHILD_JSON"; }
 child_cap() { printf '{"a":"OWNER","u":"https://x/c","b":"PR トークン上限: %s\\n決めた人: x"}\n' "$1" >> "$CHILD_JSON"; }
 # 呼ぶたびに呼び出しの記録と投稿を空にする
-run_d_raw() { : > "$CALLS"; rm -f "$MCOUNT" "${POSTED}"-*; run --separate-stderr "$SCRIPT" --repo o/r --epic 9 --child 5 --delegated "$DURL" "$@"; }
+run_d_raw() { : > "$CALLS"; rm -f "$MCOUNT" "${POSTED}"-*; run --separate-stderr "$SCRIPT" --repo o/r --epic 9 --child 5 --delegated "$@"; }
 EVIDENCE='{"findings":[],"initial_tokens":{"value":25000000,"source":"https://github.com/o/r/issues/9#issuecomment-1 group A"},"initial_lines":{"value":100,"source":"https://github.com/o/r/issues/5 初回本文"},"actual_lines":{"value":200,"source":"PR #7 の差分 base...head"}}'
 run_d() { run_d_raw --raise-evidence "$EVIDENCE" "$@"; }
 # 何も書かない: 投稿・ラベル外しが無く、計測は今の合計の 1 回まで（--cap での測り直しが無い）
@@ -80,7 +88,7 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   run_d --estimate 45000000 --stop-url https://x/stop --pr 7
   [ "$status" -eq 0 ]
   [ "$(line 5 1)" = "PR トークン上限: 45000000" ]
-  [ "$(line 5 2)" = "決めた人: 親エピック #9 の判断（主の委任の内。主の承認ではない）" ]
+  [ "$(line 5 2)" = "決めた人: 親エピック #9 の判断（禁止の一覧で token-cap が許された内。主の承認ではない）" ]
   [ "$(line 5 3)" = "委任: ${DURL}" ]
   [ "$(line 5 4)" = "見込み: 45000000" ]
   [ "$(line 5 5)" = "決めた時点の合計: 31000000" ]
@@ -258,33 +266,30 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
 
 # --- 委任していないエピック ---
 
-@test "--delegated without a valid latest denylist delegation writes nothing and exits 3" {
-  deleg_ok
-  deleg "https://x/issues/9#issuecomment-200" "主の委任: 取り消し"
+@test "--delegated with token-cap in the child's list, or without a list, writes nothing and exits 3" {
+  denylist default
   run_d --estimate 45000000
   [ "$status" -eq 3 ]
   no_writes
-  : > "$EPIC_JSON"
-  deleg "$DURL" "主の委任: リスク許容"
-  run_d --estimate 45000000
-  [ "$status" -eq 3 ]
-  no_writes
-  : > "$EPIC_JSON"
-  deleg "https://x/issues/9#issuecomment-300" "主の委任: 禁止の一覧"
-  run_d --estimate 45000000
-  [ "$status" -eq 3 ]
-  no_writes
-  : > "$EPIC_JSON"
+  rm -rf "${EPIC_STATE_ROOT}"
   run_d --estimate 45000000
   [ "$status" -eq 3 ]
   no_writes
 }
 
-@test "a delegation comment by a non-member is not read" {
-  deleg_ok
-  deleg "https://x/issues/9#issuecomment-200" "主の委任: 取り消し" NONE
+@test "--delegated with token-cap allowed for this child only raises and writes the latest denylist comment URL" {
+  denylist default
+  printf 'token-cap\t\n' > "${EPIC_STATE_ROOT}/o.r-9/denylist/o.r-5.allow"
   run_d --estimate 45000000
   [ "$status" -eq 0 ]
+  [ "$(line 5 3)" = "委任: ${DURL}" ]
+}
+
+@test "--delegated does not take a value" {
+  deleg_ok
+  run --separate-stderr "$SCRIPT" --repo o/r --epic 9 --child 5 --delegated "$DURL" --estimate 45000000 --raise-evidence "$EVIDENCE"
+  [ "$status" -eq 1 ]
+  no_writes
 }
 
 @test "not delegated: without --delegated the authority ceiling still sends it to the owner" {
