@@ -41,10 +41,9 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
   [ "$status" -eq 1 ]
 }
 
-@test "pass criteria (#1653): escalating needs one of the three reasons with evidence in the reason line" {
+@test "pass criteria (#1653): escalating needs evidence in the reason line" {
   p="$(para '主に上げるとき' "$PASS")"
   [ -n "$p" ]
-  printf '%s\n' "$p" | grep -F '`判断: 主に上げる`' | grep -F '3 つのどれに当たるか' | grep -F '根拠' | grep -qF '`理由:` に示せたときだけ'
   printf '%s\n' "$p" | grep -qF '示せなければ通す'
   printf '%s\n' "$p" | grep -qF '判断できないことだけを理由に主に上げない'
   # 出力の形の `理由:` の説明が根拠を求める
@@ -54,10 +53,6 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
 @test "pass criteria (#1653): stops judged by this criteria keep the three safety conditions on the unsafe side, whatever the denylist" {
   p="$(para '主に上げるとき' "$PASS")"
   printf '%s\n' "$p" | grep -F 'この基準で決める止まりでは（禁止の一覧によらず）' | grep -F '「聖域でない」「戻せる」「実機操作でない」' | grep -qF '満たさない側に読む'
-  printf '%s\n' "$p" | grep -qF '主に聞く理由の有無の判定とは別'
-  root="$(cd "$PLUGIN_DIR/../.." && pwd)"
-  line="$(grep -F -- '- **主に上げるとき**' "$root/openspec/specs/dev-workflow-develop/spec.md")"
-  printf '%s\n' "$line" | grep -qF 'この基準で決める止まりでは（禁止の一覧によらず）、「聖域でない」「戻せる」「実機操作でない」'
 }
 
 @test "pass criteria (#1653): the denylist check runs first and this criteria never passes sanctuary, destructive git or merge" {
@@ -69,14 +64,6 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
 
 @test "pass criteria (#1653): a doubtful question is read as a question and judged by the pass conditions" {
   grep -F '問いかどうか迷うときは' "$PASS" | grep -F '問いとして読み' | grep -qF '通す条件で判断する'
-}
-
-@test "pass criteria and child stop (#1653): both carry the three checks before 'only the owner has the answer'" {
-  for f in "$PASS" "$CHILD"; do
-    grep -F '(a)' "$f" | grep -F '調べれば分かる事実' >/dev/null || { echo "no (a) in $f"; return 1; }
-    grep -F '(b)' "$f" | grep -F '主の手が要る操作' | grep -F '手順書' >/dev/null || { echo "no (b) in $f"; return 1; }
-    grep -F '(c)' "$f" | grep -F '推奨と根拠' >/dev/null || { echo "no (c) in $f"; return 1; }
-  done
 }
 
 @test "pass criteria and child stop (#1653): both list the 11/16, 11/12 and 11/13 cases as not passing" {

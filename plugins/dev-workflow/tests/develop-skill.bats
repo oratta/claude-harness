@@ -1153,39 +1153,12 @@ refute() {
 
 # --- #1035: 主の側にしか無い情報が要るときだけ主に聞く ---
 
-@test "ask-owner (#1035): exactly one section names when to ask the owner and the four types" {
+@test "ask-owner (#1035): exactly one section names what to decide without asking the owner" {
   [ "$(grep -c '^## 主に聞かずに決めること$' "$SKILL")" -eq 1 ]
   s="$(section '主に聞かずに決めること')"
-  for token in '主の側にしか無い情報' '主の手でしかできない操作' '規則が主の承認を求める操作' \
-               '自分側の誤りの後始末' '範囲外の問題の起票' '小さな実装の選択' '閉じる操作'; do
+  for token in '自分側の誤りの後始末' '範囲外の問題の起票' '小さな実装の選択' '閉じる操作'; do
     grep -qF "$token" <<<"$s" || { echo "missing: $token"; return 1; }
   done
-}
-
-@test "ask-owner (#1654): owner-hands-only ops are what the agent cannot pass; logged-in browser clicks are not" {
-  # #2077: 4 つの型の詳細は references/owner-decisions.md へ移した
-  s="$(cat "${SKILL_DIR}/references/owner-decisions.md")"
-  grep -qF 'パスワード・MFA・CAPTCHA' <<<"$s" || { echo "missing: パスワード・MFA・CAPTCHA"; return 1; }
-  if grep -qF 'MFA・OAuth・ログイン' <<<"$s"; then echo "old example remains"; return 1; fi
-  # 文単位で見る（「。」で区切る）
-  sentences="$(echo "$s" | awk '{gsub(/。/, "。\n"); print}')"
-  # 主の手でしかできない操作の例を挙げる文に OAuth・ログイン・ダッシュボードが無い
-  ex="$(printf '%s\n' "$sentences" | grep -F '主の手でしかできない操作（')"
-  [ -n "$ex" ] || { echo "no example sentence"; return 1; }
-  for t in 'OAuth' 'ログイン' 'ダッシュボード'; do
-    if printf '%s\n' "$ex" | grep -qF "$t"; then echo "example lists: $t"; return 1; fi
-  done
-  # ログイン済みのブラウザを含む文は、主の手でしかできない操作から外す書き方
-  lb="$(printf '%s\n' "$sentences" | grep -F 'ログイン済みのブラウザ')"
-  [ -n "$lb" ] || { echo "no logged-in browser sentence"; return 1; }
-  while IFS= read -r line; do
-    printf '%s\n' "$line" | grep -qF '主の手でしかできない操作に入らない' || { echo "not excluded: $line"; return 1; }
-  done <<< "$lb"
-  # 主の名義で外へ出る・権限を渡す（OAuth の認可）・取り消せない操作は、同じ文で、規則が主の承認を
-  # 求める操作として聞く（OAuth の認可を主の手の操作から外しても、承認の側に残す。P2-F1）
-  ap="$(printf '%s\n' "$sentences" | grep -F '主の名義で外へ公開・送信する・課金する・外部のアプリやサービスに権限を渡す（OAuth の認可を含む）・取り消せない')"
-  [ -n "$ap" ] || { echo "no approval sentence"; return 1; }
-  printf '%s\n' "$ap" | grep -qF '規則が主の承認を求める操作として聞く' || { echo "approval not split: $ap"; return 1; }
 }
 
 @test "ask-owner (#1035): cleanup of own mistakes reverts with a backup and excludes git and the sanctuary" {

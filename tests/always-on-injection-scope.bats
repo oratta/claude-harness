@@ -22,7 +22,6 @@ teardown() {
 # 目印の一覧。1 行 1 件で「rules/ 配下のファイル名 <TAB> 目印の語句」。
 markers() {
   cat <<'EOF'
-perspective-casting.md	回復不能側に倒す
 perspective-casting.md	担い手が主の観点が1つでもあれば主へ上げる
 perspective-casting.md	全観点を移譲済みなら独断せず
 perspective-casting.md	読み取り不能は主へ上げる
@@ -34,7 +33,6 @@ communication-style.md	センターピン
 communication-style.md	見出しや表で番号を振るのは構わない
 communication-style.md	ひとつの説明に複数混ぜない
 communication-style.md	専門用語は初出で一言の言い換えを添える
-communication-style.md	理由が無ければ聞かずに
 communication-style.md	読み手の側にしかない情報
 communication-style.md	他の資料を見に行かないと判断できない書き方はしない
 communication-style.md	前置きと注意書きは短くする

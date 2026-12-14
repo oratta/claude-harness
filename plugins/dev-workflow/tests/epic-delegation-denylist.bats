@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # エピックの禁止の一覧の手順書（#2018・#2124）。正本の epic-delegation.md が、親・子・G の 1 本の決まり（自分の一覧に
-# 当たる操作だけ止まって上に聞く）、一覧のファイルとプリセット、主の言葉で緩めるときの --said・--session、6 項目の文、
+# 当たる操作だけ止まって上に聞く）、一覧のファイルとプリセット、主の言葉で緩めるときの --said・--session、
 # エピックの外の issue ごとの聖域の委任と守備範囲を書くこと。あわせて PR のリスク許容の止まりを自動の判断が通さない
 # 歯止め（#2009）と、6 項目めが今の聖域の列挙（auto-merge 設定の `SACRED` の全体）を狭めも広げもせずに読み、
 # 4 ファイルの聖域の列挙と例示を main の文のまま残すこと、エピックの `## 主と決めたこと` を判断の根拠にすること（#1395 の 1・2）、
@@ -33,14 +33,15 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '${EPIC_STATE_ROOT:-~/.claude/epic-state}/<o>.<r>-<E>/denylist/' <<<"$d"
   grep -qF 'リポジトリの中には作らない' <<<"$d"
   grep -qF '`EPIC_DENYLIST_FILE=<コピーの絶対パス>`' <<<"$d"
-  for id in production money external irreversible owner-only sanctuary pr-risk pr-merge token-cap review-narrow policy add-child; do
-    grep -qF "\`$id\`" <<<"$d" || { echo "missing item $id"; return 1; }
-  done
-  # プリセットの項目 ID は同梱のファイルと同じ
+  # プリセットの各項目 ID は禁止事項の正本に同じ見出しがある
+  local proh="$PLUGIN_DIR/../casting/catalog/prohibitions.md"
   for p in default delegate; do
     [ -f "$PLUGIN_DIR/scripts/denylist-presets/$p.txt" ] || return 1
+    for id in $(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/$p.txt" | cut -f1); do
+      grep -qxF "### $id" "$proh" || { echo "no heading for $id in prohibitions.md"; return 1; }
+    done
   done
-  [ "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/delegate.txt" | cut -f1 | paste -sd ' ' -)" = 'production money external irreversible owner-only sanctuary' ]
+  [ "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/delegate.txt" | cut -f1 | paste -sd ' ' -)" = 'production money external irreversible owner-only sanctuary grant' ]
   s="$(deleg_sec 'スクリプトの使い方')"
   for op in init preset allow deny check show post; do
     grep -qE "^\| \`$op( |\`)" <<<"$s" || { echo "missing op $op"; return 1; }
@@ -69,7 +70,6 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '引数なしの `show` に `+sanctuary<TAB><パス>` の行があるファイルだけ' <<<"$g"
   grep -qF '`check sanctuary` の終了コードは見ない' <<<"$g"
   if grep -qF 'check sanctuary --target <パス>' "$DELEG"; then return 1; fi
-  grep -F -- '- **hook に止められた操作**' <<<"$s" | grep -qF '5 主の手でしかできない操作'
   grep -F -- '- **PR のリスク許容の止まり**' <<<"$s" | grep -qF '`stop-judge.sh` が通さない'
   # 照合のための順番やタブの指定は主への文面に書かない
   ! grep -qF '直後に打' "$DELEG" || return 1
@@ -86,42 +86,12 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '`preset delegate`' <<<"$s"
   grep -qF '`DEV_WORKFLOW_DENYLIST_PRESET_DIR`' <<<"$s"
   grep -qF 'exit 3' <<<"$s"
-  grep -qF '6 項目と `pr-risk`・`pr-merge`・`token-cap` は `--standing` で消せない（exit 2' <<<"$s"
 }
 
-@test "denylist record: the six items keep the epic's wording and unclear cases count as hits" {
-  s="$(deleg_sec '禁止の一覧の 6 項目')"
-  [ -n "$s" ]
-  grep -qF '本番に影響する操作（本番への配備・本番 DB の変更・マージで住人に自動配布される変更のマージ）' <<<"$s"
-  grep -qF 'お金が動く操作' <<<"$s"
-  grep -qF '主の名義で外へ出す操作' <<<"$s"
-  grep -qF '秘密情報の値を作業中のリポジトリの issue・PR・コメントに書く操作はこの除外に入らず' <<<"$s"
-  grep -qF '取り消せない操作（main への force push・データ削除・秘密情報を人前に出す）' <<<"$s"
-  grep -qF 'main（既定のブランチ）への push' <<<"$s"
-  grep -qF 'まだコミットしていない作業やマージしていないブランチを消す操作' <<<"$s"
-  grep -qF '主の手でしかできない操作（パスワード・MFA）' <<<"$s"
-  grep -qF '聖域の変更' <<<"$s"
-  grep -qF '`--no-verify` / `--no-gpg-sign`' <<<"$s"
-  grep -qF '当たるか判断できないときも当たる側に読む' <<<"$s"
-}
-
-@test "denylist sanctuary: item 6 reads the current sanctuary list, the whole SACRED, neither narrowed nor widened" {
-  s="$(deleg_sec '禁止の一覧の 6 項目')"
-  item6="$(grep -F -- '- 6 聖域の変更' <<<"$s")"
-  [ -n "$item6" ]
-  grep -qF '今の聖域の列挙のまま' <<<"$item6"
-  grep -qF 'エージェントの権限とマージの条件を決めるファイル' <<<"$item6"
-  grep -qF '`SACRED` の全体で、一部に絞らない' <<<"$item6"
-  grep -qF '狭めも広げもしない' <<<"$item6"
-  grep -qF '新しい列挙をそのまま読む' <<<"$item6"
-  # 聖域の中身を具体的なファイル名で足さない（列挙の正本は SACRED）
-  ! grep -qF '`CLAUDE.md`' <<<"$item6" || return 1
-  ! grep -qF '`rules/`' <<<"$item6" || return 1
-  grep -qF '`--no-verify` / `--no-gpg-sign`' <<<"$item6"
+@test "denylist sanctuary: the doc does not narrow the sanctuary and the merge mark needs an unrestricted allow" {
   # 聖域を狭める文を残さない
   ! grep -qF '普通のファイル' "$DELEG" || return 1
   ! grep -qF 'マージの条件・ガードの hooks とスクリプト' "$DELEG" || return 1
-  grep -F '住人に自動配布' <<<"$s" | grep -qF '書かれていないリポジトリでは当たる側に読む'
   # 聖域はエピック全体では許さず、マージの印は対象を限らない許しと内側のコメントがあるときだけ
   grep -F -- '- **項目ごとの読み方**' "$DELEG" | grep -F '`sanctuary` が対象を限らずに許され' | grep -qF '`--target` の許しは印に効かない'
 }

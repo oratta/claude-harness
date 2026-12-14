@@ -2404,10 +2404,9 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 }
 
 @test "no-point (#1653): declarations step 3 names the decider as the only checker and lists the three outcomes" {
-  grep -F '論点なしの確認' "$DECLARATIONS" | grep -qF 'dev-workflow:decider'
-  grep -qF 'エピックの子でも決める役が確かめ、親は確かめない' "$DECLARATIONS"
+  grep -F '論点なし — ' "$DECLARATIONS" | grep -qF 'dev-workflow:decider'
+  grep -qF 'エピックの子でも同じにする。親（エピック）は確かめない' "$DECLARATIONS"
   # 結果ごとの後続は 6-0 の「結果ごとの後続」の項だけが正本（言い換えの 3 行は置かない）
-  grep -qF '確認の結果ごとの後続は、下の「6-0. 論点なしの宣言の確認」が正本' "$DECLARATIONS"
   r="$(grep -F -- '- **結果ごとの後続**:' "$DECLARATIONS")"
   echo "$r" | grep -qF '`通す` なら手順 6 に入らず `stages/pass.md` の手順 4・5 へ進む'
   echo "$r" | grep -qF '`論点あり` なら G は宣言を `論点あり — ` の形で投稿し直して手順 6'
@@ -2466,7 +2465,7 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 
 @test "no-point (#1653): the first of the four categories is limited to has-point or a failed no-point check" {
   row="$(grep -E '^\| 1 \| リスク許容の確認 \|' "$HOLD")"
-  echo "$row" | grep -qF '論点ありの宣言か、論点なしの確認で通らなかったものに限る'
+  echo "$row" | grep -qF '論点ありの宣言か、論点なしの確認で通らなかったもの（論点の行に論点の有無を確かめられなかった理由を書く）に限る'
 }
 
 @test "no-point (#1653): the G return format has a needs-no-point-check section with the four fields" {
@@ -2513,14 +2512,12 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   done
 }
 
-@test "issue1671: hold.md writes a no-point request in the short form and takes the line count from section 3" {
+@test "issue1671: hold.md writes a request whose no-point check failed in the has-point form" {
   local l
   l="$(grep -E '^3\. 主への確認依頼は' "$HOLD")"
   [ -n "$l" ]
-  printf '%s\n' "$l" | grep -qF '論点なしの短い形'
-  printf '%s\n' "$l" | grep -qF '行数は `~/.claude/output-styles/readable.md` の節 3 の論点の無い依頼の決まりに従い'
+  printf '%s\n' "$l" | grep -qF '依頼を論点ありの形で書き、論点の行に論点の有無を確かめられなかった理由を書き'
   printf '%s\n' "$l" | grep -qF '宣言を写さない'
-  printf '%s\n' "$l" | grep -qF 'アクションの行に畳み'
 }
 
 @test "preflight (#1765): check final per-word tables before posting and report failures" {

@@ -63,9 +63,9 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$(cat "$DL/preset")" = default ]
 }
 
-@test "init: lines are <id><TAB><description> and lines starting with # are not read" {
+@test "init: lines are <id> only and lines starting with # are not read" {
   dl init --epic 9 --repo o/r
-  if grep -v '^#' "$DL/epic.txt" | grep -qv $'^[a-z-]*\t.'; then return 1; fi
+  if grep -v '^#' "$DL/epic.txt" | grep -qv '^[a-z-]*$'; then return 1; fi
   printf '# pr-risk\tコメント\n' >> "$DL/epic.txt"
   awk -F'\t' '$1 == "pr-risk"' "$DL/epic.txt" >/dev/null
   dl allow pr-risk --epic 9 --repo o/r "${SAID[@]}"
@@ -73,13 +73,13 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$status" -eq 0 ]
 }
 
-@test "preset delegate: the parent list becomes the six items only and needs the owner's words" {
+@test "preset delegate: the parent list becomes the seven items only and needs the owner's words" {
   dl init --epic 9 --repo o/r
   run dl preset delegate --epic 9 --repo o/r
   [ "$status" -eq 2 ]
   run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
   [ "$status" -eq 0 ]
-  [ "$(grep -vc '^#' "$DL/epic.txt")" -eq 6 ]
+  [ "$(grep -vc '^#' "$DL/epic.txt")" -eq 7 ]
   run dl check pr-risk --epic 9 --repo o/r
   [ "$status" -eq 0 ]
   run dl check money --epic 9 --repo o/r
@@ -98,7 +98,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ ! -e "$DL/epic.txt" ]
   run dl init --epic 9 --repo o/r --preset delegate "${SAID[@]}"
   [ "$status" -eq 0 ]
-  [ "$(grep -vc '^#' "$DL/epic.txt")" -eq 6 ]
+  [ "$(grep -vc '^#' "$DL/epic.txt")" -eq 7 ]
   grep -qx "主の発言: セッション $SID / uuid u1 — このエピックは任せる" "${POSTED}-9"
 }
 
@@ -211,7 +211,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" show
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -qx $'+sanctuary\tplugins/x/hooks.json'
-  printf '%s\n' "$output" | grep -q $'^pr-risk\t'
+  printf '%s\n' "$output" | grep -qx 'pr-risk'
   [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-2"* ]] || return 1
   # 別の作業ツリー（origin が違う）からでも --epic を求めない
   EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash -c 'cd / && bash "$0" show' "$SCRIPT"
@@ -238,7 +238,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" show
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -qx $'+sanctuary\t.claude/settings.json'
-  if printf '%s\n' "$output" | grep -q $'^sanctuary\t'; then return 1; fi
+  if printf '%s\n' "$output" | grep -qx 'sanctuary'; then return 1; fi
   # 順番が逆でも同じ
   dl deny sanctuary --epic 9 --repo o/r --child 5
   dl allow sanctuary --epic 9 --repo o/r --child 6 --target .claude/settings.json "${SAID[@]}"
@@ -403,9 +403,9 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$status" -eq 1 ]
 }
 
-@test "--standing: refuses the six items and pr-risk, pr-merge, token-cap with exit 2" {
+@test "--standing: refuses the seven items and pr-risk, pr-merge, token-cap with exit 2" {
   export DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/presets"
-  for i in production money external irreversible owner-only sanctuary pr-risk pr-merge token-cap; do
+  for i in production money external irreversible owner-only sanctuary grant pr-risk pr-merge token-cap; do
     run bash "$SCRIPT" allow "$i" --standing "${SAID[@]}"
     [ "$status" -eq 2 ]
   done

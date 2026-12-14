@@ -133,7 +133,6 @@ ready_section() {
     printf '%s\n' "$r" | grep -qF -- "$k" || { echo "missing content: $k"; return 1; }
   done
   ! printf '%s\n' "$r" | grep -qF '残りの 6 項目' || return 1
-  printf '%s\n' "$r" | grep -F '決まりで主の承認が要る' | grep -qF '聖域のファイルに触れた PR'
   # 従来のオーナーへの依頼の文は残る（ci-watch.bats が見ている）
   printf '%s\n' "$r" | grep -qF '待たずに PR の URL を添えてオーナーにマージを頼み'
 }
