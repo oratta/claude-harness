@@ -2,9 +2,9 @@
 # エピックごとの禁止の一覧を作り、書き換え、確かめる。親も子も G も「自分の一覧に当たる操作だけ止まって上に聞く」ための 1 本。
 #
 #   epic-denylist.sh init   --epic <E> [--repo <o>/<r>] [--preset <名>]
-#   epic-denylist.sh preset <名> --epic <E> [--repo <o>/<r>] --said <主の発言の全文> --where "セッション <ID> / uuid <uuid>"
-#   epic-denylist.sh allow  <項目> --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>] [--target <対象>] --said <全文> --where <場所>
-#   epic-denylist.sh allow  <項目> --standing [--preset <名>] --said <全文> --where <場所>
+#   epic-denylist.sh preset <名> --epic <E> [--repo <o>/<r>] --said <主の発言の原文> --session <親のセッション ID>
+#   epic-denylist.sh allow  <項目> --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>] [--target <対象>] --said <原文> --session <ID>
+#   epic-denylist.sh allow  <項目> --standing [--preset <名>] --said <原文> --session <ID>
 #   epic-denylist.sh deny   <項目> --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]
 #   epic-denylist.sh show   --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]
 #   epic-denylist.sh check  <項目> [--target <対象>] [--epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]]
@@ -31,6 +31,10 @@
 #       エピック全体で許されている項目の deny --child）
 #       / 3 = --standing の置き場が未設定か空か git の作業ツリーの中（書かない）/ 4 = ファイルは書いたがコメントの投稿に失敗
 #       （親は post で投稿し直す）。
+# 緩める側（allow・preset。--standing を含む）は、--said の原文を owner-reply-check.sh --locate <--session> <--said> で
+# 親のセッションの会話ログに探し、MATCHES=0（見つからない・確かめられない）なら exit 2 で断る。見つかった発言のうち
+# timestamp がいちばん新しいものの uuid を、コメントと --standing の行の「主の発言: セッション <ID> / uuid <uuid>」に書く。
+# 子（EPIC_DENYLIST_FILE が設定されている）からは check・show だけを受け、ほかは exit 2 で断る（子は自分の一覧を書き換えない）。
 # 正本: specs/dev-workflow-epic-denylist.md。
 set -uo pipefail
 
@@ -53,17 +57,17 @@ case "$cmd" in
   *) usage_err "unknown command: $cmd" ;;
 esac
 
-epic=""; repo=""; child=""; target=""; said=""; where=""; preset_opt=""; standing=""
+epic=""; repo=""; child=""; target=""; said=""; session=""; where=""; preset_opt=""; standing=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --standing) standing=1; shift; continue ;;
-    --epic|--repo|--child|--target|--said|--where|--preset)
+    --epic|--repo|--child|--target|--said|--session|--preset)
       [ $# -ge 2 ] || usage_err "$1 needs a value" ;;
     *) usage_err "unknown argument: $1" ;;
   esac
   case "$1" in
     --epic) epic="$2" ;; --repo) repo="$2" ;; --child) child="$2" ;; --target) target="$2" ;;
-    --said) said="$2" ;; --where) where="$2" ;; --preset) preset_opt="$2" ;;
+    --said) said="$2" ;; --session) session="$2" ;; --preset) preset_opt="$2" ;;
   esac
   shift 2
 done
@@ -78,6 +82,23 @@ desc_of() { grep -v '^#' "$here/denylist-presets/default.txt" | awk -F'\t' -v k=
 preset_file() {
   local d="${DEV_WORKFLOW_DENYLIST_PRESET_DIR:-}"
   if [ -n "$d" ] && [ -f "$d/$1.txt" ]; then printf '%s' "$d/$1.txt"; else printf '%s' "$here/denylist-presets/$1.txt"; fi
+}
+
+# 子は自分の一覧を読む（check・show）だけ。書き換え・投稿・コピーの書き直しは親がする
+if [ -n "${EPIC_DENYLIST_FILE:-}" ]; then
+  case "$cmd" in check|show) ;; *) usage_err "$cmd is refused in a child (EPIC_DENYLIST_FILE is set). only the parent rewrites the denylist" ;; esac
+fi
+
+# 緩める側の主の発言を、親のセッションの会話ログで見つける（見つからなければ exit 2）。見つけた発言の場所を where に入れる
+need_said() {
+  local out uuid
+  [ -n "$said" ] && [ -n "$session" ] || usage_err "$cmd needs --said <the owner's words> and --session <the parent's session id>"
+  out="$(bash "$here/owner-reply-check.sh" --locate "$session" "$said" 2>/dev/null)"
+  uuid="$(printf '%s\n' "$out" | awk '/^MATCH: / { print $2 "\t" $3 }' | sort | tail -n 1 | cut -f2)"
+  if ! printf '%s\n' "$out" | grep -qE '^MATCHES=[1-9]' || [ -z "$uuid" ]; then
+    usage_err "$cmd: the owner's words were not found in session $session by owner-reply-check.sh --locate (MATCHES=0). nothing written"
+  fi
+  where="セッション $session / uuid $uuid"
 }
 
 case "$cmd" in preset) is_preset "$item" || usage_err "unknown preset: $item" ;;
@@ -97,13 +118,13 @@ check_file() {
 if [ "$cmd" = allow ] && [ -n "$standing" ]; then
   [ -z "$epic$child$target$repo" ] || usage_err "--standing does not take --epic, --repo, --child or --target"
   case " $STANDING_FIXED " in *" $item "*) usage_err "$item は --standing で消せない（禁止の一覧 6 項目と pr-risk・pr-merge・token-cap）" ;; esac
-  [ -n "$said" ] && [ -n "$where" ] || usage_err "allow needs --said and --where"
   d="${DEV_WORKFLOW_DENYLIST_PRESET_DIR:-}"
   [ -n "$d" ] || die "DEV_WORKFLOW_DENYLIST_PRESET_DIR is not set" 3
   anc="$d"; while [ ! -d "$anc" ]; do anc="$(dirname "$anc")"; done
   if git -C "$anc" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     die "DEV_WORKFLOW_DENYLIST_PRESET_DIR is inside a git work tree: $d" 3
   fi
+  need_said
   name="${preset_opt:-default}"
   mkdir -p "$d" || die "cannot create $d"
   f="$d/$name.txt"
@@ -193,7 +214,6 @@ post() {
 }
 
 need_list() { [ -f "$DL/epic.txt" ] || die "no denylist for epic #$epic (run init first)"; }
-need_said() { [ -n "$said" ] && [ -n "$where" ] || usage_err "$cmd needs --said and --where (the owner's words found by owner-reply-check.sh --locate)"; }
 set_preset() { grep -v '^#' "$(preset_file "$1")" | wfile "$DL/epic.txt"; printf '%s\n' "$1" | wfile "$DL/preset"; }
 
 case "$cmd" in

@@ -29,7 +29,15 @@ SH
   export PATH="$T/bin:$PATH"
   unset EPIC_DENYLIST_FILE DEV_WORKFLOW_DENYLIST_PRESET_DIR
   DL="$EPIC_STATE_ROOT/o.r-9/denylist"
-  SAID=(--said "このエピックは任せる" --where "セッション s1 / uuid u1")
+  # 緩める側（allow・preset）は主の発言を親のセッションの会話ログで探す（owner-reply-check.sh --locate）
+  export OWNER_REPLY_PROJECTS_DIR="$T/projects"
+  SID="0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+  mkdir -p "$OWNER_REPLY_PROJECTS_DIR/-Users-someone-repo"
+  printf '%s\n' \
+    '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"u0","timestamp":"2026-12-01T01:00:00.000Z","message":{"role":"user","content":"このエピックは任せる"}}' \
+    '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"u1","timestamp":"2026-12-01T02:00:00.000Z","message":{"role":"user","content":"このエピックは任せる。進めて"}}' \
+    > "$OWNER_REPLY_PROJECTS_DIR/-Users-someone-repo/$SID.jsonl"
+  SAID=(--said "このエピックは任せる" --session "$SID")
   REF="$PLUGIN_DIR/skills/develop/references"
   DECL="$PLUGIN_DIR/skills/pr-review-gate/declarations.md"
 }
@@ -135,12 +143,78 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$(cat "$DL/epic.txt")" = "$before" ]
 }
 
-@test "allow without --said or --where is a usage error" {
+@test "allow and preset without --said or --session are refused with exit 2, nothing written" {
   dl init --epic 9 --repo o/r
-  run dl allow pr-risk --epic 9 --repo o/r --said "任せる"
+  n="$(cat "$POSTED-count")"
+  run dl allow pr-risk --epic 9 --repo o/r --said "このエピックは任せる"
+  [ "$status" -eq 2 ]
+  run dl allow pr-risk --epic 9 --repo o/r --session "$SID"
+  [ "$status" -eq 2 ]
+  run dl preset delegate --epic 9 --repo o/r --session "$SID"
   [ "$status" -eq 2 ]
   run dl check pr-risk --epic 9 --repo o/r
   [ "$status" -eq 1 ]
+  [ "$(cat "$DL/preset")" = default ]
+  [ "$(cat "$POSTED-count")" = "$n" ]
+}
+
+@test "allow, preset and --standing refuse words that owner-reply-check --locate does not find (MATCHES=0), exit 2" {
+  dl init --epic 9 --repo o/r
+  n="$(cat "$POSTED-count")"
+  run dl allow token-cap --epic 9 --repo o/r --child 5 --said "上限を上げてよい" --session "$SID"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *MATCHES=0* ]] || return 1
+  run dl preset delegate --epic 9 --repo o/r --said "上限を上げてよい" --session "$SID"
+  [ "$status" -eq 2 ]
+  # 会話ログの無いセッション（確かめられない）も同じに断る
+  run dl allow pr-risk --epic 9 --repo o/r --said "このエピックは任せる" --session "1a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+  [ "$status" -eq 2 ]
+  [ ! -e "$DL/o.r-5.allow" ]
+  [ "$(cat "$DL/preset")" = default ]
+  [ "$(cat "$POSTED-count")" = "$n" ]
+  export DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/presets"
+  run bash "$SCRIPT" allow add-child --standing --said "上限を上げてよい" --session "$SID"
+  [ "$status" -eq 2 ]
+  [ ! -e "$T/presets/default.txt" ]
+}
+
+@test "a found owner's words are written with the session and the newest matching uuid, and posted in full" {
+  dl init --epic 9 --repo o/r
+  dl allow pr-risk --epic 9 --repo o/r "${SAID[@]}"
+  grep -qxF "主の発言: セッション $SID / uuid u1 — このエピックは任せる" "$POSTED-9"
+}
+
+@test "a child (EPIC_DENYLIST_FILE set) can only check and show; rewrites are refused with exit 2" {
+  children
+  dl init --epic 9 --repo o/r
+  cp "$DL/epic.txt" "$T/before"
+  n="$(cat "$POSTED-count")"
+  export EPIC_DENYLIST_FILE="$DL/o.r-5.txt"
+  run dl allow token-cap --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  [ "$status" -eq 2 ]
+  run dl allow token-cap --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -eq 2 ]
+  run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -eq 2 ]
+  run dl deny pr-risk --epic 9 --repo o/r
+  [ "$status" -eq 2 ]
+  run dl init --epic 9 --repo o/r --preset delegate
+  [ "$status" -eq 2 ]
+  run dl copy --epic 9 --repo o/r --child 5
+  [ "$status" -eq 2 ]
+  run dl post --epic 9 --repo o/r
+  [ "$status" -eq 2 ]
+  DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/presets" run bash "$SCRIPT" allow add-child --standing "${SAID[@]}"
+  [ "$status" -eq 2 ]
+  [ ! -e "$T/presets" ]
+  cmp -s "$DL/epic.txt" "$T/before"
+  [ ! -e "$DL/o.r-5.allow" ]
+  [ "$(cat "$POSTED-count")" = "$n" ]
+  # 読むのはできる
+  run dl check token-cap
+  [ "$status" -eq 1 ]
+  run dl show --epic 9 --repo o/r --child 5
+  [ "$status" -eq 0 ]
 }
 
 @test "deny: without --child puts the item back and drops every child's allowance of it" {
@@ -210,7 +284,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   grep -q '^親の一覧: production、money、' "${POSTED}-9"
   dl allow pr-risk --epic 9 --repo o/r --child 5 "${SAID[@]}"
   dl allow sanctuary --epic 9 --repo o/r --child 6 --target a/b.md "${SAID[@]}"
-  grep -qx '主の発言: セッション s1 / uuid u1 — このエピックは任せる' "${POSTED}-9"
+  grep -qx "主の発言: セッション $SID / uuid u1 — このエピックは任せる" "${POSTED}-9"
   grep -qx '変更: allow sanctuary --child #6 --target a/b.md' "${POSTED}-9"
   grep -qx '子ごとの許し:' "${POSTED}-9"
   grep -qx -- '- 子 #5: pr-risk' "${POSTED}-9"
@@ -253,7 +327,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$status" -eq 0 ]
   [ -f "$T/presets/default.txt" ]
   ! awk -F'\t' '!/^#/ && $1 == "add-child" { f = 1 } END { exit !f }' "$T/presets/default.txt" || false
-  grep -q '^# .* allow add-child — 主の発言: セッション s1 / uuid u1' "$T/presets/default.txt"
+  grep -q "^# .* allow add-child — 主の発言: セッション $SID / uuid u1 — このエピックは任せる" "$T/presets/default.txt"
   dl init --epic 9 --repo o/r
   run dl check add-child --epic 9 --repo o/r
   [ "$status" -eq 0 ]

@@ -71,7 +71,7 @@ setup() {
   export PATH="$GUARD_BIN:$PATH"
   # 外の環境（並列起動された子のセッション）の値をテストに漏らさない
   unset EPIC_DISPATCH_PARENT_EPIC EPIC_STATE_LOCK_TIMEOUT EPIC_DISPATCH_LAUNCHER TMUX EPIC_DISPATCH_TIMEOUT
-  unset CLD_DEFAULT_ARGS CLAUDE_HARNESS_DEV_DIR EPIC_TEST_CHILD_COMPARISON
+  unset CLD_DEFAULT_ARGS CLAUDE_HARNESS_DEV_DIR EPIC_TEST_CHILD_COMPARISON EPIC_DENYLIST_FILE
   # 起動コマンドの既定の語は bin/cld の絶対パス（単一引用符で包む）
   CLD_Q="'${PLUGIN_DIR}/bin/cld'"
   # 既存の launch のテストが上限に当たらないよう大きくする（上限のテストだけで上書き・unset する）。
