@@ -495,6 +495,18 @@ add_channel() { add_channel_raw "<channel $1>"$'\n'"$2"$'\n'"</channel>" "${3:-$
   [ "$status" -eq 1 ]
 }
 
+@test "owner-reply #1125: a malformed OWNER_REPLY_CHANNEL_SENDERS gives exit 2 in both usages" {
+  add '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"56c1ea83-9220-4d69-95bf-37f878ddcc94","timestamp":"2026-10-15T08:32:56.042Z","message":{"role":"user","content":"1034は許容"}}'
+  for v in "531" "plugin:discord:discord=" "a=b=c"; do
+    export OWNER_REPLY_CHANNEL_SENDERS="$v"
+    run_check "$SID" "許容"
+    [ "$status" -eq 2 ] || { echo "default value=[$v] status=$status"; return 1; }
+    [[ "$output" == *"OWNER_REPLY_CHANNEL_SENDERS"* ]] || return 1
+    run_check --locate "$SID" "許容"
+    [ "$status" -eq 2 ] || { echo "locate value=[$v] status=$status"; return 1; }
+  done
+}
+
 @test "owner-reply #1125: interactive owner lines are judged as before with the setting present" {
   export OWNER_REPLY_CHANNEL_SENDERS="plugin:discord:discord=531"
   add '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"timestamp":"2026-10-07T01:00:00.000Z","message":{"role":"user","content":"許容する。進めて"}}'
@@ -587,6 +599,17 @@ add_queued() {  # $1 = attachment の JSON（空なら人の入力の形 QC_ATT�
   local att="$1"
   [ -n "$att" ] || att="$QC_ATT"
   add '{"type":"attachment","isSidechain":false'"${2:-}"',"uuid":"'"$QC_UUID"'","timestamp":"2026-12-05T01:00:06.000Z","attachment":'"$att"'}'
+}
+
+@test "owner-reply #1955: a queued_command attachment line is counted as the owner's message in both usages" {
+  add_queue_ops
+  add_queued
+  run_check "$SID" "判断は親がなるべくやって"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"MATCH: 2026-12-05T01:00:06.000Z 判断は親がなるべくやって"* ]] || return 1
+  run_check --locate "$SID" "判断は親がなるべくやって"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"MATCH: 2026-12-05T01:00:06.000Z $QC_UUID 判断は親がなるべくやって"* ]] || return 1
 }
 
 @test "owner-reply #1955: a queued_command line that is not the owner's typed prompt is not counted" {
