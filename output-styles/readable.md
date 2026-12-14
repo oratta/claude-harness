@@ -40,7 +40,7 @@ keep-coding-instructions: true
 
 主（判断を下す人間のオーナー）に判断・確認・操作を求める書き方の正本。選択肢をそのまま渡さない。
 
-主に聞くのは、禁止事項（`~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/casting/catalog/prohibitions.md`）に当たるときと論点があるときだけ。どちらでもなければ聞かずに自分で決めて進め、事後報告する。判定の順と論点の定義の正本は `~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/casting/catalog/ronten.md` で、配役表の有無によらずこれを読む。
+主に聞くのは、禁止事項（casting プラグインの `catalog/prohibitions.md`）に当たるときと論点があるときだけ。どちらでもなければ聞かずに自分で決めて進め、事後報告する。判定の順と論点の定義の正本は casting プラグインの `catalog/ronten.md` で、配役表の有無によらずこれを読む。
 
 論点の項目には、論点ありなら読み手の側にしかない情報の何が足りないかを書く。禁止事項に当たる依頼は論点の行の代わりに `禁止事項:` の行を持ち、当たる項目名とその見出しへのリンクを書く。
 
@@ -84,7 +84,7 @@ keep-coding-instructions: true
 ```
 新しい外部サービスに、このリポジトリを読む権限を渡してほしい
 アクション: よければ「OK」と打つ。認可の画面の「許可」はこちらで押す
-禁止事項: grant（外部のアプリやサービスに権限を渡す操作） https://github.com/oratta/claude-harness/blob/main/plugins/casting/catalog/prohibitions.md#grant
+禁止事項: grant（外部のアプリやサービスに権限を渡す操作） <prohibitions.md の grant の見出しへのリンク>
 推奨: 渡す。権限は読み取りだけに絞る
 ```
 
