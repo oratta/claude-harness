@@ -55,7 +55,7 @@
 
 前提を既存 `wait` の位置引数（別リポジトリは `owner/repo#N`）で見張る。エピック外の前提は子として起動せず、その `closed` は依存再評価だけに使い、子のマージ報告・notify-closed / reap に回さない。依存待ちが残る間は、動く子・片付け待ちが 0 件でも `clear` せず見張り続ける（下の 3・4・7・待ちの終了条件・完了時の片付けより優先）。
 
-手順 4 の closed 後と手順 7 の復元時に依存と保存した再開条件を読み直し、全て解けた未起動の子（承認待ちの子は除く）は `launch`、既存 worktree の子は `scripts/epic-dispatch.sh reply --relaunch --as parent <epic> <child> '<依存先の完了と保存した再開手順>'` で起こす。`skipped` を再起動成功とせず、`relaunched <N>` と送信結果（`/develop #<子>`・続行指示）を確認して動いている子へ戻す。`not_planned` は手順 4 の見送りで後続を起こさず報告し、依存を読めなければ未解消とする。再起動の `failed` / `not-stopped` は手順 6 のエラー経路で報告し、終了記録を保持して原因と次の操作を残す。
+手順 4 の closed 後と手順 7 の復元時に依存と保存した再開条件を読み直し、全て解けた未起動の子（承認待ちの子は除く）は `launch`、既存 worktree の子は `scripts/epic-dispatch.sh reply --relaunch --as parent <epic> <child> '<依存先の完了と保存した再開手順>'` で起こす。`skipped` を再起動成功とせず、`relaunched <N>` と送信結果（`/develop #<子>`・続行指示）を確認して動いている子へ戻す（主が子のタブで再開済みの子は起動し直されず今の端末へ送られて `sent <N>`、送る段の失敗は `skipped <N> busy` で、どちらも動いている子に残し、busy なら次の止まりで送り直す）。`not_planned` は手順 4 の見送りで後続を起こさず報告し、依存を読めなければ未解消とする。再起動の `failed` は手順 6 のエラー経路で報告し、終了記録を保持して原因と次の操作を残す。
 
 **clear の扱い**（手順 3・4・7 と完了時に共通）: エピックの状態ディレクトリを消す。`cleared`・`none` は何もせず、exit 1 は stderr を添えて主に報告する。エピックを閉じるのは待たない。
 
@@ -66,7 +66,7 @@
 | サブコマンド | 進む | 止まって主に報告する |
 |---|---|---|
 | `launch` | `launched`・`skipped`・`deferred` | `failed`（手順 6）、exit 1 で `failed` の行が無いとき |
-| `reply` | `sent`・`relaunched`・`skipped <N> not-stopped`（手順 6） | `failed` |
+| `reply` | `sent`・`relaunched`・`skipped <N> busy`（手順 2 に戻り、次の止まりで送り直す） | `failed` |
 | `notify-closed` | `notified`・`skipped`・`unrecorded`（エピックに 1 行を残す） | `failed` |
 | `wait` | `closed`・`done`・`unrecorded`・`timeout`（手順 5）・`split-merged`（手順 10） | `stopped`（手順 8）・`owner-away`（`references/epic-stop.md` の owner-away の節）・`expired`（手順 9）・`error` |
 | `reap` | `reaped`・`gone`・`kept`（手順 3 で本体が確かめる） | exit 1 |
