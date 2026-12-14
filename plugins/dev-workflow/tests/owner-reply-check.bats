@@ -339,33 +339,6 @@ run_check() { run bash "$SCRIPT" "$@"; }
   [ "$status" -eq 2 ]
 }
 
-# ---- --relayed
-# 停止の記録の作成日時 07:00、親の報告 07:34（URL あり）、圧縮の要約 08:00、主の答え 08:32 の並び
-
-STOP_AT="2026-10-15T07:00:00Z"
-STOP_URL="https://github.com/oratta/claude-harness/issues/1034#issuecomment-1111111111"
-OWNER_UUID="56c1ea83-9220-4d69-95bf-37f878ddcc94"
-
-add_report() {  # $1 = timestamp, $2 = sidechain(true/false)
-  add '{"type":"assistant","isSidechain":'"${2:-false}"',"uuid":"33333333-3333-4333-8333-33333333333'"${3:-3}"'","timestamp":"'"$1"'","message":{"role":"assistant","content":[{"type":"text","text":"子 #1034 が主の許容を待って止まった。停止の記録: '"$STOP_URL"'"}]}}'
-}
-add_summary() {
-  add '{"type":"user","isSidechain":false,"isCompactSummary":true,"isVisibleInTranscriptOnly":true,"uuid":"44444444-4444-4444-8444-444444444444","timestamp":"2026-10-15T08:00:00.000Z","message":{"role":"user","content":"This session is being continued from a previous conversation. 1034は許容"}}'
-}
-add_owner() {  # $1 = timestamp
-  add '{"parentUuid":"346795f5-2475-4a44-a047-a8ac29560b91","isSidechain":false,"type":"user","message":{"role":"user","content":"1034は許容"},"uuid":"'"$OWNER_UUID"'","timestamp":"'"${1:-2026-10-15T08:32:56.042Z}"'","origin":{"kind":"human"},"promptSource":"typed"}'
-}
-
-relayed_not_owner() {  # $1 = the line to point at (uuid 55555555-...)
-  add_report "2026-10-15T07:34:00.000Z"
-  add "$1"
-  run_check --relayed "$SID" "55555555-5555-4555-8555-555555555555" "$STOP_AT" "$STOP_URL"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"REASON=not-owner"* ]] || return 1
-  [[ "$output" == *"MATCHES=0"* ]] || return 1
-}
-
-# 結び付けは「URL を書いた最後の親の発言」と主の発言のあいだに別の主の発言が無いときだけ（P4-F1）
 # ---- チャンネル経由の発言（issue #1125）
 # 行の形は 2026-10-20 時点の実物（Discord の公式プラグイン経由）から抜いたもの。isMeta は true で残る。
 # spec: dev-workflow-owner-reply-check「チャンネル経由の発言は、許可された送信者のものだけを主の発言として数える」
