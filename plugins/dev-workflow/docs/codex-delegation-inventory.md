@@ -27,7 +27,6 @@ Codex を呼ぶ、または呼び方を書いている手順書・スクリプ�
 | `plugins/dev-workflow/docs/codex-develop.md` | 手動で Codex 経路を試す人向けの使い方 | 移行済み |
 | `plugins/dev-workflow/references/codex-trial-start.md` | 単発とエピックの子が共有する開始時の照合・委譲手順 | 移行済み |
 | `plugins/dev-workflow/references/codex-develop-exceptions.md` | Claude 固定の例外の扱い。全部 Codex の構成の画面確認役は `codex-worker.py run` を前景で起こして結果を読む（#2122）。引き継ぎ判定・論点なし確認の判定役も同じく Codex の読み取り専用の判定役で起こす（#2123） | 移行済み |
-| `plugins/dev-workflow/skills/develop/references/gate-result.md` | G の Status を受けた本体の動き。`needs-carryover-judge`・`needs-no-point-check` で全部 Codex の構成のときは、判定役を `codex-worker.py run` で起こす（#2123） | 移行済み |
 | `plugins/dev-workflow/docs/codex-hook-inventory.md` | Claude hook の Codex 向け分類と対象別の未確認状態。起動は行わない | 言及のみ |
 | `plugins/dev-workflow/scripts/CODEX-WORKER.md` | 前景コマンド `codex-worker.py run` の使い方 | 移行済み |
 | `plugins/dev-workflow/skills/develop/references/pr-token-budget.md` | Codex 委譲前のトークン計測と消費記録の規約 | 言及のみ |
