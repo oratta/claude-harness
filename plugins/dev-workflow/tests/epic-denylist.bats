@@ -1,0 +1,275 @@
+#!/usr/bin/env bats
+# エピックごとの禁止の一覧（epic-denylist.sh）。親が状態ディレクトリに一覧を作り、子ごとのコピーを配り、
+# 主の発言を受けて書き換え、子と G が check で確かめる。書き換えるたびにエピックに `禁止の一覧` のコメントを足す。
+# gh はスタブにし、投稿の本文は posted-<番号> に、呼ばれた引数は $CALLS に残す。
+# 後半は、エピックの外に残る聖域の個別の許し（主の直接の返事を直接の照合で確かめる形）の手順書の検査。
+#
+# 正本: specs/dev-workflow-epic-denylist.md。記録先: https://github.com/oratta/claude-harness/pull/2124
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  SCRIPT="$PLUGIN_DIR/scripts/epic-denylist.sh"
+  T="$BATS_TEST_TMPDIR"
+  export EPIC_STATE_ROOT="$T/state" CALLS="$T/calls" POSTED="$T/posted" GH_FAIL="$T/gh-fail"
+  : > "$CALLS"
+  mkdir -p "$T/bin" "$T/repo"
+  cat > "$T/bin/gh" <<'SH'
+#!/usr/bin/env bash
+echo "gh $*" >> "$CALLS"
+[ -f "$GH_FAIL" ] && exit 1
+if [ "$1 $2" = "issue comment" ]; then
+  n="$3"; c=0; [ -f "${POSTED}-count" ] && c="$(cat "${POSTED}-count")"; c=$((c + 1)); echo "$c" > "${POSTED}-count"
+  while [ $# -gt 0 ]; do [ "$1" = "--body" ] && printf '%s' "$2" > "${POSTED}-${n}"; shift; done
+  echo "https://github.com/o/r/issues/${n}#issuecomment-${c}"
+fi
+SH
+  chmod +x "$T/bin/gh"
+  export PATH="$T/bin:$PATH"
+  unset EPIC_DENYLIST_FILE DEV_WORKFLOW_DENYLIST_PRESET_DIR
+  DL="$EPIC_STATE_ROOT/o.r-9/denylist"
+  SAID=(--said "このエピックは任せる" --where "セッション s1 / uuid u1")
+  REF="$PLUGIN_DIR/skills/develop/references"
+  DECL="$PLUGIN_DIR/skills/pr-review-gate/declarations.md"
+}
+
+dl() { (cd "$T/repo" && bash "$SCRIPT" "$@"); }
+
+# 子 5 と 6 の状態の記録を置く（中身は読まない。ファイル名で子を見つける）
+children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.r-9/o.r-5.json"; echo '{}' > "$EPIC_STATE_ROOT/o.r-9/o.r-6.json"; }
+
+@test "init: creates the parent list from the default preset in the state directory, not in the repository" {
+  run dl init --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  [ -f "$DL/epic.txt" ]
+  for i in production money external irreversible owner-only sanctuary pr-risk pr-merge token-cap review-narrow policy add-child; do
+    awk -F'\t' -v k="$i" '$1 == k { f = 1 } END { exit !f }' "$DL/epic.txt"
+  done
+  [ "$(cat "$DL/preset")" = default ]
+  [ -z "$(ls -A "$T/repo")" ]
+  # 2 回目は作り直さない
+  run dl init --epic 9 --repo o/r --preset delegate
+  [ "$status" -eq 0 ]
+  [[ "$output" == exists* ]]
+  [ "$(cat "$DL/preset")" = default ]
+}
+
+@test "init: lines are <id><TAB><description> and lines starting with # are not read" {
+  dl init --epic 9 --repo o/r
+  ! grep -v '^#' "$DL/epic.txt" | grep -qv $'^[a-z-]*\t.' || false
+  printf '# pr-risk\tコメント\n' >> "$DL/epic.txt"
+  awk -F'\t' '$1 == "pr-risk"' "$DL/epic.txt" >/dev/null
+  dl allow pr-risk --epic 9 --repo o/r "${SAID[@]}"
+  run dl check pr-risk --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+}
+
+@test "preset delegate: the parent list becomes the six items only and needs the owner's words" {
+  dl init --epic 9 --repo o/r
+  run dl preset delegate --epic 9 --repo o/r
+  [ "$status" -eq 2 ]
+  run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -vc '^#' "$DL/epic.txt")" -eq 6 ]
+  run dl check pr-risk --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  run dl check money --epic 9 --repo o/r
+  [ "$status" -eq 1 ]
+  run dl preset nosuch --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -eq 2 ]
+}
+
+@test "allow: without --child removes the item from the parent list and every child copy" {
+  children
+  dl init --epic 9 --repo o/r
+  [ -f "$DL/o.r-5.txt" ] && [ -f "$DL/o.r-6.txt" ]
+  dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
+  run dl check pr-merge --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-merge
+  [ "$status" -eq 0 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check pr-merge
+  [ "$status" -eq 0 ]
+}
+
+@test "allow --child: only that child's copy loses the item, and a later preset keeps it" {
+  children
+  dl init --epic 9 --repo o/r
+  dl allow pr-risk --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 0 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 1 ]
+  run dl check pr-risk --epic 9 --repo o/r --child 5
+  [ "$status" -eq 0 ]
+  run dl check pr-risk --epic 9 --repo o/r
+  [ "$status" -eq 1 ]
+  # 親の一覧を書き換えても子ごとの許しは当て直される
+  dl preset default --epic 9 --repo o/r "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 0 ]
+}
+
+@test "allow --target: the item stays and only check with the same target is allowed" {
+  children
+  dl init --epic 9 --repo o/r
+  dl allow sanctuary --epic 9 --repo o/r --child 5 --target plugins/x/hooks.json "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check sanctuary --target plugins/x/hooks.json
+  [ "$status" -eq 0 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check sanctuary --target plugins/x/other.json
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check sanctuary
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check sanctuary --target plugins/x/hooks.json
+  [ "$status" -eq 1 ]
+}
+
+@test "allow sanctuary needs --child (exit 2, nothing written)" {
+  dl init --epic 9 --repo o/r
+  before="$(cat "$DL/epic.txt")"
+  run dl allow sanctuary --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -eq 2 ]
+  run dl allow sanctuary --epic 9 --repo o/r --target a.md "${SAID[@]}"
+  [ "$status" -eq 2 ]
+  [ "$(cat "$DL/epic.txt")" = "$before" ]
+}
+
+@test "allow without --said or --where is a usage error" {
+  dl init --epic 9 --repo o/r
+  run dl allow pr-risk --epic 9 --repo o/r --said "任せる"
+  [ "$status" -eq 2 ]
+  run dl check pr-risk --epic 9 --repo o/r
+  [ "$status" -eq 1 ]
+}
+
+@test "deny: without --child puts the item back and drops every child's allowance of it" {
+  children
+  dl init --epic 9 --repo o/r
+  dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  dl allow sanctuary --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  dl allow pr-risk --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  run dl deny pr-risk --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  run dl check pr-risk --epic 9 --repo o/r
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check sanctuary
+  [ "$status" -eq 0 ]
+  # --child はその子の許しだけ戻す
+  dl deny sanctuary --epic 9 --repo o/r --child 5
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check sanctuary
+  [ "$status" -eq 1 ]
+}
+
+@test "check: exit 0 allowed, 1 denied or no file or unset EPIC_DENYLIST_FILE, 2 unknown item" {
+  dl init --epic 9 --repo o/r
+  run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$T/none.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$DL/epic.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$DL/epic.txt" run bash "$SCRIPT" check nosuch
+  [ "$status" -eq 2 ]
+  run dl check pr-risk --epic 10 --repo o/r
+  [ "$status" -eq 1 ]
+  dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/epic.txt" run bash "$SCRIPT" check review-narrow
+  [ "$status" -eq 0 ]
+}
+
+@test "comment: every rewrite adds a new denylist comment and show prints its URL" {
+  children
+  run dl init --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  [ "$(head -1 "${POSTED}-9")" = "禁止の一覧" ]
+  grep -qx 'プリセット: default' "${POSTED}-9"
+  grep -qx '変更: init default' "${POSTED}-9"
+  grep -qx '主の発言: なし' "${POSTED}-9"
+  grep -qx '子ごとの許し: なし' "${POSTED}-9"
+  grep -q '^親の一覧: production、money、' "${POSTED}-9"
+  dl allow pr-risk --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  dl allow sanctuary --epic 9 --repo o/r --child 6 --target a/b.md "${SAID[@]}"
+  grep -qx '主の発言: セッション s1 / uuid u1 — このエピックは任せる' "${POSTED}-9"
+  grep -qx '変更: allow sanctuary --child #6 --target a/b.md' "${POSTED}-9"
+  grep -qx '子ごとの許し:' "${POSTED}-9"
+  grep -qx -- '- 子 #5: pr-risk' "${POSTED}-9"
+  grep -qx -- '- 子 #6: sanctuary a/b.md' "${POSTED}-9"
+  [ "$(cat "${POSTED}-count")" -eq 3 ]
+  run dl show --epic 9 --repo o/r
+  [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-3"* ]]
+  dl deny pr-risk --epic 9 --repo o/r
+  grep -qx '主の発言: なし' "${POSTED}-9"
+}
+
+@test "comment: a failed post keeps the files and exits 4, and post retries" {
+  dl init --epic 9 --repo o/r
+  touch "$GH_FAIL"
+  run dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -eq 4 ]
+  run dl check pr-merge --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  rm -f "$GH_FAIL"
+  run dl post --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  [ "$(head -1 "${POSTED}-9")" = "禁止の一覧" ]
+}
+
+@test "copy: writes one child's copy and prints its absolute path (used by epic-dispatch launch)" {
+  dl init --epic 9 --repo o/r
+  dl allow token-cap --epic 9 --repo o/r --child 7 "${SAID[@]}"
+  run dl copy --epic 9 --repo o/r --child 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$DL/o.r-7.txt" ]
+  EPIC_DENYLIST_FILE="$output" run bash "$SCRIPT" check token-cap
+  [ "$status" -eq 0 ]
+  run dl copy --epic 9 --repo o/r --child other/x#3
+  [ "$output" = "$DL/other.x-3.txt" ]
+}
+
+@test "--standing: removes the item from the owner's preset override, read before the bundled preset" {
+  export DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/presets"
+  run bash "$SCRIPT" allow add-child --standing "${SAID[@]}"
+  [ "$status" -eq 0 ]
+  [ -f "$T/presets/default.txt" ]
+  ! awk -F'\t' '!/^#/ && $1 == "add-child" { f = 1 } END { exit !f }' "$T/presets/default.txt" || false
+  grep -q '^# .* allow add-child — 主の発言: セッション s1 / uuid u1' "$T/presets/default.txt"
+  dl init --epic 9 --repo o/r
+  run dl check add-child --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  run dl check policy --epic 9 --repo o/r
+  [ "$status" -eq 1 ]
+}
+
+@test "--standing: refuses the six items and pr-risk, pr-merge, token-cap with exit 2" {
+  export DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/presets"
+  for i in production money external irreversible owner-only sanctuary pr-risk pr-merge token-cap; do
+    run bash "$SCRIPT" allow "$i" --standing "${SAID[@]}"
+    [ "$status" -eq 2 ]
+  done
+  [ ! -e "$T/presets/default.txt" ]
+}
+
+@test "--standing: unset, empty, or inside a git work tree exits 3 without writing" {
+  run bash "$SCRIPT" allow policy --standing "${SAID[@]}"
+  [ "$status" -eq 3 ]
+  DEV_WORKFLOW_DENYLIST_PRESET_DIR="" run bash "$SCRIPT" allow policy --standing "${SAID[@]}"
+  [ "$status" -eq 3 ]
+  git init -q "$T/wt"
+  DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/wt/presets" run bash "$SCRIPT" allow policy --standing "${SAID[@]}"
+  [ "$status" -eq 3 ]
+  [ ! -e "$T/wt/presets" ]
+}
+
+@test "outside an epic: the individually-allowed sanctuary file keeps the direct owner-reply-check form" {
+  # エピックの外では、主の直接の返事を直接の照合で確かめた行を残し、G はその値で照合し直す
+  sk="$(grep -F '本体・W・G が主に聞くのは' "$REF/owner-decisions.md")"
+  grep -qF '`owner-reply-check.sh <セッション ID> <原文>`' <<<"$sk"
+  grep -qF '`主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>`' <<<"$sk"
+  s="$(awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$DECL")"
+  ! grep -qF -- '--relayed' <<<"$s" || false
+  grep -qF '主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>' <<<"$s"
+  grep -qF '`owner-reply-check.sh <ID> <原文>`' <<<"$s"
+}

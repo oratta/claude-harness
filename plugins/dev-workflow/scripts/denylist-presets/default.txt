@@ -1,0 +1,15 @@
+# エピックの禁止の一覧のプリセット。1 行 1 項目で <項目 ID><TAB><説明>。# で始まる行は読まない。
+# 読み方の正本は skills/develop/references/epic-delegation.md。
+# default: 主が目の前にいる日（6 項目に、親が主に聞く 6 つを足したもの）。エピック開始時の既定
+production	本番に影響する操作（本番への配備・本番 DB の変更・マージで住人に自動配布される変更のマージ）
+money	お金が動く操作
+external	主の名義で外へ出す操作（作業中のリポジトリやエピックへの issue・PR は含まない。秘密情報の値を書くのは irreversible）
+irreversible	取り消せない操作（main への push・force push・データ削除・秘密情報を人前に出す・未コミットの作業や未マージのブランチを消す）
+owner-only	主の手でしかできない操作（パスワード・MFA・hook が止める破壊的な git 操作）
+sanctuary	聖域の変更（auto-merge 設定の SACRED の全体。--no-verify / --no-gpg-sign を含む）
+pr-risk	PR のリスク許容
+pr-merge	親が子の PR にマージの印を付ける
+token-cap	子の PR トークン上限を「子の PR トークン権限:」の天井より上へ上げる
+review-narrow	2 周目以降のレビュー指摘を受け入れ条件の外として外す
+policy	論点ありの方針の止まりと、周の終わりの「選び直しが要る」を決める
+add-child	途中で子を足して起動する
