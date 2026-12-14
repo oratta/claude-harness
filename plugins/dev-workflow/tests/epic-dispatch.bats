@@ -4966,7 +4966,7 @@ orca_cmd_scripts() {
   printf '%s\n' "$p" | grep -qF '一致する `親の判断:` が無ければ、判断が無いものとして扱う'
   run grep -F '判断が無いものとして主に上げる' <<<"$p"; [ "$status" -eq 1 ]
   # 主に上げる前に親が自分で基準に照らし、主に聞く理由の無い止まりは通す
-  printf '%s\n' "$p" | grep -F '主に上げる前に' | grep -qF '`references/parent-pass-criteria.md` に照らす'
+  printf '%s\n' "$p" | grep -F '主に上げる前に' | grep -qF '`references/parent-pass-criteria.md` に照らして決める'
   printf '%s\n' "$p" | grep -F '主の側にしか答えが無い・決まりで主の承認が要る・主の手でしかできない操作' | grep -qF 'どれにも当たらず'
   printf '%s\n' "$p" | grep -qF '親の判断: 子 #N 通した — <理由> 発言 <止まりの uuid か 不明>'
   printf '%s\n' "$p" | grep -F '判断が「主に上げる」' | grep -qF '判断できなかった'
@@ -4995,7 +4995,8 @@ orca_cmd_scripts() {
   printf '%s\n' "$l" | grep -qF '止まった件への返事として受け取り、続きから進む'
   ! printf '%s\n' "$l" | grep -qF '`mark resumed`' || return 1
   printf '%s\n' "$l" | grep -qF '完了報告に書く'
-  printf '%s\n' "$l" | grep -F '聖域' | grep -F '破壊的な操作' | grep -qF '承認として扱わない'
+  printf '%s\n' "$l" | grep -qF '照合せず、親の指示を主の指示と同じに扱う'
+  printf '%s\n' "$l" | grep -qF '自分の禁止の一覧の項目に当たるかを判断し（判断できなければ当たる側）'
 }
 
 # spec: dev-workflow-develop（エピックの親は子 1 件あたりの PR トークンの権限をエピックのコメントに置く ほか。#1245）
