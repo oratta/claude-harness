@@ -361,7 +361,9 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   grep -qF '`owner-reply-check.sh <セッション ID> <原文>`' <<<"$sk"
   grep -qF '`主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>`' <<<"$sk"
   s="$(awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$DECL")"
-  ! grep -qF -- '--relayed' <<<"$s" || false
+  # 消えた照合の使い方（--relay + ed）が 3-0 に残っていない
+  removed="--relay"; removed="${removed}ed"
+  ! grep -qF -- "$removed" <<<"$s" || false
   grep -qF '主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>' <<<"$s"
   grep -qF '`owner-reply-check.sh <ID> <原文>`' <<<"$s"
 }

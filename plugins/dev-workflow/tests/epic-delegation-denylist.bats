@@ -177,22 +177,25 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '聖域の範囲の外側' <<<"$prow"
 }
 
-@test "epic-stop: denylist delegation sends, records the reason and appends to decided-with-owner" {
-  p="$(grep -F -- '- **禁止の一覧の委任**' "$STOP")"
+@test "epic-stop: the parent checks the stop's item in the child's list, asks the owner only when denied, and allows before replying" {
+  p="$(grep -F '**禁止の一覧**（手順 8 の続き' "$STOP")"
   [ -n "$p" ]
-  grep -qF '委任で送った: 子 #<N> <停止の記録の URL> 委任の記録: <URL>' <<<"$p"
-  grep -qF '`理由: ' <<<"$p"
-  grep -qF 'reply --as parent' <<<"$p"
-  grep -F '`## 主と決めたこと`' <<<"$p" | grep -qF '日時'
-  grep -qF 'references/epic-delegation.md' <<<"$p"
+  grep -qF 'epic-denylist.sh check <項目> --epic <E> --child <N>' <<<"$p"
+  for h in '`禁止の一覧: <項目>（<操作>）`' '`PR のリスク許容: ` なら `pr-risk`' '`聖域の変更の承認: ` なら `sanctuary`' '`破壊的な git 操作の承認: ` なら `owner-only`' 'マージ待ちなら `pr-merge`' 'PR トークン上限なら `token-cap`'; do
+    grep -qF "$h" <<<"$p" || { echo "missing: $h"; return 1; }
+  done
+  grep -F -- '- **exit 0（許可）**' "$STOP" | grep -qF '主に上げず'
+  grep -F -- '- **exit 1（禁止）**' "$STOP" | grep -qF '主に上げる'
+  a="$(grep -F -- '- **主が答えたら**' "$STOP")"
+  grep -F 'epic-denylist.sh allow <項目> --epic <E> --child <N>' <<<"$a" | grep -qF 'reply --as owner'
+  grep -qF 'exit 2（主の発言が見つからない）' <<<"$a"
 }
 
-@test "epic: children added mid-run are launched under a denylist delegation" {
-  l="$(grep -F '委任で起動した:' "$REF/epic.md")"
+@test "epic: children added mid-run are launched when add-child is allowed and leave a parent-decision line" {
+  l="$(grep -F 'check add-child --epic <E>' "$REF/epic.md")"
   [ -n "$l" ]
-  grep -qF '`委任で起動した: 子 #<N> 委任の記録: <URL>`' <<<"$l"
-  grep -qF '`理由: ' <<<"$l"
-  grep -qF '`主の委任: 禁止の一覧`' <<<"$l"
+  grep -qF '`親の判断: 子 #<N> を起動した — ' <<<"$l"
+  grep -qF '禁止の一覧 <show が出すコメントの URL>' <<<"$l"
   # 既存の文は残す
   grep -qF '回している途中で足された子（範囲外の問題・ゲートの仕分け・子の停止から起票）は起票と依存の紐付けまでで止め' "$REF/epic.md"
 }
@@ -203,19 +206,20 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF 'PR のリスク許容なら `止まった理由:` を `PR のリスク許容: <主にしてほしいこと>` で始める' <<<"$l"
 }
 
-@test "child stop: a separate item receives denylist delegation replies" {
+@test "child stop: the parent's reply is treated like the owner's and only listed operations are checked" {
   [ "$(grep -cF -- '- **親から届いた返事**' "$CHILD")" -eq 1 ]
-  item="$(grep -F -- '- **禁止の一覧の委任の返事**' "$CHILD")"
-  [ -n "$item" ]
-  grep -qF '`主の委任: 禁止の一覧`' <<<"$item"
-  grep -F '6 行目' <<<"$item" | grep -qF '`--delegated-trigger <ID>'
-  grep -qF '`--delegated <ID>' <<<"$item"
-  grep -qF '論点ありのリスク許容' <<<"$item"
-  grep -qF '停止の記録に書いた操作だけ' <<<"$item"
+  item="$(grep -F -- '- **親から届いた返事**' "$CHILD")"
+  grep -qF 'どちらの頭でも照合せず、親の指示を主の指示と同じに扱う' <<<"$item"
+  grep -qF '止まらずに動いている今の端末へ届いたときも' <<<"$item"
+  c="$(grep -F -- '- **禁止の一覧で確かめる**' "$CHILD")"
+  [ -n "$c" ]
+  grep -qF 'epic-denylist.sh check <項目>' <<<"$c"
+  grep -qF '`EPIC_DENYLIST_FILE`' <<<"$c"
+  grep -qF '`一覧の確認: <項目> 許可（<show が出すコメントの URL>）`' <<<"$c"
+  grep -qF '打ち直さず' <<<"$c"
 }
 
 @test "sanctuary lists in the four files keep main's wording" {
-  grep -qF '聖域（`CLAUDE.md`・hooks・権限設定など）の変更や破壊的な操作の承認として扱わない' "$CHILD"
   row="$(grep -F '| 聖域でない |' "$PASS")"
   grep -qF '自己統治物件（`CLAUDE.md`・hooks・権限設定・`rules/`・常時注入の予算ファイル）' <<<"$row"
   ex="$(grep -F -- '- 聖域のファイルの変更' "$PASS")"
@@ -228,12 +232,14 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   done
 }
 
-@test "epic-stop: under a denylist delegation, sanctuary-change approval stops go to the owner" {
-  p="$(grep -F -- '- **禁止の一覧の委任**' "$STOP")"
+@test "epic-stop: a sanctuary handover for an epic child is allow sanctuary --child, and hook-stopped operations stay with the owner" {
+  p="$(grep -F -- '- **聖域の変更**' "$STOP")"
   [ -n "$p" ]
-  grep -F '`聖域の変更の承認: `' <<<"$p" | grep -F '6 に当たり' | grep -qF '主に上げる'
-  ! grep -qF '聖域の変更・破壊的な git 操作の止まりなら上の `進める` の返事' <<<"$p" || return 1
-  grep -qF '破壊的な git 操作の止まりなら上の `進める` の返事' <<<"$p"
+  grep -qF '`allow sanctuary --child <N>`' <<<"$p"
+  grep -qF '`聖域の委任:` の記録は投稿せず' <<<"$p"
+  h="$(grep -F -- '- **hook に止められた操作**' "$STOP")"
+  grep -qF '一覧で外れない' <<<"$h"
+  grep -qF '`!` で実行してほしい' <<<"$h"
 }
 
 @test "pass criteria: decided-with-owner section may ground a decision" {
@@ -252,22 +258,23 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '子が接頭辞を書き忘れた記録' <<<"$s"
 }
 
-@test "merge criteria: denylist marking is a separate paragraph and the old one is kept" {
-  grep -qF '論点ありの宣言や `リスク許容` の委任には、この手順は効かない' "$MERGE"
-  p="$(grep -F '**委任で印を付ける（禁止の一覧）**' "$MERGE")"
+@test "merge criteria: one denylist paragraph replaces the delegated marking paragraphs" {
+  p="$(grep -F '**禁止の一覧の確認**' "$MERGE")"
   [ -n "$p" ]
-  grep -qF '`主の委任: 禁止の一覧`' <<<"$p"
-  grep -qF '`親のマージ判断: 可`' <<<"$p"
-  grep -qF '住人への自動配布' <<<"$p"
-  grep -qF '`論点なしの確認: 通す`' <<<"$p"
-  grep -qF '「リスクなし」' <<<"$p"
-  grep -qF '宣言が論点ありで同じ HEAD の主の許容（委任で親を通して受けたものを含む）があるか' <<<"$p"
+  grep -qF '`default` の一覧には `pr-merge` があるので' <<<"$p"
+  grep -qF '`## 禁止の一覧の確認`' <<<"$p"
+  for gone in '**委任で印を付ける**' '**委任で印を付ける（禁止の一覧）**' '**聖域の委任の確認**' '## 聖域の委任の確認'; do
+    ! grep -qF -- "$gone" "$MERGE" || { echo "left: $gone"; return 1; }
+  done
 }
 
-@test "gate: the delegated authenticity check reads the denylist record" {
-  a="$GATE/stages/authenticity-delegated.md"
-  grep -F '`主の委任: 禁止の一覧`' "$a" | grep -qF '6 行目'
-  grep -F '`主の委任: 禁止の一覧`' "$a" | grep -qF '論点なし'
+@test "gate: the denylist form of the tolerance checks the child's pr-risk and other items" {
+  p="$GATE/stages/pass.md"
+  grep -qF 'epic-denylist.sh check pr-risk' "$p"
+  grep -qF '主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）' "$p"
+  grep -qF 'check sanctuary --target <パス>' "$p"
+  [ ! -e "$GATE/stages/authenticity-delegated.md" ]
+  [ ! -e "$GATE/stages/authenticity-relayed.md" ]
 }
 
 # ---- stop-judge.sh のスタブ試験 ----
@@ -371,7 +378,7 @@ judge() { PATH="$STUB_BIN:/usr/bin:/bin" "$PLUGIN_DIR/scripts/stop-judge.sh" "$@
 
 # ---- parent-merge-inputs.sh のスタブ試験 ----
 
-@test "merge inputs: a denylist delegation record is a candidate and the latest one wins" {
+@test "merge inputs: old delegation records are not read and the parent's denylist check lines are a section" {
   CFG="$BATS_TEST_TMPDIR/mcfg"; mkdir -p "$CFG" "$BATS_TEST_TMPDIR/mbin" "$BATS_TEST_TMPDIR/mrepo"
   export CFG TOP="$BATS_TEST_TMPDIR/mrepo"
   cat > "$BATS_TEST_TMPDIR/mbin/gh" <<'STUB'
@@ -392,15 +399,12 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/mbin/gh" "$BATS_TEST_TMPDIR/mbin/git"
   echo '{"body":"Refs #11","labels":[{"name":"human-merge"}],"state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main","statusCheckRollup":[{"conclusion":"SUCCESS"}]}' > "$CFG/pr"
   cat > "$CFG/epic-comments" <<'JSON'
-[{"body":"主の委任: 論点なしの止まり\nold-noquestion","html_url":"old-url","created_at":"2026-01-01T00:00:00Z","author_association":"OWNER"},
- {"body":"主の委任: 禁止の一覧\r\ndenylist-candidate","html_url":"deny-url","created_at":"2026-02-01T00:00:00Z","author_association":"OWNER"},
- {"body":"主の委任: リスク許容\nrisk-only","html_url":"risk-url","created_at":"2026-03-01T00:00:00Z","author_association":"OWNER"}]
+[{"body":"禁止の一覧\nold-record","html_url":"old-url","created_at":"2026-01-01T00:00:00Z","author_association":"OWNER"}]
 JSON
   printf '%s\n' '子の最後の全文' '止まった理由: PR のマージ待ち（human-merge）' > "$CFG/last"
-  run env PATH="$BATS_TEST_TMPDIR/mbin:$PATH" /bin/bash "$PLUGIN_DIR/scripts/parent-merge-inputs.sh" 400 'other/child#11' https://github.com/other/child/pull/99 --last-message "$CFG/last" --delegation-place '委任の確認の場所: セッション abc / uuid xyz / 記録 deny-url'
+  run env PATH="$BATS_TEST_TMPDIR/mbin:$PATH" /bin/bash "$PLUGIN_DIR/scripts/parent-merge-inputs.sh" 400 'other/child#11' https://github.com/other/child/pull/99 --last-message "$CFG/last" --denylist-check 'pr-merge: 許可（deny-url）'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [[ "$output" == *denylist-candidate* ]] || return 1
-  [[ "$output" == *deny-url* ]] || return 1
-  [[ "$output" != *old-noquestion* ]] || return 1
-  [[ "$output" != *risk-only* ]] || return 1
+  [[ "$output" == *"## 禁止の一覧の確認"* ]] || return 1
+  [[ "$output" == *"pr-merge: 許可（deny-url）"* ]] || return 1
+  [[ "$output" != *old-record* ]] || return 1
 }

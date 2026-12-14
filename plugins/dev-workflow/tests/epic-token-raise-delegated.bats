@@ -324,34 +324,35 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   grep -qF '親の見積もり直し:' <<<"$p"
   grep -qF '止まった回数とずれる' <<<"$p"
   grep -qF 'depleted' <<<"$p"
-  grep -qxF '決めた人: 親エピック #<E> の判断（主の委任の内。主の承認ではない）' "$f"
-  grep -qxF '委任: <委任の記録の URL>' "$f"
+  grep -qxF '決めた人: 親エピック #<E> の判断（禁止の一覧で token-cap が許された内。主の承認ではない）' "$f"
+  grep -qxF '委任: <最新の `禁止の一覧` のコメントの URL>' "$f"
 }
 
 @test "pr-token-delegated.md: the parent's delegated token cap procedure" {
   f="${PLUGIN_DIR}/skills/develop/references/pr-token-delegated.md"
   p="$(grep -F '**親の手順**' "$f")"
   [ -n "$p" ]
-  grep -qF '続ける。新しい上限 <見込み>（主の委任。<上限のコメントの URL>）' <<<"$p"
+  grep -qF '続ける。新しい上限 <見込み>（禁止の一覧。<上限のコメントの URL>）' <<<"$p"
   grep -qF '範囲外として閉じる。残りは <新しい issue の URL> に切り出した' <<<"$p"
-  grep -qF '委任で送った:' <<<"$p"
+  grep -qF '親の判断: 子 #<N> 通した' <<<"$p"
+  grep -qF 'check add-child' <<<"$p"
   grep -qF '1 回目と同じ返事' <<<"$p"
   grep -F 'exit 3' <<<"$p" | grep -qF '主に上げる'
 }
 
 @test "epic-stop.md, epic-delegation.md and epic-child-stop.md point to pr-token-delegated.md" {
   r="${PLUGIN_DIR}/skills/develop/references"
-  grep -F '**委任中の PR トークン上限の子**' "$r/epic-stop.md" | grep -qF 'references/pr-token-delegated.md'
+  grep -F '**一覧で許された PR トークン上限の子**' "$r/epic-stop.md" | grep -qF 'references/pr-token-delegated.md'
   ! grep -qF 'PR トークン上限の止まりは今の手順のまま' "$r/epic-delegation.md" || return 1
   grep -qF 'references/pr-token-delegated.md' "$r/epic-delegation.md"
-  grep -F '続ける。新しい上限 <X>（主の委任。<上限のコメントの URL>）' "$r/epic-child-stop.md" | grep -qF 'references/pr-token-delegated.md'
+  grep -F '続ける。新しい上限 <X>（禁止の一覧。<上限のコメントの URL>）' "$r/epic-child-stop.md" | grep -qF 'references/pr-token-delegated.md'
 }
 
 @test "pr-token-delegated.md: the child accepts the delegated raise reply" {
   f="${PLUGIN_DIR}/skills/develop/references/pr-token-delegated.md"
   p="$(grep -F '**子の受け方**' "$f")"
   [ -n "$p" ]
-  grep -qF '続ける。新しい上限 <X>（主の委任。<上限のコメントの URL>）' <<<"$p"
+  grep -qF '続ける。新しい上限 <X>（禁止の一覧。<上限のコメントの URL>）' <<<"$p"
   grep -qF '`委任:` の行' <<<"$p"
   grep -qF '範囲外として閉じる' <<<"$p"
 }
