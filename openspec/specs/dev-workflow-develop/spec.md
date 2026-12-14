@@ -2226,9 +2226,9 @@ profile と旧 account/model の両方が無指定なら、各 canonical phase �
 | Claude 実行不能、Codex 有効かつ代表の余裕が 0 以上 | `codex-standard` | `claude-cli-unavailable` | Codex |
 | Claude 実行可能、Codex が設定でオフ | `claude-default` | `codex-off` | Claude |
 | Codex の余裕が欠測 | `claude-default` | `codex-headroom-unavailable` | Claude |
-| Claude の余裕が欠測 | `codex-standard` | `claude-headroom-unavailable` | Claude |
+| Claude の余裕が欠測 | `codex-standard` | `claude-headroom-unavailable` | Codex |
 | Claude だけ余りそう | `claude-default` | `only-claude-likely-spare` | Claude |
-| Codex だけ余りそう | `codex-standard` | `only-codex-likely-spare` | Claude |
+| Codex だけ余りそう | `codex-standard` | `only-codex-likely-spare` | Codex |
 | 両方余りそう、またはどちらも余らなそう | `claude-write-codex-review` | `providers-have-same-spare-outlook` | Claude |
 
 Claude が実行不能で Codex がオフ・未登録・欠測・負の場合は `blocked`・exit 2 で停止し、依頼ファイルを作ってはならない（MUST NOT）。Claude が実行可能で Codex がオフの場合は Codex の使用量を取得してはならない（MUST NOT）。
@@ -2237,7 +2237,7 @@ Claude が実行不能で Codex がオフ・未登録・欠測・負の場合は
 
 **守備範囲（倍率と週次使用量）**: `DEVELOP_SPARE_PACE_MULTIPLIER` は未設定・空白なら `1.3`、明示値は 1 以上の有限数とする。不正なら設定名を含む `blocked`・exit 2 で停止する。週次使用量の欠測は表に従う。たとえば代表 Codex の余裕が欠測で Claude が実行可能なら `claude-default` で続行する。入力元の異常を網羅的に検出することは範囲外とする。自動選択は旧 `DEVELOP_ALL_CODEX_MIN_MARGIN_PCT` を読まず、明示 profile と旧 account/model は自動選択用の倍率と使用量を読まない。
 
-通常の `gate` で自動選択が `codex-standard` となり Claude が実行可能なら、格の解決に入る前に `claude-default` の実装役の entry を使わなければならない（MUST）。選択証跡には表で選んだ構成と理由を載せ、executor と account は実際の解決結果を記録する。明示 profile と旧 account/model のゲート役は指定済みの実行先に従う。
+通常の `gate` は、自動選択が `codex-standard` で Claude が実行可能でも、選んだ構成の実装役の entry（代表 Codex account）に解決しなければならない（MUST）。Claude の構成に上書きしてはならない（MUST NOT）。選択証跡には表で選んだ構成と理由を載せ、executor と account は実際の解決結果を記録する。明示 profile と旧 account/model のゲート役は指定済みの実行先に従う。
 
 #### Scenario: 既定倍率で週次使用ペースを比較する
 - **WHEN** Claude が実行可能で Codex が有効な自動選択に既定倍率 `1.3` と次の週次データを使う。
@@ -2269,9 +2269,13 @@ Claude が実行不能で Codex がオフ・未登録・欠測・負の場合は
 - **WHEN** `DEVELOP_ALL_CODEX_MIN_MARGIN_PCT` に値を指定し、`DEVELOP_SPARE_PACE_MULTIPLIER` は設定しない。
 - **THEN** 旧設定の値によらず既定倍率 `1.3` で選ぶ。
 
-#### Scenario: Claude が使えるとき通常ゲートを Claude に解決する
+#### Scenario: Claude が使えても全部 Codex の構成の通常ゲートは Codex に解決する
 - **WHEN** Claude が実行可能で、Codex だけ余りそうか、Claude の余裕が欠測で、自動選択が `codex-standard` になる。
-- **THEN** 同じ構成と理由を記録したうえで、通常の `gate` は `agent-required`・Claude `current` を返し、`implement` は代表 Codex account に解決する。
+- **THEN** 同じ構成と理由を記録したうえで、通常の `gate` は `implement` と同じ代表 Codex account に解決し、`request-written` を返す。
+
+#### Scenario: Claude を使う構成の通常ゲートは Claude に解決する
+- **WHEN** 自動選択が `claude-default` か `claude-write-codex-review` になる。
+- **THEN** 通常の `gate` は実装役の entry の Claude で `agent-required`・account `current` を返す。
 
 #### Scenario: CLI 不在時の通常ゲート
 - **WHEN** CLI が必要な本体で claude が PATH に無く、Codex が有効で代表 margin が 0 以上のときに自動選択する。
@@ -4092,7 +4096,7 @@ develop を呼んでいたと判定したとき、スクリプトは stdout に 
 
 ### Requirement: G の needs-carryover-judge を受けた本体の動き
 
-本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に引き継ぎ判定の依頼を渡さなければならない（MUST）。Claude を使わない構成で起動不可なら、判定役を起こさず、既存書式の `引き継ぎ判定: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では判定役 2 種を起動せず主への確認に回し、画面確認役は Codex で起こす」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
+本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に引き継ぎ判定の依頼を渡さなければならない（MUST）。request が `request-written`（Claude を使わない構成）を返したら、Claude の判定役の代わりに `codex-worker.py run` で Codex の判定役を起こし、結果を同じ書式で PR に代理投稿しなければならない（MUST）。request が起動不可（claude が使えない Claude の構成、回し直し先が無いとき）なら、判定役を起こさず、既存書式の `引き継ぎ判定: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では判定役 2 種と画面確認役を Codex で起こす」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
 
 `skills/develop/references/gate-result.md` は、SKILL.md の (4) の Status 表から必読にされ、G の Status `needs-carryover-judge` を受けた本体の動きを書かなければならない（MUST）: 本体は PR トークン上限を測ってから、pr-review-gate の `stages/carryover-judge.md` 手順 3-c の依頼の書き方で `subagent_type: dev-workflow:decider`・`model: opus` の判定役を起こし、判定の記録を PR に代理投稿し、判定と記録の URL を渡して合格処理の G を新しく起こさなければならない（MUST）。`SHARED_BUDGET_MODE=depleted` のときは判定役を起こさず、3-c の書式の `引き継ぎ判定: 判断できない` の記録を投稿して同じく合格処理の G を起こす（MUST）。本体は判定を受けて自分で宣言を投稿したり、ラベルを付けたり、主に聞いたりしてはならない（MUST NOT。引き継ぐか主に聞くかは合格処理の G が決める）。ただし、判定を受けて起こした合格処理の G が同じ前 HEAD・新しい HEAD・根拠ファイルの組で再び `needs-carryover-judge` を返したときは、判定役を起こし直してはならず（MUST NOT）、投稿した記録の URL を添えて主に聞かなければならない（MUST）。
 
@@ -4111,13 +4115,13 @@ develop を呼んでいたと判定したとき、スクリプトは stdout に 
 - **WHEN** 本体が判定の記録を投稿して起こした合格処理の G が、同じ前 HEAD・新しい HEAD・根拠ファイルの組で再び `needs-carryover-judge` を返す
 - **THEN** 本体は判定役を起こし直さず、投稿した記録の URL を添えて主に聞く
 
-#### Scenario: Claude を使わない構成では判定役を起こさず G に戻す
+#### Scenario: Claude を使わない構成では Codex の判定役を起こす
 - **WHEN** codex-standard で G が `needs-carryover-judge` を返す
-- **THEN** 本体は同じ指定で request を通し、起動不可を受けて判定役を起こさず、`引き継ぎ判定: 判断できない` と理由を PR に投稿する。その URL を渡して合格処理の G を新しく起こし、主への確認は G が扱う
+- **THEN** 本体は同じ指定で request を通し、返った依頼を `codex-worker.py run` で起こして結果を PR に代理投稿する。worker の失敗や 1 行目が書式に当たらない返答は `引き継ぎ判定: 判断できない` と理由を投稿する。その URL を渡して合格処理の G を新しく起こし、主への確認は G が扱う
 
 ### Requirement: モデルの表に引き継ぎの判定役の行がある
 
-`skills/develop/SKILL.md` の「モデル」節の表は、引き継ぎの判定役の行を持たなければならない（MUST）。行は、種別が `dev-workflow:decider`、モデルが `opus` で残量モードによって上げも下げもしないこと、`SHARED_BUDGET_MODE=depleted` のときは起こさず主に聞く側に倒すことを書かなければならない（MUST）。
+`skills/develop/SKILL.md` の「モデル」節の表は、引き継ぎの判定役の行を持たなければならない（MUST）。行は、Claude を使う構成では種別が `dev-workflow:decider`、Claude を使わない構成では Codex の読み取り専用の判定役で起こすこと（四象限どおりの側で起こす）、モデルが上位（Claude は `opus`）で残量モードによって上げも下げもしないこと、`SHARED_BUDGET_MODE=depleted` のときは起こさず主に聞く側に倒すことを書かなければならない（MUST）。
 
 #### Scenario: モデルの表を読む
 
@@ -5649,7 +5653,7 @@ SKILL.md「モデル」節は、失敗ループで起動・再開を扱う前に
 
 ### Requirement: G の needs-no-point-check を受けた本体の動き
 
-本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に論点なし確認の依頼を渡さなければならない（MUST）。Claude を使わない構成で起動不可なら、判定役を起こさず、既存書式の `論点なしの確認: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では判定役 2 種を起動せず主への確認に回し、画面確認役は Codex で起こす」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
+本体は判定役の起動前に、開始時と同じ実行先指定・account-home を付けて `codex-develop.py request` に論点なし確認の依頼を渡さなければならない（MUST）。request が `request-written`（Claude を使わない構成）を返したら、Claude の判定役の代わりに `codex-worker.py run` で Codex の判定役を起こし、結果を同じ書式で PR に代理投稿しなければならない（MUST）。request が起動不可（claude が使えない Claude の構成、回し直し先が無いとき）なら、判定役を起こさず、既存書式の `論点なしの確認: 判断できない` と非起動の理由を PR に代理投稿し、その URL を渡して合格処理の G を新しく起こさなければならない（MUST）。主への確認は G の既存手順に従う。分類・非起動の守備範囲は `manual-codex-develop` の要件「Claude を使わない構成では判定役 2 種と画面確認役を Codex で起こす」に従う。以下の通常起動の義務は、request が起動を許可し、共有枠が depleted でない場合に適用する。同じ組での再要求に起こし直さない規則と depleted 時の非起動は維持する。
 
 `skills/develop/references/gate-result.md` は、SKILL.md の (4) の Status 表から必読にされ、G の Status `needs-no-point-check` を受けた本体の動きを書かなければならない（MUST）: 本体は PR トークン上限を測ってから、`subagent_type: dev-workflow:decider`・`model: opus` の決める役を起こし、宣言の本文と PR の差分だけを渡して論点なしかを判定させ、dev-workflow-pr-review-gate の要件「論点なしの確認の記録を PR に残す」の形の記録を PR に投稿し、記録の URL を渡して合格処理の G を新しく起こさなければならない（MUST）。`SHARED_BUDGET_MODE=depleted` のときは決める役を起こさず、`論点なしの確認: 判断できない` の記録を投稿して同じく合格処理の G を起こす（MUST）。
 
@@ -5673,13 +5677,13 @@ SKILL.md「モデル」節は、失敗ループで起動・再開を扱う前に
 - **WHEN** 本体が記録を投稿して起こした合格処理の G が、同じ宣言の URL と同じ HEAD で再び `needs-no-point-check` を返す
 - **THEN** 本体は決める役を起こし直さず、投稿した記録の URL を添えて主に聞く
 
-#### Scenario: Claude を使わない構成では判定役を起こさず G に戻す
+#### Scenario: Claude を使わない構成では Codex の判定役を起こす
 - **WHEN** codex-standard で G が `needs-no-point-check` を返す
-- **THEN** 本体は同じ指定で request を通し、起動不可を受けて判定役を起こさず、`論点なしの確認: 判断できない` と理由を PR に投稿する。その URL を渡して合格処理の G を新しく起こし、主への確認は G が扱う
+- **THEN** 本体は同じ指定で request を通し、返った依頼を `codex-worker.py run` で起こして結果を PR に代理投稿する。worker の失敗や 1 行目が書式に当たらない返答は `論点なしの確認: 判断できない` と理由を投稿する。その URL を渡して合格処理の G を新しく起こし、主への確認は G が扱う
 
 ### Requirement: モデルの表に論点なしの確認役の行がある
 
-`skills/develop/SKILL.md` の「モデル」節の表は、論点なしの確認役（`needs-no-point-check` を受けて本体が起こす）の行を持たなければならない（MUST）。行は、種別が `dev-workflow:decider`、モデルが `opus` で残量モードによって上げも下げもしないこと、`SHARED_BUDGET_MODE=depleted` のときは起こさず主に聞く側に倒すことを書かなければならない（MUST）。
+`skills/develop/SKILL.md` の「モデル」節の表は、論点なしの確認役（`needs-no-point-check` を受けて本体が起こす）の行を持たなければならない（MUST）。行は、Claude を使う構成では種別が `dev-workflow:decider`、Claude を使わない構成では Codex の読み取り専用の判定役で起こすこと（四象限どおりの側で起こす）、モデルが上位（Claude は `opus`）で残量モードによって上げも下げもしないこと、`SHARED_BUDGET_MODE=depleted` のときは起こさず主に聞く側に倒すことを書かなければならない（MUST）。
 
 #### Scenario: モデルの表を読む
 

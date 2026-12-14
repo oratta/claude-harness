@@ -42,8 +42,10 @@ PHASES = {
 }
 # Exceptions retain the canonical phase/role settings, but need Claude's existing
 # verification route. Callers classify them before requesting a role. A Claude-free
-# configuration runs the visual check on Codex instead (#2122); the two judges stay blocked.
+# configuration runs them on Codex instead: the visual check on the implement entry (#2122),
+# the two judges on the decider entry as a read-only judge (#2123).
 EXCEPTION_KINDS = ('visual-check', 'carryover-judge', 'no-point-check')
+JUDGE_KINDS = ('carryover-judge', 'no-point-check')
 # The writers run with no OS sandbox and inherit the parent environment, exactly like the
 # Claude subagent each one mirrors, so they finish their own GitHub work. Every other role
 # is readOnly and cannot write anywhere, so the coordinator posts its verdict for it.
@@ -80,6 +82,19 @@ Use the browser / chrome / computer-use tools to open the page; if no tool can o
 return `画面確認結果: 実行不能` with the reason.'''
 SCREEN_CHECK_RETURN = '''The first line of the result must be exactly one of `画面確認結果: (合格|不合格|実行不能)`,
 followed by the URL opened, the elements looked at and the observed values (or why it could not observe).'''
+# A Codex judge reads no canonical source: agents/decider.md's input contract and the operation
+# references would send it to `不足:` or to reading the repository, and every answer would then
+# be 判断できない. It gets the coordinator's REQUEST and the first-line forms only.
+JUDGE_INPUT_LINE = ('Judge only from the inputs given in REQUEST; do not read more files from the '
+                    'repository or the plugin.')
+JUDGE_UNDECIDABLE_LINE = ('If the inputs are not enough, do not return `blocked` or `不足:`; '
+                          'make the first line the `判断できない` form.')
+JUDGE_RETURNS = {
+    'carryover-judge': ('The first line of the result must be exactly one of '
+                        '`引き継ぎ判定: (同じ|変わった|判断できない)`; write the reason from the second line on.'),
+    'no-point-check': ('The first line of the result must be exactly one of '
+                       '`判定: (論点なし|論点あり|判断できない)`; write the reason from the second line on.'),
+}
 PRE_CLASSES = ('sacred', 'merge', 'contract', 'billing')
 # A sacred path alone does not raise a reader: in repositories whose product is agent settings
 # nearly every change touches one, and raising them would spend most of the top tier.
@@ -791,6 +806,8 @@ def prompt(phase, instructions, state, *, plugin_root=None, coordinator="claude"
     # plugin_root is only the displayed root (the budget measurement passes a fixed value so the
     # prompt length does not depend on the install location). Sources are always read from ROOT.
     role, source = PHASES[phase]
+    if request_kind in JUDGE_KINDS:
+        return judge_prompt(request_kind, instructions)
     # return の 1 行目の宣言は return-declaration.md、仕様化判断と分割判定は spec-decision.md が正本（#1683）。
     # decision-criteria.md は本体（coordinator）向けの規則なので phase には付けない。
     docs = [('agents/decider.md' if phase == 'decider' else 'skills/develop/references/roles/' + ('gate-runner.md' if phase == 'review' else source)), 'skills/develop/references/return-declaration.md']
@@ -885,6 +902,24 @@ REQUEST:
     return text
 
 
+def judge_prompt(request_kind, instructions):
+    # The judge's own lines replace the worker's: no canonical source, no phase labels, no
+    # operation names and no blocked/needs-* return. The decider role keeps the worker read-only.
+    return f'''Codex delegated develop judge: {request_kind}. Role: decider (read-only).
+The coordinator asks one judgment only; answer it and nothing else. Account is fixed by the worker.
+{JUDGE_INPUT_LINE}
+Do not spawn agents, invoke Claude, codex exec, or codex-companion.
+{JUDGE_UNDECIDABLE_LINE}
+{READER_TRANSPORT}
+Never merge or enable auto-merge.
+Fresh context: do not apply Claude transcript counters or assume usage=0 means empty context.
+{JUDGE_RETURNS[request_kind]}
+
+REQUEST:
+{instructions}
+'''
+
+
 def refuse_explicit_codex_when_off(args, legacy):
     # An explicit Codex request is never silently replaced by Claude. This runs before the
     # account-home table is read, so the refusal names the off setting and not a missing
@@ -959,11 +994,8 @@ def build_request(args):
     # the worker chooses the sandbox from that role, and the phase instructions use gh.
     switched = (not legacy and args.request_kind not in EXCEPTION_KINDS
                 and switches_to_decider(args.phase, args.pre_class))
+    # The gate runs on the selected configuration's implement entry like any other phase (#2123).
     execution = resolve_execution(state, 'decider' if switched else role)
-    if (not legacy and not profile and args.phase == 'gate' and args.request_kind == 'normal'
-            and claude_available and selected == 'codex-standard'):
-        # The selected profile stays in the evidence. Only the gate's execution entry changes.
-        execution = {'role': role} | load_profile('claude-default', None, None)['roles'][role]
     if args.stopped:
         # Only the stopped phase's executor and account change; the configuration stays the
         # evidence for later phases, which select again without --stopped.
@@ -993,12 +1025,14 @@ def build_request(args):
     # (no sandbox, network on, for the browser tools); a configuration that uses Claude keeps
     # the existing Claude route.
     codex_visual_check = args.request_kind == 'visual-check' and not uses_claude
-    if codex_visual_check:
+    # The two judges in a Claude-free configuration run on the decider entry's Codex (the
+    # legacy pair on its account and model), read-only; a configuration that uses Claude keeps
+    # the Claude decider even when its decider entry is Codex.
+    codex_judge = args.request_kind in JUDGE_KINDS and not uses_claude
+    if codex_visual_check or codex_judge:
         exception = False
     error = None
-    if exception and not uses_claude:
-        error = args.request_kind + ': Claude-free configuration; owner confirmation required'
-    elif (exception or execution['executor'] == 'claude') and not claude_available:
+    if (exception or execution['executor'] == 'claude') and not claude_available:
         error = args.request_kind + ': claude CLI is unavailable on PATH'
     if error:
         result = {'status': 'blocked', 'launchable': False, 'phase': args.phase,
@@ -1012,8 +1046,8 @@ def build_request(args):
         # The four existing exception routes use Claude even when the phase's ordinary
         # reviewer/decider is Codex. Keep the selected configuration intact for later roles.
         execution = dict(execution, executor='claude', account='current', tier_cap=None)
-    elif codex_visual_check:
-        # Like the Claude V, the screen checker runs at its own tier: the entry's cap is for writers.
+    elif codex_visual_check or codex_judge:
+        # Like the Claude V and judges, these run at their own tier: the entry's cap is for writers.
         # The executor stays as resolved: the implement entry's Codex, or the account a
         # --stopped request moved it to (Claude included, which then returns agent-required).
         execution = dict(execution, tier_cap=None)

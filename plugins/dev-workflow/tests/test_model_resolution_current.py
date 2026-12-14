@@ -179,13 +179,13 @@ for configuration, phase in itertools.product(EXPECTED, TIER_TABLE):
 class NoInputKeepsTheCurrentTuples(Fixture):
     """The conserve / ok row with no input is the executor and model fixed in #613."""
 
-    def test_automatic_codex_standard_gate_runs_on_claude(self):
+    def test_automatic_codex_standard_gate_runs_on_codex(self):
+        # #2123: the gate runs on the selected configuration's implement entry, not on Claude.
         result = self.call('auto:codex-standard', 'gate')
         self.assertEqual(result['selection']['configuration'], 'codex-standard')
         self.assertEqual(result['selection']['reason'], 'only-codex-likely-spare')
-        self.assertEqual((result['status'], result['executor'], result['account']),
-                         ('agent-required', 'claude', 'current'))
-        self.assertFalse(self.out.exists())
+        self.assertEqual((result['status'], result['executor']), ('request-written', 'codex'))
+        self.assertTrue(self.out.exists())
 
 
 def tuple_case(configuration, index, expected):
