@@ -193,31 +193,126 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             self.assertEqual(result['status'], 'request-written')
             self.out.unlink()
 
-    def test_all_codex_exceptions_block_without_a_request_or_launch(self):
-        # visual-check runs on Codex in a Claude-free configuration (#2122); the two judges stay blocked (#2123).
+    # The judge lines replace a worker's: the judge reads only REQUEST and must always answer
+    # in one of the three first-line forms, never `blocked` or `不足:`.
+    JUDGE_LINES = (
+        'Judge only from the inputs given in REQUEST; do not read more files from the repository or the plugin.',
+        'If the inputs are not enough, do not return `blocked` or `不足:`; make the first line the `判断できない` form.',
+    )
+    JUDGE_RETURNS = {
+        'carryover-judge': 'The first line of the result must be exactly one of `引き継ぎ判定: (同じ|変わった|判断できない)`; write the reason from the second line on.',
+        'no-point-check': 'The first line of the result must be exactly one of `判定: (論点なし|論点あり|判断できない)`; write the reason from the second line on.',
+    }
+    REPLACED_LINES = (
+        'Read references/develop-operations.md and references/develop-providers/codex.md at that same root.',
+        'Read references/develop-operations.md and references/develop-providers/claude.md at that same root.',
+        'If required verification/permissions/tools are unavailable return blocked with evidence.',
+        'Return a concise result with phase, artifacts, test commands and exit codes, review verdict where',
+        'return needs-reviewer/needs-decider with the exact request; the coordinator dispatches a fresh thread.',
+        'Canonical operation names resolve through references/develop-operations.md and the host mapping.',
+        "References below retain quality criteria; Claude model names/escalation are not Codex model selection.",
+        'Phase labels select role instructions, not an alternate workflow or mandatory sequence.',
+    )
+
+    def assert_judge_prompt(self, prompt, kind):
+        sources = re.findall(r'^CANONICAL SOURCE (\S+) sha256=', prompt, re.M)
+        self.assertEqual(sources, [])
+        lines = prompt.splitlines()
+        for line in self.JUDGE_LINES + (self.JUDGE_RETURNS[kind],):
+            self.assertIn(line, lines)
+        for other, line in self.JUDGE_RETURNS.items():
+            if other != kind:
+                self.assertNotIn(line, lines)
+        for absent in self.REPLACED_LINES:
+            self.assertNotIn(absent, lines)
+        for absent in (m.WRITER_TRANSPORT, m.PR_REVIEW_TRANSPORT, m.SCREEN_CHECK_TRANSPORT,
+                       'agents/decider.md', 'return-declaration.md', 'develop-operations.md',
+                       'Scratch files'):
+            self.assertNotIn(absent, prompt)
+        self.assertIn(m.READER_TRANSPORT, prompt)
+
+    def test_all_codex_judges_write_a_codex_decider_request(self):
+        # #2123: a Claude-free configuration runs the two judges on its decider entry's Codex,
+        # read-only, at their own upper tier (the entry's cap is for writers).
+        upper = m.load_tier_map()['executors']['codex']['上位']
         for profile in ('codex-standard', 'codex-economy', 'custom'):
-            for kind, phase in self.EXCEPTIONS.items():
-                if kind == 'visual-check':
-                    continue
-                with self.subTest(profile=profile, kind=kind), \
-                        patch.object(m, 'write') as write, \
-                        patch.object(m, 'prompt') as prompt, \
-                        patch.object(m.subprocess, 'Popen', wraps=subprocess.Popen) as launch:
-                    result = self.call_profile(profile, '--request-kind', kind,
-                                               phase=phase, profile_file=(
-                                                   self.profile_file if profile == 'custom' else None))
-                    self.assertEqual(result['status'], 'blocked')
-                    self.assertFalse(result['launchable'])
-                    self.assertEqual(result['request_kind'], kind)
-                    self.assertIn(kind, result['error'])
-                    self.assertIn('owner', result['error'])
-                    self.assertEqual(result['execution_config']['profile'], profile)
-                    self.assertEqual(result['selection']['reason'], 'explicit-profile')
-                    write.assert_not_called()
-                    prompt.assert_not_called()
+            for kind in ('carryover-judge', 'no-point-check'):
+                for coordinator, which in (('claude', '/fixture/claude'), ('cli', None)):
+                    with self.subTest(profile=profile, kind=kind, coordinator=coordinator), \
+                            patch('shutil.which', return_value=which):
+                        result = self.call_profile(profile, '--request-kind', kind,
+                                                   '--coordinator', coordinator, phase='decider',
+                                                   profile_file=(self.profile_file if profile == 'custom' else None))
+                        entry = result['execution_config']['roles']['decider']
+                        self.assertEqual((result['status'], result['role'], result['executor'],
+                                          result['account'], result['effort']),
+                                         ('request-written', 'decider', 'codex', entry['account'],
+                                          entry['effort']))
+                        self.assertEqual((result['requested_tier'], result['executed_tier'],
+                                          result['tier_cap'], result['model']),
+                                         ('上位', '上位', None, upper))
+                        self.assertEqual(result['selection']['reason'], 'explicit-profile')
+                        request = json.loads(self.out.read_text())
+                        self.assertEqual((request['role'], request['account'], request['model']),
+                                         ('decider', entry['account'], upper))
+                        self.assertNotIn('request_kind', request)
+                        self.assertEqual(worker_module.ROLES[request['role']], 'read-only')
+                        self.assert_judge_prompt(request['prompt'], kind)
+                        self.out.unlink()
+
+    def test_legacy_judges_run_on_codex_with_the_given_model(self):
+        for kind in ('carryover-judge', 'no-point-check'):
+            with self.subTest(kind=kind):
+                args = [str(SCRIPT), 'request', '--phase', 'decider', '--input', str(self.input),
+                        '--cwd', str(self.cwd), '--model', 'legacy-model', '--account', 'mapped',
+                        '--account-home', 'mapped=' + str(self.home), '--request-kind', kind,
+                        '--out', str(self.out)]
+                with patch.object(sys, 'argv', args), patch('shutil.which', return_value=None):
+                    result = m.main()
+                self.assertEqual((result['status'], result['role'], result['executor'],
+                                  result['account'], result['model']),
+                                 ('request-written', 'decider', 'codex', 'mapped', 'legacy-model'))
+                request = json.loads(self.out.read_text())
+                self.assertEqual(request['role'], 'decider')
+                self.assertNotIn('request_kind', request)
+                self.assert_judge_prompt(request['prompt'], kind)
+                self.out.unlink()
+
+    def test_automatic_codex_standard_judges_run_on_codex(self):
+        selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
+                     'reason': 'only-codex-likely-spare',
+                     'claude': {'account': None, 'margin': -5, 'fetched_at': None},
+                     'codex': {'account': 'a', 'margin': 30, 'fetched_at': 2_000_000}}
+        for kind in ('carryover-judge', 'no-point-check'):
+            with self.subTest(kind=kind), \
+                    patch.object(m, 'automatic_selection', return_value=('codex-standard', selection)):
+                result = self.call_automatic('--request-kind', kind, phase='decider', accounts=('a',))
+                self.assertEqual((result['status'], result['role'], result['executor'],
+                                  result['account']),
+                                 ('request-written', 'decider', 'codex', 'a'))
+                self.assertEqual(result['selection'], selection)
+                request = json.loads(self.out.read_text())
+                self.assertEqual(request['role'], 'decider')
+                self.assert_judge_prompt(request['prompt'], kind)
+                self.out.unlink()
+
+    def test_judges_in_a_claude_configuration_stay_claude_deciders(self):
+        # The decider entry of claude-write-codex-review is Codex, but the judges stay Claude.
+        for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
+            for kind in ('carryover-judge', 'no-point-check'):
+                with self.subTest(profile=profile, kind=kind):
+                    result = self.call_profile(profile, '--request-kind', kind, phase='decider')
+                    self.assertEqual((result['status'], result['role'], result['executor'],
+                                      result['account'], result['model']),
+                                     ('agent-required', 'decider', 'claude', 'current', 'opus'))
                     self.assertFalse(self.out.exists())
-                    self.assertFalse(any(Path(call.args[0][0]).name in ('claude', 'codex')
-                                         for call in launch.call_args_list))
+                with self.subTest(profile=profile, kind=kind, cli='missing'), \
+                        patch('shutil.which', return_value=None):
+                    result = self.call_profile(profile, '--request-kind', kind,
+                                               '--coordinator', 'cli', phase='decider')
+                    self.assertEqual(result['status'], 'blocked')
+                    self.assertIn('claude CLI is unavailable', result['error'])
+                    self.assertFalse(self.out.exists())
 
     def assert_screen_checker_prompt(self, prompt):
         sources = re.findall(r'^CANONICAL SOURCE (\S+) sha256=', prompt, re.M)
@@ -342,11 +437,11 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 for kind, phase in self.EXCEPTIONS.items():
                     result = self.call_profile('codex-standard', '--coordinator', 'cli',
                                                '--request-kind', kind, phase=phase)
-                    # The visual check runs on Codex in a Claude-free configuration (#2122).
-                    self.assertEqual(result['status'], 'request-written' if kind == 'visual-check'
-                                     else 'blocked')
-                    self.assertEqual(self.out.exists(), kind == 'visual-check')
-                    self.out.unlink(missing_ok=True)
+                    # A Claude-free configuration runs the visual check (#2122) and the two
+                    # judges (#2123) on Codex.
+                    self.assertEqual(result['status'], 'request-written')
+                    self.assertTrue(self.out.exists())
+                    self.out.unlink()
 
     def test_every_phase_role_is_one_the_worker_accepts(self):
         self.assertLessEqual({role for role, _ in m.PHASES.values()}, set(worker_module.ROLES))
@@ -660,12 +755,6 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(document['status'], 'blocked')
         self.assertIn('claude', document['error'])
         self.assertIn('off', document['error'])
-        self.assertFalse(self.out.exists())
-        self.write_registry({'enabled': True})
-        result = self.run_script('--profile', 'codex-standard', '--request-kind', 'carryover-judge',
-                                 '--account-home', 'current=' + str(self.home))
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['status'], 'blocked')
         self.assertFalse(self.out.exists())
 
     def test_multiplier_changes_the_weekly_boundary(self):
@@ -1356,9 +1445,11 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                     gate_target = self.root / ('gate-' + label + '.json')
                     gate = self.call_automatic(phase='gate', out=gate_target)
                 self.assertEqual(gate['selection'], result['selection'])
+                # #2123: the gate follows the selected configuration's implement entry.
                 self.assertEqual((gate['status'], gate['executor'], gate['account']),
-                                 ('agent-required', 'claude', 'current'))
-                self.assertFalse(gate_target.exists())
+                                 ('request-written', 'codex', 'a') if configuration == 'codex-standard'
+                                 else ('agent-required', 'claude', 'current'))
+                self.assertEqual(gate_target.exists(), configuration == 'codex-standard')
                 self.assertEqual(result['selection']['configuration'], configuration)
                 self.assertEqual(result['selection']['reason'], reason)
                 self.assertEqual(result['executor'], executor)
@@ -1872,6 +1963,41 @@ class LimitStop(RequestFixture, unittest.TestCase):
                          ('中位', None, 'sonnet'))
         self.assertEqual(result['selection']['switched_to'], 'claude:default')
         self.assertFalse(self.out.exists())
+
+    def test_a_stopped_codex_judge_moves_to_claude_or_another_codex_account(self):
+        # #2123: the automatic codex-standard runs the judges on Codex; a judge stopped at a
+        # limit moves like any other role, to the Claude decider (opus) or another account.
+        snapshot = self.claude_snapshot(margin=-0.5)
+        for kind in ('carryover-judge', 'no-point-check'):
+            with self.subTest(kind=kind, to='claude'):
+                usages = {'a': self.codex_usage(10, elapsed=60)}
+                first = self.request(usages, '--request-kind', kind, phase='decider',
+                                     snapshot=snapshot, out=self.root / 'first.json')
+                self.assertEqual((first['selection']['configuration'], first['status'],
+                                  first['executor']), ('codex-standard', 'request-written', 'codex'))
+                result = self.request(usages, '--request-kind', kind, '--stopped', 'codex:a',
+                                      '--stop-reason', 'quota_exhausted', phase='decider',
+                                      snapshot=snapshot)
+                self.assertEqual((result['status'], result['role'], result['executor'],
+                                  result['account'], result['model']),
+                                 ('agent-required', 'decider', 'claude', 'current', 'opus'))
+                self.assertEqual(result['selection']['switched_to'], 'claude:default')
+                self.assertFalse(self.out.exists())
+            with self.subTest(kind=kind, to='codex'):
+                usages = {'a': self.codex_usage(10, elapsed=60), 'b': self.codex_usage(20, elapsed=60)}
+                first = self.request(usages, '--request-kind', kind, phase='decider',
+                                     snapshot=snapshot, out=self.root / 'first.json')
+                stopped = first['account']
+                other = ({'a', 'b'} - {stopped}).pop()
+                result = self.request(usages, '--request-kind', kind, '--stopped',
+                                      'codex:' + stopped, '--stop-reason', 'quota_exhausted',
+                                      phase='decider', snapshot=snapshot)
+                self.assertEqual((result['status'], result['executor'], result['account']),
+                                 ('request-written', 'codex', other))
+                request = json.loads(self.out.read_text())
+                self.assertEqual((request['role'], request['account']), ('decider', other))
+                self.assertNotIn('request_kind', request)
+                self.out.unlink()
 
     def test_a_stopped_codex_screen_checker_keeps_its_kind_on_another_codex_account(self):
         # #2122: the worker copies the browser tools from the home the request names, so the

@@ -300,9 +300,10 @@ model_section() {
   grep -qF '例外役も共通 request の許可時だけ、表の格の model を使う' <<<"$sec"
   echo "$sec" | grep -F '| V（画面確認役。' | grep -F '中位（`sonnet`）' | grep -qF '上げない'
   row="$(echo "$sec" | grep -F '| 引き継ぎの判定役')"
-  for token in '上位（`opus`）' '上位固定' 'dev-workflow:decider' 'SHARED_BUDGET_MODE=depleted' '起こさない'; do
+  for token in '上位（`opus`）' '四象限どおりの側で起こす' 'Codex の読み取り専用の判定役' 'dev-workflow:decider' 'SHARED_BUDGET_MODE=depleted' '起こさない'; do
     grep -qF -- "$token" <<<"$row"
   done
+  ! grep -qF '上位固定' <<<"$row" || return 1
   ! grep -E '`request` を通らない|`request` を通らず' <<<"$sec" || return 1
 }
 

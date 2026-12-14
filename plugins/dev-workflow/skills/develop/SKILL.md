@@ -169,7 +169,7 @@ W の空 return、または通常 return（`工程完了:` / `工程中断:`）�
 | R1（読んで判断する役） | 上位（`opus`） | マージ条件・層間契約・課金/法務に触れるときは `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`）として起こす（`general-purpose` に `model: fable` を付けない。聖域パスだけでは上げない） |
 | G（`dev-workflow:gate-runner`） | 中位（`sonnet`） | 上げない（G の仕事は照合とラベル操作で、欠陥探索はレビュアーが担う） |
 | V（画面確認役。`general-purpose`） | 中位（`sonnet`） | 上げない |
-| 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | 上位固定（`dev-workflow:decider`）。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く（判定役も確認役も起こさない） |
+| 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | 四象限どおりの側で起こす（Claude を使う構成は `dev-workflow:decider`、使わない構成は Codex の読み取り専用の判定役）。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く（判定役も確認役も起こさない） |
 | G が要求するレビュアー | 上位（`opus`） | 既定は `dev-workflow:reviewer`。マージ条件・層間契約・課金/法務に触れるときは `--pre-class` で `dev-workflow:decider`。従来経路では G の `needs-reviewer` の推奨モデルに従い、adapter 経路では `request` が返した `model` を使う（推奨モデルは参考値） |
 
 Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う。週の枠が限られていて、手を動かす役に使うと判断に回す分が無くなるため。失敗の判断側・実行側の分け方は `templates/escalation-tripwires.md`。コンテキスト上限は昇格の理由にならない。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す（容量・量の不明・個数では組み直さない）。
