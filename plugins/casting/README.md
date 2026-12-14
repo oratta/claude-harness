@@ -8,7 +8,7 @@
 
 | パス | 役割 |
 |---|---|
-| `catalog/catalog.md` | 観点カタログの唯一の正本（version front matter・列定義・3グループ14観点・横断軸2・変更手続き・変更記録） |
+| `catalog/catalog.md` | 観点カタログの唯一の正本（version front matter・列定義・3グループ14観点・横断軸2・変更手続き・変更記録）。禁止事項の正本は `catalog/prohibitions.md`、主に聞くかの判定と論点の定義は `catalog/ronten.md` |
 | `catalog/delegation.md` | 委任の定義正本（委任＝許可ツール × 任された観点。ロールは組み合わせ名。委任宣言 `## 委任` の 2 表の書式と置き場・正本の優先順） |
 | `skills/casting/SKILL.md` | 配役表の3層・判例の書き方・カタログ変更手続きの手順正本 |
 | `commands/init.md` | `/casting:init` — 対象 repo に `.claude/casting/` 一式を雛形から生成 |
