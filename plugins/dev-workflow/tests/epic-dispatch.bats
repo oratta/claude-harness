@@ -11679,7 +11679,7 @@ set_dep() {
   done
 }
 
-@test "dependency wait state: an owner input after receipt makes reply --as parent skip without a log" {
+@test "dependency wait state: an owner input after receipt makes reply --as parent go to the running terminal without a relaunch" {
   make_stub orca
   set_current 400
   set_terms 11 term-a-11
@@ -11692,8 +11692,8 @@ set_dep() {
   jq '.turn_input.generation=2 | .turn_input.sender="owner" | .turn_state=null' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
   : > "$STUB_LOG"
   run dispatch reply --relaunch --as parent 400 11 '依存が解けたので再開する'
-  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ]
-  [ "$(calls '^orca terminal send')" -eq 0 ]
+  [ "$status" -eq 0 ]; [ "$output" = 'sent 11' ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
   [ "$(calls '^orca terminal close')" -eq 0 ]
   [ "$(calls '^orca terminal create')" -eq 0 ]
   # The next wait records the resume; the old stop is not restored as a dependency stop.
@@ -11895,15 +11895,17 @@ assert_reply_auto() {
   done
 }
 
-@test "reply auto: resumed records and moved logs suppress even a selected relaunch" {
+@test "reply auto: resumed records and moved logs get the answer in the running terminal, never a selected relaunch" {
   for as in parent owner; do
     reply_auto_ready
     put_transcript 60 160000
     put_record 11 status=running stop=resumed stop_uuid=$MAIN_UUID
     run dispatch reply --as "$as" 400 11 '回答'
     [ "$status" -eq 0 ]
-    [ "$output" = 'skipped 11 not-stopped' ]
-    [ "$(calls '^orca terminal')" -eq 0 ]
+    [ "$output" = 'sent 11' ] || { echo "as=$as output=$output"; false; }
+    [ "$(calls '^orca terminal send')" -eq 1 ]
+    [ "$(calls '^orca terminal close')" -eq 0 ]
+    [ "$(calls '^orca terminal create')" -eq 0 ]
     reply_auto_ready
     put_transcript 60 160000
     put_record 11 status=waiting stop=stopped-seen stop_uuid=$MAIN_UUID
@@ -11911,8 +11913,10 @@ assert_reply_auto() {
     printf '{"type":"user","uuid":"d2","timestamp":"%s","message":{"content":"回答済み"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$file"
     run dispatch reply --as "$as" 400 11 '回答'
     [ "$status" -eq 0 ]
-    [ "$output" = 'skipped 11 not-stopped' ]
-    [ "$(calls '^orca terminal')" -eq 0 ]
+    [ "$output" = 'sent 11' ] || { echo "as=$as output=$output"; false; }
+    [ "$(calls '^orca terminal send')" -eq 1 ]
+    [ "$(calls '^orca terminal close')" -eq 0 ]
+    [ "$(calls '^orca terminal create')" -eq 0 ]
   done
 }
 
@@ -13410,7 +13414,7 @@ parent_wait_ready() {
   done
 }
 
-@test "owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped" {
+@test "owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped, and a reply goes to its running terminal" {
   parent_wait_ready
   parent_turn_hook "$WT" "$LOG" 'どうなってる？' "$(printf '説明した。\n状態: 主の返事待ち — どちらにするか')"
   [ "$(rec_get 11 turn_input.sender)" = owner ]
@@ -13418,7 +13422,9 @@ parent_wait_ready() {
   run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
   [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
   run dispatch reply --as parent 400 11 '続ける'
-  [ "$output" = 'skipped 11 not-stopped' ]
+  [ "$output" = 'sent 11' ] || { echo "output=$output"; false; }
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+  [ "$(calls '^orca terminal create')" -eq 0 ]
 }
 
 # --- 区切りの PR のマージ待ち（#2011） ---
