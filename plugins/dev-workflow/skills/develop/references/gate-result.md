@@ -75,6 +75,8 @@ needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover
      合格処理の G を新しく起こす（判定と記録の URL を渡す）。SHARED_BUDGET_MODE=depleted なら起こさず、3-c の書式で
      `引き継ぎ判定: 判断できない` を投稿し、記録の URL を fresh G に渡す（G が手順 6 で主に聞く）。
      宣言を投稿せず、ラベルを付けず、主に聞かない。
+     request が `request-written`（Claude を使わない構成）を返したら、Claude の判定役の代わりに Codex の判定役を `codex-worker.py run` で起こす
+     （結果の読み方と記録の担い手の欄は `codex-develop-exceptions.md` の「判定役（引き継ぎ判定・論点なし確認）の起こし方」）。
      ただし、合格処理の G が同じ前 HEAD・新しい HEAD・根拠ファイルの組で再び needs-carryover-judge を返したときは、
      判定役を起こし直さず、記録の URL を添えて主に聞く
 
@@ -83,6 +85,8 @@ needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover
 needs-no-point-check → 論点なしの宣言を決める役が確認する（`stages/no-point-check.md` 6-0 が正本）。本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind no-point-check` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider）・model: `opus`（request の返す値）の確認役に
      宣言の本文と PR の差分だけを渡し、確認の記録を PR に投稿する。SHARED_BUDGET_MODE=depleted なら起こさず `論点なしの確認: 判断できない` を投稿する。どちらも合格処理の G を新しく起こす（記録の URL を渡す）。
      ラベルを付けず、主に聞かない。同じ宣言・同じ HEAD で再び返ったら起こし直さず、記録の URL を添えて主に聞く
+     request が `request-written`（Claude を使わない構成）を返したら、Claude の確認役の代わりに Codex の判定役を `codex-worker.py run` で起こす
+     （結果の読み方と記録の担い手の欄は `codex-develop-exceptions.md` の「判定役（引き継ぎ判定・論点なし確認）の起こし方」）。
 
 ## needs-decider
 

@@ -32,6 +32,7 @@
 根拠: <決める役の理由の 1 行>
 ```
 
+- develop の本体が Claude を使わない構成で Codex の判定役を起こしたときも、上の書式のまま投稿し、`確認者:` の行だけ `確認者: dev-workflow:decider 相当（Codex decider・<request_id>）` と書く（起こし方と、worker の失敗や 1 行目が 3 形に当たらない返答を `判断できない` にする扱いは `plugins/dev-workflow/references/codex-develop-exceptions.md` の「判定役（引き継ぎ判定・論点なし確認）の起こし方」）
 - `SHARED_BUDGET_MODE=depleted` のときは決める役を起こさず、起こす側が `論点なしの確認: 判断できない`・`根拠: 決める役を起こさなかった（共有枠 depleted）` の記録を投稿する。develop の G は depleted でも `needs-no-point-check` で返し、記録を自分で投稿しない
 - **結果ごとの後続**: `通す` なら手順 6 に入らず `stages/pass.md` の手順 4・5 へ進む（同じ HEAD・同じ宣言の URL の記録が合格条件の表で許容済みとして扱われる）。`論点あり` なら G は宣言を `論点あり — ` の形で投稿し直して手順 6（`stages/hold.md` の手順 6 の 1 から）。`判断できない` なら宣言を変えずに手順 6
 - **記録の選び方**: 同じ PR の 1 行目が `論点なしの確認:` で、投稿者の `author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` のどれかのコメントのうち、`対象 HEAD:` が今の HEAD の 40 桁と、`宣言:` が今の HEAD の宣言コメントの URL と一致する最新 1 件だけを使う。一致する記録があれば決める役を起こし直さない（develop の G は `needs-no-point-check` を返し直さない）。記録を受けて起こされた合格処理の G（前の Gate Result が `段: 合格処理`・Status `needs-no-point-check`）が一致する記録を見つけられないときは、`needs-no-point-check` を返し直さず手順 6 で主に聞く（同じ宣言で決める役を何度も起こさないため）
