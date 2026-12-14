@@ -27,7 +27,8 @@
 #
 # exit: check は 0 = 許可（一覧に無い・対象を限った許しに当たる）/ 1 = 禁止（一覧にある・一覧のファイルが無い・読めない・
 #       EPIC_DENYLIST_FILE が未設定）/ 2 = 知らない項目 ID・プリセット名・使い方の誤り。
-#       ほかは 0 = 完了 / 1 = 読み書きの失敗 / 2 = 使い方の誤り（allow sanctuary に --child が無い・--standing で消せない項目を含む）
+#       ほかは 0 = 完了 / 1 = 読み書きの失敗 / 2 = 使い方の誤り（allow sanctuary に --child が無い・--standing で消せない項目を含む・
+#       エピック全体で許されている項目の deny --child）
 #       / 3 = --standing の置き場が未設定か空か git の作業ツリーの中（書かない）/ 4 = ファイルは書いたがコメントの投稿に失敗
 #       （親は post で投稿し直す）。
 # 正本: specs/dev-workflow-epic-denylist.md。
@@ -228,6 +229,11 @@ case "$cmd" in
     need_list
     [ -z "$target" ] || usage_err "deny does not take --target"
     if [ -n "$child" ]; then
+      # 子ごとの deny は子の許しを戻すだけ。エピック全体で許されている項目は子 1 件では戻せないので断る
+      if ! has_item "$DL/epic.txt" "$item" \
+        || { [ -f "$DL/epic.allow" ] && awk -F'\t' -v k="$item" '$1 == k { f = 1 } END { exit !f }' "$DL/epic.allow"; }; then
+        usage_err "$item はエピック全体で許されているので deny --child では戻せない（deny $item --epic $epic で親の一覧に戻す）"
+      fi
       a="$DL/$child_name.allow"
       [ ! -f "$a" ] || awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a"
     else

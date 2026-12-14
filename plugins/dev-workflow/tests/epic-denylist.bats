@@ -163,6 +163,24 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$status" -eq 1 ]
 }
 
+@test "deny --child: refuses an item allowed for the whole epic (exit 2) instead of leaving it allowed" {
+  children
+  dl init --epic 9 --repo o/r
+  dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
+  run dl deny pr-merge --epic 9 --repo o/r --child 5
+  [ "$status" -eq 2 ]
+  dl allow policy --epic 9 --repo o/r --target x "${SAID[@]}"
+  run dl deny policy --epic 9 --repo o/r --child 5
+  [ "$status" -eq 2 ]
+  dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  run dl deny pr-risk --epic 9 --repo o/r --child 5
+  [ "$status" -eq 2 ]
+  # 親の一覧に戻せば子にも効く
+  dl deny pr-risk --epic 9 --repo o/r
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 1 ]
+}
+
 @test "check: exit 0 allowed, 1 denied or no file or unset EPIC_DENYLIST_FILE, 2 unknown item" {
   dl init --epic 9 --repo o/r
   run bash "$SCRIPT" check pr-risk
