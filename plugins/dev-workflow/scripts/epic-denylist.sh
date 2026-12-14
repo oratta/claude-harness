@@ -5,6 +5,7 @@
 #   epic-denylist.sh preset <名> --epic <E> [--repo <o>/<r>] --said <主の発言の原文> --session <親のセッション ID>
 #   epic-denylist.sh allow  <項目> --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>] [--target <対象>] --said <原文> --session <ID>
 #   epic-denylist.sh allow  <項目> --standing [--preset <名>] --said <原文> --session <ID>
+#     （preset・allow は --codex <Codex のホーム> <cwd> を足せる。Codex の親は自分のスレッド ID を --session に渡す）
 #   epic-denylist.sh deny   <項目> --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]
 #   epic-denylist.sh show   --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]
 #   epic-denylist.sh check  <項目> [--target <対象>] [--epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]]
@@ -31,7 +32,7 @@
 #       エピック全体で許されている項目の deny --child）
 #       / 3 = --standing の置き場が未設定か空か git の作業ツリーの中（書かない）/ 4 = ファイルは書いたがコメントの投稿に失敗
 #       （親は post で投稿し直す）。
-# 緩める側（allow・preset。--standing を含む）は、--said の原文を owner-reply-check.sh --locate <--session> <--said> で
+# 緩める側（allow・preset。--standing を含む）は、--said の原文を owner-reply-check.sh [--codex <home> <cwd>] --locate <--session> <--said> で
 # 親のセッションの会話ログに探し、MATCHES=0（見つからない・確かめられない）なら exit 2 で断る。見つかった発言のうち
 # timestamp がいちばん新しいものの uuid を、コメントと --standing の行の「主の発言: セッション <ID> / uuid <uuid>」に書く。
 # 子（EPIC_DENYLIST_FILE が設定されている）からは check・show だけを受け、ほかは exit 2 で断る（子は自分の一覧を書き換えない）。
@@ -57,10 +58,11 @@ case "$cmd" in
   *) usage_err "unknown command: $cmd" ;;
 esac
 
-epic=""; repo=""; child=""; target=""; said=""; session=""; where=""; preset_opt=""; standing=""
+epic=""; repo=""; child=""; target=""; said=""; session=""; where=""; preset_opt=""; standing=""; codex=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --standing) standing=1; shift; continue ;;
+    --codex) [ $# -ge 3 ] || usage_err "--codex needs <codex-home> <cwd>"; codex=(--codex "$2" "$3"); shift 3; continue ;;
     --epic|--repo|--child|--target|--said|--session|--preset)
       [ $# -ge 2 ] || usage_err "$1 needs a value" ;;
     *) usage_err "unknown argument: $1" ;;
@@ -93,7 +95,7 @@ fi
 need_said() {
   local out uuid
   [ -n "$said" ] && [ -n "$session" ] || usage_err "$cmd needs --said <the owner's words> and --session <the parent's session id>"
-  out="$(bash "$here/owner-reply-check.sh" --locate "$session" "$said" 2>/dev/null)"
+  out="$(bash "$here/owner-reply-check.sh" ${codex[@]+"${codex[@]}"} --locate "$session" "$said" 2>/dev/null)"
   uuid="$(printf '%s\n' "$out" | awk '/^MATCH: / { print $2 "\t" $3 }' | sort | tail -n 1 | cut -f2)"
   if ! printf '%s\n' "$out" | grep -qE '^MATCHES=[1-9]' || [ -z "$uuid" ]; then
     usage_err "$cmd: the owner's words were not found in session $session by owner-reply-check.sh --locate (MATCHES=0). nothing written"

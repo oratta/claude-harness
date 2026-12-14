@@ -325,6 +325,25 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(child.returncode, 0, child.stderr)
         self.assertEqual(json.loads(child.stdout)["uuid"], final_id)
 
+    def test_epic_denylist_finds_codex_owner_words_with_codex_option(self):
+        self.start("作業を始めて")
+        self.finish(URL)
+        ident, _ = self.start("今後のエピックでも子を足すのは任せる")
+        self.finish("了解")
+        self.write()
+        presets = self.home / "presets"
+        env = dict(os.environ, DEV_WORKFLOW_DENYLIST_PRESET_DIR=str(presets))
+        env.pop("EPIC_DENYLIST_FILE", None)
+        args = ("allow", "add-child", "--standing", "--said", "子を足すのは任せる", "--session", THREAD)
+        without = self.command("epic-denylist.sh", *args, env=env)
+        self.assertEqual(without.returncode, 2, without.stderr)
+        self.assertFalse((presets / "default.txt").exists())
+        done = self.command("epic-denylist.sh", *args, "--codex", self.home, self.cwd, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = (presets / "default.txt").read_text()
+        self.assertIn(f"主の発言: セッション {THREAD} / uuid {ident} — 子を足すのは任せる", text)
+        self.assertNotIn("\nadd-child\t", "\n" + text)
+
     def test_located_codex_event_id_is_the_input_item_id(self):
         self.start("作業を始めて")
         self.finish(URL)
