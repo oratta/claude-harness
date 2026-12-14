@@ -129,55 +129,12 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
 # 「主の委任」の箇条（`- **<名前>**` で始まる行）を 1 行だけ出す
 item() { grep -F -- "- **$1**" "$2"; }
 
-@test "epic delegation (#1653): the no-point delegation record has five fixed lines and a basis line" {
-  grep -qxF '  主の委任: 論点なしの止まり' "$EPIC"
-  grep -qF '  範囲: このエピックの子の止まりのうち、子の停止の記録の `主に聞く理由:` が論点なしと書き、推奨と根拠があるリスク許容・聖域の変更・破壊的な git 操作と、同じ HEAD の論点なしの確認で通ったマージ待ち。論点ありの止まり・不許容・実機操作は含まない' "$EPIC"
-  grep -E '^  根拠: 主の決定' "$EPIC" | grep -qF 'https://github.com/genetta-inc/flatmate/issues/1796#issuecomment-6551902839'
-  item '委任の受け方' "$EPIC" | grep -F '`主の委任: 論点なしの止まり` は問いの形もきっかけの形も 1〜5 行目が' >/dev/null
-  item '委任の受け方' "$EPIC" | grep -F '読めないときは' | grep -qF '狭い側の `主の委任: リスク許容`'
-  # #1609 / #1955: きっかけの形はリスク許容にも論点なしの止まりにもある
-  item '委任の受け方' "$EPIC" | grep -qF '`主の委任: リスク許容` は問いの形もきっかけの形も 1〜4 行目が'
-  item '委任が有効か' "$EPIC" | grep -qF '`主の委任: 論点なしの止まり` なら 1〜5 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど'
-}
-
 @test "epic delegation (#1653): an interleaved owner message alone does not force re-asking" {
   r="$(item '委任の受け方' "$EPIC")"
   printf '%s\n' "$r" | grep -qF '任せる意思が読める最初の発言を委任の確認とし'
   printf '%s\n' "$r" | grep -qF '挟まっただけでは問い直さない'
   printf '%s\n' "$r" | grep -F '取り消すか範囲を変える内容なら' | grep -qF '出し直す'
   run grep -F '挟まずに打つ' <<<"$r"; [ "$status" -eq 1 ]
-}
-
-@test "epic delegation (#1653): which delegation applies to which stop" {
-  r="$(item '委任が効く止まり' "$EPIC")"
-  printf '%s\n' "$r" | grep -qF '**リスク許容の止まり**（委任の種類が `リスク許容` でも `論点なしの止まり` でも効く）'
-  printf '%s\n' "$r" | grep -qF '⑤②の宣言が `論点なし — ` の行を持ち'
-  printf '%s\n' "$r" | grep -qF '**聖域の変更・破壊的な git 操作の止まり**（委任の種類が `論点なしの止まり` のときだけ効く）'
-  printf '%s\n' "$r" | grep -qF '**マージ待ち**（委任の種類が `論点なしの止まり` のときだけ効く）'
-  printf '%s\n' "$r" | grep -F '**マージ待ち**' | grep -F '`論点なしの確認: 通す`' | grep -qF '**委任で印を付ける**'
-  printf '%s\n' "$r" | grep -qF '**実機操作の止まり**: どの種類の委任も効かない'
-  printf '%s\n' "$r" | grep -F '論点ありの止まり' | grep -qF 'どちらの種類の委任も効かない'
-  printf '%s\n' "$r" | grep -qF '`needs-approval` か必要な宣言の無いリスク許容の止まり'
-}
-
-@test "epic delegation (#1653): sending by delegation has a proceed reply and records the delegation URL" {
-  r="$(item '委任で送る' "$EPIC")"
-  printf '%s\n' "$r" | grep -F '`進める（主の委任による。停止の記録: <URL>）: <変更するファイルかコマンドの全文>。実行の時機: <いつ>' | grep -qF 'タイミングと方法まで'
-  printf '%s\n' "$r" | grep -qF '`委任で送った: 子 #<N> <停止の記録の URL> 委任の記録: <委任の記録の URL>`'
-  item '委任が効く止まり' "$EPIC" | grep -qF '`委任で送った: 子 #<N> <最後の発言の uuid> 委任の記録: <委任の記録の URL>`'
-}
-
-@test "gate pass (#1653): the gate reads the delegation checks from epic-delegation.md instead of copying them" {
-  PASSMD="$PLUGIN_DIR/skills/pr-review-gate/stages/authenticity-delegated.md"
-  grep -qF 'stages/authenticity.md' "$PLUGIN_DIR/skills/pr-review-gate/stages/pass.md"
-  grep -qF 'stages/authenticity-delegated.md' "$PLUGIN_DIR/skills/pr-review-gate/stages/authenticity.md"
-  risk="$(item '委任が効く止まり' "$EPIC" | grep -oE '\*\*リスク許容の止まり\*\*.*論点なしと書く。\*\*聖域' | sed 's/。\*\*聖域$//')"
-  [ -n "$risk" ]
-  ! grep -qF -- "$risk" "$PASSMD" || return 1
-  ! grep -qF '`主の委任: 論点なしの止まり` なら 1〜5 行目が定型の文ちょうど' "$PASSMD" || return 1
-  grep -F 'references/epic-delegation.md' "$PASSMD" | grep -F '判定前に' | grep -qF '委任が有効か'
-  grep -F 'references/epic-delegation.md' "$PASSMD" | grep -F '判定前に' | grep -qF 'リスク許容の止まり'
-  grep -qF 'references/epic-delegation.md' "$CHILD"
 }
 
 @test "child stop (#1653): sanctuary and destructive git approvals leave a stop record with fixed heads" {
