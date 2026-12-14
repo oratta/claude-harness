@@ -124,7 +124,6 @@ parent-pass-criteria.md epic-stop.md
 parent-pass-criteria.md epic-delegation.md
 parent-merge-criteria.md epic-stop.md
 parent-merge-criteria.md epic-merge-wait.md
-parent-merge-criteria.md epic-delegation.md
 EDGES
 }
 check_naming() {

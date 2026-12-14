@@ -1,6 +1,6 @@
 # エピックの子が止まるとき（develop）
 
-`route` が `nested` の別セッションの子は毎ターン読み、[op:child-state-sync](../../../references/develop-operations.md#op-child-state-sync) で入力と終端を確認する。親会話の引き継ぎは `op:owner-reply-check` に従う。
+`route` が `nested` の別セッションの子は毎ターン読み、[op:child-state-sync](../../../references/develop-operations.md#op-child-state-sync) で入力と終端を確認する。親会話の引き継ぎは [op:owner-reply-check](../../../references/develop-operations.md#op-owner-reply-check) に従う。
 
 ## 毎ターンの入力と状態行
 
