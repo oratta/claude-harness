@@ -189,11 +189,14 @@ PY
 
 @test "snapshot: per-slot key names are fixed by the contract" {
   write_resp "${WORK}/r.json" 55 82 94
-  run env USAGE_SNAPSHOT="$SNAP" CLAUDE_ACCOUNTS_FILE="${WORK}/absent.json" \
+  # 実機の ~/.claude.json を読まず、既定の認証ストアで走らせて account_id の有無を固定する（#1932）
+  mkdir -p "${WORK}/home"
+  run env -u CLAUDE_SECURESTORAGE_CONFIG_DIR HOME="${WORK}/home" \
+      USAGE_SNAPSHOT="$SNAP" CLAUDE_ACCOUNTS_FILE="${WORK}/absent.json" \
       USAGE_PROBE_RESPONSE_FILE="${WORK}/r.json" USAGE_PROBE_NOW="$NOW" "$PROBE"
   [ "$status" -eq 0 ]
   run jq -r '.accounts.default | keys_unsorted | sort | join(",")' "$SNAP"
-  [ "$output" = "fable_active,fable_weekly_pct,fetched_at,five_hour_pct,five_hour_resets_at,five_hour_resets_epoch,label,securestorage,weekly_all_pct,weekly_resets_at,weekly_resets_epoch" ]
+  [ "$output" = "fable_active,fable_weekly_pct,fetched_at,five_hour_pct,five_hour_resets_at,five_hour_resets_epoch,label,securestorage,storage_binding,weekly_all_pct,weekly_resets_at,weekly_resets_epoch" ]
 }
 
 @test "snapshot: fetches each slot separately" {
