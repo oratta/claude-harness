@@ -625,6 +625,6 @@ add_queued() {  # $1 = attachment の JSON（空なら人の入力の形 QC_ATT�
   for m in relayed delegated delegated-trigger; do
     run_check "--$m" "$SID" "$SID" 2026-01-01T00:00:00Z https://github.com/o/r/issues/1
     [ "$status" -eq 2 ]
-    [[ "$output" == *usage* ]]
+    [[ "$output" == *usage* ]] || return 1
   done
 }

@@ -264,7 +264,7 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '`default` の一覧には `pr-merge` があるので' <<<"$p"
   grep -qF '`## 禁止の一覧の確認`' <<<"$p"
   for gone in '**委任で印を付ける**' '**委任で印を付ける（禁止の一覧）**' '**聖域の委任の確認**' '## 聖域の委任の確認'; do
-    ! grep -qF -- "$gone" "$MERGE" || { echo "left: $gone"; return 1; }
+    if grep -qF -- "$gone" "$MERGE"; then echo "left: $gone"; return 1; fi
   done
 }
 

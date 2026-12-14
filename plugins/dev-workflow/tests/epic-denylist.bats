@@ -59,13 +59,13 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   # 2 回目は作り直さない
   run dl init --epic 9 --repo o/r --preset delegate
   [ "$status" -eq 0 ]
-  [[ "$output" == exists* ]]
+  [[ "$output" == exists* ]] || return 1
   [ "$(cat "$DL/preset")" = default ]
 }
 
 @test "init: lines are <id><TAB><description> and lines starting with # are not read" {
   dl init --epic 9 --repo o/r
-  ! grep -v '^#' "$DL/epic.txt" | grep -qv $'^[a-z-]*\t.' || false
+  if grep -v '^#' "$DL/epic.txt" | grep -qv $'^[a-z-]*\t.'; then return 1; fi
   printf '# pr-risk\tコメント\n' >> "$DL/epic.txt"
   awk -F'\t' '$1 == "pr-risk"' "$DL/epic.txt" >/dev/null
   dl allow pr-risk --epic 9 --repo o/r "${SAID[@]}"
@@ -291,7 +291,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   grep -qx -- '- 子 #6: sanctuary a/b.md' "${POSTED}-9"
   [ "$(cat "${POSTED}-count")" -eq 3 ]
   run dl show --epic 9 --repo o/r
-  [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-3"* ]]
+  [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-3"* ]] || return 1
   dl deny pr-risk --epic 9 --repo o/r
   grep -qx '主の発言: なし' "${POSTED}-9"
 }
@@ -326,7 +326,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   run bash "$SCRIPT" allow add-child --standing "${SAID[@]}"
   [ "$status" -eq 0 ]
   [ -f "$T/presets/default.txt" ]
-  ! awk -F'\t' '!/^#/ && $1 == "add-child" { f = 1 } END { exit !f }' "$T/presets/default.txt" || false
+  if awk -F'\t' '!/^#/ && $1 == "add-child" { f = 1 } END { exit !f }' "$T/presets/default.txt"; then return 1; fi
   grep -q "^# .* allow add-child — 主の発言: セッション $SID / uuid u1 — このエピックは任せる" "$T/presets/default.txt"
   dl init --epic 9 --repo o/r
   run dl check add-child --epic 9 --repo o/r
@@ -363,7 +363,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   s="$(awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$DECL")"
   # 消えた照合の使い方（--relay + ed）が 3-0 に残っていない
   removed="--relay"; removed="${removed}ed"
-  ! grep -qF -- "$removed" <<<"$s" || false
+  if grep -qF -- "$removed" <<<"$s"; then return 1; fi
   grep -qF '主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>' <<<"$s"
   grep -qF '`owner-reply-check.sh <ID> <原文>`' <<<"$s"
 }
