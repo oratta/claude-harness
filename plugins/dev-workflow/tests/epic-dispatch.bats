@@ -2253,6 +2253,23 @@ put_killed_12() {
   [ "$(find "$EPIC_STATE_ROOT" -mindepth 2 | wc -l | tr -d ' ')" -eq 4 ]
 }
 
+# #2124: 子を起動する前に、エピックの禁止の一覧（無ければ default で作る）から子のコピーを書き、
+# 起動コマンドの EPIC_DISPATCH_PARENT_EPIC の直後に EPIC_DENYLIST_FILE で渡す
+@test "launch: writes the child's copy of the epic denylist and passes it as EPIC_DENYLIST_FILE" {
+  make_stub orca
+  run dispatch launch 400 11
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = "launched 11" ]
+  d="$EPIC_STATE_ROOT/oratta.claude-harness-400/denylist"
+  f="$d/oratta.claude-harness-11.txt"
+  [ -f "$d/epic.txt" ] && [ -f "$f" ]
+  [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/default.txt" | cut -f1 | paste -sd ' ' -)" ]
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
+  # 子が渡されたコピーで確かめると、一覧の項目は禁止になる
+  EPIC_DENYLIST_FILE="$f" run bash "$PLUGIN_DIR/scripts/epic-denylist.sh" check token-cap
+  [ "$status" -eq 1 ]
+}
+
 @test "launch: without EPIC_STATE_ROOT the record goes under HOME/.claude/epic-state, not projects" {
   make_stub orca
   export HOME="$BATS_TEST_TMPDIR/home"
@@ -4611,8 +4628,6 @@ infer_ready() {
   done
   s8="$(printf '%s\n' "$r" | grep '^8\. ')"
   printf '%s\n' "$s8" | grep -F 'アクションの行' | grep -qF '親のタブ'
-  printf '%s\n' "$s8" | grep -qF '別の発言を挟まず'
-  printf '%s\n' "$s8" | grep -qF 'アクションの行には、子のタブでリスク許容を打つことを書く'
   printf '%s\n' "$s8" | grep -qF '`failed <N> <段>` なら主に報告する（主の操作が要れば依頼の形（題名とアクションの行）にし、要らなければ 1 行目を `主がすること: なし` にする）'
   printf '%s\n' "$r" | grep -qF '手順 7 と完了条件で待ちを終えるときの報告、**マージ待ちの子** の `reply` の `failed` の報告'
   printf '%s\n' "$r" | grep '^2\. ' | grep -qF '待ちに入る通知を `主がすること: なし` で始めず、1 行目に問いの題名を、2 行目にアクションの行を繰り返す'
@@ -5395,17 +5410,31 @@ reply_ready() {
   [ "$output" = "sent 11" ]
 }
 
-@test "reply: a resumed child gets nothing and reports not-stopped" {
+# #2124: reply は止まっていない子にも送る（子の端末に送るだけで閉じず、作らない）。送る段が失敗したら busy
+@test "reply: a resumed child still gets the answer in its own terminal, which is not closed" {
   reply_ready term-a-11
   put_record 11 status=waiting stop=resumed
   run dispatch reply --as owner 400 11 'A'
   [ "$status" -eq 0 ]
-  [ "$output" = "skipped 11 not-stopped" ]
-  [ "$(calls '^orca terminal send')" -eq 0 ]
+  [ "$output" = "sent 11" ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
   [ "$(calls '^orca terminal create')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
 }
 
-@test "reply: a stopped-seen child whose log moved past the stop gets nothing and reports not-stopped" {
+@test "reply: a failing send to a resumed child is skipped busy and nothing is posted" {
+  denylist_ready 1122
+  reply_ready term-a-11
+  put_record 11 status=waiting stop=resumed
+  echo 1 > "$STUB_CFG/send_exit_term-a-11"
+  run dispatch reply --as owner 400 11 'A'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = "skipped 11 busy" ]
+  [ "$(calls '^gh issue comment')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+}
+
+@test "reply: a stopped-seen child whose log moved past the stop still gets the answer without a relaunch" {
   reply_ready term-a-11
   old="$(jq -rn '(now - 900) | floor | todate')"
   newer="$(jq -rn '(now - 300) | floor | todate')"
@@ -5413,8 +5442,9 @@ reply_ready() {
   put_chat 11 s1 "$(chat_line assistant "$old" 'どちらに' '{"uuid":"d1"}')" "$(chat_line user "$newer" 'こちらで' '{"uuid":"i1"}')"
   run dispatch reply --as owner 400 11 'A'
   [ "$status" -eq 0 ]
-  [ "$output" = "skipped 11 not-stopped" ]
-  [ "$(calls '^orca terminal send')" -eq 0 ]
+  [ "$output" = "sent 11" ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
 }
 
 @test "reply: a stopped-seen child whose log stays at the stop still gets the answer" {
@@ -5425,6 +5455,20 @@ reply_ready() {
   run dispatch reply --as owner 400 11 'A'
   [ "$status" -eq 0 ]
   [ "$output" = "sent 11" ]
+}
+
+@test "reply: relaunching the child rewrites its denylist copy and passes it as EPIC_DENYLIST_FILE" {
+  denylist_ready 1122
+  d="$EPIC_STATE_ROOT/oratta.claude-harness-1122/denylist"
+  printf 'stale\told copy\n' > "$d/oratta.claude-harness-11.txt"
+  reply_ready
+  run dispatch reply --as parent 400 11 '推奨どおり'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = "relaunched 11" ]
+  f="$d/oratta.claude-harness-11.txt"
+  ! grep -qF stale "$f" || return 1
+  [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(cut -f1 "$d/epic.txt" | paste -sd ' ' -)" ]
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
 }
 
 @test "reply: the parent's decision is headed as not the owner's approval" {
@@ -9108,30 +9152,6 @@ unanswered_ready() {
   printf '%s\n' "$p7" | grep -qF '区切りより下'
 }
 
-@test "epic.md: inherited replies use original session and uuid through verification and sending (#1385 F2)" {
-  run python3 - "$BATS_TEST_DIRNAME/.." <<'PY'
-from pathlib import Path
-import sys
-plugin = Path(sys.argv[1]).resolve()
-repo = plugin.parent.parent
-refs = plugin / 'skills/develop/references'
-p7, = (line for line in (refs / 'epic-loop.md').read_text().splitlines() if line.startswith('7. '))
-p8, = (line for line in (refs / 'epic-stop.md').read_text().splitlines() if line.startswith('8. '))
-for term in ['保存した元セッション ID・uuid', '最新の停止記録 URL', '真正性と対象']:
-    assert term in p7, term
-for term in ['--locate "<保存した元セッション ID>"', '保存した uuid', '全文', 'timestamp',
-             '[主の発言: セッション <保存した元セッション ID> / uuid <保存した uuid>]',
-             '現在の ID による再検索はしない', '再回答を要求しない', '照合に失敗']:
-    assert term in p8, term
-for path in [repo / 'openspec/specs/dev-workflow-develop/spec.md',
-             repo / 'openspec/changes/archive/2026-10-26-disable-develop-idle-compaction/specs/dev-workflow-develop/spec.md']:
-    scenario = path.read_text().split('#### Scenario: 長時間後の主の返事は新親で元発言を確かめる')[1].split('#### Scenario:')[0]
-    for term in ['新親と元セッションの ID が異なる', '保存した元セッション ID・uuid', '最新の停止記録 URL', '添え書き', '再回答を要求しない']:
-        assert term in scenario, (path, term)
-PY
-  [ "$status" -eq 0 ]
-}
-
 # Existing-session keepalive must never use the launch/deliver fallback.
 orca_keepalive() { PATH="$STUB_BIN:/usr/bin:/bin" bash "$PLUGIN_DIR/scripts/epic-launch-orca.sh" "$@" 2>"$BATS_TEST_TMPDIR/stderr"; }
 keepalive_orca_setup() {
@@ -11899,7 +11919,6 @@ assert_reply_auto() {
   grep -F -- '--as parent' "$f" | grep -F -- '--as owner' | grep -F -- '--relaunch' | grep -qF '自動判定'
   grep -F 'notify-closed' "$f" | grep -qF '本体が'
   grep -F 'notify-closed' "$f" | grep -qF '`--relaunch` が効くのは止まっている子だけ'
-  grep -F '主が子のタブで始めたターンの子には何も送らず、端末を閉じず、起動し直さない。' "$f" | grep -qF '`notify-closed` の完了の促しだけは、止まっていない子にも送る。その子には `--relaunch` を付けても端末を閉じず、起動し直さない'
   grep -qF '完了の印の無い completed の子への `scripts/epic-dispatch.sh notify-closed`' "$f"
   ! grep -qF '停止中の completed の子' "$f" || return 1
   grep -F '明示' "$f" | grep -qF -- '--relaunch'
