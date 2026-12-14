@@ -67,9 +67,9 @@ PR トークン上限: <権限>
 停止の記録: <停止の記録の URL か なし>
 ```
 
-**委任中の子**: 別セッション方式のエピックで、子の禁止の一覧で `token-cap` が許されている（`scripts/epic-denylist.sh check token-cap --epic <E> --child <N>` が exit 0）あいだ、区切りの PR が出せない上限超過で止まった子は、親が上の権限の照らし（(a)(b)）を使わず `references/pr-token-delegated.md`（`epic-cap-raise.sh --delegated`）で決める。
+**委任中の子**: 別セッション方式のエピックで、子の禁止の一覧で `token-cap` が許されている（`epic-denylist.sh check token-cap --epic <E> --child <N>` が exit 0）あいだ、区切りの PR が出せない上限超過で止まった子は、親が上の権限の照らし（(a)(b)）を使わず `references/pr-token-delegated.md`（`epic-cap-raise.sh --delegated`）で決める。
 
-**委任中の引き上げの守備範囲**（`epic-cap-raise.sh --delegated` の検査）: ①入力は親が渡す `--delegated`・`--estimate`・`--decision`・`--remaining`・`--reason`、子の禁止の一覧（`epic-denylist.sh check token-cap` の終了コードと `show` が出す最新の `禁止の一覧` のコメントの URL）、エピックと子 issue のコメント、共有枠モード（環境変数と `usage_view.py`）。親は協力的だが、`token-cap` が許されていないのに呼ぶ・`deny` で戻したあとに呼ぶ・2 回目以降を 1 回目として呼ぶ前提で扱う ②拾うのは、子の一覧で `token-cap` が許されていないのに広げる、`depleted` か導出できないのに広げる、2 回目以降に見積もり直しの記録なしで広げる、今の上限か合計以下の値を書く誤り ③通すのは、親が一覧のファイルをスクリプトを通さずに書き換えたもの、エピックが開いているか（親が確かめる）と、親の見込みと理由の中身の妥当性 ④塞ぎ切ることを完了条件にしない
+**委任中の引き上げの守備範囲**（`epic-cap-raise.sh --delegated` の検査）: ①入力は親が渡す `--delegated`・`--estimate`・`--decision`・`--remaining`・`--reason`、子の禁止の一覧（`check token-cap` の終了コードと最新の `禁止の一覧` のコメントの URL）、エピックと子 issue のコメント、共有枠モード（環境変数と `usage_view.py`）。親は協力的だが、`token-cap` が許されていない（`deny` で戻したあとを含む）のに呼ぶ・2 回目以降を 1 回目として呼ぶ前提で扱う ②拾うのは、`token-cap` が許されていないのに広げる、`depleted` か導出できないのに広げる、2 回目以降に見積もり直しの記録なしで広げる、今の上限か合計以下の値を書く誤り ③通すのは、親が一覧のファイルを直接書き換えたもの、エピックが開いているか（親が確かめる）と、親の見込みと理由の中身の妥当性 ④塞ぎ切ることを完了条件にしない
 
 **exit 1（計測できない。引数エラー・python3 が無い・リポジトリ外・Codex 消費コメントを取得できなかった）**: 止まらずに進み、計測できなかったことと理由を記録先にコメントする。コメントは同じ記録先・同じ理由について 1 サイクルに 1 回までにする（interactive では本体の 1 セッション、unmanned では loop-dev-agent の 1 サイクル）。
 
