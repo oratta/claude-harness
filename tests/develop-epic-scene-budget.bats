@@ -16,13 +16,13 @@ SCENES="nested-entry nested-stop parent-start parent-stopped nested-delegated pa
 scene_files() {
   case "$1" in
     nested-entry) printf '%s\n' "$R/epic.md" ;;
-    nested-stop) scene_files nested-entry; printf '%s\n' "$R/epic-child-stop.md" "$R/epic-keepalive.md" references/child-cache-keepalive.json "$R/parent-pass-criteria.md" ;;
+    nested-stop) scene_files nested-entry; printf '%s\n' "$R/epic-child-stop.md" "$R/epic-keepalive.md" references/child-cache-keepalive.json "$R/parent-pass-criteria.md" ../casting/catalog/ronten.md ;;
     parent-start) scene_files nested-entry; printf '%s\n' "$R/epic-loop.md" ;;
-    parent-stopped) scene_files parent-start; printf '%s\n' "$R/epic-stop.md" "$R/epic-child-stop.md" "$R/parent-pass-criteria.md" "$R/reply-after-idle.md" "$R/epic-keepalive.md" "$R/epic-keepalive-watch.md" ;;
-    nested-delegated) scene_files nested-stop; printf '%s\n' "$R/epic-delegation.md" ;;
-    parent-delegated) scene_files parent-stopped; printf '%s\n' "$R/epic-delegation.md" ;;
+    parent-stopped) scene_files parent-start; printf '%s\n' "$R/epic-stop.md" "$R/epic-child-stop.md" "$R/parent-pass-criteria.md" "$R/reply-after-idle.md" "$R/epic-keepalive.md" "$R/epic-keepalive-watch.md" ../casting/catalog/ronten.md ;;
+    nested-delegated) scene_files nested-stop; printf '%s\n' "$R/epic-delegation.md" ../casting/catalog/prohibitions.md ;;
+    parent-delegated) scene_files parent-stopped; printf '%s\n' "$R/epic-delegation.md" ../casting/catalog/prohibitions.md ;;
     parent-merge-wait) scene_files parent-stopped; printf '%s\n' "$R/epic-merge-wait.md" "$R/parent-merge-criteria.md" ;;
-    parent-merge-delegated) scene_files parent-merge-wait; printf '%s\n' "$R/epic-delegation.md" ;;
+    parent-merge-delegated) scene_files parent-merge-wait; printf '%s\n' "$R/epic-delegation.md" ../casting/catalog/prohibitions.md ;;
     parent-multirepo) scene_files parent-start; printf '%s\n' "$R/epic-multirepo.md" ;;
     parent-subagent) scene_files parent-start; printf '%s\n' "$R/epic-subagent.md" "$R/epic-worker-slots.md" ;;
     nested-workers) scene_files nested-entry; printf '%s\n' "$R/epic-worker-slots.md" ;;

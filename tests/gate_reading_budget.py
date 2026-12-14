@@ -16,7 +16,8 @@ from pathlib import Path
 
 PLUGIN = Path('plugins/dev-workflow')
 GATE = 'skills/pr-review-gate/'
-EXTERNAL = ['skills/develop/references/epic-delegation.md']
+# Paths outside the gate, relative to the plugin root. A path into another plugin starts with '../'.
+EXTERNAL = ['skills/develop/references/epic-delegation.md', '../casting/catalog/prohibitions.md']
 COMMON = ['skills/develop/references/roles/gate-runner.md',
           'skills/develop/references/return-declaration.md',
           'references/develop-operations.md']
@@ -55,7 +56,7 @@ CONDITIONS = {
         'no-point': ['hold', 'no-point-check'],
         'risk-link': ['hold', 'authenticity'],
         'risk-conversation': ['hold', 'authenticity', 'authenticity-conversation'],
-        # The denylist form (an epic child's pr-risk check) reads the item meanings in the shared develop source.
+        # The denylist form (an epic child's pr-risk check) reads the shared develop source and the item meanings in prohibitions.md.
         'risk-denylist': ['hold', *EXTERNAL],
     },
     'hold': {
@@ -137,7 +138,11 @@ def validate_inventory(root, plan):
     detail = covered - {GATE + p for p in LEGACY}
     for path in detail:
         reference = path.removeprefix(GATE)
-        assert '`' + reference + '`' in refs, ('unreferenced detail', path)
+        if reference.startswith('../'):
+            # Another plugin's file is referenced by its marketplace path, which ends in plugins/<name>/...
+            assert 'plugins/' + reference.removeprefix('../') + '`' in refs, ('unreferenced detail', path)
+        else:
+            assert '`' + reference + '`' in refs, ('unreferenced detail', path)
     gate = (root / PLUGIN / COMMON[0]).read_text()
     for stage in STAGES:
         # Split the row into columns first: the stage-name column has its own parentheses.
@@ -240,6 +245,7 @@ def fixtures(root):
         shutil.copytree(root / PLUGIN / 'skills', fixture / PLUGIN / 'skills')
         shutil.copytree(root / PLUGIN / 'agents', fixture / PLUGIN / 'agents')
         shutil.copytree(root / PLUGIN / 'references', fixture / PLUGIN / 'references')
+        shutil.copytree(root / 'plugins/casting/catalog', fixture / 'plugins/casting/catalog')
         # Reuse the real adapter code but read canonical sources in the fixture.
         adapter = load_adapter(root)
         adapter.ROOT = fixture / PLUGIN
