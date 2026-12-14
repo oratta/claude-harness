@@ -88,9 +88,7 @@
 
 **禁止の一覧の許容（エピックの子）**: 環境変数 `EPIC_DISPATCH_PARENT_EPIC` が設定されている（エピックの子の PR）とき、「主のリスク許容が必要」の宣言では、論点なしの確認と保留（手順 6）より先に `bash <plugin>/scripts/epic-denylist.sh check pr-risk` を呼ぶ（`--epic` は付けず、起動時に付いた環境変数 `EPIC_DENYLIST_FILE` の子の一覧を読ませる。`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した実読込root）。exit 0 で、宣言したリスクと PR の変更ファイルが子の一覧のほかの項目（`epic-denylist.sh show` で読む。項目の読み方の正本は develop の `skills/develop/references/epic-delegation.md`）に当たらないとき（聖域のファイルはファイルごとに `epic-denylist.sh check sanctuary --target <パス>` が exit 0。当たるか判断できなければ当たる側）だけ、主の許容を待たず、宣言コメントに次の 1 行を追記して手順 4 へ進む（`<N>` は記録先の子 issue の番号、URL は `show` の最後の `comment:` の行の値）。親の会話ログも停止の記録も読まない。
 
-```
-主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）
-```
+`主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）`
 
 exit 1・exit 2 か、ほかの項目に当たるときは今までどおり保留（手順 6）にして主の許容を待つ（子は `PR のリスク許容: ` で始まる止まりで親に返し、主が許せば親が子の一覧を書き換えて「保留の解除の G を起こして」と返す）。合格処理の前と、HEAD が動いて新しい HEAD の宣言を出したときは、その宣言について同じ確かめをやり直す（手順 3-c の引き継ぎは使わない。3-c は主から直接の許容にだけ使う）。`EPIC_DISPATCH_PARENT_EPIC` が未設定（エピックの外）なら、この形は使わない。
 
