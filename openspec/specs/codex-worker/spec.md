@@ -10,6 +10,10 @@ Codex の job を Claude Code のサブエージェントと同じ担い手と�
 ### Requirement: 一時領域は親の環境をそのまま引き継ぐ
 worker は依頼のために子プロセス用の一時ディレクトリを新規作成してはならない（MUST NOT）。ただし 1 回の前景実行につき 1 つ作る runtime CODEX_HOME（認証情報への link、隔離設定と容量設定を持つ `config.toml`、選択済み account home からコピーした共通管理区画だけを持つ `AGENTS.md` と、既存 Codex 拒否判定の配布・信頼に必要な hook 設定を置く 0700 のディレクトリ）は、この禁止の対象外とする。App Server と子ツールの `TMPDIR` と `TMPPREFIX` は、role によらず worker を起動した親プロセスの値をそのまま引き継がなければならない（MUST）。親に値が無ければ子にも現れてはならず（MUST NOT）、worker が既定値を補ってはならない（MUST NOT）。runtime CODEX_HOME は、親に `TMPDIR` があればその配下に、無ければ実行環境の既定の一時領域に作らなければならない（MUST）。どちらの場合も、その置き場所を理由に子へ渡す `TMPDIR` / `TMPPREFIX` を作ったり書き換えたりしてはならない（MUST NOT）。同時に走る依頼の一時ファイルが同じ親の一時領域に混ざりうることと、依頼が残した一時ファイルの出どころを worker が記録しないことを明示しなければならない（MUST）。この追跡が必要になった場合は Codex 側だけに仕組みを戻してはならず（MUST NOT）、Claude のサブエージェント側にも同じ仕組みを入れて揃えなければならない（MUST）。
 
+画面確認の依頼（`request_kind: "visual-check"`・role `implement`）のときだけ、worker は hook の用意を済ませたあとで、依頼の `codex_home`（選んだ account の home。以下「元の home」）から同梱の marketplace の dir `.tmp/bundled-marketplaces/openai-bundled` と、導入済みのプラグインの dir `plugins/cache/openai-bundled/<名前>`（`browser`・`chrome`・`computer-use`・`unified-computer-use` のうち元の home にあるもの）を、runtime CODEX_HOME の同じ相対位置へコピーし、`config.toml` に `[marketplaces.openai-bundled]`（`source_type = "local"`、`source` はコピー先の絶対パス）とコピーしたプラグインごとの `[plugins."<名前>@openai-bundled"]` `enabled = true` を足さなければならない（MUST）。コピーは link を張らず、元の dir の中の symlink は辿って中身を写さなければならない（MUST）。置き場と 4 つの名前は worker の定数 1 か所にまとめる。元の home の `config.toml` は読まず、`mcp_servers`・他の marketplace・4 つ以外のプラグイン・`browser/`・`computer-use/`・`chrome-native-hosts-v2.json` はコピーしてはならず（MUST NOT）、`cli_auth_credentials_store = "file"` と `[features] apps = false` は残す。元の home の中にファイルを作ったり、変えたり、消したりしてはならない（MUST NOT）。marketplace の `.agents/plugins/marketplace.json` が無い、4 つのプラグインの dir が 1 つも無い、またはコピーに失敗する（先の無い symlink を含む）ときは、App Server を起こさず exit 2・`error_kind: visual_check_tools_unavailable` で返し、runtime CODEX_HOME を残してはならない（MUST NOT）。画面確認以外の依頼の runtime CODEX_HOME には、元の home にこれらがあっても `marketplaces`・`plugins`・`mcp_servers` の節も `.tmp/bundled-marketplaces`・`plugins/` も置いてはならない（MUST NOT）。
+
+入力検査の守備範囲（道具の有無の検査）: 入力元は元の home の中の同梱の marketplace の dir とその `marketplace.json`、4 つのプラグインの dir である。marketplace.json が無い・4 つの dir が 1 つも無い・コピーに失敗する場合に、道具の無い画面確認役を起こすことを拾う。4 つのうち 1 つでもあれば残りが欠けていても通し、dir があれば中身が空や壊れていても通す（道具が動かなければ画面確認役が `画面確認結果: 実行不能` を返す）。Codex の版が上がって置き場や名前が変わった場合は実行不能に倒れ、合格にはならない。プラグインの中身や版の正しさ（署名・版）は確かめない。この検査で道具が動くことまで保証することは完了条件にしない。
+
 入力検査の守備範囲（共通区画の未配布・破損検査）: 入力元は既存の account 選択で決まった account home の `AGENTS.md` であり、worker は配布済みの管理区画を信頼する。AGENTS または管理区画の不在と、マーカーの欠落・逆順・重複を拾う。例えば、有効なマーカーを持つ区画内に意味的に矛盾するルールがあってもこの検査は通し、区画外に一時指示があっても通してコピー対象から除く。正本との鮮度比較や本文の意味検査はせず、コピー成功を Codex が読んで従った証拠としない。穴をすべて塞ぐことは完了条件にせず、未配布・破損時にターン開始前に止まり、有効な管理区画だけを継承できることを完了条件とする。
 
 #### Scenario: 書く役の子が一時領域を見る
@@ -32,6 +36,19 @@ worker は依頼のために子プロセス用の一時ディレクトリを新�
 #### Scenario: 選択先に共通区画が未配布または破損している
 - **WHEN** 選択済み account home の AGENTS が無い、管理区画が無い、またはマーカーが欠ける・逆順・重複している
 - **THEN** worker は同期が必要だと分かるエラーを返し、ターン開始前に非0で止まり、共通ルール無しで依頼を開始しない
+
+#### Scenario: 画面確認の依頼だけブラウザを操作する道具をコピーする
+- **WHEN** 元の home に同梱の marketplace と 4 つのプラグイン（中に元の home の外を指す symlink を含む）、`mcp_servers` を持つ `config.toml`、他の marketplace とプラグインがある状態で、`request_kind: "visual-check"`・role `implement` の依頼を実行する
+- **THEN** fake app-server から観測する runtime には marketplace と 4 つのプラグインが symlink を辿った中身で置かれ、`config.toml` には marketplace 1 つとプラグイン 4 つの節だけが足され、`mcp_servers` や他の marketplace・プラグインは入らない
+- **AND** 元の home の `config.toml`・`hooks.json`・marketplace の dir・プラグインの dir と symlink の先は実行の前後で変わらず、runtime は実行の終わりに消える
+
+#### Scenario: 画面確認以外の依頼には道具を入れない
+- **WHEN** 元の home に同梱の marketplace と 4 つのプラグインがある状態で、`request_kind` の無い依頼をどの role で実行する
+- **THEN** runtime の `config.toml` に `marketplaces`・`plugins`・`mcp_servers` の節は無く、`.tmp/bundled-marketplaces` と `plugins/` も作られない
+
+#### Scenario: 画面確認の道具を用意できない
+- **WHEN** 画面確認の依頼で、元の home の marketplace.json が無い、4 つのプラグインの dir が 1 つも無い、またはプラグインの dir の中に先の無い symlink がありコピーに失敗する
+- **THEN** App Server を起こさず exit 2・`visual_check_tools_unavailable` で返し、runtime CODEX_HOME を残さず、元の home も変えない
 
 #### Scenario: hook 設定を含む runtime を片付ける
 - **WHEN** hook を配布した前景実行が成功・失敗・中断で終了する
@@ -126,11 +143,15 @@ Claude のサブエージェントと同じ作業を worker の中で完了で�
 - **THEN** その項目ごとに試したこと・失敗の出力・揃えられない理由が記録され、本体の代理実行が必要な操作としてその項目だけが docs に残る
 
 ### Requirement: effort を二段階で検証してから実行する
-worker は依頼を受け取ったとき、optional effort の非空文字列、許可キー、定義済み role、`auth.json` を含む CODEX_HOME を静的に検証しなければならない（MUST）。モデル名と effort の対応は initialize 後かつ thread/start 前に、指定された CODEX_HOME で起動した account の model/list を使って検証しなければならない（MUST）。系統名を要求したときは、解決後のモデルの supportedReasoningEfforts に対して effort を検証しなければならない（MUST）。固定 enum で対応を推測してはならない（MUST NOT）。
+worker は依頼を受け取ったとき、optional effort の非空文字列、許可キー、定義済み role、`auth.json` を含む CODEX_HOME を静的に検証しなければならない（MUST）。許可キーには optional の `request_kind` を含め、その値は `visual-check` だけ、role は `implement` だけを許し、それ以外（`normal`・空文字・文字列でない値、または `visual-check` で role が `implement` 以外）は App Server を起こさず `invalid_request_kind` で拒否しなければならない（MUST）。モデル名と effort の対応は initialize 後かつ thread/start 前に、指定された CODEX_HOME で起動した account の model/list を使って検証しなければならない（MUST）。系統名を要求したときは、解決後のモデルの supportedReasoningEfforts に対して effort を検証しなければならない（MUST）。固定 enum で対応を推測してはならない（MUST NOT）。
 
 #### Scenario: 静的に不正な request を渡す
 - **WHEN** effort が空/非文字列、role が未定義、未知フィールドがある、または CODEX_HOME が利用できない
 - **THEN** App Server に turn を送る前に拒否し、同じ形の失敗 JSON と非ゼロ終了コードを返す
+
+#### Scenario: 依頼の種類が画面確認でない
+- **WHEN** `request_kind` が `visual-check` 以外（`normal`・空文字・文字列でない値を含む）、または `visual-check` で role が `implement` 以外の依頼を渡す
+- **THEN** App Server を起こさず exit 2・`invalid_request_kind` で返し、runtime CODEX_HOME を残さない
 
 #### Scenario: モデル固有の effort が非対応である
 - **WHEN** model/list が luna に ultra を広告していないのに luna/ultra を要求する
