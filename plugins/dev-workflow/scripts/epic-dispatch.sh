@@ -58,7 +58,9 @@
 #   --worktree path:<子> --command "EPIC_DISPATCH_PARENT_EPIC=<epic>
 #   <cmd> --settings '{"idleCompaction":false}' --model <model>"`
 #   （<cmd> の既定は bin/cld の絶対パス、EPIC_DISPATCH_CLAUDE_CMD で変える。親の環境に CLD_DEFAULT_ARGS があれば
-#   EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に CLD_DEFAULT_ARGS='<値>' の代入として渡す。<model> の既定は opus、
+#   EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に CLD_DEFAULT_ARGS='<値>' の代入として渡す。起動の前に epic-denylist.sh で
+#   エピックの禁止の一覧（無ければ default で作る）からその子のコピーを書き、EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に
+#   EPIC_DENYLIST_FILE='<コピーの絶対パス>' の代入として渡す（書けなければ付けずに stderr に出す。reply の起動し直しも同じ）。<model> の既定は opus、
 #   EPIC_DISPATCH_MODEL で変える。どちらも空なら使い方を出して exit 1。--settings は子のアイドル時の
 #   コンパクトをそのプロセスだけ切る（通常の自動コンパクトは止めない。Claude Code v2.1.290 以降。
 #   根拠は skills/develop/references/reply-after-idle.md）。
@@ -138,7 +140,7 @@
 #   split_wait を消し、stderr に `split-merged <N> <PR の URL>` を出し、stopped・owner-away には出さず
 #   `split-merged <N>...` にだけ出す（#2011）。PR が open・
 #   マージされずに閉じた・組が古い（gh を呼ばない）ときは何もしない。gh の失敗は失敗したポーリングに数える。
-#   主が子のタブで打った入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
+#   主が子のタブに打ち込んだ入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
 #   止まりに数えない。turn_state.recorded_at から EPIC_DISPATCH_OWNER_AWAY_SEC（非負整数・既定 1800 秒）以上たち、
 #   主の新しい入力が無ければ、排他つきで記録の owner_away_told に今回のターンを書いてから `owner-away <N>...` を
 #   unrecorded の次の行に出して exit 0（同じターンでは二度出さない）。子には何も送らず、端末を閉じず、起動し直さず、
@@ -187,7 +189,9 @@
 #   端末はあるが子のセッションの端末を決められない（シェルの端末だけ・1 端末の画面を読めない・下端に入力枠が無いも含む）
 #   ときは `failed <child> ambiguous-terminal`。記録が 0 件は `failed <child> no-worktree`、2 件以上は
 #   `failed <child> ambiguous-worktree`、読めない記録は `failed <child> state-unreadable`。送信 / 作成 / 閉じるの失敗は `failed <child> <段>` で exit 1
-#   （送り直しか作り直しのコマンドを stderr に出す）。引数の誤りは orca を呼ばずに使い方を出して exit 1
+#   （送り直しか作り直しのコマンドを stderr に出す）。引数の誤りは orca を呼ばずに使い方を出して exit 1。
+#   子が止まっていない（主が子のタブで答えて再開済み・owner-away を含む）ときも捨てず、起動し直さずに今の端末へ送る
+#   （notify-closed と同じ。送る段が失敗したら `skipped <child> busy` で exit 0。答え済みの返事は子が無視する）
 # notify-closed: 子 issue の state が closed でなければ `skipped <child> not-closed`、state_reason が completed で
 #   なければ `skipped <child> not-completed`（gh の失敗は `failed <child> issue`）。今のワークツリーを parent_worktree に
 #   持つ <child> の記録が 0 件なら `skipped <child> no-worktree`、2 件以上は `failed <child> ambiguous-worktree`、
@@ -355,7 +359,7 @@ reply [--relaunch] --as <parent|owner> <epic> <child> <text>
   子の端末に返事を届ける。1 行。exit 0、failed なら 1。
   sent <N>          子のセッションへ送った
   relaunched <N>    明示 --relaunch・reply の自動判定・端末なしで起動し直した
-  skipped <N> not-stopped  止まりの印が無く何も送らない
+  skipped <N> busy  止まっていない子に送ろうとして送る段が失敗した（ターンが終われば届く）
   failed <N> <理由>
 
 notify-closed [--relaunch] <epic> <child>
@@ -374,7 +378,7 @@ wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--wat
   done <N>...        子が完了の印を付けた、または --watch-done の子の完了を推定した。exit 0
   stopped <N>...     子が主の返事待ちで止まった（--watch-stopped）。exit 0
   unrecorded <N>...  --resolve で子には返事を送ったが、エピックへの 1 行を残せなかった。exit 0
-  owner-away <N>...  主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 1800 秒）続いた（--watch-stopped）。子には何も送らない。同じターンでは一度だけ。exit 0
+  owner-away <N>...  主が子のタブに打ち込んだ入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 1800 秒）続いた（--watch-stopped）。wait は子に何も送らない（親は主が親のタブで答えたら reply で送ってよい）。同じターンでは一度だけ。exit 0
   （--watch-stopped の間隔の待ちは EPIC_DISPATCH_FAST_INTERVAL 秒（既定 15。0 で刻まない）に刻み、子の記録だけを読む短い確認で、新しい止まり・owner-away・done の印が出たら通常の確認を早める）
   split-merged <N>... 子が mark split-wait で残した区切りの PR が、同じターンのうちにマージされた（--watch-stopped）。
                      記録は受領済みの止まりにし、その子は stopped・owner-away に出さない。stderr に split-merged <N> <PR の URL>。
@@ -713,8 +717,29 @@ agent_setup() {
 agent_warn() { [ -z "$agent_notes" ] || printf '%s\n' "$agent_notes" >&2; }
 
 # 起動コマンドの EPIC_DISPATCH_PARENT_EPIC の値を差し替える（別のリポジトリのエピックの子は <owner>/<repo>#<E>）。
+# denylist_for が子の禁止の一覧のコピーを書けていれば、その直後に EPIC_DENYLIST_FILE を付ける。
 # agent_setup を済ませてから呼ぶ
-agent_cmd_for() { agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 $agent_rest"; }
+agent_cmd_for() { agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 ${denylist_assign}$agent_rest"; }
+
+# 子を起動する前に、エピックの禁止の一覧（無ければ default で作る）からその子のコピーを書き、
+# 起動コマンドに付ける代入を denylist_assign に入れる（<エピックの repo> <エピック番号> <子の repo> <子の番号>）。
+# 書けなければ付けずに stderr に出して続ける（子の check は一覧が無いので禁止になり、親に返る）
+denylist_assign=""
+denylist_for() {
+  local dl child p rc
+  dl="$(dirname "$0")/epic-denylist.sh"
+  denylist_assign=""
+  if [ "$3" = "$1" ]; then child="$4"; else child="$3#$4"; fi
+  bash "$dl" init --epic "$2" --repo "$1" >/dev/null 2>"${TMPDIR:-/tmp}/epic-denylist-init.$$"
+  rc=$?
+  [ "$rc" -eq 0 ] || sed 's/^/denylist: /' "${TMPDIR:-/tmp}/epic-denylist-init.$$" >&2
+  rm -f "${TMPDIR:-/tmp}/epic-denylist-init.$$"
+  if ! p="$(bash "$dl" copy --epic "$2" --repo "$1" --child "$child" 2>/dev/null)" || [ -z "$p" ]; then
+    echo "could not write the denylist copy for $child; the child starts without EPIC_DENYLIST_FILE" >&2
+    return 0
+  fi
+  denylist_assign="EPIC_DENYLIST_FILE=$(shq "$p") "
+}
 
 # The runtime beside dispatch verifies the parent distribution before terminal changes.
 # The child's selected account home is independent of this source lookup.
@@ -1339,6 +1364,7 @@ cmd_launch() {
     fi
     if [ "$xrepo" -eq 1 ]; then
       prompt="$develop_cmd $crepo#$num （エピック #$epic の子。エピックのリポジトリ ${erepo}。親ワークツリー $parent から ${lname_label} で起動）"
+      denylist_for "$erepo" "$epic" "$crepo" "$num"
       agent_cmd_for "$erepo#$epic"
       # 子の clone の origin から起点を取る（失敗したら記録を消して作らない）
       if ! git -C "$cclone" fetch origin "$cbase" >&2; then
@@ -1349,6 +1375,7 @@ cmd_launch() {
     else
       prompt="$develop_cmd #$num （エピック #$epic の子。親ワークツリー $parent から ${lname_label} で起動）"
       # 前の子が別のリポジトリの子でも、起動コマンドをエピックの番号だけに戻す
+      denylist_for "$erepo" "$epic" "$crepo" "$num"
       agent_cmd_for "$epic"
       # 同じリポジトリの子は親と同じリポジトリに作る（部品に repo_id を渡さない）
       crid=""
@@ -1453,6 +1480,7 @@ cmd_retry_start() (
   launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
   parent_epic="$epic"
   [ "$repo" = "${epic_ref%%#*}" ] || parent_epic="$epic_ref"
+  denylist_for "${epic_ref%%#*}" "$epic" "$repo" "$(es_get "$rec" number)"
   trap codex_cleanup_attempt EXIT
   if ! codex_trial_preflight || ! agent_setup "$parent_epic" codex || ! codex_hook_preflight || ! codex_comparison_preflight ||
     ! codex_prepare_attempt "$rec" start; then
@@ -1473,7 +1501,8 @@ cmd_retry_start() (
 # 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_timeouts を
 # 済ませてから呼ぶ。stdout に `sent <child>` / `relaunched <child>` / `failed <child> <理由>` の
 # 1 行を出し、failed なら 1 を返す。orca 自身の出力は stderr。reply・notify-closed・wait --resolve が共用する。
-# 6 つ目は wait --resolve が渡す受領した組（stop_turn）。7 つ目の closed_notify が 1（notify-closed だけが渡す）のときは、
+# 6 つ目は wait --resolve が渡す受領した組（stop_turn）。7 つ目の closed_notify が 1（reply と notify-closed が渡す。
+# wait --resolve の自動の判断は止まり 1 回に対するものなので渡さない）のときは、
 # 送る直前の止まりの確かめ（stop の値・stop_turn・会話ログの進み）で止まっていないと決まっても skipped にせず、
 # relaunch を 0 にして送り続ける（完了の促しは止まった印の有無によらず要る）。止まっていない子はターンの途中か
 # 主が子のタブで会話中でありうるので、--relaunch を当てて端末を閉じ起動し直すと作業と会話を失わせる。
@@ -1538,6 +1567,13 @@ deliver_reply() {
   # 返事は記録の launcher の部品で届ける。その部品が使えない子だけ launcher-unavailable
   LAUNCHER_NAME="$(es_get "$rec" launcher)"
   launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
+  # 起動し直すときに渡す禁止の一覧のコピーを書く（記録のエピックのリポジトリと子のリポジトリから）
+  local rec_epic
+  rec_epic="$(es_get "$rec" epic)"
+  case "$rec_epic" in
+    *"#"*) denylist_for "${rec_epic%%#*}" "${rec_epic##*#}" "$(es_get "$rec" repo)" "$(es_get "$rec" number)" ;;
+    *) denylist_assign="" ;;
+  esac
   # 記録の repo がエピックのリポジトリと違う子は、返事の頭・起動コマンド・起動し直しの指示にエピックのリポジトリを足す
   agent_setup "$epic" "$child_cli" || { echo "failed $n launch-config"; return 1; }
   xrepo_epic="$(es_get "$rec" epic)"
@@ -1627,7 +1663,8 @@ cmd_reply() {
     relaunch=auto
   fi
   launchers_gate "$2"
-  deliver_reply "$relaunch" "$as" "$1" "$2" "$3"
+  # 止まっていない子（主が子のタブで答えて再開済み・owner-away の子を含む）にも捨てずに今の端末へ送る（closed_notify と同じ経路）
+  deliver_reply "$relaunch" "$as" "$1" "$2" "$3" "" 1
   case $? in 0|2) exit 0 ;; *) exit 1 ;; esac
 }
 
@@ -2660,7 +2697,7 @@ detect_stopped() {
   return 0
 }
 
-# 主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC 以上続いたかを見て、
+# 主が子のタブに打ち込んだ入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC 以上続いたかを見て、
 # 一度だけ owner_away_told に今回のターンを書く（<子の引数> <記録>）。0 = 今回知らせる、1 = 知らせない、3 = 記録を書けなかった。
 # 子に何も送らず、stop・stop_uuid も変えない。書く直前に入力が更新されていたら書かない。
 # 記録の条件を満たした子だけ会話ログを読み、最新の本体のログの session が空でなく turn_state.session_id と違い、
@@ -3058,7 +3095,7 @@ cmd_wait() {
           0) stopped="$stopped $n" ;;
           3) wsfail=1 ;;
         esac
-        # 主が子のタブで打った返事待ちが長く続いたら、主に知らせる（子には何もしない）
+        # 主が子のタブに打ち込んだ返事待ちが長く続いたら、主に知らせる（子には何もしない）
         detect_owner_away "$n" "$ES_HIT"
         case $? in
           0) away="$away $n" ;;

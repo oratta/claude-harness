@@ -269,9 +269,6 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(match.returncode, 0, match.stderr)
         self.assertEqual(match.stdout, f"MATCH: {at} {ident} 今回の変更を 許容します\nMATCHES=1\n")
         self.assertEqual(self.owner(THREAD, "許容します").stdout.count("MATCH:"), 1)
-        stop_at = self.rows[1]["timestamp"]
-        self.assertEqual(self.owner("--relayed", THREAD, ident, stop_at, URL).returncode, 0)
-        self.assertEqual(self.owner("--relayed", THREAD, ident, stop_at, URL + "4").returncode, 1)
         self.assertEqual(self.owner(THREAD, "一致なし").returncode, 1)
         self.start("もう一度許容します")
         self.write()
@@ -319,36 +316,35 @@ class RolloutTests(unittest.TestCase):
             check = self.owner(*args, THREAD, "マージしてよい")
             self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
 
-    def test_quote_only_input_interrupts_direct_reply(self):
-        _, before = self.start("作業を始めて")
-        self.finish(URL)
-        quoted, _ = self.start("> マージしてよい")
-        self.finish("別の確認に進みますか")
-        answer, _ = self.start("はい")
-        self.write()
-        result = self.owner("--relayed", THREAD, answer, before, URL)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("REASON=not-direct", result.stdout)
-        self.assertEqual(self.owner("--relayed", THREAD, quoted, before, URL).returncode, 1)
-        self.assertEqual(self.owner("--delegated", THREAD, quoted, before, URL, "-").returncode, 1)
-        self.assertEqual(self.owner("--delegated-trigger", THREAD, quoted,
-                                    self.rows[-1]["timestamp"], "> マージしてよい").returncode, 1)
-
-    def test_relay_matches_stop_url_in_visible_commentary(self):
+    def test_child_reads_final_answer_after_visible_commentary(self):
         self.start("作業を始めて")
-        stop_at = self.rows[-1]["timestamp"]
         self.item("AgentMessage", URL, phase="commentary")
         final_id, _ = self.finish("状態: 主の返事待ち — 確認")
         self.write()
         child = self.child("1")
         self.assertEqual(child.returncode, 0, child.stderr)
         self.assertEqual(json.loads(child.stdout)["uuid"], final_id)
-        ident, _ = self.start("許容します")
-        self.write()
-        result = self.owner("--relayed", THREAD, ident, stop_at, URL)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_located_codex_event_id_can_be_rechecked(self):
+    def test_epic_denylist_finds_codex_owner_words_with_codex_option(self):
+        self.start("作業を始めて")
+        self.finish(URL)
+        ident, _ = self.start("今後のエピックでも子を足すのは任せる")
+        self.finish("了解")
+        self.write()
+        presets = self.home / "presets"
+        env = dict(os.environ, DEV_WORKFLOW_DENYLIST_PRESET_DIR=str(presets))
+        env.pop("EPIC_DENYLIST_FILE", None)
+        args = ("allow", "add-child", "--standing", "--said", "子を足すのは任せる", "--session", THREAD)
+        without = self.command("epic-denylist.sh", *args, env=env)
+        self.assertEqual(without.returncode, 2, without.stderr)
+        self.assertFalse((presets / "default.txt").exists())
+        done = self.command("epic-denylist.sh", *args, "--codex", self.home, self.cwd, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = (presets / "default.txt").read_text()
+        self.assertIn(f"主の発言: セッション {THREAD} / uuid {ident} — 子を足すのは任せる", text)
+        self.assertNotIn("\nadd-child\t", "\n" + text)
+
+    def test_located_codex_event_id_is_the_input_item_id(self):
         self.start("作業を始めて")
         self.finish(URL)
         self.start("許容します")
@@ -360,15 +356,6 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(located.returncode, 0, located.stderr)
         located_id = located.stdout.split()[2]
         self.assertEqual(located_id, ident)
-        before = self.rows[1]["timestamp"]
-        for mode, args in (
-                ("--relayed", (before, URL)),
-                ("--delegated", (before, URL, "-")),
-                ("--delegated-trigger", (self.rows[-1]["timestamp"], "許容します"))):
-            with self.subTest(mode=mode):
-                rechecked = self.owner(mode, THREAD, located_id, *args)
-                self.assertEqual(rechecked.returncode, 0, rechecked.stderr + rechecked.stdout)
-                self.assertEqual(self.owner(mode, THREAD, "invalid/id", *args).returncode, 2)
 
     def test_unsupported_conversation_events_are_unreadable(self):
         self.turn = 1

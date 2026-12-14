@@ -83,26 +83,6 @@
     },
     {
       "source": "skills/pr-review-gate/stages/pass.md",
-      "line": 123,
-      "text": "```\n主の回答: 許容 — 親経由で受領（親セッション <セッション ID> / 発言 <uuid> / <日時>）停止の記録: <URL> 原文: <原文>\n```"
-    },
-    {
-      "source": "skills/pr-review-gate/stages/pass.md",
-      "line": 132,
-      "text": "   ```bash\n   bash <plugin>/scripts/owner-reply-check.sh --relayed <セッション ID> <uuid> <停止の記録の作成日時> <停止の記録の URL>\n   # 出力: 通れば MATCH: <timestamp> <本文の全文> と MATCHES=1 / 通らなければ REASON=<理由> と MATCHES=0\n   # 終了コード: 0 = 通る / 1 = 通らない / 2 = 確かめられない（引数の不備・この PC に親の会話ログが無い）\n   # REASON: not-found（その uuid の行が無い）/ not-owner（主の入力でない行。ツールの結果・親の発言・要約・hook の差し込み・決まった頭の打ち込み）/ not-after（停止の記録より前の発言）/ not-asked（停止の記録より後でその行より前に、URL を書いた親の発言が無い）/ not-direct（URL を書いた最後の親の発言とその行のあいだに、別の主の発言がある）\n   ```"
-    },
-    {
-      "source": "skills/pr-review-gate/stages/pass.md",
-      "line": 148,
-      "text": "```\n主の回答: 許容 — 親経由で受領（委任）（親セッション <セッション ID> / 委任の確認 <uuid> / <日時>）委任の記録: <URL> 停止の記録: <URL> 原文: <原文>\n```"
-    },
-    {
-      "source": "skills/pr-review-gate/stages/pass.md",
-      "line": 159,
-      "text": "   ```bash\n   # 問いの形の記録\n   bash <plugin>/scripts/owner-reply-check.sh --delegated <セッション ID> <uuid> <委任の記録の作成日時> <委任の記録の URL> -\n   # きっかけの形の記録（4 番目の引数は記録の `きっかけ:` の行の `きっかけ: ` のあとから本文の終わりまで。`主の委任: リスク許容` は 5 行目、`主の委任: 論点なしの止まり` は 6 行目）\n   bash <plugin>/scripts/owner-reply-check.sh --delegated-trigger <セッション ID> <uuid> <委任の記録の作成日時> <記録の きっかけ: の値>\n   # 出力: 通れば MATCH: <timestamp> <本文の全文> と MATCHES=1 / 通らなければ REASON=<理由> と MATCHES=0\n   # 終了コード: 0 = 通る / 1 = 通らない / 2 = 確かめられない（引数の不備・この PC に親の会話ログが無い）\n   # REASON（--delegated）: not-found（その uuid の行が無い）/ not-owner（主の入力でない行）/ not-after（委任の記録より後でない発言）/ not-asked（委任の記録より後でその行より前に、委任の記録の URL を書いた親の発言が無い）。委任の記録の URL を書いた親の発言とその行のあいだに別の主の発言が挟まっても並び順では落とさない（issue #1653。挟まった別の話の発言を確認として拾わないよう、MATCH 行の全文から任せる意思を読む）\n   # REASON（--delegated-trigger）: not-found / not-owner（同上）/ not-before-record（委任の記録より前でない発言）/ not-same（記録の きっかけ: の全文と発言の全文が、空白をまとめて同じでない）/ not-adjacent（その発言から委任の記録までに別の主の発言がある）\n   ```"
-    },
-    {
-      "source": "skills/pr-review-gate/stages/pass.md",
       "line": 172,
       "text": "```\n確かめ直し: 済 — 確認者 <エージェント名> / <日時>（手順 5）\n```"
     },

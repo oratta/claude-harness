@@ -352,7 +352,6 @@ PY
   grep -qF '[op:epic-watch]' "$refs/epic-loop.md"
   grep -qF '[op:child-session]' "$refs/epic-loop.md"
   grep -qF '[op:child-state-sync]' "$refs/epic-child-stop.md"
-  grep -qF '[op:owner-reply-check]' "$refs/epic-stop.md"
   grep -qF '[op:owner-reply-check]' "$refs/epic-child-stop.md"
   grep -qF '[op:cache-keepalive]' "$refs/epic-keepalive-watch.md"
   grep -qF '[op:child-log-read]' "$refs/epic-keepalive.md"

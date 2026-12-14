@@ -3,7 +3,7 @@
 #
 #   epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> --decider <文> [--pr <P>] [--stop-url <URL>]
 #                     [--codex-home <dir>]... [--session-records <file>]
-#   epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> --delegated <委任の記録の URL>
+#   epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> --delegated
 #                     [--estimate <合計の見込み> --raise-evidence <JSON>] [--decision <続ける|切り出す|主に上げる> --remaining <残りの工程> --reason <理由>]
 #                     [--pr <P>] [--stop-url <URL>] [--codex-home <dir>]... [--session-records <file>]
 #
@@ -13,8 +13,9 @@
 # 主が権限を広げずに「続ける」とだけ答えた経路（新上限 ＝ 合計 ＋ 直前の上限）では使わない。
 # 順に: 子 N へ 4 行コメント投稿 → pr-token-measure.sh --cap <権限> で再計測 → exit 0 のときだけ N（と P）から needs-approval を外す。
 #
-# --delegated（主の委任: 禁止の一覧 の内）: 権限の天井を見ない。委任の記録は、エピックの投稿者が OWNER・MEMBER・COLLABORATOR の
-# `主の委任:` で始まるコメントのうち最新の 1 件が `主の委任: 禁止の一覧` で、その URL が --delegated の値と同じときだけ有効。
+# --delegated（値を取らない。子の禁止の一覧で token-cap が許されているとき）: 権限の天井を見ない。書く前に
+# `epic-denylist.sh check token-cap --epic <E> --repo <o>/<r> --child <N>` を呼び、exit 0 のときだけ広げる（それ以外は書かずに exit 3）。
+# 子の上限のコメントの `委任:` の行には、最新の `禁止の一覧` のコメントの URL（epic-denylist.sh show の `comment:` の行）を書く。
 # 何回目かは子の `委任:` の行を持つ `PR トークン上限:` のコメントの数 ＋ 1。
 # 1 回目: --estimate と --raise-evidence が要る。2 回目以降: --decision・--remaining・--reason が要り、続けるなら前記 2 つも要る。
 # 広げる呼び出し（1 回目と 2 回目以降の続ける）は、書く前に共有枠モード（usage_view.py。agent-model-guard.sh と同じ読み方）が
@@ -26,7 +27,7 @@
 #
 # exit: 0 = 完了 / 1 = 引数エラー・取得失敗・今の合計を測れない（何も書かない）
 #       / 3 = 書かずに止まった（権限コメントが無い・数字でない・既定より広いのに主の発言の行が無い・すでに天井以上、
-#             委任が有効でない・depleted か導出できない・見込みが小さい）→ 主に聞くか権限を先に直す
+#             子の一覧に token-cap がある・depleted か導出できない・見込みが小さい）→ 主に聞くか権限を先に直す
 #       / それ以外 = 再計測の exit code（コメントは投稿済みでラベルは外さない）。
 # 上限コメントが無い子と比べる既定の上限は token_thresholds.py（DEV_WORKFLOW_PR_TOKEN_CAP を含む）の解決に任せる。
 # 正本: skills/develop/references/pr-token-budget.md「記録先がエピックの子のとき」。
@@ -37,16 +38,17 @@ repo=""; epic=""; child=""; decider=""; pr=""; stop_url=""; session_records=""
 delegated=""; estimate=""; decision=""; remaining=""; reason=""; raise_evidence=""
 homes=()
 bad=""
-usage='usage: epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> (--decider <文> | --delegated <URL> [--estimate <N> --raise-evidence <JSON>] [--decision <続ける|切り出す|主に上げる> --remaining <文> --reason <文>]) [--pr <P>] [--stop-url <URL>] [--codex-home <dir>]... [--session-records <file>]'
+usage='usage: epic-cap-raise.sh --repo <owner>/<repo> --epic <E> --child <N> (--decider <文> | --delegated [--estimate <N> --raise-evidence <JSON>] [--decision <続ける|切り出す|主に上げる> --remaining <文> --reason <文>]) [--pr <P>] [--stop-url <URL>] [--codex-home <dir>]... [--session-records <file>]'
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--epic|--child|--decider|--pr|--stop-url|--codex-home|--session-records|--delegated|--estimate|--decision|--remaining|--reason|--raise-evidence)
+    --delegated) delegated=1; shift ;;
+    --repo|--epic|--child|--decider|--pr|--stop-url|--codex-home|--session-records|--estimate|--decision|--remaining|--reason|--raise-evidence)
       if [ -z "${2-}" ]; then bad="$1 needs a value"; shift; continue; fi
       case "$1" in
         --repo) repo="$2" ;; --epic) epic="$2" ;; --child) child="$2" ;; --decider) decider="$2" ;;
         --pr) pr="$2" ;; --stop-url) stop_url="$2" ;; --session-records) session_records="$2" ;;
         --codex-home) homes+=("$2") ;;
-        --delegated) delegated="$2" ;; --estimate) estimate="$2" ;; --decision) decision="$2" ;;
+        --estimate) estimate="$2" ;; --decision) decision="$2" ;;
         --remaining) remaining="$2" ;; --reason) reason="$2" ;;
         --raise-evidence) raise_evidence="$2" ;;
       esac
@@ -213,18 +215,12 @@ if overruns:
 PYTHON
 }
 
-# 委任中（主の委任: 禁止の一覧）の引き上げ。権限の天井を見ない
+# 子の禁止の一覧で token-cap が許されているときの引き上げ。権限の天井を見ない
 if [ -n "$delegated" ]; then
-  deleg="$(printf '%s\n' "$epic_comments" | jq -r -s '
-    [ .[] | select(.a == "OWNER" or .a == "MEMBER" or .a == "COLLABORATOR")
-          | select(.b | split("\n")[0] | startswith("主の委任:")) ] | last // empty
-    | .u + "\t" + (.b | split("\n")[0] | sub(" +$"; ""))')"
-  [ -n "$deleg" ] || stop "エピック #${epic} に主の委任の記録が無い。委任中の引き上げはしない。主に上げる（書かずに止まった）"
-  deleg_kind="${deleg#*$'\t'}"; deleg_url="${deleg%%$'\t'*}"
-  [ "$deleg_kind" = "主の委任: 禁止の一覧" ] \
-    || stop "エピック #${epic} の最新の主の委任が「主の委任: 禁止の一覧」でない（${deleg_kind}）。主に上げる（書かずに止まった）"
-  [ "$deleg_url" = "$delegated" ] \
-    || stop "--delegated の URL が最新の委任の記録（${deleg_url}）と違う。主に上げる（書かずに止まった）"
+  bash "$here/epic-denylist.sh" check token-cap --epic "$epic" --repo "$repo" --child "$child" \
+    || stop "子 #${child} の禁止の一覧に token-cap がある（または一覧を読めない）。天井より上へは広げない。主に上げる（書かずに止まった）"
+  delegated="$(bash "$here/epic-denylist.sh" show --epic "$epic" --repo "$repo" --child "$child" 2>/dev/null | sed -n 's/^comment: //p' | tail -n 1)"
+  [ -n "$delegated" ] || delegated="なし"
 
   # 委任で上げた上限のコメント（`委任:` の行を持つ `PR トークン上限:`）の数と、最新のものの `見込み:`
   dcaps="$(printf '%s\n' "$child_comments" | jq -r -s '
@@ -278,7 +274,7 @@ if [ -n "$delegated" ]; then
     [ "$widen" = 1 ] || exit 0
   fi
 
-  body="$(printf 'PR トークン上限: %s\n決めた人: 親エピック #%s の判断（主の委任の内。主の承認ではない）\n委任: %s\n見込み: %s\n決めた時点の合計: %s\n停止の記録: %s' \
+  body="$(printf 'PR トークン上限: %s\n決めた人: 親エピック #%s の判断（禁止の一覧で token-cap が許された内。主の承認ではない）\n委任: %s\n見込み: %s\n決めた時点の合計: %s\n停止の記録: %s' \
     "$estimate" "$epic" "$delegated" "$estimate" "$total" "${stop_url:-なし}")"
   post_cap_and_measure "$estimate" "$body"
 fi

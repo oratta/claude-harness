@@ -699,7 +699,7 @@ refute() {
     grep -qF -- "$p" "$EPIC" || { echo "移設先に無い: $p" >&2; return 1; }
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
   done
-  for p in '子の停止: 主の返事待ち' '**記録の形**' '**親から届いた返事**' '--relayed'; do
+  for p in '子の停止: 主の返事待ち' '**記録の形**' '**親から届いた返事**' '**禁止の一覧で確かめる**'; do
     grep -qF -- "$p" "$EPIC_CHILD_STOP" || { echo "移設先に無い: $p" >&2; return 1; }
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
   done
@@ -1255,43 +1255,38 @@ refute() {
   grep -qF 'PR を伴わない記録先 issue を閉じたときを除く' <<<"$s"
 }
 
-# --- Requirement: 親は主の答えに発言の場所を添えて送り、子は親の会話ログで確かめてからリスク許容として受け取る（#1059） ---
+# --- Requirement: 親は主の答えを書き換えずに送り、子は照合せず親の指示を主の指示と同じに扱う（#1059 を #2124 で禁止の一覧に置き換え） ---
 # 照合の対象は develop の SKILL.md・references/epic.md・references/epic-child-stop.md の文だけで、openspec の spec の文言は照合しない。
 
-@test "relayed reply (#1059): Orca step 8 reports in the body, locates the uuid, and appends the location" {
+@test "parent reply (#2124): Orca step 8 reports in the body and relays the owner's answer unchanged after allow" {
   line="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
   grep -qF '本文で報告する（質問ツールで聞かない）' <<<"$line"
-  grep -qF -- '--locate <現セッション ID> <主の答え>' <<<"$line"
-  grep -qF ' [主の発言: セッション <親のセッション ID> / uuid <uuid>]' <<<"$line"
-  grep -qF '書き換えず' <<<"$line"
-  grep -qF '子のタブ' <<<"$line"
+  grep -qF '**禁止の一覧** の段落どおり `allow` してから' <<<"$line"
+  grep -qF '主の答えは書き換えず、何も足さない' <<<"$line"
+  grep -qF '照合のための停止の記録の URL も書かない' <<<"$line"
 }
 
-@test "relayed reply (#1059): the child's 'reply from the parent' item checks with --relayed before handing to G" {
+@test "parent reply (#2124): the child's 'reply from the parent' item does not check and runs check only for denylist items" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
-  grep -qF '[主の発言: セッション <ID> / uuid <uuid>]' <<<"$item"
-  grep -qF -- '--relayed <ID> <uuid> <作成日時> <URL>' <<<"$item"
-  grep -qF '子のタブ' <<<"$item"
-  grep -qF 'REASON=' <<<"$item"
-  grep -qF '「親経由で受領」' <<<"$item"
+  grep -qF '照合せず、親の指示を主の指示と同じに扱う' <<<"$item"
+  grep -qF '**禁止の一覧で確かめる** で `check` してから進め' <<<"$item"
+  grep -qF 'G が子の一覧の `pr-risk` を確かめる' <<<"$item"
 }
 
-@test "relayed reply (#1059): a relayed reply on a relaunch is handled before resume step 2 without the own session ID" {
+@test "parent reply (#2124): a reply on a relaunch or to a running child is handled before resume step 2" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
-  grep -qF '手順 2 より先に当て' <<<"$item"
-  grep -qF '照合には親のセッション ID を使う' <<<"$item"
+  grep -qF '止まらずに動いている今の端末へ届いたときも' <<<"$item"
+  grep -qF '「新しいセッションでの再開」の手順 2 より先に当てる' <<<"$item"
 }
 
-@test "Codex owner relay passes the original conversation through the child and gate" {
+@test "Codex parent passes its own conversation to epic-denylist.sh and the gate has no relayed stages" {
   local providers="$PLUGIN_DIR/references/develop-providers/codex.md"
   local stages="$PLUGIN_DIR/skills/pr-review-gate/stages"
   grep -qF 'owner-reply-source/<thread>.json' "$providers"
-  grep -qF '親会話の引き継ぎ' "$EPIC"
   grep -qF '親会話の引き継ぎ' "$EPIC_CHILD_STOP"
-  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --relayed' "$stages/authenticity-relayed.md"
-  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated' "$stages/authenticity-delegated.md"
-  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated-trigger' "$stages/authenticity-delegated.md"
-  grep -qF '親 CLI codex' "$stages/carryover.md"
+  grep -qF '`--codex <Codex のホーム> <cwd>` を足し' "$SKILL_DIR/references/epic-stop.md"
+  [ ! -e "$stages/authenticity-rel""ayed.md" ]
+  [ ! -e "$stages/authenticity-del""egated.md" ]
 }
 
 @test "relayed reply (#1059): the hold line refers to 'reply from the parent' for a child that got the acceptance via the parent" {
@@ -1300,240 +1295,15 @@ refute() {
   grep -qF '「親から届いた返事」' <<<"$line"
 }
 
-@test "relayed reply (#1059): Orca step 8 compares the full text with whitespace collapsed and re-reports when another owner message sits in between" {
+@test "parent reply (#2124): Orca step 8 does not ask for an answer order and no longer re-reports on an interleaved message" {
   line="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
-  grep -qF '全文が主の答えと同じ（どちらも連続する空白を 1 個にまとめて比べる）' <<<"$line"
-  grep -qF 'not-direct' <<<"$line"
+  grep -qF '返事を打つ順番や別のタブは指定せず' <<<"$line"
+  ! grep -qF 'not-direct' <<<"$line" || return 1
 }
 
-@test "relayed reply (#1059): a confirmed relayed refusal is taken as the owner's refusal" {
+@test "parent reply (#2124): a reply that refuses the acceptance is followed without waking G" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
-  grep -qF '全文から不許容の意思が読め' <<<"$item"
-  grep -qF '主本人の不許容として受け取り' <<<"$item"
-  grep -qF '許容とも不許容とも読めない' <<<"$item"
-}
-
-# --- Requirement: 親は主の委任を…受ける／委任が有効か／委任が効く止まり／委任で許容を送る／子は委任の返事を確かめてから G に渡す（#1293） ---
-# 照合の対象は references/epic.md・references/epic-child-stop.md の文だけで、openspec の spec の文言は照合しない。
-# 「委任が有効か」の 6 条件と「委任が効く止まり」の 4 条件は epic-delegation.md にだけ置き、epic-child-stop.md と pr-review-gate の pass.md は判定前にそれを読む（pass.md の読込指示は pr-review-gate-skill.bats が検査する）。
-
-DELEG_VALID6='委任の記録が、①エピック #<E> の issue のコメントで、1 行目が `主の委任: リスク許容` なら 1〜4 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど（きっかけの形なら 5 行目が `きっかけ: ` で始まり、そのあとの値が空白をまとめて空でなく `なし` でない）、`主の委任: 論点なしの止まり` なら 1〜5 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど（きっかけの形なら 6 行目が `きっかけ: ` で始まり、そのあとの値が空白をまとめて空でなく `なし` でない）、2 行目の番号が <E> ②投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか ③エピックの、投稿者が同じ 3 種の `主の委任:` で始まるコメントのうち最新 ④`lastEditedAt` が null ⑤エピックが開いている ⑥子 issue がエピックの子（sub-issue か本文の子の表にある）'
-DELEG_STOP4='①子 issue の番号を、本文で最初に現れる `Closes #N`・`Fixes #N`・`Refs #N` の `N` に持つ開いた PR に `needs-approval` が付いている ②その PR の、投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` で `## リスク宣言` で始まる最新のコメントが `主のリスク許容が必要。` の行を持ち、`対象 HEAD:` が PR の今の HEAD と同じで、`主の回答:` で始まる行をまだ持たない（G では、今確かめている委任の形の記録の行だけは除く） ③停止の記録の作成日時が、そのコメントの作成日時より後（委任の確認の timestamp との前後は見ない。委任の確認より前に止まった子にも効く） ④停止の記録の `推奨:` の値（先頭の空白を除く）が `許容する` で始まる'
-DELEG_RECOMMEND='`推奨:` の値（先頭の空白を除く）が `許容する` で始まる'
-
-deleg_para() { cat "$SKILL_DIR/references/epic-stop.md" "$SKILL_DIR/references/epic-delegation.md"; }
-child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP"; }
-
-@test "delegated reply (#1293): epic.md has the delegation paragraph after step 8 and step 8 routes to it before the pass criteria" {
-  [ -n "$(deleg_para)" ]
-  line="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
-  grep -qF '**主の委任** の段落の「委任で送る」に当たるかを確かめ' <<<"$line"
-  # 委任で送るかの確かめが、基準に照らす文より前にある
-  grep -qF '親が自分で今回の停止の記録（無ければ最後の発言）を `references/parent-pass-criteria.md` に照らす' <<<"$line"
-  before="${line%%親が自分で今回の停止の記録（無ければ最後の発言）を \`references/parent-pass-criteria.md\` に照らす*}"
-  # 切り出しが空振りしていない（パターンが行に当たって先頭側だけが残っている）
-  [ "$before" != "$line" ]
-  grep -qF '**主の委任**' <<<"$before"
-}
-
-@test "delegated reply (#1293): the delegation record has the fixed lines 1-4" {
-  p="$(deleg_para)"
-  grep -qxF '  主の委任: リスク許容' <<<"$p"
-  grep -qxF '  エピック: #<E>' <<<"$p"
-  grep -qxF '  範囲: このエピックの子が pr-review-gate で求めるリスク許容のうち、子の停止の記録の推奨が「許容する」のもの。聖域の変更・破壊的な操作・マージの承認・不許容は含まない' <<<"$p"
-  grep -qxF '  期間: この記録への主の確認の発言から、このエピックに `主の委任:` で始まる次のコメントが付くか、エピックが閉じるまで' <<<"$p"
-  grep -qxF '  きっかけ: <主が任せる旨を述べた発言の全文。無ければ なし>' <<<"$p"
-}
-
-@test "delegated reply (#1293): the confirmation question asks to type the delegation word right after it, and re-asks when unreadable or interrupted" {
-  p="$(deleg_para | grep -F -- '- **委任の受け方**')"
-  # #1653: 挟まった発言だけでは問い直さない（`not-direct` で落とさない）
-  grep -qF '親のタブで `任せる` と打つ' <<<"$p"
-  grep -qF '質問ツールで聞かない' <<<"$p"
-  grep -qF '任せる意思が読めないとき' <<<"$p"
-  grep -qF '挟まっただけでは問い直さない' <<<"$p"
-  grep -qF '委任を使わず問いを出し直す' <<<"$p"
-  grep -qF 'その発言だけを委任として扱わない' <<<"$p"
-}
-
-@test "delegated reply (#1293): the confirmation location line is posted and read back after a restart" {
-  p="$(deleg_para | grep -F -- '- **委任の確認の場所**')"
-  grep -qF -- '--locate <現セッション ID> <確認の全文>' <<<"$p"
-  grep -qF '`委任の確認の場所: セッション <親のセッション ID> / uuid <uuid> / 記録 <委任の記録の URL>`' <<<"$p"
-  grep -qF '`主の委任:` で始めない' <<<"$p"
-  grep -qF '起動し直したあとは' <<<"$p"
-  grep -qF '引けなければ委任を使わない' <<<"$p"
-}
-
-@test "delegated reply (#1293): revocation is posted at the first tool call of the next turn and counts only the three author associations" {
-  p="$(deleg_para)"
-  grep -qF '1 行目 `主の委任: 取り消し`' <<<"$p"
-  grep -qF '次のターンの最初のツール呼び出し' <<<"$p"
-  grep -qF '`OWNER`・`MEMBER`・`COLLABORATOR` のどれかなら効く' <<<"$p"
-  grep -qF 'それ以外の投稿者の `主の委任:` で始まるコメントは、取り消しとしても新しい記録としても数えない' <<<"$p"
-}
-
-@test "delegated reply (#1293): the six validity conditions and four stop conditions are the same string in epic.md and epic-child-stop.md" {
-  deleg_para | grep -F -- '- **委任が有効か**' | grep -qF "$DELEG_VALID6"
-  deleg_para | grep -F -- '- **委任が効く止まり**' | grep -qF "$DELEG_STOP4"
-  child_reply_item | grep -qF 'references/epic-delegation.md'
-  grep -qF "$DELEG_STOP4" "$SKILL_DIR/references/epic-delegation.md"
-}
-
-@test "delegated reply (#1293): the recommendation is judged by the full allow phrase (not the bare stem) in epic.md and epic-child-stop.md" {
-  deleg_para | grep -qF "$DELEG_RECOMMEND"
-  child_reply_item | grep -qF '種類別条件'
-}
-
-@test "delegated reply (#1293): the parent sends with the delegation tag and records it without the parent-judgment prefix" {
-  p="$(deleg_para | grep -F -- '- **委任で送る**')"
-  grep -qF 'reply --as owner' <<<"$p"
-  grep -qF '`許容する（主の委任による。停止の記録: <URL>） [主の委任: セッション <親のセッション ID> / uuid <確認の uuid> / 記録 <委任の記録の URL>]`' <<<"$p"
-  grep -qF '`委任で送った: 子 #<N> <停止の記録の URL> 委任の記録: <委任の記録の URL>`' <<<"$p"
-  grep -qF '`親の判断:` で始めない' <<<"$p"
-  grep -qF '手順 8 の形で主に上げる' <<<"$p"
-}
-
-@test "delegated reply (#1293): the parent does not send twice for the same stop record" {
-  p="$(deleg_para | grep -F -- '- **二重送信の防止**')"
-  grep -qF '手順 7・8 で同じ子が再び挙がったとき、その子の `委任で送った:` の行の URL が今回の停止の記録の URL と同じなら送り直さず子の再開を待つ' <<<"$p"
-}
-
-@test "delegated reply (#1293): the parent route has a scope paragraph" {
-  p="$(deleg_para | grep -F -- '- **守備範囲**')"
-  for w in '①入力の出どころ' '②拾いたい誤り' '③確認に `任せる` 以外の語で任せる意思が読める答えと' '④穴を塞ぎ切ることは完了条件にしない'; do
-    grep -qF "$w" <<<"$p" || return 1
-  done
-}
-
-@test "delegated reply (#1293): the child checks a delegation-tagged reply with --delegated and never with --relayed" {
-  item="$(child_reply_item)"
-  grep -qF '末尾が `[主の委任: セッション <ID> / uuid <uuid> / 記録 <URL>]` の返事' <<<"$item"
-  grep -qF '上の `--relayed` に掛けず' <<<"$item"
-  grep -qF '添え書きの無い返事としても扱わず' <<<"$item"
-  grep -qF -- '--delegated <ID> <uuid> <委任の記録の作成日時> <URL> <停止の記録の引数>' <<<"$item"
-  grep -qF '「親経由で受領（委任）」が正本' <<<"$item"
-  grep -qF '添え書き（`[主の発言: …]` も `[主の委任: …]` も）が無い' <<<"$item"
-}
-
-@test "delegated reply (#1293): the child asks for the child's tab with the reason when the delegated reply cannot be confirmed, and has a scope" {
-  item="$(child_reply_item)"
-  grep -qF '止まりに委任が効かないときは G を起こさず' <<<"$item"
-  # 委任の返事はリスク許容待ちの止まりにだけ受ける（P3-F1）
-  # #1653: 聖域の変更・破壊的な git 操作の承認待ちも記録を残す止まりに入った
-  grep -qF '止まった件が記録を残す止まり（リスク許容・聖域の変更の承認・破壊的な git 操作の承認の返事待ち）のときだけ受け、上の `--relayed` に掛けず' <<<"$item"
-  grep -qF '止まった件が記録を残す止まりでない（マージ待ち・実機操作などで止まった）、または止まりに委任が効かないときは G を起こさず' <<<"$item"
-  grep -qF '確かめられなかった理由（`REASON=` の値か満たさなかった条件）' <<<"$item"
-  grep -qF '③親と子が同じ PC で動き、委任の確認のあとに親が起動し直したもの、主が会話で任せる旨を述べたきっかけの発言そのものを確認にしたリスク許容と論点なしの止まりの委任、委任の確認より前に止まったリスク許容の止まりは通してよい' <<<"$item"
-  # [主の発言: …] の経路の文は変えない
-  grep -qF -- '--relayed <ID> <uuid> <作成日時> <URL>' <<<"$item"
-}
-
-# --- Requirement: 親は主の委任を…受ける（きっかけの形）／委任の確認の場所／委任が効く止まり③／確認の直後に送る／子の照合の選び方（#1609） ---
-
-@test "delegation trigger (#1609): the trigger-form record has the fixed lines 1-4 and the trigger line runs to the end" {
-  p="$(cat "$SKILL_DIR/references/epic-delegation.md")"
-  grep -qxF '  期間: きっかけの発言から、このエピックに `主の委任:` で始まる次のコメントが付くか、エピックが閉じるまで' <<<"$p"
-  grep -qxF '  きっかけ: <主が任せる旨を述べた発言の全文>' <<<"$p"
-  # 1〜3 行目は問いの形と同じ文。2 つの形の 1 行目と範囲の行が、どちらも定型の文として 2 回ずつ現れる
-  [ "$(grep -cxF '  主の委任: リスク許容' <<<"$p")" -eq 2 ]
-  [ "$(grep -cxF '  範囲: このエピックの子が pr-review-gate で求めるリスク許容のうち、子の停止の記録の推奨が「許容する」のもの。聖域の変更・破壊的な操作・マージの承認・不許容は含まない' <<<"$p")" -eq 2 ]
-  grep -qF '記録の形（問いの形かきっかけの形か）は 4 行目の `期間:` の文で見分ける' <<<"$p"
-  grep -qF '本文の終わりまでをその値とする（あとに行を足さない。きっかけの形では `なし` は書かない）' <<<"$p"
-}
-
-@test "delegation trigger (#1609): the parent takes a trigger without asking and falls back to the question form when late" {
-  p="$(deleg_para | grep -F -- '- **委任の受け方**')"
-  grep -qF '**きっかけの形**（どちらの種類にもある）' <<<"$p"
-  grep -qF 'そのターンのうちに（主の次の発言より前に）' <<<"$p"
-  grep -qF '記録を投稿し、問わない' <<<"$p"
-  grep -qF 'きっかけの発言そのものを委任の確認とし' <<<"$p"
-  grep -qF '主に `任せる` と打たせない' <<<"$p"
-  grep -qF '主の次の発言より前に記録を投稿できなかったとき、または「委任の確認の場所」の `--delegated-trigger` が通らなかったときは、きっかけの形を使わず、同じ種類の問いの形で受け直す' <<<"$p"
-  # #1955: 論点なしの止まりにもきっかけの形がある。問いの形は、きっかけの形で受けられなかった記録（どちらの種類でも）
-  grep -qF '**問いの形**（きっかけの形で受けられなかった記録。どちらの種類でも）' <<<"$p"
-}
-
-@test "delegation trigger (#1609): the three conditions for the trigger form, and what happens to the other messages" {
-  p="$(deleg_para | grep -F -- '- **委任の受け方**')"
-  grep -qF '①発言の全文だけから、子の止まり（リスク許容）か子の判断を親に任せる旨が読める' <<<"$p"
-  grep -qF '②任せる対象が、親が報告した 1 件の止まりや親の問いの件に限られない（「この件は任せる」「それでいい」のように、直前の親の発言を読まないと対象が決まらない発言は当たらない。親が 1 件の止まりを報告した直後の発言でも、全文だけから①が読めれば当たる）' <<<"$p"
-  grep -qF '③任せる範囲から子・止まりを除いたり、期限や条件を付けたりしていない（「なるべく」「できるだけ」「基本的に」のような程度の語は、除外・期限・条件に数えない）' <<<"$p"
-  grep -qF '全文が子の止まり全般を任せる旨とも読める発言（「#2058 以外の子の許容は任せる」「今日の分だけ子の許容は任せる」など）だけを問いの形で受け、ほかは元の問い・報告への答えとして扱う' <<<"$p"
-}
-
-@test "delegation trigger (#1609): asking about an excluded or time-limited message says the confirmation also covers the excluded child and the time after" {
-  p="$(deleg_para | grep -F -- '- **委任の受け方**')"
-  grep -qF '除外・期限・条件の付いた発言で問うときは、問いの本文に、定型の範囲と期間には主の付けた除外・期限・条件が入らず、確認すると除いた子や期限のあとにも効くことを書く' <<<"$p"
-}
-
-@test "delegation trigger (#1609): the after-the-fact report names the children sent in the same turn with their stop record URLs" {
-  p="$(deleg_para | grep -F -- '- **委任の受け方**')"
-  grep -qF '同じターンで委任を当てて送った子（子の番号と停止の記録の URL。無ければ無い旨）' <<<"$p"
-  grep -qF '取り消すときは取り消す旨を述べればよいこと' <<<"$p"
-  grep -qF '主がすることは無い報告の型（1 行目 `主がすること: なし`）' <<<"$p"
-}
-
-@test "delegation trigger (#1609): the parent runs --delegated-trigger with the trigger value read back from the posted record before leaving the location line" {
-  p="$(deleg_para | grep -F -- '- **委任の確認の場所**')"
-  grep -qF -- '--delegated-trigger <現セッション ID> <uuid> <委任の記録の作成日時> <きっかけ: の値>' <<<"$p"
-  grep -qF '4 番目の引数は、投稿した記録を `gh api repos/{owner}/{repo}/issues/comments/<comment_id> --jq .body` で読み直した `きっかけ:` の値' <<<"$p"
-  grep -qF '会話の発言から写し直さない' <<<"$p"
-  grep -qF 'exit 0 でなければその記録を使わず、次の行を残さず、問いの形で受け直す' <<<"$p"
-  # 照合は確認の場所の行を投稿するより前
-  before="${p%%通ったら、エピックに*}"
-  grep -qF -- '--delegated-trigger' <<<"$before"
-}
-
-@test "delegation trigger (#1609): condition 3 of the risk stop no longer compares with the confirmation time, but sanctuary and merge stops still do" {
-  r="$(deleg_para | grep -F -- '- **委任が効く止まり**')"
-  grep -qF '③停止の記録の作成日時が、そのコメントの作成日時より後（委任の確認の timestamp との前後は見ない。委任の確認より前に止まった子にも効く）' <<<"$r"
-  run grep -F 'そのコメントの作成日時と委任の確認の timestamp の両方より後' <<<"$r"; [ "$status" -eq 1 ]
-  grep -qF '`主に聞く理由:` が論点なしと書き、停止の記録の作成日時が委任の確認の timestamp より後' <<<"$r"
-  grep -qF '最後の発言の時刻が委任の確認の timestamp より後' <<<"$r"
-  grep -qF '委任の確認より前の聖域の変更・破壊的な git 操作の止まりとマージ待ち' <<<"$r"
-}
-
-@test "delegation trigger (#1609): right after the location line, the parent sends to children already waiting, chosen by pending-owner and the current stop record" {
-  p="$(deleg_para | grep -F -- '- **委任で送る**')"
-  grep -qF '**確認の直後に送る**: `委任の確認の場所:` の行を投稿した同じターンで' <<<"$p"
-  grep -qF '`scripts/epic-dispatch.sh pending-owner <子>...` が `pending <N>` を返す子' <<<"$p"
-  grep -qF '作成時刻が `child-log --last <N>` の `.last_input_at` 以降の最新のもの' <<<"$p"
-  grep -qF 'それがリスク許容の止まりで委任が効けば同じ返事を送り、`委任で送った:` の行を残す' <<<"$p"
-  grep -qF '今回の停止の記録が無い子と、`pending <N>` が返らない子（主が子のタブで話し始めた子など）には送らない' <<<"$p"
-}
-
-@test "delegation trigger (#1609): a whole-epic trigger right after a single stop report is taken in the trigger form and sent to that child in the same turn" {
-  # 1 件の止まりの報告の直後の発言でも、全文だけから①が読めればきっかけの形で受け（②の但し書き）、
-  # 確認の直後に送る段落でその子（pending-owner が返す子）に委任が効けば同じターンに送る
-  p="$(deleg_para)"
-  grep -F -- '- **委任の受け方**' <<<"$p" | grep -qF '親が 1 件の止まりを報告した直後の発言でも、全文だけから①が読めれば当たる'
-  grep -F -- '- **委任の受け方**' <<<"$p" | grep -qF '「委任で送る」の同じターンに送る子に送ってから'
-  grep -F -- '- **委任で送る**' <<<"$p" | grep -qF '委任の確認より前に止まった子にも効く'
-}
-
-@test "delegation trigger (#1609): the parent scope lists the trigger-form errors and lets earlier risk stops pass" {
-  p="$(deleg_para | grep -F -- '- **守備範囲**')"
-  grep -qF 'きっかけの形では、きっかけの全文が主の発言と違う・記録より前に主が次の発言をしていた・直前の親の発言を読まないと対象が決まらない発言' <<<"$p"
-  grep -qF '確認より前の聖域の変更と破壊的な git 操作の止まり' <<<"$p"
-  grep -qF '主が会話で任せる旨を述べたきっかけの発言そのものを確認にしたリスク許容と論点なしの止まりの委任（論点なしの止まりも、全文から種類が読めれば、主に `任せる` と打たせずきっかけの形で受けてよい）と、委任の確認より前に止まったリスク許容の止まりへの送信は通してよい' <<<"$p"
-}
-
-@test "delegation trigger (#1609): the child picks the check by the record form and passes - for a risk stop" {
-  item="$(child_reply_item)"
-  grep -qF '委任の記録の 4 行目の `期間:` の文で形を見分けて照合を選ぶ' <<<"$item"
-  grep -qF '停止の記録の引数はリスク許容の止まりでは `-`' <<<"$item"
-  grep -qF '聖域の変更・破壊的な git 操作の止まりでは `<最新の停止の記録の作成日時>`' <<<"$item"
-  grep -qF 'きっかけの形の記録は `--delegated-trigger <ID> <uuid> <委任の記録の作成日時> <記録の きっかけ: の値>` を回す' <<<"$item"
-  grep -qF '`REASON=not-after`・`REASON=not-same` などで 1、または 2' <<<"$item"
-}
-
-@test "delegation trigger (#1609): the child refuses a trigger that excludes this child or sets a different limit" {
-  item="$(child_reply_item)"
-  grep -qF 'きっかけの形では、`MATCH:` の全文だけから子の止まりか子の判断を親に任せる意思が読め、この子・この止まりを除く条件も定型と違う期限や条件も付けていないことも確かめ（「なるべく」「できるだけ」「基本的に」のような程度の語は、除外・期限・条件に数えない）、満たさなければ受けない' <<<"$item"
-  grep -qF '②拾いたい誤りは、確認でない発言・別のエピックの記録・取り消し済みや編集済みの記録・範囲外の止まりでの委任・この子を除く条件や違う期限の付いたきっかけの発言を主の許容として G に渡すこと' <<<"$item"
-  # 判断の正本（親・子・G が同じ文で読む）は epic-delegation.md
-  grep -qF '直前の親の発言を読まないと対象が決まらない発言（「任せる」「この件は任せる」「それでいい」など）でなく、この子・この止まりを除く条件も定型と違う期限や条件も付けていないときだけ確認として読む' "$SKILL_DIR/references/epic-delegation.md"
+  grep -qF '返事が許容しないと読めるときは、G を起こさずに返事の代わりの指示に従う' <<<"$item"
 }
 
 @test "skill: step 7 of the Orca route re-presents children waiting for the owner before launch" {
@@ -1591,7 +1361,6 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
   p="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
   printf '%s\n' "$p" | grep -qF '今回の停止の記録が無い止まりは、`child-log --last` の全文から同じ型で説明を組み立て、子の番号と発言の時刻（`.at`）を添える'
   printf '%s\n' "$p" | grep -qF '本文に URL を書く決まりは記録のある止まりに限る'
-  grep -qF -- '- **委任で送る**: 手順 8 で、今回の停止の記録があり、' "$EPIC"
 }
 
 @test "skill: pass lines carry the stop's uuid, and step 7 matches them by uuid before the URL" {
@@ -1632,8 +1401,10 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
   p="$(grep -E '^8\. `stopped <N>\.\.\.`' "$f")"
   [ -n "$p" ]
   printf '%s\n' "$p" | grep -qF '状態の記録だけで決める'
-  printf '%s\n' "$p" | grep -qF '主が子のタブで打った入力から始まったターン'
-  printf '%s\n' "$p" | grep -qF '返事を送らず・端末を閉じず・起動し直さない'
+  printf '%s\n' "$p" | grep -qF '主が子のタブに打ち込んだ入力から始まったターン'
+  printf '%s\n' "$p" | grep -qF '止まりとして扱わず・端末を閉じず・起動し直さない'
+  printf '%s\n' "$p" | grep -qF '主が親のタブで答えた返事は下のとおり `reply` で今の端末へ送る'
+  run grep -F '返事を送らず・端末を閉じず' "$f"; [ "$status" -eq 1 ]
   printf '%s\n' "$p" | grep -qF '状態の記録が無いまま終わったターンは止まりとして扱わず'
   printf '%s\n' "$p" | grep -qF '会話ログや経過時間から止まりを探さない'
 }
@@ -1644,13 +1415,15 @@ child_reply_item() { grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_ST
   printf '%s\n' "$p" | grep -qF '`reply` が `references/reply-after-idle.md` の子の表で自動判定する'
   run grep -F '表でそのまま送るか起動し直すかを決め' "$f"; [ "$status" -eq 1 ]
   run grep -F '表で決める）にする' "$f"; [ "$status" -eq 1 ]
-  grep -F '委任で送る' "$f" | grep -qF '`reply` が表で自動判定する'
+  printf '%s\n' "$p" | grep -qF '起動し直さずに今の端末へ送り（答え済みの返事は子が無視する）'
 }
 
 @test "reply-after-idle: the child table applies to recorded stops only and is read from the top (#1760)" {
   f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
   grep -qF '表の対象は状態の記録で止まりと決まった子だけ' "$f"
-  grep -qF '主が子のタブで始めたターンの子には何も送らず、端末を閉じず、起動し直さない' "$f"
+  grep -qF '主が子のタブで始めたターンの子は止まりとして扱わず、端末を閉じず、起動し直さない' "$f"
+  grep -qF '主が親のタブで答えた返事（`reply`）と `notify-closed` の完了の促しは、止まっていない子にも今の端末へ送る' "$f"
+  run grep -F 'ターンの子には何も送' "$f"; [ "$status" -eq 1 ]
   grep -qF '表は上から順に読み、最初に当たった行で決める' "$f"
 }
 
@@ -2501,26 +2274,6 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
   grep -F '`closed <N>...` で起こされたら' "${SKILL_DIR}/references/epic-loop.md" | grep -qF '子の区切りの PR のマージではこの行を書かない'
 }
 
-# --- #1955: 論点なしの止まりにもきっかけの形がある ---
-
-@test "delegation trigger (#1955): the no-point record has a six-line trigger form and the trigger line is the sixth" {
-  p="$(cat "$SKILL_DIR/references/epic-delegation.md")"
-  [ "$(grep -cxF '  主の委任: 論点なしの止まり' <<<"$p")" -eq 2 ]
-  [ "$(grep -cxF '  きっかけ: <主が任せる旨を述べた発言の全文>' <<<"$p")" -eq 2 ]
-  # 問いの形の定型は 6 行で、根拠と きっかけ の間に空行を挟まない
-  ! grep -A1 -F '  根拠: 主の決定' <<<"$p" | grep -qx '' || return 1
-  grep -qF 'きっかけの形は両方の種類にあり、`きっかけ:` の行（`リスク許容` は 5 行目、`論点なしの止まり` は 6 行目）' <<<"$p"
-  grep -qF '程度の語は、除外・期限・条件に数えない' <<<"$p"
-  grep -qF '狭い側の `主の委任: リスク許容` で受ける' <<<"$p"
-}
-
-@test "delegation trigger (#1955): the child reads the sixth line for the no-point trigger form and checks the stop record time for sanctuary stops" {
-  item="$(child_reply_item)"
-  grep -qF '`リスク許容` の記録では 5 行目、`論点なしの止まり` の記録では 6 行目の `きっかけ: ` のあと' <<<"$item"
-  grep -qF '`論点なしの止まり` ならリスク許容の止まりと聖域の変更・破壊的な git 操作の止まりに効き' <<<"$item"
-  grep -qF '最新の停止の記録の作成日時が `MATCH:` の timestamp より後であることを子が確かめ' <<<"$item"
-}
-
 @test "ci-watch.md references under skills resolve from the document location (#1917)" {
   run python3 -B - "$PLUGIN_DIR" <<'PY'
 import re, sys
@@ -2565,5 +2318,5 @@ PY
 @test "parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head" {
   f="${SKILL_DIR}/references/epic-stop.md"
   grep -qF '`reply` を通さずに子の端末へ直接送るとき（Orca の端末への送信か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする' "$f" || return 1
-  grep -qF 'この頭の無い本文は主が子のタブで打った入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
+  grep -qF 'この頭の無い本文は主が子のタブに打ち込んだ入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
 }

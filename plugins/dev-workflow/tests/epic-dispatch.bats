@@ -71,7 +71,7 @@ setup() {
   export PATH="$GUARD_BIN:$PATH"
   # 外の環境（並列起動された子のセッション）の値をテストに漏らさない
   unset EPIC_DISPATCH_PARENT_EPIC EPIC_STATE_LOCK_TIMEOUT EPIC_DISPATCH_LAUNCHER TMUX EPIC_DISPATCH_TIMEOUT
-  unset CLD_DEFAULT_ARGS CLAUDE_HARNESS_DEV_DIR EPIC_TEST_CHILD_COMPARISON
+  unset CLD_DEFAULT_ARGS CLAUDE_HARNESS_DEV_DIR EPIC_TEST_CHILD_COMPARISON EPIC_DENYLIST_FILE
   # 起動コマンドの既定の語は bin/cld の絶対パス（単一引用符で包む）
   CLD_Q="'${PLUGIN_DIR}/bin/cld'"
   # 既存の launch のテストが上限に当たらないよう大きくする（上限のテストだけで上書き・unset する）。
@@ -610,6 +610,17 @@ starts_with() {
   return 1
 }
 
+# エピック oratta/claude-harness#<E> の禁止の一覧（epic.txt）を先に置き、launch の init が一覧の作成を
+# エピックに投稿しないようにする（gh の呼び出し数・コメント件数を数えるテストだけが呼ぶ）
+denylist_ready() {
+  local d="$EPIC_STATE_ROOT/oratta.claude-harness-$1/denylist"
+  mkdir -p "$d"
+  grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/default.txt" > "$d/epic.txt"
+}
+
+# 起動コマンドに付く子の禁止の一覧のコピーの代入（エピック oratta/claude-harness#<E> の子 #<N>。末尾に空白）
+dl_q() { printf "EPIC_DENYLIST_FILE='%s' " "$EPIC_STATE_ROOT/oratta.claude-harness-$1/denylist/oratta.claude-harness-$2.txt"; }
+
 # 一覧の 1 件（<N> <workspaceStatus> [parentWorktreeId] [repoId] [isArchived] [comment]）。パスは実在のディレクトリ
 wt_entry() {
   local n="$1" st="$2" par="${3-repo-a::/work/parent}" repo="${4-repo-a}" arch="${5-false}" cm="${6-}"
@@ -816,6 +827,7 @@ run_section() { cat "$EPIC"; }
 # --- launch ---
 
 @test "launch: call order is current, toplevel, origin, fetch, set, list, then body, create, terminal create, wait and send per child" {
+  denylist_ready 400
   make_stub orca
   run dispatch launch 400 11 12
   [ "$status" -eq 0 ]
@@ -836,7 +848,7 @@ run_section() { cat "$EPIC"; }
   [ "${log[8]}" = "orca terminal list --worktree path:/work/issue-11 --json" ]
   starts_with "${log[9]}" "orca terminal create --worktree path:/work/issue-11 --command "
   case "${log[9]}" in *' --json') ;; *) echo "terminal create must end with --json" >&2; false ;; esac
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   [ "${log[10]}" = "orca terminal wait --terminal term-11 --for tui-idle --timeout-ms 60000 --json" ]
   starts_with "${log[11]}" "orca terminal send --terminal term-11 --text "
   case "${log[11]}" in *' --enter --wait-submit 30 --json') ;; *) echo "send must end with --enter --wait-submit 30 --json" >&2; false ;; esac
@@ -922,7 +934,7 @@ run_section() { cat "$EPIC"; }
   EPIC_DISPATCH_MODEL='opus[1m]' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus[1m]' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus[1m]' --prompt-suggestions false" ]
 }
 
 @test "launch: EPIC_DISPATCH_CLAUDE_CMD preserves the command prefix" {
@@ -930,7 +942,7 @@ run_section() { cat "$EPIC"; }
   EPIC_DISPATCH_CLAUDE_CMD='cld-account b' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 # --- 起動コマンドの既定（bin/cld の絶対パス）と CLD_DEFAULT_ARGS の受け渡し（#1232） ---
@@ -940,7 +952,7 @@ run_section() { cat "$EPIC"; }
   mkdir -p "$BATS_TEST_TMPDIR/old" && cp -R "$PLUGIN_DIR/scripts" "$BATS_TEST_TMPDIR/old/scripts"
   run env PATH="$STUB_BIN:/usr/bin:/bin" sh -c "\"$BATS_TEST_TMPDIR/old/scripts/epic-dispatch.sh\" launch 400 11 12 2>\"$BATS_TEST_TMPDIR/stderr\""
   [ "$status" -eq 0 ]
-  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 cld --settings"
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)cld --settings"
   [ "$(grep -cF 'bin/cld is not executable' "$BATS_TEST_TMPDIR/stderr")" -eq 1 ]
 }
 
@@ -962,7 +974,7 @@ run_section() { cat "$EPIC"; }
   [ "$output" = "launched 11" ]
   [ -x "${PLUGIN_DIR}/bin/cld" ]
   cmd="$(cat "$STUB_CFG/tcmd_11")"
-  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 ${CLD_Q} --settings"
+  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings"
 }
 
 @test "launch: CLD_DEFAULT_ARGS of the parent goes right after EPIC_DISPATCH_PARENT_EPIC (Orca)" {
@@ -970,7 +982,7 @@ run_section() { cat "$EPIC"; }
   CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: without CLD_DEFAULT_ARGS or with an empty one no assignment is added" {
@@ -988,14 +1000,14 @@ run_section() { cat "$EPIC"; }
   CLD_DEFAULT_ARGS="--note it's" run dispatch launch 400 11
   [ "$status" -eq 0 ]
   cmd="$(cat "$STUB_CFG/tcmd_11")"
-  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 CLD_DEFAULT_ARGS='--note it'\\''s' "
+  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--note it'\\''s' "
 }
 
 @test "launch: an EPIC_DISPATCH_CLAUDE_CMD override still takes the CLD_DEFAULT_ARGS assignment" {
   make_stub orca
   CLD_DEFAULT_ARGS='--remote-control' EPIC_DISPATCH_CLAUDE_CMD='cld-account b' run dispatch launch 400 11
   [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 CLD_DEFAULT_ARGS='--remote-control' cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--remote-control' cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "reply: the relaunch command carries the parent's CLD_DEFAULT_ARGS too" {
@@ -1003,7 +1015,7 @@ run_section() { cat "$EPIC"; }
   CLD_DEFAULT_ARGS='--remote-control' run dispatch reply --as parent 400 11 '推奨どおり'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "relaunched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: the Orca command runs from a non-login sh with no cld on PATH and the flags reach claude" {
@@ -1029,7 +1041,7 @@ run_section() { cat "$EPIC"; }
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "launched 11" ]
   typed="$(jq -r 'select(.type == "user") | .message.content' "$(cat "$STUB_CFG/tmux_log_file")" | head -n 1)"
-  [ "$typed" = "EPIC_DISPATCH_PARENT_EPIC=400 CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$typed" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "tmux launch: without CLD_DEFAULT_ARGS no assignment is typed" {
@@ -1062,7 +1074,7 @@ launch_ignores_idle_compact() {
   EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS="$1" run dispatch launch 400 11
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: the child command turns off idle compaction and has no CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS" {
@@ -1070,7 +1082,7 @@ launch_ignores_idle_compact() {
   run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   run grep -F 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$STUB_LOG"; [ "$status" -eq 1 ]
 }
 
@@ -1202,6 +1214,7 @@ launch_ignores_idle_compact() {
 }
 
 @test "launch: --note is posted once per child as an issue comment, before the terminal is created" {
+  denylist_ready 400
   make_stub orca
   run dispatch launch --note "後続の範囲に手を出さない" 400 11 12
   [ "$status" -eq 0 ]
@@ -1220,6 +1233,7 @@ launch_ignores_idle_compact() {
 }
 
 @test "launch: stdout stays launched|skipped|failed lines only even though gh prints the comment URL on stdout" {
+  denylist_ready 400
   make_stub orca
   run dispatch launch --note "x" 400 11 12
   [ "$status" -eq 0 ]
@@ -1231,6 +1245,7 @@ launch_ignores_idle_compact() {
 }
 
 @test "launch: without --note no comment is posted" {
+  denylist_ready 400
   make_stub orca
   run dispatch launch 400 11 12
   [ "$status" -eq 0 ]
@@ -1240,6 +1255,7 @@ launch_ignores_idle_compact() {
 }
 
 @test "launch: skipped children and children whose worktree create failed get no comment" {
+  denylist_ready 400
   make_stub orca
   printf '%s\n' '{"result":{"worktrees":[{"repoId":"repo-a","linkedIssue":11,"isArchived":false}]}}' > "$STUB_CFG/list_json"
   touch "$STUB_CFG/create_fail_12"
@@ -2219,6 +2235,7 @@ put_killed_12() {
 # spec: dev-workflow-epic-state（記録の置き場・項目・launch は子のワークツリーを作る前に記録を書く・別のリポジトリの子は作らない）
 
 @test "launch: the record is written under EPIC_STATE_ROOT with the fixed fields, nothing under ~/.claude/projects" {
+  denylist_ready 1122
   make_stub orca
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME"
@@ -2232,8 +2249,25 @@ put_killed_12() {
   [ "$(jq -c '{schema, epic, child, repo, number, launcher, parent_worktree, worktree, branch, base, session, launch_failed, status, stop}' "$f")" = \
     '{"schema":1,"epic":"oratta/claude-harness#1122","child":"oratta/claude-harness#1123","repo":"oratta/claude-harness","number":1123,"launcher":"orca","parent_worktree":"/work/parent","worktree":"/work/issue-1123","branch":"oratta/issue-1123","base":"main","session":"term-1123","launch_failed":"","status":"running","stop":""}' ]
   jq -e '(.created_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and (.updated_at | test("Z$"))' "$f" >/dev/null
-  # 一時ファイルもロックも残らない
-  [ "$(find "$EPIC_STATE_ROOT" -mindepth 2 | wc -l | tr -d ' ')" -eq 1 ]
+  # 一時ファイルもロックも残らない（記録 1 件と、禁止の一覧の置き場・親の一覧・子のコピーの 3 件）
+  [ "$(find "$EPIC_STATE_ROOT" -mindepth 2 | wc -l | tr -d ' ')" -eq 4 ]
+}
+
+# #2124: 子を起動する前に、エピックの禁止の一覧（無ければ default で作る）から子のコピーを書き、
+# 起動コマンドの EPIC_DISPATCH_PARENT_EPIC の直後に EPIC_DENYLIST_FILE で渡す
+@test "launch: writes the child's copy of the epic denylist and passes it as EPIC_DENYLIST_FILE" {
+  make_stub orca
+  run dispatch launch 400 11
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = "launched 11" ]
+  d="$EPIC_STATE_ROOT/oratta.claude-harness-400/denylist"
+  f="$d/oratta.claude-harness-11.txt"
+  [ -f "$d/epic.txt" ] && [ -f "$f" ]
+  [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/default.txt" | cut -f1 | paste -sd ' ' -)" ]
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
+  # 子が渡されたコピーで確かめると、一覧の項目は禁止になる
+  EPIC_DENYLIST_FILE="$f" run bash "$PLUGIN_DIR/scripts/epic-denylist.sh" check token-cap
+  [ "$status" -eq 1 ]
 }
 
 @test "launch: without EPIC_STATE_ROOT the record goes under HOME/.claude/epic-state, not projects" {
@@ -4594,8 +4628,6 @@ infer_ready() {
   done
   s8="$(printf '%s\n' "$r" | grep '^8\. ')"
   printf '%s\n' "$s8" | grep -F 'アクションの行' | grep -qF '親のタブ'
-  printf '%s\n' "$s8" | grep -qF '別の発言を挟まず'
-  printf '%s\n' "$s8" | grep -qF 'アクションの行には、子のタブでリスク許容を打つことを書く'
   printf '%s\n' "$s8" | grep -qF '`failed <N> <段>` なら主に報告する（主の操作が要れば依頼の形（題名とアクションの行）にし、要らなければ 1 行目を `主がすること: なし` にする）'
   printf '%s\n' "$r" | grep -qF '手順 7 と完了条件で待ちを終えるときの報告、**マージ待ちの子** の `reply` の `failed` の報告'
   printf '%s\n' "$r" | grep '^2\. ' | grep -qF '待ちに入る通知を `主がすること: なし` で始めず、1 行目に問いの題名を、2 行目にアクションの行を繰り返す'
@@ -4934,7 +4966,7 @@ orca_cmd_scripts() {
   printf '%s\n' "$p" | grep -qF '一致する `親の判断:` が無ければ、判断が無いものとして扱う'
   run grep -F '判断が無いものとして主に上げる' <<<"$p"; [ "$status" -eq 1 ]
   # 主に上げる前に親が自分で基準に照らし、主に聞く理由の無い止まりは通す
-  printf '%s\n' "$p" | grep -F '主に上げる前に' | grep -qF '`references/parent-pass-criteria.md` に照らす'
+  printf '%s\n' "$p" | grep -F '主に上げる前に' | grep -qF '`references/parent-pass-criteria.md` に照らして決める'
   printf '%s\n' "$p" | grep -F '主の側にしか答えが無い・決まりで主の承認が要る・主の手でしかできない操作' | grep -qF 'どれにも当たらず'
   printf '%s\n' "$p" | grep -qF '親の判断: 子 #N 通した — <理由> 発言 <止まりの uuid か 不明>'
   printf '%s\n' "$p" | grep -F '判断が「主に上げる」' | grep -qF '判断できなかった'
@@ -4963,7 +4995,8 @@ orca_cmd_scripts() {
   printf '%s\n' "$l" | grep -qF '止まった件への返事として受け取り、続きから進む'
   ! printf '%s\n' "$l" | grep -qF '`mark resumed`' || return 1
   printf '%s\n' "$l" | grep -qF '完了報告に書く'
-  printf '%s\n' "$l" | grep -F '聖域' | grep -F '破壊的な操作' | grep -qF '承認として扱わない'
+  printf '%s\n' "$l" | grep -qF '照合せず、親の指示を主の指示と同じに扱う'
+  printf '%s\n' "$l" | grep -qF '自分の禁止の一覧の項目に当たるかを判断し（判断できなければ当たる側）'
 }
 
 # spec: dev-workflow-develop（エピックの親は子 1 件あたりの PR トークンの権限をエピックのコメントに置く ほか。#1245）
@@ -5378,17 +5411,31 @@ reply_ready() {
   [ "$output" = "sent 11" ]
 }
 
-@test "reply: a resumed child gets nothing and reports not-stopped" {
+# #2124: reply は止まっていない子にも送る（子の端末に送るだけで閉じず、作らない）。送る段が失敗したら busy
+@test "reply: a resumed child still gets the answer in its own terminal, which is not closed" {
   reply_ready term-a-11
   put_record 11 status=waiting stop=resumed
   run dispatch reply --as owner 400 11 'A'
   [ "$status" -eq 0 ]
-  [ "$output" = "skipped 11 not-stopped" ]
-  [ "$(calls '^orca terminal send')" -eq 0 ]
+  [ "$output" = "sent 11" ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
   [ "$(calls '^orca terminal create')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
 }
 
-@test "reply: a stopped-seen child whose log moved past the stop gets nothing and reports not-stopped" {
+@test "reply: a failing send to a resumed child is skipped busy and nothing is posted" {
+  denylist_ready 1122
+  reply_ready term-a-11
+  put_record 11 status=waiting stop=resumed
+  echo 1 > "$STUB_CFG/send_exit_term-a-11"
+  run dispatch reply --as owner 400 11 'A'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = "skipped 11 busy" ]
+  [ "$(calls '^gh issue comment')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+}
+
+@test "reply: a stopped-seen child whose log moved past the stop still gets the answer without a relaunch" {
   reply_ready term-a-11
   old="$(jq -rn '(now - 900) | floor | todate')"
   newer="$(jq -rn '(now - 300) | floor | todate')"
@@ -5396,8 +5443,9 @@ reply_ready() {
   put_chat 11 s1 "$(chat_line assistant "$old" 'どちらに' '{"uuid":"d1"}')" "$(chat_line user "$newer" 'こちらで' '{"uuid":"i1"}')"
   run dispatch reply --as owner 400 11 'A'
   [ "$status" -eq 0 ]
-  [ "$output" = "skipped 11 not-stopped" ]
-  [ "$(calls '^orca terminal send')" -eq 0 ]
+  [ "$output" = "sent 11" ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
 }
 
 @test "reply: a stopped-seen child whose log stays at the stop still gets the answer" {
@@ -5408,6 +5456,20 @@ reply_ready() {
   run dispatch reply --as owner 400 11 'A'
   [ "$status" -eq 0 ]
   [ "$output" = "sent 11" ]
+}
+
+@test "reply: relaunching the child rewrites its denylist copy and passes it as EPIC_DENYLIST_FILE" {
+  denylist_ready 1122
+  d="$EPIC_STATE_ROOT/oratta.claude-harness-1122/denylist"
+  printf 'stale\told copy\n' > "$d/oratta.claude-harness-11.txt"
+  reply_ready
+  run dispatch reply --as parent 400 11 '推奨どおり'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = "relaunched 11" ]
+  f="$d/oratta.claude-harness-11.txt"
+  ! grep -qF stale "$f" || return 1
+  [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(cut -f1 "$d/epic.txt" | paste -sd ' ' -)" ]
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
 }
 
 @test "reply: the parent's decision is headed as not the owner's approval" {
@@ -5423,7 +5485,7 @@ reply_ready() {
   run dispatch reply --as parent 400 11 '推奨どおり'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "relaunched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   s="$(cat "$STUB_CFG/sent_term-11")"
   starts_with "$s" "/develop #11 "
   case "$s" in *"親エピック #400 の判断（主の承認ではない）: 推奨どおり") ;; *) echo "sent: $s"; false ;; esac
@@ -5436,7 +5498,7 @@ reply_ready() {
   EPIC_DISPATCH_CLAUDE_CMD='cld-account b' EPIC_DISPATCH_MODEL=sonnet EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS=120k \
     run dispatch reply --as owner 400 11 'B で'
   [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 cld-account b --settings '{\"idleCompaction\":false}' --model 'sonnet' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)cld-account b --settings '{\"idleCompaction\":false}' --model 'sonnet' --prompt-suggestions false" ]
 }
 
 @test "reply: --relaunch closes the terminals before creating one" {
@@ -5838,7 +5900,7 @@ EOF
   printf '%s\n' "$before" | grep -qF '`親の判断: 親の操作が要る` の件は、次の `dismiss` の文より先に'
   p="$(grep -F '**親の操作が要る子**（手順 8 の続き）' "$f")"
   printf '%s\n' "$p" | grep -qF '`PR トークン上限（`・`PR のマージ待ち（` で始まる止まりはそれぞれの手順'
-  printf '%s\n' "$p" | grep -qF '`dismiss` の判定・**主の委任**・`parent-pass-criteria.md` への照らし直しより先に'
+  printf '%s\n' "$p" | grep -qF '`dismiss` の判定・**禁止の一覧**・`parent-pass-criteria.md` への照らし直しより先に'
   printf '%s\n' "$p" | grep -qF '`送るはずだった返事:`'
   printf '%s\n' "$p" | grep -qF 'reply --as parent'
   printf '%s\n' "$p" | grep -qF '操作をせずに返事だけを送らない'
@@ -5988,6 +6050,8 @@ CLOSED_MSG_HEAD="親エピック #400 の判断（主の承認ではない）: �
 # 子 11 が completed で閉じ、記録の stop が <stop>（既定 stopped-seen）・
 # status が <status>（既定 waiting）で、端末が 1 つある環境
 closed_ready() {
+  # 送る前に禁止の一覧の init がエピックに投稿しないよう、一覧を先に置く（gh issue comment を数えるため）
+  denylist_ready 1122
   make_stub orca
   set_current 400
   gh_seq 11 "closed completed https://github.com/o/r/issues/11"
@@ -9091,30 +9155,6 @@ unanswered_ready() {
   printf '%s\n' "$p7" | grep -qF '区切りより下'
 }
 
-@test "epic.md: inherited replies use original session and uuid through verification and sending (#1385 F2)" {
-  run python3 - "$BATS_TEST_DIRNAME/.." <<'PY'
-from pathlib import Path
-import sys
-plugin = Path(sys.argv[1]).resolve()
-repo = plugin.parent.parent
-refs = plugin / 'skills/develop/references'
-p7, = (line for line in (refs / 'epic-loop.md').read_text().splitlines() if line.startswith('7. '))
-p8, = (line for line in (refs / 'epic-stop.md').read_text().splitlines() if line.startswith('8. '))
-for term in ['保存した元セッション ID・uuid', '最新の停止記録 URL', '真正性と対象']:
-    assert term in p7, term
-for term in ['--locate "<保存した元セッション ID>"', '保存した uuid', '全文', 'timestamp',
-             '[主の発言: セッション <保存した元セッション ID> / uuid <保存した uuid>]',
-             '現在の ID による再検索はしない', '再回答を要求しない', '照合に失敗']:
-    assert term in p8, term
-for path in [repo / 'openspec/specs/dev-workflow-develop/spec.md',
-             repo / 'openspec/changes/archive/2026-10-26-disable-develop-idle-compaction/specs/dev-workflow-develop/spec.md']:
-    scenario = path.read_text().split('#### Scenario: 長時間後の主の返事は新親で元発言を確かめる')[1].split('#### Scenario:')[0]
-    for term in ['新親と元セッションの ID が異なる', '保存した元セッション ID・uuid', '最新の停止記録 URL', '添え書き', '再回答を要求しない']:
-        assert term in scenario, (path, term)
-PY
-  [ "$status" -eq 0 ]
-}
-
 # Existing-session keepalive must never use the launch/deliver fallback.
 orca_keepalive() { PATH="$STUB_BIN:/usr/bin:/bin" bash "$PLUGIN_DIR/scripts/epic-launch-orca.sh" "$@" 2>"$BATS_TEST_TMPDIR/stderr"; }
 keepalive_orca_setup() {
@@ -11640,7 +11680,7 @@ set_dep() {
   done
 }
 
-@test "dependency wait state: an owner input after receipt makes reply --as parent skip without a log" {
+@test "dependency wait state: an owner input after receipt makes reply --as parent go to the running terminal without a relaunch" {
   make_stub orca
   set_current 400
   set_terms 11 term-a-11
@@ -11653,8 +11693,8 @@ set_dep() {
   jq '.turn_input.generation=2 | .turn_input.sender="owner" | .turn_state=null' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
   : > "$STUB_LOG"
   run dispatch reply --relaunch --as parent 400 11 '依存が解けたので再開する'
-  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ]
-  [ "$(calls '^orca terminal send')" -eq 0 ]
+  [ "$status" -eq 0 ]; [ "$output" = 'sent 11' ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
   [ "$(calls '^orca terminal close')" -eq 0 ]
   [ "$(calls '^orca terminal create')" -eq 0 ]
   # The next wait records the resume; the old stop is not restored as a dependency stop.
@@ -11856,15 +11896,17 @@ assert_reply_auto() {
   done
 }
 
-@test "reply auto: resumed records and moved logs suppress even a selected relaunch" {
+@test "reply auto: resumed records and moved logs get the answer in the running terminal, never a selected relaunch" {
   for as in parent owner; do
     reply_auto_ready
     put_transcript 60 160000
     put_record 11 status=running stop=resumed stop_uuid=$MAIN_UUID
     run dispatch reply --as "$as" 400 11 '回答'
     [ "$status" -eq 0 ]
-    [ "$output" = 'skipped 11 not-stopped' ]
-    [ "$(calls '^orca terminal')" -eq 0 ]
+    [ "$output" = 'sent 11' ] || { echo "as=$as output=$output"; false; }
+    [ "$(calls '^orca terminal send')" -eq 1 ]
+    [ "$(calls '^orca terminal close')" -eq 0 ]
+    [ "$(calls '^orca terminal create')" -eq 0 ]
     reply_auto_ready
     put_transcript 60 160000
     put_record 11 status=waiting stop=stopped-seen stop_uuid=$MAIN_UUID
@@ -11872,8 +11914,10 @@ assert_reply_auto() {
     printf '{"type":"user","uuid":"d2","timestamp":"%s","message":{"content":"回答済み"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$file"
     run dispatch reply --as "$as" 400 11 '回答'
     [ "$status" -eq 0 ]
-    [ "$output" = 'skipped 11 not-stopped' ]
-    [ "$(calls '^orca terminal')" -eq 0 ]
+    [ "$output" = 'sent 11' ] || { echo "as=$as output=$output"; false; }
+    [ "$(calls '^orca terminal send')" -eq 1 ]
+    [ "$(calls '^orca terminal close')" -eq 0 ]
+    [ "$(calls '^orca terminal create')" -eq 0 ]
   done
 }
 
@@ -11882,7 +11926,6 @@ assert_reply_auto() {
   grep -F -- '--as parent' "$f" | grep -F -- '--as owner' | grep -F -- '--relaunch' | grep -qF '自動判定'
   grep -F 'notify-closed' "$f" | grep -qF '本体が'
   grep -F 'notify-closed' "$f" | grep -qF '`--relaunch` が効くのは止まっている子だけ'
-  grep -F '主が子のタブで始めたターンの子には何も送らず、端末を閉じず、起動し直さない。' "$f" | grep -qF '`notify-closed` の完了の促しだけは、止まっていない子にも送る。その子には `--relaunch` を付けても端末を閉じず、起動し直さない'
   grep -qF '完了の印の無い completed の子への `scripts/epic-dispatch.sh notify-closed`' "$f"
   ! grep -qF '停止中の completed の子' "$f" || return 1
   grep -F '明示' "$f" | grep -qF -- '--relaunch'
@@ -13319,7 +13362,7 @@ codex_ready_retry() {
 
 # #1953 / #1998: 親が送った入力（reply --as parent の本文、または reply を通さず端末へ直接送った同じ頭の本文）から
 # 始まったターンが `状態: 主の返事待ち — …` で終わると、wait --watch-stopped は stopped を返し、そのあとの
-# reply --as parent / --as owner は not-stopped にならない。主が子のタブで打ったターンの止まりは stopped にしない
+# reply --as parent / --as owner は not-stopped にならない。主が子のタブに打ち込んだターンの止まりは stopped にしない
 parent_turn_hook() {
   local wt="$1" log="$2" prompt="$3" text="$4" payload
   payload="$(jq -cn --arg w "$wt" --arg l "$log" --arg p "$prompt" '{hook_event_name:"UserPromptSubmit",cwd:$w,
@@ -13372,7 +13415,7 @@ parent_wait_ready() {
   done
 }
 
-@test "owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped" {
+@test "owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped, and a reply goes to its running terminal" {
   parent_wait_ready
   parent_turn_hook "$WT" "$LOG" 'どうなってる？' "$(printf '説明した。\n状態: 主の返事待ち — どちらにするか')"
   [ "$(rec_get 11 turn_input.sender)" = owner ]
@@ -13380,7 +13423,9 @@ parent_wait_ready() {
   run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
   [ "$status" -eq 2 ]; [ "$output" = 'timeout 11' ]
   run dispatch reply --as parent 400 11 '続ける'
-  [ "$output" = 'skipped 11 not-stopped' ]
+  [ "$output" = 'sent 11' ] || { echo "output=$output"; false; }
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+  [ "$(calls '^orca terminal create')" -eq 0 ]
 }
 
 # --- 区切りの PR のマージ待ち（#2011） ---
@@ -13491,7 +13536,7 @@ split_waiting() {
 @test "wait split-merged: a split wait of an older turn does not read the PR" {
   split_waiting owner
   put_pull true
-  # 主が子のタブで打って子が先へ進んだ（新しい組）
+  # 主が子のタブに打ち込んで子が先へ進んだ（新しい組）
   put_turn 11 owner 作業報告 2
   gh_seq 11 open
   : > "$STUB_LOG"

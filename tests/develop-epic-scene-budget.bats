@@ -124,7 +124,6 @@ parent-pass-criteria.md epic-stop.md
 parent-pass-criteria.md epic-delegation.md
 parent-merge-criteria.md epic-stop.md
 parent-merge-criteria.md epic-merge-wait.md
-parent-merge-criteria.md epic-delegation.md
 EDGES
 }
 check_naming() {
@@ -132,7 +131,7 @@ check_naming() {
   while read -r from to; do
     grep -qF "$to" "$root/$R/$from" || { echo "missing edge $from -> $to" >&2; rc=1; }
   done < <(edges)
-  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|PR トークン上限の子|主の委任|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
+  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|PR トークン上限の子|禁止の一覧|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
     echo 'entry contains parent operations' >&2; rc=1
   fi
   if grep -Eq '^[[:space:]]*([-+*][[:space:]]+)?\*\*マージ待ちの子\*\*' "$root/$R/epic-loop.md"; then
@@ -189,8 +188,8 @@ fixture_budget() {
 }
 @test "real: shared rule bodies each have one develop canonical source" {
   local r="$PLUGIN_DIR/$R"
-  [ "$(grep -lF '委任の記録が、①' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '委任の記録が、①' "$r/epic-delegation.md"
+  [ "$(grep -lF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r/epic-delegation.md"
   [ "$(grep -lF '| 親の最後のリクエストから 60 分以上 |' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
   grep -qF '| 親の最後のリクエストから 60 分以上 |' "$r/reply-after-idle.md"
   ! grep -qF '60 分以上: timeout' "$r"/*.md || return 1

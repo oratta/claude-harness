@@ -55,8 +55,8 @@ CONDITIONS = {
         'no-point': ['hold', 'no-point-check'],
         'risk-link': ['hold', 'authenticity'],
         'risk-conversation': ['hold', 'authenticity', 'authenticity-conversation'],
-        'risk-relayed': ['hold', 'authenticity', 'authenticity-relayed'],
-        'risk-delegated': ['hold', 'authenticity', 'authenticity-relayed', 'authenticity-delegated', *EXTERNAL],
+        # The denylist form (an epic child's pr-risk check) reads the item meanings in the shared develop source.
+        'risk-denylist': ['hold', *EXTERNAL],
     },
     'hold': {
         'carryover': ['carryover', 'authenticity'],
@@ -72,8 +72,6 @@ for stage in ['pass', 'hold']:
     for route in ['carryover', 'judge']:
         for form, details in {
             'conversation': ['authenticity-conversation'],
-            'relayed': ['authenticity-relayed'],
-            'delegated': ['authenticity-relayed', 'authenticity-delegated', *EXTERNAL],
         }.items():
             CONDITIONS[stage][route + '-' + form] = CONDITIONS[stage][route] + details
 
@@ -276,8 +274,6 @@ def fixtures(root):
         # Carryover/judge recheck the original answer in its own format.
         formats = {
             'conversation': ['authenticity-conversation'],
-            'relayed': ['authenticity-relayed'],
-            'delegated': ['authenticity-relayed', 'authenticity-delegated', *EXTERNAL],
         }
         for stage in ['pass', 'hold']:
             for route in ['carryover', 'judge']:
@@ -291,8 +287,7 @@ def fixtures(root):
                 for details in formats.values():
                     assert not set(plan[base]) & {condition_path(n) for n in details}, base
         initial_formats = measure(fixture, adapter)
-        for detail in ['authenticity-conversation', 'authenticity-relayed',
-                       'authenticity-delegated', *EXTERNAL]:
+        for detail in ['authenticity-conversation', *EXTERNAL]:
             path = condition_path(detail)
             target = fixture / PLUGIN / path
             body = target.read_bytes()
@@ -308,13 +303,10 @@ def fixtures(root):
                         limit = len(initial_formats[key].encode())
                         must_fail(lambda: check({key: grown_formats[key]}, {key: limit}))
             target.write_bytes(body)
-        # Delegation reads a shared develop source, once per conditional union.
+        # The denylist form reads a shared develop source, once per conditional union.
         delegation = 'skills/develop/references/epic-delegation.md'
-        affected = {'pass-risk-delegated', 'pass-max',
-                    'legacy-pass-risk-delegated', 'hold-max', 'legacy-all-max'}
-        affected |= {prefix + stage + '-' + route + '-delegated'
-                     for prefix in ['', 'legacy-'] for stage in ['pass', 'hold']
-                     for route in ['carryover', 'judge']}
+        affected = {'pass-risk-denylist', 'pass-max',
+                    'legacy-pass-risk-denylist', 'legacy-all-max'}
         assert {key for key, paths in plan.items() if delegation in paths} == affected
         for key in affected:
             assert plan[key].count(delegation) == 1, key
@@ -332,7 +324,7 @@ def fixtures(root):
         delegated.unlink()
         must_fail(lambda: validate_inventory(fixture, plan))
         delegated.write_bytes(delegated_body)
-        detail = fixture / PLUGIN / GATE / 'stages/authenticity-delegated.md'
+        detail = fixture / PLUGIN / GATE / 'stages/pass.md'
         detail_body = detail.read_text()
         assert '`' + delegation + '`' in detail_body
         detail.write_text(detail_body.replace('`' + delegation + '`', '`missing.md`'))
