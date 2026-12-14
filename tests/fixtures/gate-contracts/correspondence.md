@@ -22,10 +22,6 @@ The parent-fetch paragraph at triage:106 is preserved as three original fragment
 | fence | skills/pr-review-gate/stages/pass.md:91 | skills/pr-review-gate/stages/authenticity.md |
 | fence | skills/pr-review-gate/stages/pass.md:100 | skills/pr-review-gate/stages/authenticity-conversation.md |
 | fence | skills/pr-review-gate/stages/pass.md:106 | skills/pr-review-gate/stages/authenticity-conversation.md |
-| fence | skills/pr-review-gate/stages/pass.md:123 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| fence | skills/pr-review-gate/stages/pass.md:132 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| fence | skills/pr-review-gate/stages/pass.md:148 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| fence | skills/pr-review-gate/stages/pass.md:159 | skills/pr-review-gate/stages/authenticity-delegated.md |
 | fence | skills/pr-review-gate/stages/pass.md:172 | skills/pr-review-gate/stages/issue-approved.md |
 | fence | skills/pr-review-gate/stages/pass.md:186 | skills/pr-review-gate/stages/pass.md |
 | fence | skills/pr-review-gate/stages/pass.md:197 | skills/pr-review-gate/stages/pass.md |
@@ -106,37 +102,11 @@ The parent-fetch paragraph at triage:106 is preserved as three original fragment
 | prose | skills/pr-review-gate/stages/pass.md:71 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:72 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:73 | skills/pr-review-gate/stages/pass.md |
-| prose | skills/pr-review-gate/stages/pass.md:74 | skills/pr-review-gate/stages/pass.md |
-| prose | skills/pr-review-gate/stages/pass.md:75 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:76 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:77 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:78 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:79 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/pass.md:119 | skills/pr-review-gate/stages/authenticity-conversation.md |
-| prose | skills/pr-review-gate/stages/pass.md:121 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| prose | skills/pr-review-gate/stages/pass.md:129 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| prose | skills/pr-review-gate/stages/pass.md:130 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| prose | skills/pr-review-gate/stages/pass.md:132 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:133 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| prose | skills/pr-review-gate/stages/pass.md:134 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:135 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:136 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| prose | skills/pr-review-gate/stages/pass.md:137 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:144 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| prose | skills/pr-review-gate/stages/pass.md:146 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:152 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:154 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:155 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:156 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:157 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:159 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:160 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:161 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:162 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:163 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:164 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:166 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| prose | skills/pr-review-gate/stages/pass.md:168 | skills/pr-review-gate/stages/authenticity-delegated.md |
 | prose | skills/pr-review-gate/stages/pass.md:285 | skills/pr-review-gate/stages/pass.md |
 | prose | skills/pr-review-gate/stages/prepare.md:5 | skills/pr-review-gate/stages/prepare.md |
 | prose | skills/pr-review-gate/stages/prepare.md:19 | skills/pr-review-gate/stages/prepare.md |
@@ -251,27 +221,14 @@ The parent-fetch paragraph at triage:106 is preserved as three original fragment
 | command | skills/pr-review-gate/declarations.md:99 | skills/pr-review-gate/stages/issue-approved.md |
 | command | skills/pr-review-gate/declarations.md:99 | skills/pr-review-gate/stages/triage-epic.md, skills/pr-review-gate/stages/issue-approved.md |
 | command | skills/pr-review-gate/declarations.md:101 | skills/pr-review-gate/stages/issue-approved.md |
-| command | skills/pr-review-gate/stages/hold.md:51 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/hold-resume.md, skills/pr-review-gate/stages/carryover.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/epic-child-stop.md |
-| command | skills/pr-review-gate/stages/hold.md:51 | skills/pr-review-gate/stages/hold-resume.md, skills/pr-review-gate/stages/carryover.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/epic-child-stop.md |
 | command | skills/pr-review-gate/stages/hold.md:77 | skills/pr-review-gate/stages/carryover-judge.md |
 | command | skills/pr-review-gate/stages/hold.md:104 | skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/no-point-check.md |
 | command | skills/pr-review-gate/stages/hold.md:126 | skills/pr-review-gate/stages/hold.md |
-| command | skills/pr-review-gate/stages/hold.md:134 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/hold-resume.md, skills/pr-review-gate/stages/carryover.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/epic-child-stop.md |
-| command | skills/pr-review-gate/stages/hold.md:134 | skills/pr-review-gate/stages/hold-resume.md, skills/pr-review-gate/stages/carryover.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/epic-child-stop.md |
 | command | skills/pr-review-gate/stages/pass.md:13 | skills/pr-review-gate/stages/pass.md, skills/develop/references/epic.md |
 | command | skills/pr-review-gate/stages/pass.md:34 | skills/pr-review-gate/stages/pass.md |
 | command | skills/pr-review-gate/stages/pass.md:34 | skills/pr-review-gate/stages/pass.md |
 | command | skills/pr-review-gate/stages/pass.md:44 | skills/pr-review-gate/stages/pass.md, skills/develop/references/epic.md, skills/develop/references/reply-after-idle.md |
 | command | skills/pr-review-gate/stages/pass.md:112 | skills/pr-review-gate/stages/authenticity-conversation.md |
-| command | skills/pr-review-gate/stages/pass.md:121 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/develop/references/epic.md |
-| command | skills/pr-review-gate/stages/pass.md:121 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/hold-resume.md, skills/pr-review-gate/stages/carryover.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/epic-child-stop.md |
-| command | skills/pr-review-gate/stages/pass.md:129 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| command | skills/pr-review-gate/stages/pass.md:129 | skills/pr-review-gate/stages/authenticity-relayed.md |
-| command | skills/pr-review-gate/stages/pass.md:146 | skills/pr-review-gate/stages/hold-resume.md, skills/pr-review-gate/stages/carryover.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/epic-child-stop.md |
-| command | skills/pr-review-gate/stages/pass.md:152 | skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/hold-resume.md, skills/pr-review-gate/stages/carryover.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/epic-child-stop.md |
-| command | skills/pr-review-gate/stages/pass.md:154 | skills/pr-review-gate/declarations.md, skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/comment-parts.md, skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/triage.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/triage-escalation.md, skills/pr-review-gate/stages/pass.md, skills/pr-review-gate/stages/triage-epic.md, skills/pr-review-gate/stages/triage-nonblocking.md, skills/pr-review-gate/stages/authenticity-conversation.md, skills/pr-review-gate/stages/hold.md, skills/pr-review-gate/stages/issue-approved.md, skills/pr-review-gate/stages/authenticity.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/parent-pass-criteria.md, skills/develop/references/epic-child-stop.md, skills/develop/references/epic.md, skills/develop/references/handover.md, skills/develop/references/roles/spec-reviewer.md, skills/develop/references/roles/worker/spec.md |
-| command | skills/pr-review-gate/stages/pass.md:157 | skills/pr-review-gate/stages/authenticity-delegated.md |
-| command | skills/pr-review-gate/stages/pass.md:168 | skills/pr-review-gate/declarations.md, skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/comment-parts.md, skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/triage.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/triage-escalation.md, skills/pr-review-gate/stages/pass.md, skills/pr-review-gate/stages/triage-epic.md, skills/pr-review-gate/stages/triage-nonblocking.md, skills/pr-review-gate/stages/authenticity-conversation.md, skills/pr-review-gate/stages/hold.md, skills/pr-review-gate/stages/issue-approved.md, skills/pr-review-gate/stages/authenticity.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/parent-pass-criteria.md, skills/develop/references/epic-child-stop.md, skills/develop/references/epic.md, skills/develop/references/handover.md, skills/develop/references/roles/spec-reviewer.md, skills/develop/references/roles/worker/spec.md |
 | command | skills/pr-review-gate/stages/pass.md:184 | skills/pr-review-gate/stages/pass.md |
 | command | skills/pr-review-gate/stages/pass.md:222 | skills/pr-review-gate/stages/pass.md |
 | command | skills/pr-review-gate/stages/pass.md:229 | skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/pass.md |
@@ -285,8 +242,8 @@ The parent-fetch paragraph at triage:106 is preserved as three original fragment
 | command | skills/pr-review-gate/stages/prepare.md:86 | skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/no-point-check.md |
 | command | skills/pr-review-gate/stages/prepare.md:119 | skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/prepare.md |
 | command | skills/pr-review-gate/stages/prepare.md:119 | skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/prepare.md |
-| command | skills/pr-review-gate/stages/prepare.md:119 | skills/pr-review-gate/declarations.md, skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/comment-parts.md, skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/triage.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/triage-escalation.md, skills/pr-review-gate/stages/pass.md, skills/pr-review-gate/stages/triage-epic.md, skills/pr-review-gate/stages/triage-nonblocking.md, skills/pr-review-gate/stages/authenticity-conversation.md, skills/pr-review-gate/stages/hold.md, skills/pr-review-gate/stages/issue-approved.md, skills/pr-review-gate/stages/authenticity.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/parent-pass-criteria.md, skills/develop/references/epic-child-stop.md, skills/develop/references/epic.md, skills/develop/references/handover.md, skills/develop/references/roles/spec-reviewer.md, skills/develop/references/roles/worker/spec.md |
-| command | skills/pr-review-gate/stages/prepare.md:127 | skills/pr-review-gate/declarations.md, skills/pr-review-gate/stages/authenticity-relayed.md, skills/pr-review-gate/stages/comment-parts.md, skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/triage.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/triage-escalation.md, skills/pr-review-gate/stages/pass.md, skills/pr-review-gate/stages/triage-epic.md, skills/pr-review-gate/stages/triage-nonblocking.md, skills/pr-review-gate/stages/authenticity-conversation.md, skills/pr-review-gate/stages/hold.md, skills/pr-review-gate/stages/issue-approved.md, skills/pr-review-gate/stages/authenticity.md, skills/pr-review-gate/stages/authenticity-delegated.md, skills/develop/references/parent-pass-criteria.md, skills/develop/references/epic-child-stop.md, skills/develop/references/epic.md, skills/develop/references/handover.md, skills/develop/references/roles/spec-reviewer.md, skills/develop/references/roles/worker/spec.md |
+| command | skills/pr-review-gate/stages/prepare.md:119 | skills/pr-review-gate/declarations.md, skills/pr-review-gate/stages/comment-parts.md, skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/triage.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/triage-escalation.md, skills/pr-review-gate/stages/pass.md, skills/pr-review-gate/stages/triage-epic.md, skills/pr-review-gate/stages/triage-nonblocking.md, skills/pr-review-gate/stages/authenticity-conversation.md, skills/pr-review-gate/stages/hold.md, skills/pr-review-gate/stages/issue-approved.md, skills/pr-review-gate/stages/authenticity.md, skills/develop/references/parent-pass-criteria.md, skills/develop/references/epic-child-stop.md, skills/develop/references/epic.md, skills/develop/references/handover.md, skills/develop/references/roles/spec-reviewer.md, skills/develop/references/roles/worker/spec.md |
+| command | skills/pr-review-gate/stages/prepare.md:127 | skills/pr-review-gate/declarations.md, skills/pr-review-gate/stages/comment-parts.md, skills/pr-review-gate/stages/prepare-partitions.md, skills/pr-review-gate/stages/triage.md, skills/pr-review-gate/stages/prepare.md, skills/pr-review-gate/stages/prepare-light.md, skills/pr-review-gate/stages/triage-escalation.md, skills/pr-review-gate/stages/pass.md, skills/pr-review-gate/stages/triage-epic.md, skills/pr-review-gate/stages/triage-nonblocking.md, skills/pr-review-gate/stages/authenticity-conversation.md, skills/pr-review-gate/stages/hold.md, skills/pr-review-gate/stages/issue-approved.md, skills/pr-review-gate/stages/authenticity.md, skills/develop/references/parent-pass-criteria.md, skills/develop/references/epic-child-stop.md, skills/develop/references/epic.md, skills/develop/references/handover.md, skills/develop/references/roles/spec-reviewer.md, skills/develop/references/roles/worker/spec.md |
 | command | skills/pr-review-gate/stages/prepare.md:127 | skills/pr-review-gate/stages/prepare.md |
 | command | skills/pr-review-gate/stages/prepare.md:127 | skills/pr-review-gate/stages/prepare.md |
 | command | skills/pr-review-gate/stages/prepare.md:165 | skills/pr-review-gate/stages/prepare-reviewer.md |
@@ -471,7 +428,6 @@ Additional negative/exit constraints (しない・禁止・不可・失敗・戻
 
 Reference-only exceptions: gate-runner:19 adds the conditional prepare-reviewer source; prepare:184 redirects the needs-reviewer return to prepare-reviewer. Those routing conditions and exits remain checked by related bats.
 
-Merged main (#1690, #1697): pass.md:146, :155 and :156 are the texts of origin/main after #1690 moved the delegation conditions to develop `references/epic-delegation.md` (the gate reads them there instead of copying them). Only those three prose expectations differ from the revision above; their destination stays authenticity-delegated.md. #1707 then made the reference path explicit (`skills/develop/references/epic-delegation.md`) in the same three expectations.
 
 ## Gate round 1 reference changes (#1687)
 
@@ -484,8 +440,6 @@ The expected prose below was updated only where the referenced file or section m
 | skills/pr-review-gate/stages/pass.md:5 | ・ → ）、`stages/triage.md`（ |
 | skills/pr-review-gate/stages/pass.md:72 | 下 → `stages/pass.md` |
 | skills/pr-review-gate/stages/pass.md:73 | 下 → `stages/pass.md` |
-| skills/pr-review-gate/stages/pass.md:74 | 下 → `stages/pass.md` |
-| skills/pr-review-gate/stages/pass.md:75 | 下 → `stages/pass.md` |
 | skills/pr-review-gate/stages/pass.md:78 | 下 → `declarations.md`; ∅ → 「; ∅ → 」 |
 | skills/pr-review-gate/stages/prepare.md:5 | ・ → ）、`stages/triage.md`（ |
 | skills/pr-review-gate/stages/review-run.md:5 | ・ → ）、`stages/triage.md`（ |
@@ -517,8 +471,6 @@ Each fenced template is one expectation holding the whole fence (indentation and
 | skills/pr-review-gate/stages/prepare.md:35 | skills/pr-review-gate/stages/prepare.md | indented fence added as one block |
 | skills/pr-review-gate/stages/prepare.md:41 | skills/pr-review-gate/stages/prepare.md | indented fence added as one block |
 | skills/pr-review-gate/stages/prepare.md:47 | skills/pr-review-gate/stages/prepare-light.md | indented fence added as one block |
-| skills/pr-review-gate/stages/pass.md:132 | skills/pr-review-gate/stages/authenticity-relayed.md | indented fence added as one block |
-| skills/pr-review-gate/stages/pass.md:159 | skills/pr-review-gate/stages/authenticity-delegated.md | indented fence added as one block |
 | skills/pr-review-gate/stages/hold.md:27 | skills/pr-review-gate/stages/carryover.md | per-line entries merged into one whole-fence block |
 | skills/pr-review-gate/stages/pass.md:106 | skills/pr-review-gate/stages/authenticity-conversation.md | per-line entries merged into one whole-fence block |
 | skills/pr-review-gate/stages/pass.md:186 | skills/pr-review-gate/stages/pass.md | per-line entries merged into one whole-fence block |
@@ -546,3 +498,7 @@ Each fenced template is one expectation holding the whole fence (indentation and
 | skills/pr-review-gate/stages/triage.md:136 | skills/pr-review-gate/stages/triage-convergence.md | openspec の spec（change の delta spec を含む） → 仕様（仕様シナリオと紙）; sheet path as above |
 
 Why the contract does not change. The only source the new wording drops is "an openspec spec the PR touches, including a change's delta spec". Since #2001 that source cannot decide a gate result: the scenario flow creates no change folder (`specs/dev-workflow-spec-flow.md`, rules on the single flow and on not failing for a missing `openspec/` diff), `openspec/specs/` is not updated in this flow (same sheet, 守らないもの), and a `仕様化判断: しない` PR with an `openspec/` diff does not pass (`stages/pass.md` consistency table). The citation sources that remain (acceptance conditions, the latest `仕様シナリオ` comment, the sheet's `## 壊してはいけない決まり`) are the ones already listed in the same sentences before #2030, and #2030 wrote them down as a sheet rule (`specs/dev-workflow-spec-flow.md`, citation sources). The sheet path wording names the same sheets: the map `specs/index.md` points to every `specs/<分野>-<機能>.md` sheet, plus one-level index sheets. The one PR expected to touch `openspec/specs/` is the migration to sheets (#1979); there the moved rule can still be cited from the sheet it moves to. So the procedures stay as #2030 left them.
+
+## Removed with the per-epic denylist (#2124)
+
+#2124 replaced the parent-relayed and delegated acceptance forms with the per-epic denylist and deleted the two stage files that checked those forms. The entries whose whole text belonged to those two forms are removed: the fences pass.md:123, :132, :148 and :159; the prose pass.md:74, :75 and :121–:168; the commands from those paragraphs and the three removed `owner-reply-check.sh` modes named in hold.md:51 and :134. Three prose entries keep only the sentences that stay: hold.md:51 keeps the sentences up to the conversation form, hold.md:63 keeps the conversation sentence and now ends with the two first-line forms (answer link and `会話で受領`), and hold.md:134 keeps the row up to the conversation form and its exit. The denylist acceptance in pass.md is checked by `plugins/dev-workflow/tests/pr-review-gate-skill.bats` (#2124), not by this text-preservation contract.

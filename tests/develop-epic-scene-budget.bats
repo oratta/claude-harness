@@ -132,7 +132,7 @@ check_naming() {
   while read -r from to; do
     grep -qF "$to" "$root/$R/$from" || { echo "missing edge $from -> $to" >&2; rc=1; }
   done < <(edges)
-  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|PR トークン上限の子|主の委任|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
+  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|PR トークン上限の子|禁止の一覧|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
     echo 'entry contains parent operations' >&2; rc=1
   fi
   if grep -Eq '^[[:space:]]*([-+*][[:space:]]+)?\*\*マージ待ちの子\*\*' "$root/$R/epic-loop.md"; then

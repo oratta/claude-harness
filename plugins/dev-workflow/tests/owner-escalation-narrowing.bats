@@ -122,7 +122,7 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
 
 # --- グループ 4: 委任の範囲・判例・報告 ---
 
-# 「主の委任」の箇条（`- **<名前>**` で始まる行）を 1 行だけ出す
+# 箇条（`- **<名前>**` で始まる行）を 1 行だけ出す
 item() { grep -F -- "- **$1**" "$2"; }
 
 @test "child stop (#1653): sanctuary and destructive git approvals leave a stop record with fixed heads" {

@@ -5899,7 +5899,7 @@ EOF
   printf '%s\n' "$before" | grep -qF '`親の判断: 親の操作が要る` の件は、次の `dismiss` の文より先に'
   p="$(grep -F '**親の操作が要る子**（手順 8 の続き）' "$f")"
   printf '%s\n' "$p" | grep -qF '`PR トークン上限（`・`PR のマージ待ち（` で始まる止まりはそれぞれの手順'
-  printf '%s\n' "$p" | grep -qF '`dismiss` の判定・**主の委任**・`parent-pass-criteria.md` への照らし直しより先に'
+  printf '%s\n' "$p" | grep -qF '`dismiss` の判定・**禁止の一覧**・`parent-pass-criteria.md` への照らし直しより先に'
   printf '%s\n' "$p" | grep -qF '`送るはずだった返事:`'
   printf '%s\n' "$p" | grep -qF 'reply --as parent'
   printf '%s\n' "$p" | grep -qF '操作をせずに返事だけを送らない'

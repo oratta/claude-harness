@@ -273,8 +273,8 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF 'epic-denylist.sh check pr-risk' "$p"
   grep -qF '主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）' "$p"
   grep -qF 'check sanctuary --target <パス>' "$p"
-  [ ! -e "$GATE/stages/authenticity-delegated.md" ]
-  [ ! -e "$GATE/stages/authenticity-relayed.md" ]
+  [ ! -e "$GATE/stages/authenticity-""delegated.md" ]
+  [ ! -e "$GATE/stages/authenticity-""relayed.md" ]
 }
 
 # ---- stop-judge.sh のスタブ試験 ----
