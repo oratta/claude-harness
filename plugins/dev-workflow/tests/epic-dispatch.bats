@@ -6049,6 +6049,8 @@ CLOSED_MSG_HEAD="親エピック #400 の判断（主の承認ではない）: �
 # 子 11 が completed で閉じ、記録の stop が <stop>（既定 stopped-seen）・
 # status が <status>（既定 waiting）で、端末が 1 つある環境
 closed_ready() {
+  # 送る前に禁止の一覧の init がエピックに投稿しないよう、一覧を先に置く（gh issue comment を数えるため）
+  denylist_ready 1122
   make_stub orca
   set_current 400
   gh_seq 11 "closed completed https://github.com/o/r/issues/11"
