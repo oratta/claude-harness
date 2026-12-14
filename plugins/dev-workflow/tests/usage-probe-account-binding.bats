@@ -77,7 +77,7 @@ run_single() {
   [ "$(jq -r '.storage_binding' "$SNAP")" = "storage-v1:default" ]
   [ "$(jq -r '.account_id' "$SNAP")" = "acct-uuid-1" ]
   # 他の個人情報は写さない
-  ! grep -q 'example.com' "$SNAP"
+  ! grep -q 'example.com' "$SNAP" || return 1
 }
 
 @test "binding: an empty CLAUDE_SECURESTORAGE_CONFIG_DIR counts as the default store" {
