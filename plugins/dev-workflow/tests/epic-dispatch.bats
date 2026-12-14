@@ -13361,7 +13361,7 @@ codex_ready_retry() {
 
 # #1953 / #1998: 親が送った入力（reply --as parent の本文、または reply を通さず端末へ直接送った同じ頭の本文）から
 # 始まったターンが `状態: 主の返事待ち — …` で終わると、wait --watch-stopped は stopped を返し、そのあとの
-# reply --as parent / --as owner は not-stopped にならない。主が子のタブで打ったターンの止まりは stopped にしない
+# reply --as parent / --as owner は not-stopped にならない。主が子のタブに打ち込んだターンの止まりは stopped にしない
 parent_turn_hook() {
   local wt="$1" log="$2" prompt="$3" text="$4" payload
   payload="$(jq -cn --arg w "$wt" --arg l "$log" --arg p "$prompt" '{hook_event_name:"UserPromptSubmit",cwd:$w,
@@ -13535,7 +13535,7 @@ split_waiting() {
 @test "wait split-merged: a split wait of an older turn does not read the PR" {
   split_waiting owner
   put_pull true
-  # 主が子のタブで打って子が先へ進んだ（新しい組）
+  # 主が子のタブに打ち込んで子が先へ進んだ（新しい組）
   put_turn 11 owner 作業報告 2
   gh_seq 11 open
   : > "$STUB_LOG"

@@ -1409,7 +1409,7 @@ refute() {
   p="$(grep -E '^8\. `stopped <N>\.\.\.`' "$f")"
   [ -n "$p" ]
   printf '%s\n' "$p" | grep -qF '状態の記録だけで決める'
-  printf '%s\n' "$p" | grep -qF '主が子のタブで打った入力から始まったターン'
+  printf '%s\n' "$p" | grep -qF '主が子のタブに打ち込んだ入力から始まったターン'
   printf '%s\n' "$p" | grep -qF '返事を送らず・端末を閉じず・起動し直さない'
   printf '%s\n' "$p" | grep -qF '状態の記録が無いまま終わったターンは止まりとして扱わず'
   printf '%s\n' "$p" | grep -qF '会話ログや経過時間から止まりを探さない'
@@ -2322,5 +2322,5 @@ PY
 @test "parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head" {
   f="${SKILL_DIR}/references/epic-stop.md"
   grep -qF '`reply` を通さずに子の端末へ直接送るとき（Orca の端末への送信か `epic-launch-orca.sh deliver`）も、本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする' "$f" || return 1
-  grep -qF 'この頭の無い本文は主が子のタブで打った入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
+  grep -qF 'この頭の無い本文は主が子のタブに打ち込んだ入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
 }

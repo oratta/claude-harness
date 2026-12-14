@@ -102,9 +102,9 @@ wait 引数・元作業 ID・自己通知 ID を保持する。報告直後は�
 <a id="op-owner-reply-check"></a>
 ## op:owner-reply-check
 
-停止・委任の URL/時刻と実入力の ID を本人・親経由別に照合。既存モードと MATCH/MATCHES・exit 0/1/2 を維持し、一致した入力だけを承認に使う。
+停止の記録の URL/時刻と実入力の ID を照合する（既定の使い方）か、主の発言を全文で探す（`--locate`）。MATCH/MATCHES・exit 0/1/2 を維持し、一致した入力だけを承認に使う。
 
-親経由・委任・再照合では元の CLI を使う。Codex の印があれば [親会話の引き継ぎ](develop-providers/codex.md#owner-reply-source) に従い、ローカル参照先と元の thread・発言 ID を子から G にも渡す。
+引継ぎ・再照合では元の CLI を使う。Codex の印があれば [親会話の引き継ぎ](develop-providers/codex.md#owner-reply-source) に従い、ローカル参照先と元の thread・発言 ID を使う。
 
 <a id="op-child-log-read"></a>
 ## op:child-log-read

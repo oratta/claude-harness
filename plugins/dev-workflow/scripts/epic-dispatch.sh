@@ -140,7 +140,7 @@
 #   split_wait を消し、stderr に `split-merged <N> <PR の URL>` を出し、stopped・owner-away には出さず
 #   `split-merged <N>...` にだけ出す（#2011）。PR が open・
 #   マージされずに閉じた・組が古い（gh を呼ばない）ときは何もしない。gh の失敗は失敗したポーリングに数える。
-#   主が子のタブで打った入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
+#   主が子のタブに打ち込んだ入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
 #   止まりに数えない。turn_state.recorded_at から EPIC_DISPATCH_OWNER_AWAY_SEC（非負整数・既定 1800 秒）以上たち、
 #   主の新しい入力が無ければ、排他つきで記録の owner_away_told に今回のターンを書いてから `owner-away <N>...` を
 #   unrecorded の次の行に出して exit 0（同じターンでは二度出さない）。子には何も送らず、端末を閉じず、起動し直さず、
@@ -378,7 +378,7 @@ wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--wat
   done <N>...        子が完了の印を付けた、または --watch-done の子の完了を推定した。exit 0
   stopped <N>...     子が主の返事待ちで止まった（--watch-stopped）。exit 0
   unrecorded <N>...  --resolve で子には返事を送ったが、エピックへの 1 行を残せなかった。exit 0
-  owner-away <N>...  主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 1800 秒）続いた（--watch-stopped）。子には何も送らない。同じターンでは一度だけ。exit 0
+  owner-away <N>...  主が子のタブに打ち込んだ入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 1800 秒）続いた（--watch-stopped）。wait は子に何も送らない（親は主が親のタブで答えたら reply で送ってよい）。同じターンでは一度だけ。exit 0
   （--watch-stopped の間隔の待ちは EPIC_DISPATCH_FAST_INTERVAL 秒（既定 15。0 で刻まない）に刻み、子の記録だけを読む短い確認で、新しい止まり・owner-away・done の印が出たら通常の確認を早める）
   split-merged <N>... 子が mark split-wait で残した区切りの PR が、同じターンのうちにマージされた（--watch-stopped）。
                      記録は受領済みの止まりにし、その子は stopped・owner-away に出さない。stderr に split-merged <N> <PR の URL>。
@@ -2697,7 +2697,7 @@ detect_stopped() {
   return 0
 }
 
-# 主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC 以上続いたかを見て、
+# 主が子のタブに打ち込んだ入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC 以上続いたかを見て、
 # 一度だけ owner_away_told に今回のターンを書く（<子の引数> <記録>）。0 = 今回知らせる、1 = 知らせない、3 = 記録を書けなかった。
 # 子に何も送らず、stop・stop_uuid も変えない。書く直前に入力が更新されていたら書かない。
 # 記録の条件を満たした子だけ会話ログを読み、最新の本体のログの session が空でなく turn_state.session_id と違い、
@@ -3095,7 +3095,7 @@ cmd_wait() {
           0) stopped="$stopped $n" ;;
           3) wsfail=1 ;;
         esac
-        # 主が子のタブで打った返事待ちが長く続いたら、主に知らせる（子には何もしない）
+        # 主が子のタブに打ち込んだ返事待ちが長く続いたら、主に知らせる（子には何もしない）
         detect_owner_away "$n" "$ES_HIT"
         case $? in
           0) away="$away $n" ;;

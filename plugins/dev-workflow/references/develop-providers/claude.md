@@ -176,7 +176,7 @@ writer は gh/commit/push を自分で実行する。read-only と reviewer の�
 <a id="op-owner-reply-check"></a>
 ## op:owner-reply-check
 
-現セッションは `CLAUDE_CODE_SESSION_ID`、引継ぎや親経由では保存した元セッション ID を使う。 `bash <plugin>/scripts/owner-reply-check.sh` に既存の二引数または `--locate`・`--relayed`・`--delegated`・`--delegated-trigger` と対応する引数を渡し、MATCH/MATCHES、REASON、exit を読む。本人経路と許可済みチャンネル経路の照合はスクリプトの既存規則に従う。
+現セッションは `CLAUDE_CODE_SESSION_ID`、引継ぎでは保存した元セッション ID を使う。 `bash <plugin>/scripts/owner-reply-check.sh` に既存の二引数または `--locate` と対応する引数を渡し、MATCH/MATCHES、REASON、exit を読む。本人経路と許可済みチャンネル経路の照合はスクリプトの既存規則に従う。
 
 <a id="op-child-log-read"></a>
 ## op:child-log-read

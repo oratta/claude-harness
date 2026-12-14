@@ -51,25 +51,20 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
   grep -E '^理由: ' "$PASS" | grep -qF '根拠'
 }
 
-@test "pass criteria (#1653): stops not sent by delegation keep the three safety conditions on the unsafe side, with or without a delegation" {
+@test "pass criteria (#1653): stops judged by this criteria keep the three safety conditions on the unsafe side, whatever the denylist" {
   p="$(para '主に上げるとき' "$PASS")"
-  printf '%s\n' "$p" | grep -F '委任で送らない止まりでは（委任の有無によらず）' | grep -F '「聖域でない」「戻せる」「実機操作でない」' | grep -qF '満たさない側に読む'
+  printf '%s\n' "$p" | grep -F 'この基準で決める止まりでは（禁止の一覧によらず）' | grep -F '「聖域でない」「戻せる」「実機操作でない」' | grep -qF '満たさない側に読む'
   printf '%s\n' "$p" | grep -qF '主に聞く理由の有無の判定とは別'
-  run grep -F '委任の無いセッションでは、「聖域でない」「戻せる」「実機操作でない」' "$PASS"
-  [ "$status" -eq 1 ]
   root="$(cd "$PLUGIN_DIR/../.." && pwd)"
-  for spec in "$root/openspec/specs/dev-workflow-develop/spec.md" "$root/openspec/changes/archive/2026-11-17-narrow-owner-escalation/specs/dev-workflow-develop/spec.md"; do
-    line="$(grep -F -- '- **主に上げるとき**' "$spec")"
-    printf '%s\n' "$line" | grep -qF '委任で送らない止まりでは（委任の有無によらず）、「聖域でない」「戻せる」「実機操作でない」' || { echo "brake not widened: $spec"; return 1; }
-  done
+  line="$(grep -F -- '- **主に上げるとき**' "$root/openspec/specs/dev-workflow-develop/spec.md")"
+  printf '%s\n' "$line" | grep -qF 'この基準で決める止まりでは（禁止の一覧によらず）、「聖域でない」「戻せる」「実機操作でない」'
 }
 
-@test "pass criteria (#1653): delegation runs first and sessions without it never pass sanctuary, destructive git or merge" {
-  p="$(para '委任との関係' "$PASS")"
+@test "pass criteria (#1653): the denylist check runs first and this criteria never passes sanctuary, destructive git or merge" {
+  p="$(para '禁止の一覧との関係' "$PASS")"
   [ -n "$p" ]
-  printf '%s\n' "$p" | grep -F '有効な委任が効く止まり' | grep -qF '委任の手順が先に効く'
-  printf '%s\n' "$p" | grep -F '「聖域でない」' | grep -qF '委任で送らなかった止まりに当てる'
-  printf '%s\n' "$p" | grep -F '委任の無いセッション' | grep -F '聖域の変更・破壊的な git 操作・マージ' | grep -qF '通さない'
+  printf '%s\n' "$p" | grep -F '子の禁止の一覧で先に確かめ' | grep -qF '禁止なら主に上げる'
+  printf '%s\n' "$p" | grep -F '聖域の変更・破壊的な git 操作・マージ' | grep -qF 'この基準で通さない'
 }
 
 @test "pass criteria (#1653): a doubtful question is read as a question and judged by the pass conditions" {
@@ -99,20 +94,21 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
   run grep -E '迷うときは主に上げる|迷えば主に上げる' <<<"$s"
   [ "$status" -eq 1 ]
   printf '%s\n' "$s" | grep -F '主に上げるのは' | grep -F '根拠' | grep -qF '示せなければ通す'
-  # 照らし直しより先に委任で送るかを確かめる
-  printf '%s\n' "$s" | grep -F '主に上げる前に、まず `references/epic-delegation.md` を読んでから下の **主の委任** の段落の「委任で送る」に当たるかを確かめ' >/dev/null
+  # 主に上げる前に子の禁止の一覧を確かめる
+  printf '%s\n' "$s" | grep -qF '主に上げる前に、まず下の **禁止の一覧** の段落で、止まりが当たる項目をその子について `check` する'
+
 }
 
-@test "merge criteria (#1653): owner-info condition accepts the no-point check only with a delegation" {
+@test "merge criteria (#1653): owner-info condition accepts the no-point check of the current HEAD" {
   row="$(grep -F '| 主の側の情報が要らない |' "$MERGE")"
-  printf '%s\n' "$row" | grep -F '`主の委任: 論点なしの止まり`' | grep -F '`論点なし — `' | grep -qF '`論点なしの確認: 通す`'
-  printf '%s\n' "$row" | grep -F '委任が無いとき' | grep -qF '論点なしの確認の記録だけでは'
+  printf '%s\n' "$row" | grep -F '`論点なし — `' | grep -qF '`論点なしの確認: 通す`'
+  printf '%s\n' "$row" | grep -qF '主の回答: 許容 — 禁止の一覧'
 }
 
-@test "merge criteria (#1653): marking by delegation checks the delegation and the timing, links the record and leaves merging to the workflow" {
-  p="$(para '委任で印を付ける' "$MERGE")"
+@test "merge criteria (#1653): marking checks the child's pr-merge and sanctuary in the denylist and leaves merging to the workflow" {
+  p="$(para '禁止の一覧の確認' "$MERGE")"
   [ -n "$p" ]
-  for token in '委任が有効か' '子の最後の発言の時刻' '委任の確認' '`論点なしの確認: 通す`' '可の条件' '`主の委任: <委任の記録の URL>`' '`parent-merge-approved`' '`needs-approval` が無くても' '承認もマージもさせず' 'マージの完了を待たせる'; do
+  for token in 'check pr-merge --epic <E> --child <N>' 'exit 1 なら決める役を起こさず主に上げる' 'check sanctuary --epic <E> --child <N>' '`--target` を付けない' '`--denylist-check`' '`聖域の範囲: 受け入れ条件の内側`' '`--target` の許し' '印に効かない' '承認もマージもさせず' 'マージの完了を待たせる' '`MERGE_CONDITION`'; do
     printf '%s\n' "$p" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
   done
 }
@@ -129,45 +125,24 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
 # 「主の委任」の箇条（`- **<名前>**` で始まる行）を 1 行だけ出す
 item() { grep -F -- "- **$1**" "$2"; }
 
-@test "epic delegation (#1653): an interleaved owner message alone does not force re-asking" {
-  r="$(item '委任の受け方' "$EPIC")"
-  printf '%s\n' "$r" | grep -qF '任せる意思が読める最初の発言を委任の確認とし'
-  printf '%s\n' "$r" | grep -qF '挟まっただけでは問い直さない'
-  printf '%s\n' "$r" | grep -F '取り消すか範囲を変える内容なら' | grep -qF '出し直す'
-  run grep -F '挟まずに打つ' <<<"$r"; [ "$status" -eq 1 ]
-}
-
 @test "child stop (#1653): sanctuary and destructive git approvals leave a stop record with fixed heads" {
   r="$(item '記録を残す止まり' "$CHILD")"
   printf '%s\n' "$r" | grep -qF '聖域の変更の承認・破壊的な git 操作の承認を待って止まるとき'
   printf '%s\n' "$r" | grep -qF '`止まった理由:` を `聖域の変更の承認: <変更するファイルと中身>` で'
   printf '%s\n' "$r" | grep -qF '`止まった理由:` を `破壊的な git 操作の承認: <コマンドの全文>` で始め'
-  printf '%s\n' "$r" | grep -qF '`推奨:` を `進める` で始める'
+  printf '%s\n' "$r" | grep -qF '`禁止の一覧: <項目>（<操作>）` で始める'
 }
 
-@test "child stop (#1653): a delegated proceed reply runs only the recorded operation and leaves a record" {
-  r="$(item '親から届いた返事' "$CHILD")"
-  printf '%s\n' "$r" | grep -qF '停止の記録に書いた操作（変更するファイルかコマンドの全文）だけを返事の `実行の時機:` に自分で行い'
-  printf '%s\n' "$r" | grep -qF '`委任で進めた: <操作> 委任の記録: <URL> 停止の記録: <URL> 親セッション <ID> / 委任の確認 uuid <uuid>`'
-  printf '%s\n' "$r" | grep -qF 'hook が確認画面か拒否で止めたら、打ち直さず'
-  printf '%s\n' "$r" | grep -F 'マージ待ちの子は' | grep -qF '承認もマージもせず'
-}
-
-@test "merge criteria (#1653): marking by delegation does not apply to points or risk-tolerance delegations" {
-  p="$(para '委任で印を付ける' "$MERGE")"
-  printf '%s\n' "$p" | grep -F '論点ありの宣言' | grep -qF '`リスク許容` の委任には、この手順は効かない'
-}
-
-@test "pass criteria (#1653): sessions without a delegation still never pass sanctuary, destructive git or merge" {
-  p="$(para '委任との関係' "$PASS")"
-  printf '%s\n' "$p" | grep -F '委任の無いセッション' | grep -F '聖域の変更・破壊的な git 操作・マージ' | grep -qF '通さない'
+@test "pass criteria (#1653): denylist-allowed stops still never pass sanctuary, destructive git or merge by this criteria" {
+  p="$(para '禁止の一覧との関係' "$PASS")"
+  printf '%s\n' "$p" | grep -F '一覧で許された止まりにも当てる' | grep -F '聖域の変更・破壊的な git 操作・マージ' | grep -qF '通さない'
 }
 
 @test "epic (#1653): precedent trigger in step 8 and the passed-by-parent report section" {
   step8 | grep -F '主の聞き返し' | grep -F '`.claude/casting/precedents.md` に 1 判例を追記' | grep -qF '判例の書き方'
   p="$(para '親の判断で通した PR・止まり' "$EPIC")"
   [ -n "$p" ]
-  printf '%s\n' "$p" | grep -F '`親の判断: 子 #N 通した`' | grep -F '`委任で送った:`' | grep -qF '1 件 1 行'
+  printf '%s\n' "$p" | grep -F '`親の判断: 子 #N 通した`' | grep -F '`親の判断: 子 #<N> を起動した`' | grep -qF '1 件 1 行'
   printf '%s\n' "$p" | grep -F '設計の分かれ目' | grep -qF '他の案'
   printf '%s\n' "$p" | grep -qF '`論点なしの確認: 通す` の記録はこの節に載せない'
   printf '%s\n' "$p" | grep -qF '0 件なら節ごと書かない'
@@ -178,14 +153,12 @@ item() { grep -F -- "- **$1**" "$2"; }
   printf '%s\n' "$row" | grep -F '`論点なしの確認: 通す`' | grep -F '`author_association`' | grep -qF '`OWNER`・`MEMBER`・`COLLABORATOR`'
 }
 
-@test "epic merge wait (#1653): parent verifies delegation before supplying its confirmation" {
+@test "epic merge wait (#1653): parent checks the child's pr-merge before supplying the denylist check" {
   p="$(para 'マージ待ちの子' "$EPIC")"
   [ -n "$p" ]
-  printf '%s\n' "$p" | grep -qF 'epic-delegation.md'
-  printf '%s\n' "$p" | grep -qF '「委任が有効か」で確かめてから'
-  printf '%s\n' "$p" | grep -qF -- '--delegation-place'
-  grep -qF '子の最後の発言の時刻が委任の確認の時刻より後か' "$MERGE"
-  grep -qF '今の HEAD の `論点なしの確認: 通す` の記録があるか' "$MERGE"
+  printf '%s\n' "$p" | grep -qF '**禁止の一覧の確認**'
+  printf '%s\n' "$p" | grep -qF -- '--denylist-check <行>'
+  run grep -F -- '--delegation-place' <<<"$p"; [ "$status" -eq 1 ]
 }
 
 @test "epic step 8 (#1653): after appending a precedent the parent commits and pushes it by that repo's workflow" {

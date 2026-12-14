@@ -304,14 +304,6 @@
     "kind": "common"
   },
   {
-    "path": "skills/pr-review-gate/stages/authenticity-delegated.md",
-    "kind": "common"
-  },
-  {
-    "path": "skills/pr-review-gate/stages/authenticity-relayed.md",
-    "kind": "common"
-  },
-  {
     "path": "skills/pr-review-gate/stages/authenticity.md",
     "kind": "common"
   },
