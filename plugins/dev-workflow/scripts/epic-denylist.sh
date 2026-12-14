@@ -13,7 +13,7 @@
 #   epic-denylist.sh copy   --epic <E> [--repo <o>/<r>] --child <N>|<o>/<r>#<N>   （epic-dispatch.sh が子の起動の前に呼ぶ）
 #
 # 置き場: ${EPIC_STATE_ROOT:-~/.claude/epic-state}/<o>.<r>-<E>/denylist/。リポジトリの中には作らない。
-#   epic.txt          親の一覧（1 行 1 項目で <項目 ID><TAB><説明>。# で始まる行は読まない）
+#   epic.txt          親の一覧（1 行 1 項目で <項目 ID>。# で始まる行は読まない）
 #   epic.allow        親の一覧の対象を限った許し（<項目><TAB><対象>）
 #   <o>.<r>-<N>.allow 子ごとの許し（<項目><TAB><対象>。対象が空なら項目ごと）
 #   <o>.<r>-<N>.txt   子のコピー（子は起動時の EPIC_DENYLIST_FILE で読む）。親の一覧からその子の項目ごとの許しを除き、
@@ -46,7 +46,7 @@ here="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 . "$here/epic-state.sh"
 
 PRESETS="default delegate"
-STANDING_FIXED="production money external irreversible owner-only sanctuary pr-risk pr-merge token-cap"
+STANDING_FIXED="production money external irreversible owner-only sanctuary grant pr-risk pr-merge token-cap"
 
 die() { echo "epic-denylist: $1" >&2; exit "${2:-1}"; }
 usage_err() { die "$1" 2; }
@@ -121,7 +121,7 @@ check_file() {
 # --standing: 主の環境のプリセットの上書きから項目を消す
 if [ "$cmd" = allow ] && [ -n "$standing" ]; then
   [ -z "$epic$child$target$repo" ] || usage_err "--standing does not take --epic, --repo, --child or --target"
-  case " $STANDING_FIXED " in *" $item "*) usage_err "$item は --standing で消せない（禁止の一覧 6 項目と pr-risk・pr-merge・token-cap）" ;; esac
+  case " $STANDING_FIXED " in *" $item "*) usage_err "$item は --standing で消せない（禁止事項の 7 項目と pr-risk・pr-merge・token-cap）" ;; esac
   d="${DEV_WORKFLOW_DENYLIST_PRESET_DIR:-}"
   [ -n "$d" ] || die "DEV_WORKFLOW_DENYLIST_PRESET_DIR is not set" 3
   anc="$d"; while [ ! -d "$anc" ]; do anc="$(dirname "$anc")"; done
