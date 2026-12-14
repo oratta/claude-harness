@@ -192,7 +192,8 @@ children() {
 
 copy_all() { local c; for c in $(children); do render_child "$c" | wfile "$DL/$c.txt"; done; }
 
-parent_ids() { grep -v '^#' "$DL/epic.txt" | cut -f1 | paste -sd '、' -; }
+# 区切りの「、」は awk でつなぐ（paste -d は C ロケールや GNU paste で区切りを 1 バイトずつ使い、「、」が割れる）
+parent_ids() { grep -v '^#' "$DL/epic.txt" | cut -f1 | awk 'NR > 1 { printf "、" } { printf "%s", $0 } END { print "" }'; }
 
 comment_body() {
   local op="$1" c lines=""
