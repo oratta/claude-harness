@@ -194,8 +194,11 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             self.out.unlink()
 
     def test_all_codex_exceptions_block_without_a_request_or_launch(self):
+        # visual-check runs on Codex in a Claude-free configuration (#2122); the two judges stay blocked (#2123).
         for profile in ('codex-standard', 'codex-economy', 'custom'):
             for kind, phase in self.EXCEPTIONS.items():
+                if kind == 'visual-check':
+                    continue
                 with self.subTest(profile=profile, kind=kind), \
                         patch.object(m, 'write') as write, \
                         patch.object(m, 'prompt') as prompt, \
@@ -215,6 +218,78 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                     self.assertFalse(self.out.exists())
                     self.assertFalse(any(Path(call.args[0][0]).name in ('claude', 'codex')
                                          for call in launch.call_args_list))
+
+    def assert_screen_checker_prompt(self, prompt):
+        sources = re.findall(r'^CANONICAL SOURCE (\S+) sha256=', prompt, re.M)
+        self.assertEqual(sources, ['skills/develop/references/roles/screen-checker.md',
+                                   'references/develop-operations.md'])
+        for absent in (m.WRITER_TRANSPORT, m.READER_TRANSPORT, m.PR_REVIEW_TRANSPORT,
+                       'return blocked', 'Return a concise result with phase', 'Scratch files'):
+            self.assertNotIn(absent, prompt)
+        self.assertIn(m.SCREEN_CHECK_TRANSPORT, prompt)
+        for value in ('画面確認結果: (合格|不合格|実行不能)', '画面確認結果: 実行不能',
+                      'outside the cwd', 'never write to GitHub, push, or commit'):
+            self.assertIn(value, prompt)
+
+    def test_all_codex_visual_check_writes_a_codex_screen_checker_request(self):
+        for profile in ('codex-standard', 'codex-economy', 'custom'):
+            for coordinator, which in (('claude', '/fixture/claude'), ('cli', None)):
+                with self.subTest(profile=profile, coordinator=coordinator), \
+                        patch('shutil.which', return_value=which):
+                    result = self.call_profile(profile, '--request-kind', 'visual-check',
+                                               '--coordinator', coordinator, phase='implement',
+                                               profile_file=(self.profile_file if profile == 'custom' else None))
+                    entry = result['execution_config']['roles']['implement']
+                    self.assertEqual((result['status'], result['role'], result['executor'],
+                                      result['account'], result['effort']),
+                                     ('request-written', 'implement', 'codex', entry['account'],
+                                      entry['effort']))
+                    self.assertEqual((result['requested_tier'], result['executed_tier'],
+                                      result['tier_cap'], result['model']),
+                                     ('中位', '中位', None, 'sol'))
+                    request = json.loads(self.out.read_text())
+                    self.assertEqual((request['role'], request['account'], request['model'],
+                                      request['request_kind']),
+                                     ('implement', entry['account'], 'sol', 'visual-check'))
+                    self.assert_screen_checker_prompt(request['prompt'])
+                    self.out.unlink()
+
+    def test_legacy_visual_check_runs_on_codex_with_the_given_model(self):
+        args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
+                '--cwd', str(self.cwd), '--model', 'legacy-model', '--account', 'mapped',
+                '--account-home', 'mapped=' + str(self.home), '--request-kind', 'visual-check',
+                '--out', str(self.out)]
+        with patch.object(sys, 'argv', args), patch('shutil.which', return_value=None):
+            result = m.main()
+        self.assertEqual((result['status'], result['executor'], result['account'], result['model']),
+                         ('request-written', 'codex', 'mapped', 'legacy-model'))
+        self.assertIsNone(result['tier'])
+        self.assertIsNone(result['tier_cap'])
+        request = json.loads(self.out.read_text())
+        self.assertEqual(request['request_kind'], 'visual-check')
+        self.assert_screen_checker_prompt(request['prompt'])
+
+    def test_automatic_codex_standard_visual_check_runs_on_codex(self):
+        selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
+                     'reason': 'only-codex-likely-spare',
+                     'claude': {'account': None, 'margin': -5, 'fetched_at': None},
+                     'codex': {'account': 'a', 'margin': 30, 'fetched_at': 2_000_000}}
+        with patch.object(m, 'automatic_selection', return_value=('codex-standard', selection)):
+            result = self.call_automatic('--request-kind', 'visual-check', accounts=('a',))
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('request-written', 'codex', 'a'))
+        request = json.loads(self.out.read_text())
+        self.assertEqual(request['request_kind'], 'visual-check')
+        self.assert_screen_checker_prompt(request['prompt'])
+
+    def test_visual_check_in_a_claude_configuration_needs_claude(self):
+        for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
+            with self.subTest(profile=profile), patch('shutil.which', return_value=None):
+                result = self.call_profile(profile, '--request-kind', 'visual-check',
+                                           '--coordinator', 'cli')
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIn('claude CLI is unavailable', result['error'])
+                self.assertFalse(self.out.exists())
 
     def test_exceptions_keep_the_claude_route_when_the_configuration_allows_it(self):
         for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
@@ -267,8 +342,11 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 for kind, phase in self.EXCEPTIONS.items():
                     result = self.call_profile('codex-standard', '--coordinator', 'cli',
                                                '--request-kind', kind, phase=phase)
-                    self.assertEqual(result['status'], 'blocked')
-                    self.assertFalse(self.out.exists())
+                    # The visual check runs on Codex in a Claude-free configuration (#2122).
+                    self.assertEqual(result['status'], 'request-written' if kind == 'visual-check'
+                                     else 'blocked')
+                    self.assertEqual(self.out.exists(), kind == 'visual-check')
+                    self.out.unlink(missing_ok=True)
 
     def test_every_phase_role_is_one_the_worker_accepts(self):
         self.assertLessEqual({role for role, _ in m.PHASES.values()}, set(worker_module.ROLES))
@@ -544,9 +622,12 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         for coordinator, executable in (('claude', None), ('cli', '/fixture/claude')):
             for claude, codex, configuration, reason in (
                     (10, 5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
-                    (20, -5, 'claude-default', 'codex-headroom-unavailable'),
-                    (-5, 5, 'codex-standard', 'claude-headroom-unavailable'),
-                    (-5, -5, 'claude-default', 'codex-headroom-unavailable'),
+                    (20, -5, 'claude-default', 'only-claude-likely-spare'),
+                    (-5, 20, 'codex-standard', 'only-codex-likely-spare'),
+                    (-5, 5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (5, -5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (-5, -5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (None, -5, 'codex-standard', 'claude-headroom-unavailable'),
                     (None, None, 'claude-default', 'codex-headroom-unavailable')):
                 with self.subTest(coordinator=coordinator, claude=claude, codex=codex), \
                         patch.object(m, '_run_usage_probe'), \
@@ -581,7 +662,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertIn('off', document['error'])
         self.assertFalse(self.out.exists())
         self.write_registry({'enabled': True})
-        result = self.run_script('--profile', 'codex-standard', '--request-kind', 'visual-check',
+        result = self.run_script('--profile', 'codex-standard', '--request-kind', 'carryover-judge',
                                  '--account-home', 'current=' + str(self.home))
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(json.loads(result.stdout)['status'], 'blocked')
@@ -668,7 +749,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         result = self.review_at_unit_pace((302_400, 45), (562_465, 7))
         self.assertLess(result['selection']['codex']['margin'], 0)
         self.assertEqual(result['selection']['configuration'], 'claude-default')
-        self.assertEqual(result['selection']['reason'], 'codex-headroom-unavailable')
+        self.assertEqual(result['selection']['reason'], 'only-claude-likely-spare')
         self.assertEqual(result['executor'], 'claude')
 
     def test_invalid_multiplier_setting_blocks_automatic_selection(self):
@@ -1105,13 +1186,13 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
     def test_automatic_profile_is_validated_after_representative_account_binding(self):
         selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
-                     'reason': 'claude-headroom-unavailable',
+                     'reason': 'only-codex-likely-spare',
                      'claude': {'account': None, 'margin': -5, 'fetched_at': None},
                      'codex': {'account': 'a', 'margin': 30, 'fetched_at': 2_000_000}}
         with patch.object(m, 'automatic_selection', return_value=('codex-standard', selection)):
             result = self.call_automatic(accounts=('a',))
         self.assertEqual((result['status'], result['account'], result['selection']['reason']),
-                         ('request-written', 'a', 'claude-headroom-unavailable'))
+                         ('request-written', 'a', 'only-codex-likely-spare'))
         self.assertTrue(all(entry['account'] == 'a'
                             for entry in result['execution_config']['roles'].values()))
 
@@ -1228,18 +1309,26 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             ('claude-spare', (65, 15), (50, 45), 0, 'claude-default', 'only-claude-likely-spare'),
             ('neither-spare', (50, 45), (50, 45), 0, 'claude-write-codex-review',
              'providers-have-same-spare-outlook'),
-            ('claude-negative', (50, 55), (50, 45), 0, 'codex-standard',
-             'claude-headroom-unavailable'),
+            ('claude-negative', (50, 55), (50, 45), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('codex-slightly-negative', (50, 45), (50, 55), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
             ('boundary', (50, 35), (50, 45), 0, 'claude-default', 'only-claude-likely-spare'),
             ('codex-negative', (50, 30), (50, 55), 0, 'claude-default',
-             'codex-headroom-unavailable'),
-            ('both-negative', (50, 55), (50, 55), 0, 'claude-default',
-             'codex-headroom-unavailable'),
-            ('age-300', (50, 55), (50, 45), 300, 'codex-standard', 'claude-headroom-unavailable'),
-            ('age-301', (50, 55), (50, 45), 301, 'codex-standard', 'claude-headroom-unavailable'),
+             'only-claude-likely-spare'),
+            ('claude-negative-codex-spare', (50, 55), (50, 30), 0, 'codex-standard',
+             'only-codex-likely-spare'),
+            ('both-negative', (50, 55), (50, 55), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('age-300', (50, 55), (50, 45), 300, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('age-301', (50, 55), (50, 45), 301, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
             ('age-one-day', (50, 30), (50, 55), 86400, 'claude-default',
-             'codex-headroom-unavailable'),
+             'only-claude-likely-spare'),
             ('claude-missing', None, (50, 50), 0, 'codex-standard', 'claude-headroom-unavailable'),
+            ('claude-missing-codex-negative', None, (50, 55), 0, 'codex-standard',
+             'claude-headroom-unavailable'),
             ('both-missing', None, None, 0, 'claude-default', 'codex-headroom-unavailable'),
         ]
         for label, claude, codex, age, configuration, reason in cases:
@@ -1765,6 +1854,46 @@ class LimitStop(RequestFixture, unittest.TestCase):
                                  ('request-written', 'codex', 'a'))
                 self.assertEqual(result['selection']['switched_to'], 'codex:a')
 
+    def test_a_stopped_codex_screen_checker_moves_to_claude_at_its_own_tier(self):
+        # #2122: the automatic codex-standard runs the visual check on Codex; when that stops at
+        # a limit and the only other account is Claude, the request is the Claude V (sonnet).
+        usages = {'a': self.codex_usage(10, elapsed=60)}
+        snapshot = self.claude_snapshot(margin=-0.5)
+        first = self.request(usages, '--request-kind', 'visual-check', phase='implement',
+                             snapshot=snapshot, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['status'], first['executor']),
+                         ('codex-standard', 'request-written', 'codex'))
+        result = self.request(usages, '--request-kind', 'visual-check', '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_exhausted', phase='implement',
+                              snapshot=snapshot)
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('agent-required', 'claude', 'current'))
+        self.assertEqual((result['tier'], result['tier_cap'], result['model']),
+                         ('中位', None, 'sonnet'))
+        self.assertEqual(result['selection']['switched_to'], 'claude:default')
+        self.assertFalse(self.out.exists())
+
+    def test_a_stopped_codex_screen_checker_keeps_its_kind_on_another_codex_account(self):
+        # #2122: the worker copies the browser tools from the home the request names, so the
+        # moved request carries the kind and the other account's home.
+        usages = {'a': self.codex_usage(10, elapsed=60), 'b': self.codex_usage(20, elapsed=60)}
+        snapshot = self.claude_snapshot(margin=-0.5)
+        first = self.request(usages, '--request-kind', 'visual-check', phase='implement',
+                             snapshot=snapshot, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['status']),
+                         ('codex-standard', 'request-written'))
+        stopped = first['account']
+        other = ({'a', 'b'} - {stopped}).pop()
+        result = self.request(usages, '--request-kind', 'visual-check', '--stopped',
+                              'codex:' + stopped, '--stop-reason', 'quota_exhausted',
+                              phase='implement', snapshot=snapshot)
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('request-written', 'codex', other))
+        self.assertEqual(result['selection']['switched_to'], 'codex:' + other)
+        request = json.loads(self.out.read_text())
+        self.assertEqual((request['request_kind'], request['account'], request['codex_home']),
+                         ('visual-check', other, str((self.root / ('codex-' + other)).resolve())))
+
     def test_claude_passes_only_below_the_limit_in_both_windows(self):
         usages = {'a': self.codex_usage(96)}
         for weekly, five in ((99, 20), (40, 99), (100, 20), (40, 100), (40, None)):
@@ -2258,6 +2387,23 @@ class TierOutput(BudgetFixture, unittest.TestCase):
         self.assertEqual(request['model'], result['model'])
         request.pop('codex_home')
         self.assertEqual(worker_module.validate_request(request)['model'], 'sol')
+
+    def test_the_visual_check_request_file_adds_only_its_kind_and_the_worker_accepts_it(self):
+        linked = self.root / 'linked'
+        subprocess.run(['git', '-C', str(self.cwd), 'worktree', 'add', '-q', '-b', 'feature',
+                        str(linked)], check=True)
+        args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
+                '--cwd', str(linked), '--profile', 'codex-standard', '--request-kind', 'visual-check',
+                '--account-home', 'current=' + str(self.home), '--out', str(self.out)]
+        with patch.object(sys, 'argv', args):
+            result = m.main()
+        self.assertEqual(result['status'], 'request-written')
+        request = json.loads(self.out.read_text())
+        self.assertEqual(set(request), {'request_id', 'origin', 'account', 'cwd', 'model', 'role',
+                                        'prompt', 'effort', 'codex_home', 'request_kind'})
+        self.assertEqual((request['role'], request['request_kind']), ('implement', 'visual-check'))
+        request.pop('codex_home')
+        self.assertEqual(worker_module.validate_request(request)['request_kind'], 'visual-check')
 
 
 class LegacyForm(RequestFixture, unittest.TestCase):

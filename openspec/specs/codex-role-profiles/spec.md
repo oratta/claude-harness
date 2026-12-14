@@ -163,7 +163,7 @@ Codex の自動選択は、取得からの経過時間で値を捨ててはな�
 
 #### Scenario: Codex のリセット時刻が 7 日より先でも欠測にしない
 - **WHEN** Codex の週次 snapshot のリセット時刻が現在から 7 日より先である
-- **THEN** 欠測にせず、週経過率が負になる margin を求める。余裕が負なので Codex は選ばれない
+- **THEN** 欠測にせず、週経過率が負になる margin を求める。余裕が負なので Codex は余りそうと判定されない（負の値でも自動選択から外さず、四象限で比べる）
 
 #### Scenario: 60 秒を超えて未来の取得時刻は欠測にする
 - **WHEN** Codex snapshot の `fetched_at` が現在より 61 秒後である
@@ -275,7 +275,7 @@ Claude の役の実行に CLI が必要な本体では、resolver は PATH に�
 
 #### Scenario: 明示指定を自動で変更しない
 - **WHEN** CLI が必要な本体で claude が PATH に無く、Claude の役を必要とする明示 profile の依頼を受ける
-- **THEN** 自動選択で構成を書き換えず、Claude の起動前に実行不能の理由で止まる。codex-standard の明示指定には余裕による自動選択を追加せず、残る例外 3 種（visual-check / carryover-judge / no-point-check）の非起動規則を適用する。temp-write-review は通常の Codex PR レビューへ解決する
+- **THEN** 自動選択で構成を書き換えず、Claude の起動前に実行不能の理由で止まる。codex-standard の明示指定には余裕による自動選択を追加せず、visual-check は implement の entry の Codex で画面確認役として起こし、carryover-judge / no-point-check には非起動規則を適用する。temp-write-review は通常の Codex PR レビューへ解決する
 
 #### Scenario: Claude 本体は Agent の実行可否を使う
 - **WHEN** Claude 本体で Agent を使える状態で自動選択する

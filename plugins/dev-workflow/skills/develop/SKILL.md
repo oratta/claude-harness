@@ -114,7 +114,7 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
 (3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前に [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応で計測する）
       (3a) `段: implement`。仕様シナリオをテストにしてから実装 → `changed-tests-check.py` → return「工程完了: 実装＋verify」
            （検査コマンドと各 exit code、`changed-tests-check.py` の exit code、`画面確認:` の行）
-           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を必ず Read し、`request --request-kind visual-check` を通す。許可時だけ V を起こす（起こし方はそのファイル）。起動不可も実行不能で、V を起こさず理由を (3b) の W に渡す（画面証拠は書かず保留経路へ）
+           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を必ず Read し、`request --request-kind visual-check` を通す。返った status で V を Claude か Codex（全部 Codex の構成）で起こす（起こし方はそのファイル）。起動不可も実行不能で、V を起こさず理由を (3b) の W に渡す（画面証拠は書かず保留経路へ）
            `区切り:` の行か `pr-token-measure.sh` の exit 2 があれば `references/epic-granularity.md`「動いている時の PR の区切り」を Read
       (3b) `段: finish`。紙に決まりを足す → PR を Draft のまま用意 → 仕様宣言を PR コメントに書く → return「工程完了: archive＋PR＋仕様宣言」
       (3) をこれより細かく切らない（手渡しごとに読み直しの固定分を払い、実装の途中で交代すると設計意図を再発明する）
