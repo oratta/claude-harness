@@ -1402,7 +1402,9 @@ refute() {
   [ -n "$p" ]
   printf '%s\n' "$p" | grep -qF '状態の記録だけで決める'
   printf '%s\n' "$p" | grep -qF '主が子のタブに打ち込んだ入力から始まったターン'
-  printf '%s\n' "$p" | grep -qF '返事を送らず・端末を閉じず・起動し直さない'
+  printf '%s\n' "$p" | grep -qF '止まりとして扱わず・端末を閉じず・起動し直さない'
+  printf '%s\n' "$p" | grep -qF '主が親のタブで答えた返事は下のとおり `reply` で今の端末へ送る'
+  run grep -F '返事を送らず・端末を閉じず' "$f"; [ "$status" -eq 1 ]
   printf '%s\n' "$p" | grep -qF '状態の記録が無いまま終わったターンは止まりとして扱わず'
   printf '%s\n' "$p" | grep -qF '会話ログや経過時間から止まりを探さない'
 }
@@ -1419,7 +1421,9 @@ refute() {
 @test "reply-after-idle: the child table applies to recorded stops only and is read from the top (#1760)" {
   f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
   grep -qF '表の対象は状態の記録で止まりと決まった子だけ' "$f"
-  grep -qF '主が子のタブで始めたターンの子には何も送らず、端末を閉じず、起動し直さない' "$f"
+  grep -qF '主が子のタブで始めたターンの子は止まりとして扱わず、端末を閉じず、起動し直さない' "$f"
+  grep -qF '主が親のタブで答えた返事（`reply`）と `notify-closed` の完了の促しは、止まっていない子にも今の端末へ送る' "$f"
+  run grep -F 'ターンの子には何も送' "$f"; [ "$status" -eq 1 ]
   grep -qF '表は上から順に読み、最初に当たった行で決める' "$f"
 }
 
