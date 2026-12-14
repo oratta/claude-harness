@@ -2225,23 +2225,6 @@ deleg_reads_canonical() {
   [ "$status" -ne 0 ]
 }
 
-@test "delegated reply (#1293): canonical keeps every validity and risk condition and child reads it" {
-  epic="$BATS_TEST_DIRNAME/../skills/develop/references/epic-delegation.md"
-  child="$BATS_TEST_DIRNAME/../skills/develop/references/epic-child-stop.md"
-  grep -qF 'references/epic-delegation.md' "$child"
-  grep -qF "$PRG_DELEG_VALID6" "$epic"
-  grep -qF "$PRG_DELEG_STOP4" "$epic"
-  grep -qF "$PRG_DELEG_RECOMMEND" "$epic"
-  grep -qF '⑤②の宣言が `論点なし — ` の行を持ち、停止の記録の `主に聞く理由:` が論点なしと書く' "$epic"
-}
-
-@test "delegated reply (#1293): the full validity and stop conditions live only in epic-delegation.md, gate included" {
-  d="$PLUGIN_DIR/skills/develop/references"; g="$PLUGIN_DIR/skills/pr-review-gate"
-  [ "$(grep -lF "$PRG_DELEG_VALID6" "$d"/*.md "$g"/*.md "$g"/stages/*.md | wc -l | tr -d ' ')" = 1 ]
-  [ "$(grep -lF "$PRG_DELEG_STOP4" "$d"/*.md "$g"/*.md "$g"/stages/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF "$PRG_DELEG_VALID6" "$d/epic-delegation.md"
-}
-
 @test "delegated reply (#1293): step 5 checks the stop record is the latest one and runs --delegated" {
   body="$(deleg_check_body)"
   echo "$body" | grep -qF '子の停止: 主の返事待ち'

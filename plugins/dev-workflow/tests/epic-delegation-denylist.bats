@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
-# 禁止の一覧の委任（#2018）。主がエピックの止まりや判断を全体として任せたとき、禁止の一覧に当たらない
-# 止まりを親が決め、当たる止まりは主に上げる。あわせて PR のリスク許容の止まりを自動の判断が通さない歯止め（#2009）と、
-# 禁止の一覧の 6 項目めが今の聖域の列挙（auto-merge 設定の `SACRED` の全体）を狭めも広げもせずに読み、
-# 4 ファイルの聖域の列挙と例示を main の文のまま残すこと、エピックの `## 主と決めたこと` を判断の根拠にすること（#1395 の 1・2）を確かめる。
+# エピックの禁止の一覧の手順書（#2018・#2124）。正本の epic-delegation.md が、親・子・G の 1 本の決まり（自分の一覧に
+# 当たる操作だけ止まって上に聞く）、一覧のファイルとプリセット、主の言葉で緩めるときの --said・--session、6 項目の文、
+# エピックの外の issue ごとの聖域の委任と守備範囲を書くこと。あわせて PR のリスク許容の止まりを自動の判断が通さない
+# 歯止め（#2009）と、6 項目めが今の聖域の列挙（auto-merge 設定の `SACRED` の全体）を狭めも広げもせずに読み、
+# 4 ファイルの聖域の列挙と例示を main の文のまま残すこと、エピックの `## 主と決めたこと` を判断の根拠にすること（#1395 の 1・2）、
+# G の聖域の範囲の突き合わせ（#2020）を確かめる。
 #
 # 手順書は要の語句があるかを確かめ、stop-judge.sh と parent-merge-inputs.sh は gh・git・claude を PATH 上のスタブにして
 # 振る舞いを確かめる（スタブは stop-judge.bats と parent-merge-inputs.bats のやり方を写したもの）。
@@ -16,28 +18,73 @@ setup() {
   CHILD="$REF/epic-child-stop.md"
   PASS="$REF/parent-pass-criteria.md"
   MERGE="$REF/parent-merge-criteria.md"
+  DECL="$GATE/declarations.md"
+  HOLD="$GATE/stages/hold-categories.md"
+  RUNNER="$REF/roles/gate-runner.md"
 }
 
-# epic-delegation.md の `## 禁止の一覧の委任` の節（次の `## ` の見出しの手前まで）
-denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELEG"; }
+# epic-delegation.md の `## <見出し>` の節（次の `## ` の見出しの手前まで）
+deleg_sec() { awk -v h="## $1" '/^## /{f=($0 == h)} f' "$DELEG"; }
+gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$DECL"; }
 
-@test "denylist record: both forms have the fixed lines and are told apart by the period line" {
-  s="$(denylist_sec)"
-  [ -n "$s" ]
-  [ "$(grep -cxF '  主の委任: 禁止の一覧' <<<"$s")" -eq 2 ]
-  [ "$(grep -cxF '  エピック: #<E>' <<<"$s")" -eq 2 ]
-  [ "$(grep -c '^  範囲: ' <<<"$s")" -eq 2 ]
-  [ "$(grep -c '^  禁止の一覧: ' <<<"$s")" -eq 2 ]
-  grep -qxF '  期間: この記録への主の確認の発言から、このエピックに `主の委任:` で始まる次のコメントが付くか、エピックが閉じるまで' <<<"$s"
-  grep -qxF '  期間: きっかけの発言から、このエピックに `主の委任:` で始まる次のコメントが付くか、エピックが閉じるまで' <<<"$s"
-  grep -qxF '  きっかけ: なし' <<<"$s"
-  grep -qxF '  きっかけ: <主がエピックの止まりや判断を任せる旨を述べた発言の全文>' <<<"$s"
-  grep -qF '4 行目の `期間:` の文で' <<<"$s"
-  grep -qF '6 行目' <<<"$s"
+@test "denylist doc: one rule for parent, child and gate, with the list file, presets and script" {
+  d="$(cat "$DELEG")"
+  grep -qF '自分の禁止の一覧に当たる操作だけ止まって上に聞き、当たらなければ進める' <<<"$d"
+  grep -qF '${EPIC_STATE_ROOT:-~/.claude/epic-state}/<o>.<r>-<E>/denylist/' <<<"$d"
+  grep -qF 'リポジトリの中には作らない' <<<"$d"
+  grep -qF '`EPIC_DENYLIST_FILE=<コピーの絶対パス>`' <<<"$d"
+  for id in production money external irreversible owner-only sanctuary pr-risk pr-merge token-cap review-narrow policy add-child; do
+    grep -qF "\`$id\`" <<<"$d" || { echo "missing item $id"; return 1; }
+  done
+  # プリセットの項目 ID は同梱のファイルと同じ
+  for p in default delegate; do
+    [ -f "$PLUGIN_DIR/scripts/denylist-presets/$p.txt" ] || return 1
+  done
+  [ "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/delegate.txt" | cut -f1 | paste -sd ' ' -)" = 'production money external irreversible owner-only sanctuary' ]
+  s="$(deleg_sec 'スクリプトの使い方')"
+  for op in init preset allow deny check show post; do
+    grep -qE "^\| \`$op( |\`)" <<<"$s" || { echo "missing op $op"; return 1; }
+  done
+  grep -qF '`allow sanctuary` は `--child` が無ければ exit 2' <<<"$s"
+  grep -qF '1 行目が `禁止の一覧` ちょうどのコメントを新しく 1 件足す' <<<"$s"
+  grep -qF 'exit 4' <<<"$s"
+  grep -qF '`check`・`show` だけを受け' <<<"$s"
+}
+
+@test "denylist doc: the child does not check the parent's reply and stops only on its own list" {
+  s="$(deleg_sec '子と親の決まり')"
+  c="$(grep -F -- '- **子**' <<<"$s")"
+  grep -qF '主の指示と同じに扱い、照合しない' <<<"$c"
+  grep -qF '`一覧の確認: <項目> 許可（<show が出すコメントの URL>）`' <<<"$c"
+  grep -qF '`禁止の一覧: <項目>（<操作>）`' <<<"$c"
+  p="$(grep -F -- '- **親**' <<<"$s")"
+  grep -qF '`check <項目> --epic <E> --child <N>`' <<<"$p"
+  grep -qF 'exit 1 なら主に上げる' <<<"$p"
+  grep -qF '`allow` してから `epic-dispatch.sh reply`' <<<"$p"
+  grep -F -- '- **G**' <<<"$s" | grep -F '`check pr-risk`' | grep -qF '`check sanctuary --target <パス>`'
+  grep -F -- '- **hook に止められた操作**' <<<"$s" | grep -qF '5 主の手でしかできない操作'
+  grep -F -- '- **PR のリスク許容の止まり**' <<<"$s" | grep -qF '`stop-judge.sh` が通さない'
+  # 照合のための順番やタブの指定は主への文面に書かない
+  ! grep -qF '直後に打' "$DELEG" || return 1
+  ! grep -qF '間に別の発言を挟まない' "$DELEG" || return 1
+}
+
+@test "denylist doc: loosening needs the owner's words found by --locate; --standing has a place and refuses fixed items" {
+  s="$(deleg_sec '主の言葉で緩める')"
+  grep -qF '`--said`' <<<"$s"
+  grep -qF '`--session`' <<<"$s"
+  grep -qF '`owner-reply-check.sh --locate <--session> <--said>`' <<<"$s"
+  grep -qF '`MATCHES=0`' <<<"$s"
+  grep -qF '順番は見ない' <<<"$s"
+  grep -qF '`preset delegate`' <<<"$s"
+  grep -qF '`DEV_WORKFLOW_DENYLIST_PRESET_DIR`' <<<"$s"
+  grep -qF 'exit 3' <<<"$s"
+  grep -qF '6 項目と `pr-risk`・`pr-merge`・`token-cap` は `--standing` で消せない（exit 2' <<<"$s"
 }
 
 @test "denylist record: the six items keep the epic's wording and unclear cases count as hits" {
-  s="$(denylist_sec)"
+  s="$(deleg_sec '禁止の一覧の 6 項目')"
+  [ -n "$s" ]
   grep -qF '本番に影響する操作（本番への配備・本番 DB の変更・マージで住人に自動配布される変更のマージ）' <<<"$s"
   grep -qF 'お金が動く操作' <<<"$s"
   grep -qF '主の名義で外へ出す操作' <<<"$s"
@@ -52,7 +99,7 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
 }
 
 @test "denylist sanctuary: item 6 reads the current sanctuary list, the whole SACRED, neither narrowed nor widened" {
-  s="$(denylist_sec)"
+  s="$(deleg_sec '禁止の一覧の 6 項目')"
   item6="$(grep -F -- '- 6 聖域の変更' <<<"$s")"
   [ -n "$item6" ]
   grep -qF '今の聖域の列挙のまま' <<<"$item6"
@@ -63,52 +110,71 @@ denylist_sec() { awk '/^## /{f=($0 ~ /^## 禁止の一覧の委任$/)} f' "$DELE
   # 聖域の中身を具体的なファイル名で足さない（列挙の正本は SACRED）
   ! grep -qF '`CLAUDE.md`' <<<"$item6" || return 1
   ! grep -qF '`rules/`' <<<"$item6" || return 1
-  ! grep -F '聖域（' <<<"$s" | grep -qF '`CLAUDE.md`' || return 1
   grep -qF '`--no-verify` / `--no-gpg-sign`' <<<"$item6"
   # 聖域を狭める文を残さない
-  ! grep -qF '普通のファイル' <<<"$s" || return 1
-  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$s" || return 1
-  # 効く止まり: 聖域の変更の承認の止まりは 6 に当たり主に上がる
-  b="$(grep -F -- '- 聖域の変更・破壊的な git 操作の止まり' <<<"$s")"
-  grep -F '`聖域の変更の承認: `' <<<"$b" | grep -F '6 に当たり' | grep -qF '主に上がる'
+  ! grep -qF '普通のファイル' "$DELEG" || return 1
+  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' "$DELEG" || return 1
   grep -F '住人に自動配布' <<<"$s" | grep -qF '書かれていないリポジトリでは当たる側に読む'
-  # マージ待ちの印も聖域を SACRED の全体で読む
-  m="$(grep -F '**委任で印を付ける（禁止の一覧）**' "$MERGE")"
-  grep -qF '禁止の一覧の聖域（今の聖域の列挙のまま。auto-merge 設定の `SACRED` の全体で、狭めも広げもしない）' <<<"$m"
-  ! grep -qF 'マージの条件・ガードの hooks とスクリプト' <<<"$m" || return 1
+  # 聖域はエピック全体では許さず、マージの印は対象を限らない許しと内側のコメントがあるときだけ
+  grep -F -- '- **項目ごとの読み方**' "$DELEG" | grep -F '`sanctuary` が対象を限らずに許され' | grep -qF '`--target` の許しは印に効かない'
 }
 
-@test "denylist: decided in a separate paragraph and old records keep their written scope" {
-  s="$(denylist_sec)"
-  grep -qF '`主の委任: 禁止の一覧` では、上の種類別の条件に代えて次で決める' <<<"$s"
-  grep -F '`主の委任: リスク許容`' <<<"$s" | grep -F '`主の委任: 論点なしの止まり`' | grep -qF '読み替えず'
-  grep -qF '主に記録の出し直しを頼まない' <<<"$s"
-  # 6 条件の全文は写さない（1 ファイルにだけ置く決まりを崩さない）
-  grep -qF '②〜⑥はそのまま' <<<"$s"
-  ! grep -qF '②投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか ③' <<<"$s" || return 1
-  # 既存の種類別の箇条の見出しを足さない（既存テストの抜き出しに混ざらないため）
-  ! grep -qF -- '- **委任が効く止まり**' <<<"$s" || return 1
-  ! grep -qF -- '- **委任が有効か**' <<<"$s" || return 1
-}
-
-@test "denylist: which stops the parent decides and which go to the owner" {
-  s="$(denylist_sec)"
-  grep -F '禁止の一覧の 6 項目のどれか' <<<"$s" | grep -qF '主に上げる'
-  grep -F '論点あり' <<<"$s" | grep -F '`許容する`' | grep -qF '`--as owner`'
-  grep -qF '⑤は求めない' <<<"$s"
-  grep -F '`許容しない`' <<<"$s" | grep -qF '`--as parent`'
-  grep -F '推奨に逆らって許容する' <<<"$s" | grep -qF '主に上げる'
-  grep -F '選び直しが要る' <<<"$s" | grep -qF '`--as parent`'
-  grep -qF '委任で起動した: 子 #<N> 委任の記録: <URL>' <<<"$s"
-  grep -qF '**委任で印を付ける（禁止の一覧）**' <<<"$s"
-  grep -qF '実機操作' <<<"$s"
-}
-
-@test "denylist: the section states its scope with the four points" {
-  s="$(denylist_sec)"
-  grep -F '守備範囲' <<<"$s" | grep -F '①' | grep -F '②' | grep -F '③' | grep -qF '④'
+@test "denylist: the doc states its scope with the four points" {
+  s="$(deleg_sec '守備範囲')"
+  grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
+  grep -qF '子が一覧に当たる操作を親の指示だけで進めること' <<<"$s"
+  grep -qF '親が主の発言を見つけずに一覧を広げること' <<<"$s"
   grep -qF '子の記録に書かれず実行の段で初めて出る禁止の操作' <<<"$s"
-  grep -qF '禁止の一覧に当たる止まりやマージ待ちを親が決めて送ること' <<<"$s"
+  grep -qF '`MERGE_CONDITION` に触れる PR は印があっても auto-merge の処理が止める' <<<"$s"
+}
+
+@test "sanctuary record (outside an epic): fixed lines, checked by --locate, not for epic children" {
+  s="$(deleg_sec 'issue ごとの聖域の委任（エピックの外）')"
+  [ -n "$s" ]
+  grep -qxF '  聖域の委任: この issue' <<<"$s"
+  grep -qxF '  issue: #<N>' <<<"$s"
+  grep -qxF '  範囲: この issue の受け入れ条件どおりに聖域のファイルを変えること。受け入れ条件を超えた聖域の変更と、受け入れ条件に無い聖域のファイルの変更は含まない' <<<"$s"
+  grep -qF '  根拠: 主の発言' <<<"$s"
+  grep -qxF '  確認の場所: セッション <ID> / uuid <uuid>' <<<"$s"
+  grep -qF '`lastEditedAt` が null' <<<"$s"
+  grep -qF '`聖域の委任: 取り消し`' <<<"$s"
+  grep -qF '`owner-reply-check.sh --locate <ID> <きっかけ>` の `MATCH:` に記録の uuid で全文がきっかけと一致する行がある' <<<"$s"
+  grep -qF '投稿者が OWNER というだけでは有効にしない' <<<"$s"
+  grep -qF '本文はエージェントが書いたものと見分けられないので、それだけでは記録にしない' <<<"$s"
+  grep -qF '「はい」だけの答えでは記録にせず' <<<"$s"
+  grep -qF '`根拠: 主の起動`' <<<"$s"
+  # エピックの子では記録を使わず allow sanctuary --child にする
+  grep -qF 'エピックの子では使わない（主が聖域の変更も任せると言ったら、親は `allow sanctuary --child <N>` を呼ぶ）' <<<"$s"
+  grep -qF '有効な `聖域の委任:` の記録が無い issue では今までどおり' <<<"$s"
+  grep -qF '`EPIC_DISPATCH_PARENT_EPIC`' <<<"$s"
+  # エピックの外の個別の許しは owner-decisions.md の直接の形（主に聞く理由の段落）
+  sk="$(grep -F '本体・W・G が主に聞くのは' "$REF/owner-decisions.md")"
+  grep -qF '有効な `聖域の委任:` の記録' <<<"$sk"
+}
+
+@test "sanctuary record issue: the gate checks sanctuary files against the acceptance criteria before the risk declaration" {
+  grep -qF '#### 3-0. 聖域の範囲の突き合わせ' "$DECL"
+  s="$(gate_30)"
+  grep -qF '聖域の範囲: 受け入れ条件の内側' <<<"$s"
+  grep -qF '受け入れ条件どおりの聖域の変更を宣言のリスクに数えない' <<<"$s"
+  grep -qF '無ければ今までどおり' <<<"$s"
+  h="$(grep -F '| 4 | 主名義の操作と聖域 |' "$HOLD")"
+  grep -qF '`聖域の範囲: 受け入れ条件の内側`' <<<"$h"
+}
+
+@test "sanctuary record issue: a sanctuary change beyond the acceptance criteria fails the gate, judged per file" {
+  s="$(gate_30)"
+  grep -qF '聖域の範囲: 受け入れ条件の外側' <<<"$s"
+  grep -qF '超えたファイル: <パス>（<理由>）' <<<"$s"
+  grep -qF 'passed を付けず' <<<"$s"
+  grep -qF '`原因: 聖域の範囲の外側`' <<<"$s"
+  grep -qF 'PR の変更ファイル（rename 元を含む）' <<<"$s"
+  grep -qF '聖域のファイルごとに' <<<"$s"
+  grep -qF '受け入れ条件か触るファイルにそのファイルが名指しされ、変更の中身が受け入れ条件の文から外れないときだけ内側。それ以外と判断できないときは外側' <<<"$s"
+  row="$(grep -F '| failed |' "$RUNNER")"
+  grep -qF '`原因: 聖域の範囲の外側`' <<<"$row"
+  prow="$(grep -F '| 合格処理 |' "$RUNNER" | tail -1)"
+  grep -qF '聖域の範囲の外側' <<<"$prow"
 }
 
 @test "epic-stop: denylist delegation sends, records the reason and appends to decided-with-owner" {

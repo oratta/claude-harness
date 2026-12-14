@@ -189,8 +189,8 @@ fixture_budget() {
 }
 @test "real: shared rule bodies each have one develop canonical source" {
   local r="$PLUGIN_DIR/$R"
-  [ "$(grep -lF '委任の記録が、①' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '委任の記録が、①' "$r/epic-delegation.md"
+  [ "$(grep -lF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r/epic-delegation.md"
   [ "$(grep -lF '| 親の最後のリクエストから 60 分以上 |' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
   grep -qF '| 親の最後のリクエストから 60 分以上 |' "$r/reply-after-idle.md"
   ! grep -qF '60 分以上: timeout' "$r"/*.md || return 1

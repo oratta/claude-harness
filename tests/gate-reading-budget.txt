@@ -3,12 +3,12 @@
 claude/hold 41936
 claude/hold-carryover 61761
 claude/hold-carryover-conversation 66138
-claude/hold-carryover-delegated 110918
+claude/hold-carryover-delegated 97491
 claude/hold-carryover-relayed 67242
 claude/hold-categories 44266
 claude/hold-judge 69948
 claude/hold-judge-conversation 74325
-claude/hold-judge-delegated 119105
+claude/hold-judge-delegated 105678
 claude/hold-judge-relayed 75429
 claude/hold-max 164013
 claude/hold-no-point 48191
@@ -74,7 +74,7 @@ claude/pass-judge-relayed 121644
 claude/pass-max 189270
 claude/pass-no-point 94406
 claude/pass-risk-conversation 93928
-claude/pass-risk-delegated 138708
+claude/pass-risk-delegated 125289
 claude/pass-risk-link 89551
 claude/pass-risk-relayed 95032
 claude/prepare 47643
@@ -105,12 +105,12 @@ claude/triage-supplement 66312
 codex/hold 44239
 codex/hold-carryover 64064
 codex/hold-carryover-conversation 68441
-codex/hold-carryover-delegated 113221
+codex/hold-carryover-delegated 99794
 codex/hold-carryover-relayed 69545
 codex/hold-categories 46569
 codex/hold-judge 72251
 codex/hold-judge-conversation 76628
-codex/hold-judge-delegated 121408
+codex/hold-judge-delegated 107981
 codex/hold-judge-relayed 77732
 codex/hold-max 166316
 codex/hold-no-point 50494
@@ -176,7 +176,7 @@ codex/pass-judge-relayed 124073
 codex/pass-max 191699
 codex/pass-no-point 96835
 codex/pass-risk-conversation 96357
-codex/pass-risk-delegated 141137
+codex/pass-risk-delegated 127718
 codex/pass-risk-link 91980
 codex/pass-risk-relayed 97461
 codex/prepare 49961

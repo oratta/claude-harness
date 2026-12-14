@@ -343,7 +343,7 @@ line() { sed -n "$2p" "${POSTED}-$1"; }
   r="${PLUGIN_DIR}/skills/develop/references"
   grep -F '**委任中の PR トークン上限の子**' "$r/epic-stop.md" | grep -qF 'references/pr-token-delegated.md'
   ! grep -qF 'PR トークン上限の止まりは今の手順のまま' "$r/epic-delegation.md" || return 1
-  grep -F '実機操作の止まりは禁止の一覧の 5 に当たる' "$r/epic-delegation.md" | grep -qF 'references/pr-token-delegated.md'
+  grep -qF 'references/pr-token-delegated.md' "$r/epic-delegation.md"
   grep -F '続ける。新しい上限 <X>（主の委任。<上限のコメントの URL>）' "$r/epic-child-stop.md" | grep -qF 'references/pr-token-delegated.md'
 }
 
