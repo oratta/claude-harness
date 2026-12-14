@@ -168,6 +168,11 @@ JSON
   [ "$status" -eq 0 ]
   [[ "$output" == *'## 禁止の一覧の確認（なし）'* ]] || return 1
 }
+@test "inputs: --denylist-check can be repeated and every given line stays in the section" {
+  run collect --denylist-check 'pr-merge 許可' --denylist-check 'sanctuary 許可' --denylist-check '禁止の一覧 list-url'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'pr-merge 許可\nsanctuary 許可\n禁止の一覧 list-url'* ]] || return 1
+}
 @test "inputs: only casting files present in the worktree are included" {
   mkdir -p "$TOP/.claude/casting"
   echo project-only > "$TOP/.claude/casting/project.md"

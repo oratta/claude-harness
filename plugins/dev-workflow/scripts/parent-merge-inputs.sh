@@ -4,7 +4,7 @@
 # 入力文の 2 行目は「区切り: <乱数>」で、各節の本文は「<<<本文 <乱数>」と「本文 <乱数>>>>」の行で囲み、見出しは区切りの外にだけ出す。
 set -euo pipefail
 usage() {
-  echo 'usage: parent-merge-inputs.sh <epic> <child|owner/repo#N> <PR URL> --last-message <file> [--denylist-check <lines>]' >&2
+  echo 'usage: parent-merge-inputs.sh <epic> <child|owner/repo#N> <PR URL> --last-message <file> [--denylist-check <line>]...' >&2
   exit 1
 }
 [ "$#" -ge 3 ] || usage
@@ -25,7 +25,7 @@ while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] || usage
   case "$1" in
     --last-message) last_message=$2 ;;
-    --denylist-check) denylist_check=$2 ;;
+    --denylist-check) denylist_check="$denylist_check${denylist_check:+$'\n'}$2" ;;
     *) usage ;;
   esac
   shift 2

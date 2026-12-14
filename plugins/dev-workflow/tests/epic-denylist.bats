@@ -57,7 +57,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$(cat "$DL/preset")" = default ]
   [ -z "$(ls -A "$T/repo")" ]
   # 2 回目は作り直さない
-  run dl init --epic 9 --repo o/r --preset delegate
+  run dl init --epic 9 --repo o/r --preset delegate "${SAID[@]}"
   [ "$status" -eq 0 ]
   [[ "$output" == exists* ]] || return 1
   [ "$(cat "$DL/preset")" = default ]
@@ -86,6 +86,26 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$status" -eq 1 ]
   run dl preset nosuch --epic 9 --repo o/r "${SAID[@]}"
   [ "$status" -eq 2 ]
+}
+
+@test "init --preset other than default needs the owner's words; without them exit 2 and nothing is made" {
+  run dl init --epic 9 --repo o/r --preset delegate
+  [ "$status" -eq 2 ]
+  [ ! -e "$DL/epic.txt" ]
+  [ ! -e "${POSTED}-9" ]
+  run dl init --epic 9 --repo o/r --preset delegate --said "言っていない" --session "$SID"
+  [ "$status" -eq 2 ]
+  [ ! -e "$DL/epic.txt" ]
+  run dl init --epic 9 --repo o/r --preset delegate "${SAID[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -vc '^#' "$DL/epic.txt")" -eq 6 ]
+  grep -qx "主の発言: セッション $SID / uuid u1 — このエピックは任せる" "${POSTED}-9"
+}
+
+@test "init --preset default and launch's first list need no owner's words" {
+  run dl init --epic 9 --repo o/r --preset default
+  [ "$status" -eq 0 ]
+  grep -qx '主の発言: なし' "${POSTED}-9"
 }
 
 @test "allow: without --child removes the item from the parent list and every child copy" {
@@ -182,6 +202,54 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   dl init --epic 9 --repo o/r
   dl allow pr-risk --epic 9 --repo o/r "${SAID[@]}"
   grep -qxF "主の発言: セッション $SID / uuid u1 — このエピックは任せる" "$POSTED-9"
+}
+
+@test "show without arguments: a child or G reads EPIC_DENYLIST_FILE and prints the list, the + lines and the comment URL" {
+  children
+  dl init --epic 9 --repo o/r
+  dl allow sanctuary --epic 9 --repo o/r --child 5 --target plugins/x/hooks.json "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" show
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx $'+sanctuary\tplugins/x/hooks.json'
+  printf '%s\n' "$output" | grep -q $'^pr-risk\t'
+  [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-2"* ]] || return 1
+  # 別の作業ツリー（origin が違う）からでも --epic を求めない
+  EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash -c 'cd / && bash "$0" show' "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"+sanctuary"* ]] || return 1
+  [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-2"* ]] || return 1
+  # 控えが無ければ なし
+  rm -f "$DL/comment-url"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" show
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"comment: なし"* ]] || return 1
+  # EPIC_DENYLIST_FILE が無い・読めなければ exit 1
+  run bash "$SCRIPT" show
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$T/none.txt" run bash "$SCRIPT" show
+  [ "$status" -eq 1 ]
+}
+
+@test "show: a child with both a whole sanctuary allowance and a --target one keeps the +sanctuary line in its copy" {
+  children
+  dl init --epic 9 --repo o/r
+  dl allow sanctuary --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  dl allow sanctuary --epic 9 --repo o/r --child 5 --target .claude/settings.json "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" show
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx $'+sanctuary\t.claude/settings.json'
+  if printf '%s\n' "$output" | grep -q $'^sanctuary\t'; then return 1; fi
+  # 順番が逆でも同じ
+  dl deny sanctuary --epic 9 --repo o/r --child 5
+  dl allow sanctuary --epic 9 --repo o/r --child 6 --target .claude/settings.json "${SAID[@]}"
+  dl allow sanctuary --epic 9 --repo o/r --child 6 "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" show
+  printf '%s\n' "$output" | grep -qx $'+sanctuary\t.claude/settings.json'
+  # 対象を限らない許しだけの子には + の行が無い（受け入れ条件の外のファイルの許しにならない）
+  dl deny sanctuary --epic 9 --repo o/r --child 6
+  dl allow sanctuary --epic 9 --repo o/r --child 6 "${SAID[@]}"
+  EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" show
+  [[ "$output" != *"+sanctuary"* ]] || return 1
 }
 
 @test "a child (EPIC_DENYLIST_FILE set) can only check and show; rewrites are refused with exit 2" {

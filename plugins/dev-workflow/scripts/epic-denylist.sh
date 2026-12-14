@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # エピックごとの禁止の一覧を作り、書き換え、確かめる。親も子も G も「自分の一覧に当たる操作だけ止まって上に聞く」ための 1 本。
 #
-#   epic-denylist.sh init   --epic <E> [--repo <o>/<r>] [--preset <名>]
+#   epic-denylist.sh init   --epic <E> [--repo <o>/<r>] [--preset <名> --said <原文> --session <ID>]（default 以外は --said・--session が要る）
 #   epic-denylist.sh preset <名> --epic <E> [--repo <o>/<r>] --said <主の発言の原文> --session <親のセッション ID>
 #   epic-denylist.sh allow  <項目> --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>] [--target <対象>] --said <原文> --session <ID>
 #   epic-denylist.sh allow  <項目> --standing [--preset <名>] --said <原文> --session <ID>
 #     （preset・allow は --codex <Codex のホーム> <cwd> を足せる。Codex の親は自分のスレッド ID を --session に渡す）
 #   epic-denylist.sh deny   <項目> --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]
-#   epic-denylist.sh show   --epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]
+#   epic-denylist.sh show   [--epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]]（引数なしは子と G。EPIC_DENYLIST_FILE を読む）
 #   epic-denylist.sh check  <項目> [--target <対象>] [--epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]]
 #   epic-denylist.sh post   --epic <E> [--repo <o>/<r>]
 #   epic-denylist.sh copy   --epic <E> [--repo <o>/<r>] --child <N>|<o>/<r>#<N>   （epic-dispatch.sh が子の起動の前に呼ぶ）
@@ -18,7 +18,8 @@
 #   <o>.<r>-<N>.allow 子ごとの許し（<項目><TAB><対象>。対象が空なら項目ごと）
 #   <o>.<r>-<N>.txt   子のコピー（子は起動時の EPIC_DENYLIST_FILE で読む）。親の一覧からその子の項目ごとの許しを除き、
 #                     対象を限った許しを `+<項目><TAB><対象>` の行で持つ
-#   preset / comment-url  今のプリセットの名前と、最後に投稿した `禁止の一覧` のコメントの URL
+#   preset / comment-url  今のプリセットの名前と、最後に投稿した `禁止の一覧` のコメントの URL（引数なしの show はコピーと同じ
+#                     置き場の comment-url を読む）
 # --repo を省くと、エピックのリポジトリは今の作業ツリーの origin から読む。子の番号だけならエピックと同じリポジトリ。
 #
 # プリセットは default と delegate。DEV_WORKFLOW_DENYLIST_PRESET_DIR の <名>.txt（主の環境の上書き）を、同梱の
@@ -27,12 +28,13 @@
 # `禁止の一覧` のコメントを新しく 1 件足す。
 #
 # exit: check は 0 = 許可（一覧に無い・対象を限った許しに当たる）/ 1 = 禁止（一覧にある・一覧のファイルが無い・読めない・
-#       EPIC_DENYLIST_FILE が未設定）/ 2 = 知らない項目 ID・プリセット名・使い方の誤り。
+#       EPIC_DENYLIST_FILE が未設定）/ 2 = 知らない項目 ID・プリセット名・使い方の誤り。引数なしの show は EPIC_DENYLIST_FILE が
+#       無い・読めなければ 1。
 #       ほかは 0 = 完了 / 1 = 読み書きの失敗 / 2 = 使い方の誤り（allow sanctuary に --child が無い・--standing で消せない項目を含む・
 #       エピック全体で許されている項目の deny --child）
 #       / 3 = --standing の置き場が未設定か空か git の作業ツリーの中（書かない）/ 4 = ファイルは書いたがコメントの投稿に失敗
 #       （親は post で投稿し直す）。
-# 緩める側（allow・preset。--standing を含む）は、--said の原文を owner-reply-check.sh [--codex <home> <cwd>] --locate <--session> <--said> で
+# 緩める側（allow・preset・default 以外の init --preset。--standing を含む）は、--said の原文を owner-reply-check.sh [--codex <home> <cwd>] --locate <--session> <--said> で
 # 親のセッションの会話ログに探し、MATCHES=0（見つからない・確かめられない）なら exit 2 で断る。見つかった発言のうち
 # timestamp がいちばん新しいものの uuid を、コメントと --standing の行の「主の発言: セッション <ID> / uuid <uuid>」に書く。
 # 子（EPIC_DENYLIST_FILE が設定されている）からは check・show だけを受け、ほかは exit 2 で断る（子は自分の一覧を書き換えない）。
@@ -139,10 +141,15 @@ if [ "$cmd" = allow ] && [ -n "$standing" ]; then
   exit 0
 fi
 
-# check を EPIC_DENYLIST_FILE で（子と子のサブエージェント）
-if [ "$cmd" = check ] && [ -z "$epic" ]; then
+# check と show を EPIC_DENYLIST_FILE で（子と子のサブエージェントと G）。show は同じ置き場の comment-url を出す
+if { [ "$cmd" = check ] || [ "$cmd" = show ]; } && [ -z "$epic" ]; then
   [ -z "$child" ] || usage_err "--child needs --epic"
-  check_file "${EPIC_DENYLIST_FILE:-}" "$item" "$target"; exit $?
+  if [ "$cmd" = check ]; then check_file "${EPIC_DENYLIST_FILE:-}" "$item" "$target"; exit $?; fi
+  f="${EPIC_DENYLIST_FILE:-}"
+  [ -n "$f" ] && [ -f "$f" ] && [ -r "$f" ] || exit 1
+  cat "$f" || exit 1
+  printf 'comment: %s\n' "$(cat "$(dirname "$f")/comment-url" 2>/dev/null || echo なし)"
+  exit 0
 fi
 
 [[ "$epic" =~ ^[0-9]+$ ]] || usage_err "--epic <number> is required"
@@ -220,6 +227,8 @@ set_preset() { grep -v '^#' "$(preset_file "$1")" | wfile "$DL/epic.txt"; printf
 
 case "$cmd" in
   init)
+    # default 以外から始めるのは一覧を緩めることなので、主の発言が要る（見つからなければ何も作らない）
+    [ "${preset_opt:-default}" = default ] || need_said
     mkdir -p "$DL" || die "cannot create $DL"
     if [ -f "$DL/epic.txt" ]; then echo "exists $DL/epic.txt"; copy_all; exit 0; fi
     set_preset "${preset_opt:-default}"
