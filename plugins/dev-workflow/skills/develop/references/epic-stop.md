@@ -30,13 +30,14 @@
 
 **一覧で許された PR トークン上限の子**: `PR トークン上限（` の止まりは、先にその子の `token-cap` を `epic-denylist.sh check token-cap --epic <E> --child <N>` で確かめる。exit 0（`delegate` か個別の許し）なら上の (a)(b) を使わず `references/pr-token-delegated.md` に従う。exit 1（`default`）なら上の **PR トークン上限の子** の (a)(b) で決める。
 
-**禁止の一覧**（手順 8 の続き。別セッション方式の親だけ。決まりと項目の読み方の正本は `references/epic-delegation.md`）: 子の止まりで主に上げる前に、止まりが当たる項目を今回の停止の記録（無ければ最後の発言）から読み、その子について `bash <plugin>/scripts/epic-denylist.sh check <項目> --epic <E> --child <N>` で確かめる（聖域のファイルは `--target <パス>` も。子の `止まった理由:` が `禁止の一覧: <項目>（<操作>）` で始まればその項目、`PR のリスク許容: ` なら `pr-risk`、`聖域の変更の承認: ` なら `sanctuary`、`破壊的な git 操作の承認: ` なら `owner-only`、論点ありの方針の止まりなら `policy`、マージ待ちなら `pr-merge`、PR トークン上限なら `token-cap`。当たるか判断できないときは当たる側）。
+**禁止の一覧**（手順 8 の続き。別セッション方式の親だけ。決まりと項目の読み方の正本は `references/epic-delegation.md`）: 子の止まりで主に上げる前に、止まりが当たる項目を今回の停止の記録（無ければ最後の発言）から読み、その子について `bash <plugin>/scripts/epic-denylist.sh check <項目> --epic <E> --child <N>` で確かめる（子の `止まった理由:` が `禁止の一覧: <項目>（<操作>）` で始まればその項目、`PR のリスク許容: ` なら `pr-risk`、`聖域の変更の承認: ` なら `sanctuary`、`破壊的な git 操作の承認: ` なら `owner-only`、論点ありの方針の止まりなら `policy`、マージ待ちなら `pr-merge`、PR トークン上限なら `token-cap`。当たるか判断できないときは当たる側）。
 
 - **exit 0（許可）**: 主に上げず、今の基準（`references/parent-pass-criteria.md`・`references/pr-token-delegated.md`・`references/parent-merge-criteria.md`）で決めて返し、手順 8 の `親の判断:` の行を残す。PR のリスク許容の止まりは基準に照らさず `reply --as parent` で「保留の解除の G を起こして」と返す（G が子の一覧の `pr-risk` を確かめる）
 - **exit 1（禁止）**: 主に上げる（手順 8 の主に上げる手順。主への文面に、返事を打つ順番やタブの指定、照合のための停止の記録の URL は書かない）
 - **主が答えたら**: 許すなら、主の発言の全文を `--said` に、親のセッション ID を `--session` に渡して `epic-denylist.sh allow <項目> --epic <E> --child <N>`（対象を限るなら `--target <対象>`）を呼んでから、`epic-dispatch.sh reply --as owner` で子に返す。主が「このエピックは任せる」と言ったら `preset delegate`、「今後のエピックでもこれは親がやって」なら `allow <項目> --standing`（書き分けは `references/epic-delegation.md` の「主の言葉で緩める」）。スクリプトが exit 2（主の発言が見つからない）なら一覧を変えず、主に同じ発言を親のタブでもう一度打ってもらう。exit 4（コメントの投稿の失敗）なら `epic-denylist.sh post --epic <E>` で投稿し直す。許さないなら一覧を変えず、代わりの指示を返す。子は返事を受けて同じ操作を `check` し直す
 - **hook に止められた操作**（破壊的な git 操作など）は一覧で外れない。主に、主の端末かその作業ツリーを開いたセッションの `!` で実行してほしいと頼み、子には実行の済んだことを返す
 - **聖域の変更**: 主が子の issue で聖域の変更も任せると言ったら、`聖域の委任:` の記録は投稿せず `allow sanctuary --child <N>` を呼ぶ
+- **受け入れ条件の外の聖域のファイル**: 子がそのファイルで `聖域の変更の承認:` の止まりを返したら、`show --epic <E> --child <N>` にそのファイルの `+sanctuary<TAB><パス>` の行があるかを確かめ、無ければ主に上げる（`check sanctuary` の終了コードでは決めない）。主が許したら `allow sanctuary --child <N> --target <パス> --said … --session …` を呼んでから `reply` で返す。行が既にあれば、子に確かめ直すよう返す
 - **守備範囲**: `references/epic-delegation.md` の「守備範囲」
 
 `<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

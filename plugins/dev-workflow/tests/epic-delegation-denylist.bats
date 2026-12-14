@@ -57,11 +57,18 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '主の指示と同じに扱い、照合しない' <<<"$c"
   grep -qF '`一覧の確認: <項目> 許可（<show が出すコメントの URL>）`' <<<"$c"
   grep -qF '`禁止の一覧: <項目>（<操作>）`' <<<"$c"
+  # 受け入れ条件の外の聖域のファイルは子のコピーの + の行で数え、check sanctuary の終了コードを見ない（P6-F1）
+  grep -qF '引数なしの `show` に `+sanctuary<TAB><パス>` の行があるときだけ進め' <<<"$c"
+  grep -qF '`check sanctuary` の終了コードは見ない' <<<"$c"
   p="$(grep -F -- '- **親**' <<<"$s")"
   grep -qF '`check <項目> --epic <E> --child <N>`' <<<"$p"
   grep -qF 'exit 1 なら主に上げる' <<<"$p"
   grep -qF '`allow` してから `epic-dispatch.sh reply`' <<<"$p"
-  grep -F -- '- **G**' <<<"$s" | grep -F '`check pr-risk`' | grep -qF '`check sanctuary --target <パス>`'
+  g="$(grep -F -- '- **G**' <<<"$s")"
+  grep -qF '`check pr-risk`' <<<"$g"
+  grep -qF '引数なしの `show` に `+sanctuary<TAB><パス>` の行があるファイルだけ' <<<"$g"
+  grep -qF '`check sanctuary` の終了コードは見ない' <<<"$g"
+  if grep -qF 'check sanctuary --target <パス>' "$DELEG"; then return 1; fi
   grep -F -- '- **hook に止められた操作**' <<<"$s" | grep -qF '5 主の手でしかできない操作'
   grep -F -- '- **PR のリスク許容の止まり**' <<<"$s" | grep -qF '`stop-judge.sh` が通さない'
   # 照合のための順番やタブの指定は主への文面に書かない
@@ -147,6 +154,12 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF 'エピックの子では使わない（主が聖域の変更も任せると言ったら、親は `allow sanctuary --child <N>` を呼ぶ）' <<<"$s"
   grep -qF '有効な `聖域の委任:` の記録が無い issue では今までどおり' <<<"$s"
   grep -qF '`EPIC_DISPATCH_PARENT_EPIC`' <<<"$s"
+  grep -qF '子のコピーの `+sanctuary<TAB><パス>` の行' <<<"$s"
+  # 効くこと: 受け入れ条件どおりなら止まらず、超えた変更と受け入れ条件に無いファイルでは止まる（owner-standing-delegation.bats から移した）
+  e="$(grep -F -- '- **効くこと**' <<<"$s")"
+  grep -qF '受け入れ条件どおりの聖域のファイルの変更では `聖域の変更の承認:` で止まらず' <<<"$e"
+  grep -qF '受け入れ条件を超えた変更と、受け入れ条件に無い聖域のファイルの変更では今までどおり止まる' <<<"$e"
+  grep -qF '超えた差分は不合格にする' <<<"$e"
   # エピックの外の個別の許しは owner-decisions.md の直接の形（主に聞く理由の段落）
   sk="$(grep -F '本体・W・G が主に聞くのは' "$REF/owner-decisions.md")"
   grep -qF '有効な `聖域の委任:` の記録' <<<"$sk"
@@ -202,6 +215,9 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
 
 @test "child stop: risk-tolerance stops prefix the reason and the old sentence is kept" {
   l="$(grep -F -- '- **記録を残す止まり**' "$CHILD")"
+  grep -qF '引数なしの `show` の出力に `+sanctuary<TAB><パス>` の行があるときだけ進める' <<<"$l"
+  grep -qF '`check sanctuary` の終了コードは見ない' <<<"$l"
+  if grep -qF 'check sanctuary --target <パス>' "$CHILD"; then return 1; fi
   grep -qF '聖域なら `止まった理由:` を `聖域の変更の承認: <変更するファイルと中身>` で、破壊的操作なら `止まった理由:` を `破壊的な git 操作の承認: <コマンドの全文>` で始める。' <<<"$l"
   grep -qF 'PR のリスク許容なら `止まった理由:` を `PR のリスク許容: <主にしてほしいこと>` で始める' <<<"$l"
 }
@@ -237,6 +253,13 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   [ -n "$p" ]
   grep -qF '`allow sanctuary --child <N>`' <<<"$p"
   grep -qF '`聖域の委任:` の記録は投稿せず' <<<"$p"
+  # 受け入れ条件の外の聖域のファイルの止まりは子のコピーの + の行で決め、主が許したら --target で許してから返す
+  o="$(grep -F -- '- **受け入れ条件の外の聖域のファイル**' "$STOP")"
+  grep -qF '`show --epic <E> --child <N>`' <<<"$o"
+  grep -qF '`+sanctuary<TAB><パス>`' <<<"$o"
+  grep -qF '`check sanctuary` の終了コードでは決めない' <<<"$o"
+  grep -qF '`allow sanctuary --child <N> --target <パス> --said' <<<"$o"
+  if grep -qF '聖域のファイルは `--target <パス>` も' "$STOP"; then return 1; fi
   h="$(grep -F -- '- **hook に止められた操作**' "$STOP")"
   grep -qF '一覧で外れない' <<<"$h"
   grep -qF '`!` で実行してほしい' <<<"$h"
@@ -272,7 +295,8 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   p="$GATE/stages/pass.md"
   grep -qF 'epic-denylist.sh check pr-risk' "$p"
   grep -qF '主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）' "$p"
-  grep -qF 'check sanctuary --target <パス>' "$p"
+  grep -qF '`+sanctuary<TAB><パス>`' "$p"
+  if grep -qF 'check sanctuary --target <パス>' "$p"; then return 1; fi
   [ ! -e "$GATE/stages/authenticity-""delegated.md" ]
   [ ! -e "$GATE/stages/authenticity-""relayed.md" ]
 }

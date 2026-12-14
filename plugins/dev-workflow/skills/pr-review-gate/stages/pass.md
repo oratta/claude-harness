@@ -86,7 +86,7 @@
 
 許容リンクまたは会話の許容済み記録を検査・再確認するときは（リスクなしでは読まない） `stages/authenticity.md` を読む。
 
-**禁止の一覧の許容（エピックの子）**: 環境変数 `EPIC_DISPATCH_PARENT_EPIC` が設定されている（エピックの子の PR）とき、「主のリスク許容が必要」の宣言では、論点なしの確認と保留（手順 6）より先に `bash <plugin>/scripts/epic-denylist.sh check pr-risk` を呼ぶ（`--epic` は付けず、起動時に付いた環境変数 `EPIC_DENYLIST_FILE` の子の一覧を読ませる。`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した実読込root）。exit 0 で、宣言したリスクと PR の変更ファイルが子の一覧のほかの項目（`epic-denylist.sh show` で読む。項目の読み方の正本は develop の `skills/develop/references/epic-delegation.md`）に当たらないとき（聖域のファイルはファイルごとに `epic-denylist.sh check sanctuary --target <パス>` が exit 0。当たるか判断できなければ当たる側）だけ、主の許容を待たず、宣言コメントに次の 1 行を追記して手順 4 へ進む（`<N>` は記録先の子 issue の番号、URL は `show` の最後の `comment:` の行の値）。親の会話ログも停止の記録も読まない。
+**禁止の一覧の許容（エピックの子）**: 環境変数 `EPIC_DISPATCH_PARENT_EPIC` が設定されている（エピックの子の PR）とき、「主のリスク許容が必要」の宣言では、論点なしの確認と保留（手順 6）より先に `bash <plugin>/scripts/epic-denylist.sh check pr-risk` を呼ぶ（`--epic` は付けず、起動時に付いた環境変数 `EPIC_DENYLIST_FILE` の子の一覧を読ませる。`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した実読込root）。exit 0 で、宣言したリスクと PR の変更ファイルが子の一覧のほかの項目（`epic-denylist.sh show` で読む。項目の読み方の正本は develop の `skills/develop/references/epic-delegation.md`）に当たらないとき（受け入れ条件の外の聖域のファイルは、`show` の出力に `+sanctuary<TAB><パス>` の行があるファイルだけ当たらないと数え、`check sanctuary` の終了コードは見ない。当たるか判断できなければ当たる側）だけ、主の許容を待たず、宣言コメントに次の 1 行を追記して手順 4 へ進む（`<N>` は記録先の子 issue の番号、URL は `show` の最後の `comment:` の行の値）。親の会話ログも停止の記録も読まない。
 
 `主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）`
 

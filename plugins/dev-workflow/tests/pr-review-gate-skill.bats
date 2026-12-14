@@ -2117,12 +2117,19 @@ denylist_body() { step5_body | awk '/^\*\*禁止の一覧の許容（エピッ�
   ! step5_body | grep -qF '親経由で受領' || return 1
 }
 
-@test "denylist acceptance (#2124): G checks pr-risk on the child's copy and the sanctuary files with --target, then appends the denylist line" {
+@test "denylist acceptance (#2124): G checks pr-risk on the child's copy and counts sanctuary files by the +sanctuary lines of show, then appends the denylist line" {
   body="$(denylist_body)"
   echo "$body" | grep -qF '`EPIC_DISPATCH_PARENT_EPIC` が設定されている'
   echo "$body" | grep -qF 'epic-denylist.sh check pr-risk'
   echo "$body" | grep -qF '`EPIC_DENYLIST_FILE`'
-  echo "$body" | grep -qF 'epic-denylist.sh check sanctuary --target <パス>'
+  echo "$body" | grep -qF '`+sanctuary<TAB><パス>` の行があるファイルだけ'
+  echo "$body" | grep -qF '`check sanctuary` の終了コードは見ない'
+  ! echo "$body" | grep -qF 'check sanctuary --target' || return 1
+  # declarations.md 3-0 の主が個別に許したファイルも同じ数え方
+  l="$(grep -F -- '- **主が個別に許したファイル**' "$PLUGIN_DIR/skills/pr-review-gate/declarations.md")"
+  echo "$l" | grep -qF '引数なしの `epic-denylist.sh show` の出力に `+sanctuary<TAB><パス>` の行があるもの'
+  echo "$l" | grep -qF '`check sanctuary` の終了コードは見ない'
+  ! echo "$l" | grep -qF 'check sanctuary --target' || return 1
   echo "$body" | grep -qF '主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）'
   echo "$body" | grep -qF '親の会話ログも停止の記録も読まない'
 }
