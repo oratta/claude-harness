@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# マージ待ちの前提の確認と入力収集だけを行う。モデル・委任の判定・書き込みは親に残す。
+# マージ待ちの前提の確認と入力収集だけを行う。モデル・禁止の一覧の確かめ・書き込みは親に残す。
 # 0: 入力文、3: 主に上げる理由 1 行、1: 読めない入力（stdout 空）。
 # 入力文の 2 行目は「区切り: <乱数>」で、各節の本文は「<<<本文 <乱数>」と「本文 <乱数>>>>」の行で囲み、見出しは区切りの外にだけ出す。
 set -euo pipefail
 usage() {
-  echo 'usage: parent-merge-inputs.sh <epic> <child|owner/repo#N> <PR URL> --last-message <file> [--delegation-place <line>]' >&2
+  echo 'usage: parent-merge-inputs.sh <epic> <child|owner/repo#N> <PR URL> --last-message <file> [--denylist-check <lines>]' >&2
   exit 1
 }
 [ "$#" -ge 3 ] || usage
@@ -20,12 +20,12 @@ else
 fi
 [[ "$pr_url" =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)/?$ ]] || usage
 pr_repo=${BASH_REMATCH[1]}; pr_num=${BASH_REMATCH[2]}
-last_message=''; delegation_place=''
+last_message=''; denylist_check=''
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] || usage
   case "$1" in
     --last-message) last_message=$2 ;;
-    --delegation-place) delegation_place=$2 ;;
+    --denylist-check) denylist_check=$2 ;;
     *) usage ;;
   esac
   shift 2
@@ -58,11 +58,9 @@ trusted='select(.author_association == "OWNER" or .author_association == "MEMBER
 approved=$(printf '%s' "$pr_comments" | jq --arg head "$head" '[.[] | '"$trusted"' | (.body // "" | split("\n") | map(rtrimstr("\r"))) | select(.[0] == "親のマージ判断: 可" and index("親が見た HEAD: " + $head))] | length') || exit 1
 [ "$approved" = 0 ] || escalate '今の HEAD の親のマージ判断: 可 がある。docs/auto-merge.md「親の判断の印を付けたのにマージされないとき」を調べる'
 child_comments=$(comments "$child_repo" "$child_num") || exit 1
-epic_comments=$(comments '{owner}/{repo}' "$epic") || exit 1
 notes=$(printf '%s' "$child_comments" | jq -r '.[] | '"$trusted"' | select((.body // "") | startswith("親エピックからの注意書き:")) | .body') || exit 1
 pr_notes=$(printf '%s' "$pr_comments" | jq -r '.[] | '"$trusted"' | .body, "---"') || exit 1
 bot_notes=$(printf '%s' "$pr_comments" | jq -r '.[] | select((.body // "") | startswith("🔒 **auto-merge 対象外（聖域パス接触）**")) | .body, "---"') || exit 1
-delegation=$(printf '%s' "$epic_comments" | jq -r '[.[] | '"$trusted"' | select((.body // "") | split("\n")[0] | rtrimstr("\r") | . == "主の委任: 論点なしの止まり" or . == "主の委任: 禁止の一覧")] | sort_by(.created_at) | last // empty | .body, .html_url') || exit 1
 files=$(gh api --paginate "repos/$pr_repo/pulls/$pr_num/files" | jq -s '(add // []) | if length == 0 then empty else . end') || exit 1
 diff=$(gh pr diff "$pr_url") || exit 1
 pr_body=$(printf '%s' "$pr" | jq -r '.body, "ラベル:", (.labels[].name)') || exit 1
@@ -79,7 +77,7 @@ done
 # 本文に書かれた見出しを本物の節と見分けるため、実行ごとの乱数で本文を囲む。固定の口は作らない。
 fence=$(od -An -tx1 -N16 /dev/urandom | tr -d '[:space:]') || exit 1
 [[ "$fence" =~ ^[0-9a-f]{32}$ ]] || exit 1
-for value in "$epic_body" "$child_body" "$notes" "$statement" "$pr_body" "$files" "$diff" "$pr_notes" "$ci" "$paths" "$bot_notes" "$casting" "$delegation" "$delegation_place"; do
+for value in "$epic_body" "$child_body" "$notes" "$statement" "$pr_body" "$files" "$diff" "$pr_notes" "$ci" "$paths" "$bot_notes" "$casting" "$denylist_check"; do
   [[ "$value" != *"$fence"* ]] || exit 1
 done
 # 収集の途中では stdout に出さない。後半の gh が失敗しても部分入力を渡さない。
@@ -101,6 +99,4 @@ section 'CI の結果' "$ci"
 section 'auto-merge.yml の聖域とマージ条件の行' "$paths"
 section 'human-merge を付けた投稿' "$bot_notes"
 section '配役表' "$casting"
-[ -n "$delegation_place" ] || delegation=''
-section '委任の記録の候補' "$delegation"
-section '委任の確認の場所' "$delegation_place"
+section '禁止の一覧の確認' "$denylist_check"
