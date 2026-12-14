@@ -699,7 +699,7 @@ refute() {
     grep -qF -- "$p" "$EPIC" || { echo "移設先に無い: $p" >&2; return 1; }
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
   done
-  for p in '子の停止: 主の返事待ち' '**記録の形**' '**親から届いた返事**' '--relayed'; do
+  for p in '子の停止: 主の返事待ち' '**記録の形**' '**親から届いた返事**' '**禁止の一覧で確かめる**'; do
     grep -qF -- "$p" "$EPIC_CHILD_STOP" || { echo "移設先に無い: $p" >&2; return 1; }
     if grep -qF -- "$p" "$SKILL"; then echo "SKILL.md に残っている: $p" >&2; return 1; fi
   done
@@ -1255,43 +1255,38 @@ refute() {
   grep -qF 'PR を伴わない記録先 issue を閉じたときを除く' <<<"$s"
 }
 
-# --- Requirement: 親は主の答えに発言の場所を添えて送り、子は親の会話ログで確かめてからリスク許容として受け取る（#1059） ---
+# --- Requirement: 親は主の答えを書き換えずに送り、子は照合せず親の指示を主の指示と同じに扱う（#1059 を #2124 で禁止の一覧に置き換え） ---
 # 照合の対象は develop の SKILL.md・references/epic.md・references/epic-child-stop.md の文だけで、openspec の spec の文言は照合しない。
 
-@test "relayed reply (#1059): Orca step 8 reports in the body, locates the uuid, and appends the location" {
+@test "parent reply (#2124): Orca step 8 reports in the body and relays the owner's answer unchanged after allow" {
   line="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
   grep -qF '本文で報告する（質問ツールで聞かない）' <<<"$line"
-  grep -qF -- '--locate <現セッション ID> <主の答え>' <<<"$line"
-  grep -qF ' [主の発言: セッション <親のセッション ID> / uuid <uuid>]' <<<"$line"
-  grep -qF '書き換えず' <<<"$line"
-  grep -qF '子のタブ' <<<"$line"
+  grep -qF '**禁止の一覧** の段落どおり `allow` してから' <<<"$line"
+  grep -qF '主の答えは書き換えず、何も足さない' <<<"$line"
+  grep -qF '照合のための停止の記録の URL も書かない' <<<"$line"
 }
 
-@test "relayed reply (#1059): the child's 'reply from the parent' item checks with --relayed before handing to G" {
+@test "parent reply (#2124): the child's 'reply from the parent' item does not check and runs check only for denylist items" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
-  grep -qF '[主の発言: セッション <ID> / uuid <uuid>]' <<<"$item"
-  grep -qF -- '--relayed <ID> <uuid> <作成日時> <URL>' <<<"$item"
-  grep -qF '子のタブ' <<<"$item"
-  grep -qF 'REASON=' <<<"$item"
-  grep -qF '「親経由で受領」' <<<"$item"
+  grep -qF '照合せず、親の指示を主の指示と同じに扱う' <<<"$item"
+  grep -qF '**禁止の一覧で確かめる** で `check` してから進め' <<<"$item"
+  grep -qF 'G が子の一覧の `pr-risk` を確かめる' <<<"$item"
 }
 
-@test "relayed reply (#1059): a relayed reply on a relaunch is handled before resume step 2 without the own session ID" {
+@test "parent reply (#2124): a reply on a relaunch or to a running child is handled before resume step 2" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
-  grep -qF '手順 2 より先に当て' <<<"$item"
-  grep -qF '照合には親のセッション ID を使う' <<<"$item"
+  grep -qF '止まらずに動いている今の端末へ届いたときも' <<<"$item"
+  grep -qF '「新しいセッションでの再開」の手順 2 より先に当てる' <<<"$item"
 }
 
-@test "Codex owner relay passes the original conversation through the child and gate" {
+@test "Codex parent passes its own conversation to epic-denylist.sh and the gate has no relayed stages" {
   local providers="$PLUGIN_DIR/references/develop-providers/codex.md"
   local stages="$PLUGIN_DIR/skills/pr-review-gate/stages"
   grep -qF 'owner-reply-source/<thread>.json' "$providers"
-  grep -qF '親会話の引き継ぎ' "$EPIC"
   grep -qF '親会話の引き継ぎ' "$EPIC_CHILD_STOP"
-  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --relayed' "$stages/authenticity-relayed.md"
-  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated' "$stages/authenticity-delegated.md"
-  grep -qF -- 'owner-reply-check.sh --codex "$parent_home" "$parent_cwd" --delegated-trigger' "$stages/authenticity-delegated.md"
-  grep -qF '親 CLI codex' "$stages/carryover.md"
+  grep -qF '`--codex <Codex のホーム> <cwd>` を足し' "$SKILL_DIR/references/epic-stop.md"
+  [ ! -e "$stages/authenticity-rel""ayed.md" ]
+  [ ! -e "$stages/authenticity-del""egated.md" ]
 }
 
 @test "relayed reply (#1059): the hold line refers to 'reply from the parent' for a child that got the acceptance via the parent" {
@@ -1300,17 +1295,15 @@ refute() {
   grep -qF '「親から届いた返事」' <<<"$line"
 }
 
-@test "relayed reply (#1059): Orca step 8 compares the full text with whitespace collapsed and re-reports when another owner message sits in between" {
+@test "parent reply (#2124): Orca step 8 does not ask for an answer order and no longer re-reports on an interleaved message" {
   line="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
-  grep -qF '全文が主の答えと同じ（どちらも連続する空白を 1 個にまとめて比べる）' <<<"$line"
-  grep -qF 'not-direct' <<<"$line"
+  grep -qF '返事を打つ順番や別のタブは指定せず' <<<"$line"
+  ! grep -qF 'not-direct' <<<"$line" || return 1
 }
 
-@test "relayed reply (#1059): a confirmed relayed refusal is taken as the owner's refusal" {
+@test "parent reply (#2124): a reply that refuses the acceptance is followed without waking G" {
   item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
-  grep -qF '全文から不許容の意思が読め' <<<"$item"
-  grep -qF '主本人の不許容として受け取り' <<<"$item"
-  grep -qF '許容とも不許容とも読めない' <<<"$item"
+  grep -qF '返事が許容しないと読めるときは、G を起こさずに返事の代わりの指示に従う' <<<"$item"
 }
 
 @test "skill: step 7 of the Orca route re-presents children waiting for the owner before launch" {
@@ -1368,7 +1361,6 @@ refute() {
   p="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
   printf '%s\n' "$p" | grep -qF '今回の停止の記録が無い止まりは、`child-log --last` の全文から同じ型で説明を組み立て、子の番号と発言の時刻（`.at`）を添える'
   printf '%s\n' "$p" | grep -qF '本文に URL を書く決まりは記録のある止まりに限る'
-  grep -qF -- '- **委任で送る**: 手順 8 で、今回の停止の記録があり、' "$EPIC"
 }
 
 @test "skill: pass lines carry the stop's uuid, and step 7 matches them by uuid before the URL" {
@@ -1421,7 +1413,7 @@ refute() {
   printf '%s\n' "$p" | grep -qF '`reply` が `references/reply-after-idle.md` の子の表で自動判定する'
   run grep -F '表でそのまま送るか起動し直すかを決め' "$f"; [ "$status" -eq 1 ]
   run grep -F '表で決める）にする' "$f"; [ "$status" -eq 1 ]
-  grep -F '委任で送る' "$f" | grep -qF '`reply` が表で自動判定する'
+  printf '%s\n' "$p" | grep -qF '起動し直さずに今の端末へ送り（答え済みの返事は子が無視する）'
 }
 
 @test "reply-after-idle: the child table applies to recorded stops only and is read from the top (#1760)" {
