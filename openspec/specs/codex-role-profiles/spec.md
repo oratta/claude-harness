@@ -275,7 +275,7 @@ Claude の役の実行に CLI が必要な本体では、resolver は PATH に�
 
 #### Scenario: 明示指定を自動で変更しない
 - **WHEN** CLI が必要な本体で claude が PATH に無く、Claude の役を必要とする明示 profile の依頼を受ける
-- **THEN** 自動選択で構成を書き換えず、Claude の起動前に実行不能の理由で止まる。codex-standard の明示指定には余裕による自動選択を追加せず、visual-check は implement の entry の Codex で画面確認役として起こし、carryover-judge / no-point-check には非起動規則を適用する。temp-write-review は通常の Codex PR レビューへ解決する
+- **THEN** 自動選択で構成を書き換えず、Claude の起動前に実行不能の理由で止まる。codex-standard の明示指定には余裕による自動選択を追加せず、visual-check は implement の entry の Codex で画面確認役として起こし、carryover-judge / no-point-check は decider の entry の Codex で読み取り専用の判定役として起こす（`manual-codex-develop` の要件「Claude を使わない構成では判定役 2 種と画面確認役を Codex で起こす」）。temp-write-review は通常の Codex PR レビューへ解決する
 
 #### Scenario: Claude 本体は Agent の実行可否を使う
 - **WHEN** Claude 本体で Agent を使える状態で自動選択する
