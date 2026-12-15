@@ -75,7 +75,7 @@ G の起動指示（段ごとに新しく起こす G と、手渡しで起こす
 
 ## 主に聞かずに決めること
 
-主に聞くのは、主の側にしか無い情報・主の手でしかできない操作・規則が主の承認を求める操作（破壊的 git 操作・マージ・聖域）が要るときだけ。それ以外は自分で決めて記録先に事後報告する。聞く文面は communication-style の 3 番目の型。4 つの型（自分側の誤りの後始末・範囲外の問題の起票・小さな実装の選択・閉じる操作）の決め方と、聖域の委任・主の個別の許しの確かめ方は `references/owner-decisions.md`。
+主に聞くのは禁止事項（`~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/casting/catalog/prohibitions.md`）に当たるか論点（定義は同じ場所の `ronten.md`）があるときだけ。それ以外は決めて記録先に事後報告する。聞く文面は communication-style の 3 番目の型。4 つの型（自分側の誤りの後始末・範囲外の問題の起票・小さな実装の選択・閉じる操作）の決め方と、聖域の委任・主の個別の許しの確かめ方は `references/owner-decisions.md`。
 
 ## 入口 0: 記録先を決める
 

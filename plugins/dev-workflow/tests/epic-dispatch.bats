@@ -4850,15 +4850,7 @@ orca_cmd_scripts() {
   # 雛形の止まった理由は主にしてほしいことだけで、子の側でできない理由を混ぜない
   printf '%s\n' "$r" | grep '^止まった理由:' | grep -qF '主にしてほしいこと'
   run grep -F 'それを子の側でできない理由' <<<"$r"; [ "$status" -eq 1 ]
-  # 主に聞く理由は正本の 3 つの理由の語で始める
-  l="$(printf '%s\n' "$r" | grep -F '`主に聞く理由:`')"
-  [ -n "$l" ]
-  for w in '主の側にしか答えが無い' '決まりで主の承認が要る' '主の手でしかできない操作'; do
-    printf '%s\n' "$l" | grep -qF "$w" || { echo "missing reason: $w"; return 1; }
-  done
   printf '%s\n' "$r" | grep -qF '`主に聞く理由: なし（<子の側で進められない理由>）`'
-  printf '%s\n' "$r" | grep -F 'どれにも当たらない' | grep -F '止まらず' | grep -qF '事後報告'
-  printf '%s\n' "$r" | grep -qF '~/.claude/output-styles/readable.md'
   # 受け入れるリスクに被害・頻度・根拠を含める
   k="$(printf '%s\n' "$r" | grep -F '`受け入れるリスク:`' | grep -F '頻度')"
   [ -n "$k" ]
@@ -4907,14 +4899,12 @@ orca_cmd_scripts() {
   run grep -F '同じ項目名のまま' <<<"$p"; [ "$status" -eq 1 ]
   # 記録の項目と正本の段の対応
   printf '%s\n' "$p" | grep -qF '`止まった理由:` を題名（依頼の形に直し、質問にしない）と詳細に'
-  printf '%s\n' "$p" | grep -qF '`主に聞く理由:` を論点（論点ありなら論点、論点なしなら推奨どおりでよい旨と決まりが守るもの）に'
   printf '%s\n' "$p" | grep -qF '`前提:` を詳細に'
   printf '%s\n' "$p" | grep -qF '`推奨:` と `推奨の根拠:` を推奨と根拠に'
   printf '%s\n' "$p" | grep -qF '`受け入れるリスク:` をリスクにする'
   printf '%s\n' "$p" | grep -qF 'アクションの行は記録に無いので親が書く'
   printf '%s\n' "$p" | grep -F '使う項目と長さは正本の使う場所の表に従う' | grep -F '対話のセッション' | grep -qF 'チャットで 1 件ずつ出す依頼'
   printf '%s\n' "$p" | grep -qF 'ブロックには返事を待って止まっている子を書く'
-  printf '%s\n' "$p" | grep -qF '正本の論点の無い依頼の決まりに従う'
   run grep -nE 'を質問に|をいま困っていることに|3〜4 行' <<<"$p"; [ "$status" -eq 1 ]
   printf '%s\n' "$p" | grep -qF '項目名を見出しや語としてそのまま主に渡さず'
   printf '%s\n' "$p" | grep -qF '主の言葉に直す'
@@ -4935,7 +4925,6 @@ orca_cmd_scripts() {
   q="$(run_section | grep -E '^7\. '; cat "$PLUGIN_DIR/skills/develop/references/epic-stop.md")"
   printf '%s\n' "$q" | grep -qF '手順 8 と同じに扱い（照らして通すか、報告を本文で出し直す）、待ちに入る'
   r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  printf '%s\n' "$r" | grep -qF '破壊的操作や聖域は承認待ちに当たる'
 }
 
 @test "skill: Orca route waits with --watch-stopped and reports stopped children without dropping them" {
@@ -4967,10 +4956,8 @@ orca_cmd_scripts() {
   run grep -F '判断が無いものとして主に上げる' <<<"$p"; [ "$status" -eq 1 ]
   # 主に上げる前に親が自分で基準に照らし、主に聞く理由の無い止まりは通す
   printf '%s\n' "$p" | grep -F '主に上げる前に' | grep -qF '`references/parent-pass-criteria.md` に照らして決める'
-  printf '%s\n' "$p" | grep -F '主の側にしか答えが無い・決まりで主の承認が要る・主の手でしかできない操作' | grep -qF 'どれにも当たらず'
   printf '%s\n' "$p" | grep -qF '親の判断: 子 #N 通した — <理由> 発言 <止まりの uuid か 不明>'
   printf '%s\n' "$p" | grep -F '判断が「主に上げる」' | grep -qF '判断できなかった'
-  printf '%s\n' "$p" | grep -F '覆して通す' | grep -qF '3 つの理由のどれにも当たらない根拠を 1 文で'
   printf '%s\n' "$p" | grep -F '主に上げるのは' | grep -F '根拠' | grep -qF '示せなければ通す'
   # マージ待ちの止まりは照らし直さず、マージ待ちの子の手順に進む
   printf '%s\n' "$p" | grep -F '`PR のマージ待ち（` で始まる' | grep -F '照らし直さず' | grep -qF '**マージ待ちの子**'
@@ -5079,9 +5066,6 @@ orca_cmd_scripts() {
   grep -qF '返事: <1 行' "$f"
   grep -qF '#1030' "$f"
   grep -F '案' "$f" | grep -qF 'PR'
-  # 原則: 主に聞く理由の 3 つに当たらない止まりは親が通す
-  grep -F '主の側にしか答えが無い・決まりで主の承認が要る・主の手でしかできない操作' "$f" | grep -qF '当たらない止まりは親が通す'
-  grep -qF '~/.claude/output-styles/readable.md' "$f"
   # 表の 9 行それぞれに確かめる理由の列がある
   grep -qE '^\| 条件 \| 中身 \| 確かめる理由 \|$' "$f"
   for c in '既存の規則が主に聞く止まりでない' '推奨がある' '範囲の内側' '聖域でない' '戻せる' \
@@ -5089,7 +5073,6 @@ orca_cmd_scripts() {
     row="$(grep -F "| $c |" "$f")"
     [ "$(printf '%s\n' "$row" | awk -F' \\| ' '{print NF}')" -ge 3 ] || { echo "no reason column: $c"; return 1; }
   done
-  grep -F '| 実機操作でない |' "$f" | grep -qF '主の手でしかできない操作'
   # 実機操作はエージェントの手で通せない操作に限る（#1654）。条件の行と通らない例の行を行単位で見る
   for row in "$(grep -F '| 実機操作でない |' "$f")" "$(grep -F -e '- 実機操作（' "$f")"; do
     [ -n "$row" ] || { echo "missing row"; return 1; }
@@ -5100,10 +5083,8 @@ orca_cmd_scripts() {
   while IFS= read -r line; do
     printf '%s\n' "$line" | grep -qF '入らない' || { echo "logged-in browser not excluded: $line"; return 1; }
   done < <(grep -F 'ログイン済みのブラウザ' "$f")
-  grep -F '| 聖域でない |' "$f" | grep -qF '決まりで主の承認が要る'
   # 外部のアプリやサービスへの権限の付与（OAuth の認可）も聖域の側に入れる（P2-F1）
   grep -F '| 聖域でない |' "$f" | grep -qF '外部への公開・送信・課金・外部のアプリやサービスへの権限の付与（OAuth の認可を含む）'
-  grep -F '| 推奨がある |' "$f" | grep -qF '主の側にしか答えが無い'
   grep -F '| 繰り返していない |' "$f" | grep -qF '歯止め'
   # 試しの issue は外部への公開・送信に当たらない
   grep -F '| 聖域でない |' "$f" | grep -F '試しの issue' | grep -qF '外部への公開・送信に当たらない'

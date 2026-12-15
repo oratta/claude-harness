@@ -58,7 +58,7 @@
 3. 次回から自力検証できるようにする改善提案: <テスト整備・認証情報の登録・seed データ等。issue 化するならリンク>
 ```
 
-この 3 点は PR に残す記録の項目である。主に出す依頼の文面は `~/.claude/output-styles/readable.md` の節 3 の型で書く。主に聞く理由は「主の手でしかできない操作」で、2 の手順は型の「アクション」に入れる。
+この 3 点は PR に残す記録の項目である。主に出す依頼の文面は `~/.claude/output-styles/readable.md` の節 3 の型で書く。主に聞く理由は禁止事項 `owner-only` で、2 の手順は型の「アクション」に入れる。
 
 3点目は必須。これが無い依頼は主の負担を減らす方向に働かないので出さない。
 
@@ -239,7 +239,7 @@ G は CI の見張りを始めずに `passed` を return する（背景タス�
 - **照合と振り分けのあと**（前の Gate Result が `段: 照合と振り分け`）: `declarations.md` の手順 3 から入る。宣言の前に前の HEAD の許容があれば、`stages/carryover.md` を読んで手順 3-c の引き継ぎを試す
 - **保留の解除のあと**（前の Gate Result が `段: 保留の解除`）: 今の HEAD の `対象 HEAD:` を持つ `## リスク宣言` コメントがあれば、宣言を出し直さず手順 5 の真正性確認から入る。無ければ（切り出しの確認を解除した場合）`declarations.md` の手順 3 から入る。HEAD が動いていて前の HEAD の許容があるときは、宣言の前に `stages/carryover.md` の 3-c を試す
 - **引き継ぎの判定のあと**（前の Gate Result が `段: 合格処理`・Status `needs-carryover-judge`）: `declarations.md` の手順 3 から入り直し、`stages/carryover.md` の手順 3-c で PR の判定の記録（1 行目 `引き継ぎ判定:`）を読んで、引き継ぐか手順 6 で主に聞くかを決める。一致する記録が無ければ `needs-carryover-judge` を返し直さず、`stages/carryover-judge.md` の「記録の選び方」どおり主に聞く
-- **論点なしの確認のあと**（前の Gate Result が `段: 合格処理`・Status `needs-no-point-check`）: 今の HEAD の宣言を出し直さず、`stages/no-point-check.md` の手順 6-0 の記録の選び方で PR の記録（1 行目 `論点なしの確認:`）を読む。`通す` なら手順 4・5、`論点あり` なら宣言を `論点あり — ` の形で投稿し直して手順 6、`判断できない` か一致する記録が無いときは手順 6 で主に聞く（`needs-no-point-check` を返し直さない）。HEAD が動いていたら `declarations.md` の手順 3 から入り直す
+- **論点なしの確認のあと**（前の Gate Result が `段: 合格処理`・Status `needs-no-point-check`）: 今の HEAD の宣言を出し直さず、`stages/no-point-check.md` の手順 6-0 の記録の選び方で PR の記録（1 行目 `論点なしの確認:`）を読む。`通す` なら手順 4・5、`論点あり` なら宣言を `論点あり — ` の形で投稿し直して手順 6、`判断できない` か一致する記録が無いときは手順 6 で論点ありの形（論点の行に論点の有無を確かめられなかった理由）で主に聞く（`needs-no-point-check` を返し直さない）。HEAD が動いていたら `declarations.md` の手順 3 から入り直す
 - 保留を返すときは `stages/hold.md` の「G として動くとき（develop）」節の書式で返す（`次の段: 保留の解除`）。`needs-carryover-judge` と `needs-no-point-check` を返すときも同じ節の書式で返す（`次の段: 合格処理`）
 ## 出口
 

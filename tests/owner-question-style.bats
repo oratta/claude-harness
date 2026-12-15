@@ -65,35 +65,6 @@ referrers() {
   printf '%s\n' "$s" | grep -qF '`<項目名>: <中身>`'
 }
 
-@test "canonical: three reasons to ask and proceed without asking otherwise" {
-  local s; s="$(section3)"
-  printf '%s\n' "$s" | grep -qF '主の側にしか答えが無い'
-  printf '%s\n' "$s" | grep -qF '決まりで主の承認が要る'
-  printf '%s\n' "$s" | grep -qF '主の手でしかできない操作'
-  printf '%s\n' "$s" | grep -qF 'どれにも当たらなければ聞かずに自分で決めて進め、事後報告する'
-}
-
-@test "canonical: owner-hands-only ops are what the agent cannot pass, not logged-in browser clicks (#1654)" {
-  local s item
-  s="$(section3)"
-  item="$(printf '%s\n' "$s" | grep -E '^ *- 主の手でしかできない操作')"
-  [ "$(printf '%s\n' "$item" | wc -l | tr -d ' ')" -eq 1 ]
-  printf '%s\n' "$item" | grep -qF 'パスワード・MFA・CAPTCHA'
-  printf '%s\n' "$item" | grep -qF 'エージェントの手では通せない'
-  printf '%s\n' "$item" | grep -qF '人が押すと決まっているマージ'
-  ! printf '%s\n' "$item" | grep -qF 'MFA・ログイン・' || return 1
-  printf '%s\n' "$item" | grep -F 'ログイン済みのブラウザ' | grep -qF '入らない'
-}
-
-@test "canonical: acting in the owner's name outward or granting an outside app access is on the approval side (#1654)" {
-  local s item
-  s="$(section3)"
-  item="$(printf '%s\n' "$s" | grep -E '^ *- 決まりで主の承認が要る')"
-  [ "$(printf '%s\n' "$item" | wc -l | tr -d ' ')" -eq 1 ]
-  printf '%s\n' "$item" | grep -qF '主の名義で外へ公開・送信する・課金する・外部のアプリやサービスに権限を渡す（OAuth の認可を含む）操作'
-  printf '%s\n' "$item" | grep -qF '取り消せない操作'
-}
-
 @test "canonical: risk has three elements" {
   local s; s="$(section3)"
   printf '%s\n' "$s" | grep -qF '何が起きるか'
@@ -120,15 +91,8 @@ referrers() {
   [ $(( $(printf '%s\n' "$s" | grep -c '^```') % 2 )) -eq 0 ]
 }
 
-@test "canonical: casting is named only conditionally and owner terms are paraphrased" {
-  local line
-  line="$(grep -F 'casting' "$READABLE")"
-  [ -n "$line" ]
-  while IFS= read -r l; do
-    [[ "$l" == *"入っていれば"* ]] || return 1
-  done <<<"$line"
+@test "canonical: owner terms are paraphrased" {
   section3 | grep -qF '主（'
-  section3 | grep -qF '聖域（'
 }
 
 @test "canonical and short: the old five-step and six-step forms are gone" {
@@ -143,20 +107,13 @@ referrers() {
   ! grep -qF '判断依頼は質問から' "$READABLE" || return 1
 }
 
-@test "short: item 3 keeps the item names, the three reasons and not asking without a reason" {
+@test "short: item 3 keeps the item names" {
   local s t; s="$(short3)"
   [ -n "$s" ]
   for t in '題名' 'アクション' '目的' '詳細' '論点' '推奨と根拠' 'リスク' '緊急度' 'ブロック' '`アクション:`'; do
     printf '%s\n' "$s" | grep -qF -- "$t" || { echo "short lacks: $t"; return 1; }
   done
-  printf '%s\n' "$s" | grep -qF '主の側にしか答えが無い'
-  printf '%s\n' "$s" | grep -qF '決まりで主の承認が要る'
-  printf '%s\n' "$s" | grep -qF '主の手でしかできない操作'
-  printf '%s\n' "$s" | grep -qF '理由が無ければ聞かずに'
   printf '%s\n' "$s" | grep -qF '`主がすること: なし`'
-  if printf '%s\n' "$s" | grep -qF 'casting'; then
-    printf '%s\n' "$s" | grep -qF '入っていれば'
-  fi
 }
 
 # 実ファイルと一時コピーの変異を同じ参照検査に通す。
@@ -237,12 +194,10 @@ check_style_reference() {
 
 # --- issue #1209: 論点の有無で書き分ける ---------------------------------------
 
-# 正本の節 3 と短い版の 3 番目の両方が持つ語（定義・書き分け・4 つの決まり）
+# 正本の節 3 と短い版の 3 番目の両方が持つ語（書き分け・4 つの決まり）
 issue1209_terms() {
   printf '%s\n' \
-    '持っていない観点を足すと結論がよくなる点' \
     '論点あり' \
-    '論点なし（決まりで聞いている）' \
     '題名は依頼の形にし、質問にしない' \
     '作業の言葉で書かない' \
     '番号で物を指さず' \
@@ -250,58 +205,12 @@ issue1209_terms() {
     '推奨を選ぶことで新たに生じるもの'
 }
 
-@test "issue1209: canonical and short both define the point to discuss and its two forms" {
+@test "issue1209: canonical and short both keep the point to discuss and the writing rules" {
   local t
   while IFS= read -r t; do
     section3 | grep -qF -- "$t" || { echo "canonical lacks: $t"; return 1; }
     short3 | grep -qF -- "$t" || { echo "short lacks: $t"; return 1; }
   done < <(issue1209_terms)
-}
-
-@test "issue1209: canonical has the two rewritten real cases, each within four lines" {
-  local s n=0 in=0 lines=0 marked=0 l
-  s="$(section3)"
-  while IFS= read -r l; do
-    if [[ "$l" == '```'* ]]; then
-      if [ "$in" -eq 0 ]; then in=1; lines=0; else
-        in=0
-        if [ "$marked" -eq 1 ]; then
-          [ "$lines" -le 4 ] || { echo "too long: $lines lines"; return 1; }
-          n=$((n + 1))
-        fi
-        marked=0
-      fi
-      continue
-    fi
-    if [ "$in" -eq 1 ]; then
-      lines=$((lines + 1))
-      if [ "$lines" -eq 1 ]; then
-        case "$l" in *'？'|*'?') echo "first line is a question: $l"; return 1 ;; esac
-      fi
-      if [ "$lines" -eq 2 ]; then
-        [[ "$l" == 'アクション:'* ]] || { echo "second line is not the action line: $l"; return 1; }
-      fi
-      continue
-    fi
-    if [[ "$l" == *'論点なし'* && "$l" == *'実例'* ]]; then marked=1; fi
-  done <<<"$s"
-  [ "$n" -eq 2 ] || { echo "rewritten examples: $n"; return 1; }
-}
-
-@test "issue1671: only the dialogue session shortens a request without a point to discuss" {
-  local s; s="$(section3)"
-  printf '%s\n' "$s" | grep -qF '論点なしの依頼を短く省くのは対話のセッションだけ'
-  printf '%s\n' "$s" | grep -qF '題名・アクション・論点・推奨の 4 行'
-  printf '%s\n' "$s" | grep -qF '目的を足して 5 行'
-  printf '%s\n' "$s" | grep -F 'チャットで 1 件ずつ出す依頼と依頼を並べる画面の詳細では' | grep -F '論点なしでも' | grep -qF '緊急度・ブロックを含む全部の項目'
-}
-
-@test "issue1671: the short version has the four-line and five-line dialogue forms and points at the table" {
-  local s; s="$(short3)"
-  printf '%s\n' "$s" | grep -qF '対話のセッション'
-  printf '%s\n' "$s" | grep -qF '題名・アクション・論点・推奨の 4 行'
-  printf '%s\n' "$s" | grep -qF '5 行'
-  printf '%s\n' "$s" | grep -qF '使う場所ごとの項目と長さの表'
 }
 
 @test "issue1209: perspective-casting step 2 says the view needed for the decision" {
@@ -324,7 +233,6 @@ issue1209_terms() {
 @test "issue1209: an epic child's stop record says whether there is a point to discuss" {
   local f="${REPO_ROOT}/plugins/dev-workflow/skills/develop/references/epic-child-stop.md"
   grep -E '^主に聞く理由:' "$f" | grep -qF '論点'
-  grep -F '`主に聞く理由:`' "$f" | grep -qF '論点なし（決まりで聞いている）'
   grep -E '^受け入れるリスク:' "$f" | grep -qF '新たに生じる'
 }
 
@@ -333,15 +241,6 @@ issue1209_terms() {
   local c="${REPO_ROOT}/plugins/dev-workflow/references/ci-watch.md"
   ! grep -qF '親経由のリスク許容の依頼' "${REPO_ROOT}/plugins/dev-workflow/skills/develop/references/"epic*.md || return 1
   grep -E '^8\. ' "$e" | grep -qF '論点'
-  grep -F '主に聞く理由:' "$c" | grep -qF '論点なし'
   grep -F 'マージで新たに生じるリスク:' "$c" | grep -qF '新たに生じるもの'
 }
 
-@test "issue1653: canonical and short both treat design forks as an owner view that goes into the report" {
-  for t in '運用の形・構造の分け方・将来の拡張に効く設計の分かれ目' '主の指摘が効く観点' '決めた内容と他の案を報告に載せる'; do
-    section3 | grep -qF -- "$t" || { echo "canonical lacks: $t"; return 1; }
-    short3 | grep -qF -- "$t" || { echo "short lacks: $t"; return 1; }
-  done
-  # 主に聞く理由は 3 つのまま（設計の分かれ目を理由に数えない）
-  section3 | grep -F '設計の分かれ目' | grep -qF 'この 3 つに数えない'
-}
