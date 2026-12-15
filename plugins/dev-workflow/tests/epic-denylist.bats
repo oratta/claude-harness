@@ -311,9 +311,13 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
   run dl deny pr-merge --epic 9 --repo o/r --child 5
   [ "$status" -eq 2 ]
+  # エピック全体の対象を限った許しだけなら断らず、子の許しを消して全体の + の行は残す
+  dl allow policy --epic 9 --repo o/r --child 5 "${SAID[@]}"
   dl allow policy --epic 9 --repo o/r --target x "${SAID[@]}"
   run dl deny policy --epic 9 --repo o/r --child 5
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 0 ]
+  [ ! -s "$DL/o.r-5.allow" ]
+  grep -qx $'+policy\tx' "$DL/o.r-5.txt"
   dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
   run dl deny pr-risk --epic 9 --repo o/r --child 5
   [ "$status" -eq 2 ]
@@ -357,9 +361,16 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   grep -qx '子ごとの許し:' "${POSTED}-9"
   grep -qx -- '- 子 #5: pr-risk' "${POSTED}-9"
   grep -qx -- '- 子 #6: sanctuary a/b.md' "${POSTED}-9"
-  [ "$(cat "${POSTED}-count")" -eq 3 ]
+  if grep -q '^エピック全体の対象を限った許し' "${POSTED}-9"; then return 1; fi
+  # エピック全体の対象を限った許しは子ごとの許しと別の見出しで出す
+  dl allow policy --epic 9 --repo o/r --target x "${SAID[@]}"
+  grep -qx 'エピック全体の対象を限った許し:' "${POSTED}-9"
+  grep -qx -- '- policy x' "${POSTED}-9"
+  if grep -q -- '- エピック全体:' "${POSTED}-9"; then return 1; fi
+  if sed -n '/^子ごとの許し:/,$p' "${POSTED}-9" | grep -qx -- '- policy x'; then return 1; fi
+  [ "$(cat "${POSTED}-count")" -eq 4 ]
   run dl show --epic 9 --repo o/r
-  [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-3"* ]] || return 1
+  [[ "$output" == *"comment: https://github.com/o/r/issues/9#issuecomment-4"* ]] || return 1
   dl deny pr-risk --epic 9 --repo o/r
   grep -qx '主の発言: なし' "${POSTED}-9"
 }

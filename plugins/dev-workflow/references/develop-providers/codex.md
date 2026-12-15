@@ -166,7 +166,7 @@ Codex の親は、`epic-dispatch.sh wait --codex <account-home> <cwd> <thread>` 
 
 `epic-denylist.sh` は `--locate` で見つけた実イベント ID を `禁止の一覧` のコメントの主の発言の uuid に書く。管理元も分かるよう、親はコメントに `親 CLI codex` を付ける。会話の元の絶対 home・cwd と thread を、親が使うエピック状態ルートの `owner-reply-source/<thread>.json` に `{"cli":"codex","home":"…","cwd":"…","thread":"…"}` として保存する。引き継いだ親が同じローカルファイルを参照できるよう絶対パスも内部の申し送りに含める。ディレクトリは本人のみ読めるようにし、公開コメントには CLI・thread・実イベント ID のみを付け、home・cwd や参照ファイルのパスは載せない。既にファイルがあるときは保存値を照合し、食い違えば送らない。
 
-復帰・再照合でも元の thread でこのファイルを読み、同じ CLI・thread と絶対 home・cwd を確認する。元の値を `parent_home`・`parent_cwd` とし、`owner-reply-check.sh --codex "$parent_home" "$parent_cwd"` を入口にする。後ろに該当モード・元 thread・実イベント ID と残りの引数を続ける。対応が取れない場合は確かめられない。受け側の CLI や home で探索しない。
+復帰・再照合でも元の thread でこのファイルを読み、同じ CLI・thread と絶対 home・cwd を確認する。元の値を `parent_home`・`parent_cwd` とし、`owner-reply-check.sh --codex "$parent_home" "$parent_cwd"` の後ろに `--locate <元 thread> <原文>` を続ける。対応が取れない場合は確かめられない。受け側の CLI や home で探索しない。
 
 <a id="op-child-log-read"></a>
 ## op:child-log-read
