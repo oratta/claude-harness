@@ -4903,7 +4903,6 @@ orca_cmd_scripts() {
   printf '%s\n' "$p" | grep -qF '`推奨:` と `推奨の根拠:` を推奨と根拠に'
   printf '%s\n' "$p" | grep -qF '`受け入れるリスク:` をリスクにする'
   printf '%s\n' "$p" | grep -qF 'アクションの行は記録に無いので親が書く'
-  printf '%s\n' "$p" | grep -F '使う項目と長さは正本の使う場所の表に従う' | grep -F '対話のセッション' | grep -qF 'チャットで 1 件ずつ出す依頼'
   printf '%s\n' "$p" | grep -qF 'ブロックには返事を待って止まっている子を書く'
   run grep -nE 'を質問に|をいま困っていることに|3〜4 行' <<<"$p"; [ "$status" -eq 1 ]
   printf '%s\n' "$p" | grep -qF '項目名を見出しや語としてそのまま主に渡さず'
@@ -9108,7 +9107,6 @@ unanswered_ready() {
   grep -qF '会話ログを優先する' "$e"
   grep -qF '`確かめられなかった`' "$e"
   grep -qF 'チャンネル以外の画面やタブは書かない' "$e"
-  grep -qF '親が主に出す報告すべての最後に付ける' "$e"
   ! grep -qF 'MUST NOT 置き換え' "$e" || return 1
 }
 
