@@ -202,9 +202,7 @@ comment_body() {
   printf '変更: %s\n' "$op"
   if [ -n "$said" ]; then printf '主の発言: %s — %s\n' "$where" "$said"; else printf '主の発言: なし\n'; fi
   printf '親の一覧: %s\n' "$(parent_ids)"
-  if [ -f "$DL/epic.allow" ]; then
-    lines="$(awk -F'\t' '{ print "- エピック全体: " $1 " " $2 }' "$DL/epic.allow")"
-  fi
+  [ ! -s "$DL/epic.allow" ] || { printf 'エピック全体の対象を限った許し:\n'; awk -F'\t' '{ print "- " $1 " " $2 }' "$DL/epic.allow"; }
   for c in $(children); do
     [ -f "$DL/$c.allow" ] || continue
     read -r crepo cnum <<<"$(es_split_name "$c")"
@@ -261,9 +259,8 @@ case "$cmd" in
     need_list
     [ -z "$target" ] || usage_err "deny does not take --target"
     if [ -n "$child" ]; then
-      # 子ごとの deny は子の許しを戻すだけ。エピック全体で許されている項目は子 1 件では戻せないので断る
-      if ! has_item "$DL/epic.txt" "$item" \
-        || { [ -f "$DL/epic.allow" ] && awk -F'\t' -v k="$item" '$1 == k { f = 1 } END { exit !f }' "$DL/epic.allow"; }; then
+      # 子ごとの deny は子の許しを戻すだけ。対象を限らずエピック全体で許した項目は子 1 件では戻せないので断る
+      if ! has_item "$DL/epic.txt" "$item"; then
         usage_err "$item はエピック全体で許されているので deny --child では戻せない（deny $item --epic $epic で親の一覧に戻す）"
       fi
       a="$DL/$child_name.allow"
