@@ -1473,12 +1473,15 @@ step3c_body() {
   echo "$line" | grep -qF '`対象 HEAD:`'
 }
 
-@test "carryover (#479): 3-c does not carry over when a later declaration has any owner answer line" {
+@test "carryover (#479): 3-c does not carry over when a later declaration has any owner answer line, and hold-resume records a refusal" {
   line="$(step3c_body | grep -F '前の宣言の選び方')"
   echo "$line" | grep -qF '選んだ宣言より後の `## リスク宣言` コメントに `主の回答:` で始まる行が 1 つでもあれば'
   echo "$line" | grep -qF '`主の回答: 許容しない — `'
   echo "$line" | grep -qF '回答の中身を問わない'
   echo "$line" | grep -qF '引き継がず手順 6 で主に聞く'
+  line="$(grep -F '| | 不許容 |' "$PLUGIN_DIR/skills/pr-review-gate/stages/hold-resume.md")"
+  echo "$line" | grep -qF '`主の回答: 許容しない — <回答リンク>`'
+  echo "$line" | grep -qF '追記'
 }
 
 @test "carryover (#441): 3-c states it is the only exception to 'do not reuse previous passes'" {
@@ -2564,10 +2567,4 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   grep -F '2 周目以降' <<<"$p" | grep -F '子 issue 本文の最新の受け入れ条件' | grep -qF '仕分け前'
   grep -F '該当行を示せない指摘は止めず段 B〜E' <<<"$p" | grep -qF '全件が条件外なら次の修正周を開かない'
   grep -qF 'epic-denylist.sh check review-narrow' <<<"$p"
-}
-
-@test "hold-resume (#479): a refusal is recorded on the declaration as a 主の回答: 許容しない line" {
-  line="$(grep -F '| | 不許容 |' "$PLUGIN_DIR/skills/pr-review-gate/stages/hold-resume.md")"
-  echo "$line" | grep -qF '`主の回答: 許容しない — <回答リンク>`'
-  echo "$line" | grep -qF '追記'
 }
