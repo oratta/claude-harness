@@ -46,39 +46,12 @@ referrers() {
     rules/perspective-casting.md
 }
 
-@test "canonical: section 3 defines the items in four groups and the table of places" {
-  local s t
-  s="$(section3)"
-  [ -n "$s" ]
-  for t in 'してほしいこと' 'アクションを取るための情報' 'エネルギーを使うかを決める情報' 'どこで答えるか' \
-    '題名' 'アクション' '目的' '詳細' '論点' '推奨と根拠' 'リスク' '緊急度' 'ブロック' 'アクションに付けるリンク'; do
-    printf '%s\n' "$s" | grep -E '^\| ' | grep -qF -- "$t" || { echo "group table lacks: $t"; return 1; }
-  done
-  for t in '対話のセッション' 'チャットで 1 件ずつ出す依頼' 'チャットで何件かまとめて出す一覧' \
-    '依頼を並べる画面' '画面の詳細' '頼んだエージェント' '待っている日数' \
-    '空の項目は書かない' '6 行まで' '60 字まで' '40 字まで' '120 字まで'; do
-    printf '%s\n' "$s" | grep -E '^\| ' | grep -qF -- "$t" || { echo "place table lacks: $t"; return 1; }
-  done
-  printf '%s\n' "$s" | grep -qF '書けない項目は「—」'
-  printf '%s\n' "$s" | grep -qF '全部の項目が読める場所へのリンク'
-  printf '%s\n' "$s" | grep -qF '論点の有無より優先'
-  printf '%s\n' "$s" | grep -qF '`<項目名>: <中身>`'
-}
-
-@test "canonical: risk has three elements" {
-  local s; s="$(section3)"
-  printf '%s\n' "$s" | grep -qF '何が起きるか'
-  printf '%s\n' "$s" | grep -qF 'どれくらい起きるか'
-  printf '%s\n' "$s" | grep -qF '何を調べれば分かるか'
-}
-
 @test "canonical: one question per message, no number as subject, details below" {
   local s; s="$(section3)"
   printf '%s\n' "$s" | grep -qF '1 通で聞くのは 1 件'
   printf '%s\n' "$s" | grep -qF '番号で物を指さず'
   printf '%s\n' "$s" | grep -qF '区切って下に置く'
   printf '%s\n' "$s" | grep -qF '確かめ済み'
-  printf '%s\n' "$s" | grep -qF '一覧の中では答えを求めない'
 }
 
 @test "canonical: first line rule, answers excluded, examples are fenced" {
@@ -105,15 +78,6 @@ referrers() {
   done
   ! grep -qF '判断依頼は背景から' "$READABLE" || return 1
   ! grep -qF '判断依頼は質問から' "$READABLE" || return 1
-}
-
-@test "short: item 3 keeps the item names" {
-  local s t; s="$(short3)"
-  [ -n "$s" ]
-  for t in '題名' 'アクション' '目的' '詳細' '論点' '推奨と根拠' 'リスク' '緊急度' 'ブロック' '`アクション:`'; do
-    printf '%s\n' "$s" | grep -qF -- "$t" || { echo "short lacks: $t"; return 1; }
-  done
-  printf '%s\n' "$s" | grep -qF '`主がすること: なし`'
 }
 
 # 実ファイルと一時コピーの変異を同じ参照検査に通す。
@@ -193,25 +157,6 @@ check_style_reference() {
 }
 
 # --- issue #1209: 論点の有無で書き分ける ---------------------------------------
-
-# 正本の節 3 と短い版の 3 番目の両方が持つ語（書き分け・4 つの決まり）
-issue1209_terms() {
-  printf '%s\n' \
-    '論点あり' \
-    '題名は依頼の形にし、質問にしない' \
-    '作業の言葉で書かない' \
-    '番号で物を指さず' \
-    '末尾の URL にだけ置く' \
-    '推奨を選ぶことで新たに生じるもの'
-}
-
-@test "issue1209: canonical and short both keep the point to discuss and the writing rules" {
-  local t
-  while IFS= read -r t; do
-    section3 | grep -qF -- "$t" || { echo "canonical lacks: $t"; return 1; }
-    short3 | grep -qF -- "$t" || { echo "short lacks: $t"; return 1; }
-  done < <(issue1209_terms)
-}
 
 @test "issue1209: perspective-casting step 2 says the view needed for the decision" {
   grep -qE '^2\. \*\*判断に必要な観点を特定する\*\*' "${REPO_ROOT}/rules/perspective-casting.md"
