@@ -5,10 +5,12 @@
 # 規範: rules/destructive-git-guard.md
 
 setup() {
+  unset DEVELOP_ROLE
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/git-destructive-guard.sh"
   HOOKS_JSON="${PLUGIN_DIR}/hooks/hooks.json"
-  unset DEV_WORKFLOW_GIT_GUARD DEV_WORKFLOW_GIT_GUARD_FORCE DEV_WORKFLOW_UNATTENDED
+  unset DEV_WORKFLOW_GIT_GUARD DEV_WORKFLOW_GIT_GUARD_FORCE DEV_WORKFLOW_UNATTENDED DEV_WORKFLOW_GIT_GUARD_NO_ASK
+  unset DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR
   # cd と git の行き先・設定を変える環境変数があると一時領域の判定を満たさないので、実行する人の環境から外す
   unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
@@ -307,6 +309,19 @@ NINE_KINDS=(
     # 深い入れ子があっても、単一引用符の中の文字列は読まない
     expect_silent "echo ${open}true${close}; echo 'git reset --hard'"
   done
+}
+
+@test "work limit: a 100000-deep substitution that copies its text per level is stopped with ask within 15 seconds (#872)" {
+  # 入れ子の段ごとに外側の長さ分の文字列を複写する形。複写の分が仕事量に数えられないと、10 秒かかっても上限に届かない（直した後は約 4 秒。遅い環境の余裕を見て 15 秒とする）
+  local n=100000 open close start end
+  open="$(printf '$(%.0s' $(seq "$n"))"
+  close="$(printf ')%.0s' $(seq "$n"))"
+  start=$SECONDS
+  call "echo ${open}git reset --hard${close}"
+  end=$SECONDS
+  [ "$status" -eq 0 ]
+  [ "$(decision)" = "ask" ] || { echo "not ask: [${output:0:300}]"; return 1; }
+  [ $((end - start)) -le 15 ] || { echo "took $((end - start)) seconds"; return 1; }
 }
 
 @test "shell syntax: quoted -c / eval arguments are kept at any nesting depth" {
@@ -1660,6 +1675,80 @@ mk_evil_repo() {
   done
 }
 
+# 形の理由（単独のコマンドの形でない）で判定に落ちたら 3、単独の形なのに落ちたもの・記録の確かめに落ちたものは 1
+# （spec destructive-git-hook「許可を書くスクリプトは一時領域の中に収まるコマンドだけを許可する」, #1173）
+RETRY_HINT='単独のコマンドに打ち直せば'
+
+@test "permit: a record refused only for not being a single command exits 3 with a retry hint (#1173)" {
+  setup_permit
+  local base rec cmd
+  base="$(GUARD_BASE)"
+  local -a cmds=(
+    "mkdir -p $REPO/x && git -C $REPO checkout -- a"
+    "git init $REPO && git -C $REPO checkout -- a"
+    "R=$REPO; git -C \$R checkout -- a"
+    "git -C \"$REPO\" checkout -- a"
+    "git -C $REPO checkout -- a & git status"
+    "cd $OUT && git reset --hard"
+  )
+  for cmd in "${cmds[@]}"; do
+    rec="$(mk_record "$base" "$PERMIT_SID" a1 "$OUT" "$cmd")"
+    run "$PERMIT" "$rec" "戻すだけ"
+    [ "$status" -eq 3 ] || { echo "status $status for: $cmd: $output"; return 1; }
+    [[ "$output" == *"一時領域の判定を満たさない"* ]] || { echo "no reason line: $cmd: $output"; return 1; }
+    [[ "$output" == *"$RETRY_HINT"* ]] || { echo "no retry hint: $cmd: $output"; return 1; }
+    permits_empty
+  done
+}
+
+@test "permit: single-shaped commands and records failing their own checks still exit 1 without the hint (#1173)" {
+  setup_permit
+  local base rec cmd
+  base="$(GUARD_BASE)"
+  local -a cmds=(
+    "git -C $OUT checkout -- a"
+    'git push --force origin main'
+    "git -C $SP/missing checkout -- a"
+  )
+  for cmd in "${cmds[@]}"; do
+    rec="$(mk_record "$base" "$PERMIT_SID" a1 "$OUT" "$cmd")"
+    run "$PERMIT" "$rec" "戻すだけ"
+    [ "$status" -eq 1 ] || { echo "status $status for: $cmd: $output"; return 1; }
+    [[ "$output" != *"$RETRY_HINT"* ]] || { echo "hint on single command: $cmd: $output"; return 1; }
+    permits_empty
+  done
+  # 記録の中身のコマンドを書き換えたもの（key がファイル名と一致しない）は、形によらず 1
+  rec="$(mk_record "$base" "$PERMIT_SID" a1 "$OUT" "mkdir -p $REPO/x && git -C $REPO checkout -- a")"
+  python3 -c '
+import json, sys
+p = sys.argv[1]; r = json.load(open(p)); r["command"] += " && git status"; json.dump(r, open(p, "w"))' "$rec"
+  run "$PERMIT" "$rec" "戻すだけ"
+  [ "$status" -eq 1 ] || { echo "status $status for tampered: $output"; return 1; }
+  [[ "$output" != *"$RETRY_HINT"* ]] || { echo "hint on tampered record: $output"; return 1; }
+  permits_empty
+}
+
+@test "permit: after exit 3, the retyped single command gets a permit and the hook allows it (#1173)" {
+  setup_permit
+  local first second rec
+  first="mkdir -p $REPO/x && git -C $REPO checkout -- a"
+  second="git -C $REPO checkout -- a"
+  call_cwd "$first" '"a1"' "$PERMIT_SID" "$OUT"
+  [ "$(decision)" = "deny" ] || { echo "first call: $output"; return 1; }
+  rec="$(GUARD_BASE)/denied/$(key_of "$PERMIT_SID" a1 "$OUT" "$first").json"
+  run "$PERMIT" "$rec" "検証用 repo を戻すだけ"
+  [ "$status" -eq 3 ] || { echo "first permit: $status $output"; return 1; }
+  permits_empty
+  call_cwd "$second" '"a1"' "$PERMIT_SID" "$OUT"
+  [ "$(decision)" = "deny" ] || { echo "second call: $output"; return 1; }
+  rec="$(GUARD_BASE)/denied/$(key_of "$PERMIT_SID" a1 "$OUT" "$second").json"
+  run "$PERMIT" "$rec" "検証用 repo を戻すだけ"
+  [ "$status" -eq 0 ] || { echo "second permit: $status $output"; return 1; }
+  [ "$(ls "$(GUARD_BASE)/permits" | wc -l | tr -d ' ')" = "1" ]
+  call_cwd "$second" '"a1"' "$PERMIT_SID" "$OUT"
+  [ "$(decision)" = "allow" ] || { echo "retyped call: $output"; return 1; }
+}
+
 # cd の移り先は / ・ ./ ・ ../ で始まるか . ・ .. だけ。シェルはそれ以外を、オプション（-P・--）・ディレクトリ
 # スタック（+1・-1）・= 展開（zsh の =git）・CDPATH や zsh の cdpath の探索として読み、判定と別の所に移りうる
 @test "permit: the script refuses cd targets the shell may read as options, stack entries or search paths" {
@@ -1774,7 +1863,7 @@ PY
     [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
   done
   # 書き方を読み分けない: コマンド文字列のどこかに名前があれば、-c の文字列の中・配列や += の代入・
-  # declare / typeset / printf -v / read 経由の設定・読むだけの cat も止める
+  # declare / typeset / printf -v / read 経由の設定も止める
   for c in "bash -c '/x/scripts/git-guard-permit.sh /y/denied/k.json ok'" \
            'bash -c "echo /x/scripts/git-guard-permit.sh"' \
            'BASH_ENV[0]=/x/scripts/git-guard-permit.sh bash /x/y.sh' \
@@ -1782,11 +1871,105 @@ PY
            'declare -x BASH_ENV=/x/scripts/git-guard-permit.sh; bash /x/y.sh' \
            'typeset -x ENV=/x/scripts/git-guard-permit.sh; sh -i' \
            'printf -v BASH_ENV %s /x/scripts/git-guard-permit.sh; export BASH_ENV; bash /x/y.sh' \
-           'read BASH_ENV <<< /x/scripts/git-guard-permit.sh; export BASH_ENV; bash /x/y.sh' \
-           'cat /x/scripts/git-guard-permit.sh'; do
+           'read BASH_ENV <<< /x/scripts/git-guard-permit.sh; export BASH_ENV; bash /x/y.sh'; do
     call "$c" default '"a1"' s1
     [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
   done
+  # 読むか表示するだけのコマンドの一覧（grep・cat・echo など）に、一覧に無いコマンドが 1 つでも混じれば止める。
+  # 先頭の語にパス・前置き・変数の代入が付いた形と、引用符が閉じていないものも止める側
+  for c in 'echo /x/scripts/git-guard-permit.sh /y/denied/k.json ok | bash' \
+           'ls /x/scripts/git-guard-permit.sh | xargs bash' \
+           'cat /x/scripts/git-guard-permit.sh; bash /x/y.sh' \
+           'grep x "$(bash /x/scripts/git-guard-permit.sh /y/denied/k.json ok)"' \
+           'echo `/x/scripts/git-guard-permit.sh /y/denied/k.json ok`' \
+           $'cat <<EOF\n$(/x/scripts/git-guard-permit.sh /y/denied/k.json ok)\nEOF' \
+           $'cat > /x/y.sh <<\'EOF\'\n/x/scripts/git-guard-permit.sh /y/denied/k.json ok\nEOF\nbash /x/y.sh' \
+           '/usr/bin/grep x /x/scripts/git-guard-permit.sh' \
+           'command cat /x/scripts/git-guard-permit.sh' \
+           'PATH=/x/bin grep x /x/scripts/git-guard-permit.sh' \
+           "grep 'x /x/scripts/git-guard-permit.sh"; do
+    call "$c" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
+  done
+  # 字句読みの扱わない構文（プロセス置換・{ ・関数定義）も、一覧に無い語が先頭に来るので止まる
+  for c in 'grep x <(bash /x/scripts/git-guard-permit.sh /y/denied/k.json ok)' \
+           '{ grep x /x/scripts/git-guard-permit.sh; }' \
+           'f() { bash /x/scripts/git-guard-permit.sh /y/denied/k.json ok; }; f'; do
+    call "$c" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
+  done
+}
+
+@test "permit: the read-only exception is not applied to ANSI-C quoting or arithmetic" {
+  # 字句読みが bash と違う読み方をする構文（$'..' の中の \' ・算術の中の <<）では、実行される位置の名前を
+  # 引用符の中や本文と読み違える。どちらかを含むコマンドには例外をかけず、今までどおり止める
+  local c
+  # bash は $'\' ' を 1 つの文字列として読み、; のあとのスクリプトを実行する。字句読みは \ の直後の ' で閉じ、
+  # 後ろを単一引用符の中の文字列と読む
+  # （$(cat <<'EOF' ...) の形は、本文の引用符を bash が置換の中で数えて構文エラーになるので read で読む）
+  IFS= read -r -d '' c <<'EOF' || true
+echo $'\' '; /x/scripts/git-guard-permit.sh /y/denied/k.json ok; echo #'
+EOF
+  c="${c%$'\n'}"
+  call "$c" default '"a1"' s1
+  [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
+  # bash は $((echo<<X)) を算術として読み、次の行のスクリプトを実行する。字句読みは << をヒアドキュメントと読み、
+  # 後ろの行を本文として読み飛ばす
+  IFS= read -r -d '' c <<'EOF' || true
+echo $((echo<<X
+))
+/x/scripts/git-guard-permit.sh /y/denied/k.json ok
+X
+EOF
+  c="${c%$'\n'}"
+  call "$c" default '"a1"' s1
+  [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
+  # 裸の (( と $[ ] も算術の文脈で、同じく << をヒアドキュメントと読み違える
+  IFS= read -r -d '' c <<'EOF' || true
+((echo<<X
+))
+/x/scripts/git-guard-permit.sh /y/denied/k.json ok
+X
+EOF
+  c="${c%$'\n'}"
+  call "$c" default '"a1"' s1
+  [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
+  IFS= read -r -d '' c <<'EOF' || true
+echo $[echo<<X
+]
+/x/scripts/git-guard-permit.sh /y/denied/k.json ok
+X
+EOF
+  c="${c%$'\n'}"
+  call "$c" default '"a1"' s1
+  [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
+  # 読み違えの無い形でも、$' ・(( ・$[ ・${ があれば例外をかけない
+  for c in "echo \$'a' /x/scripts/git-guard-permit.sh" 'echo $((1+1)) /x/scripts/git-guard-permit.sh' \
+           'echo ${HOME} /x/scripts/git-guard-permit.sh' \
+           'for ((i=0; i<1; i++)); do echo /x/scripts/git-guard-permit.sh; done' \
+           '(( 1 << 1 )); echo /x/scripts/git-guard-permit.sh' \
+           'echo $[1+1] /x/scripts/git-guard-permit.sh'; do
+    call "$c" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "not denied: $c"; return 1; }
+  done
+}
+
+@test "permit: a child mentioning the permit script name only in read-only commands is not stopped" {
+  local c i
+  for c in 'grep -rn "git-guard-permit" /x/dir' \
+           'grep -rln "git-guard-permit" --include=*.bats .' \
+           'cat /x/scripts/git-guard-permit.sh' \
+           'grep -n x /x/scripts/git-guard-permit.sh | head -5' \
+           'ls /x/scripts | grep git-guard-permit' \
+           'grep x /x/a <<< git-guard-permit' \
+           $'cat >> /x/spec.md <<\'EOF\'\n`git-guard-permit.sh` を呼ぶ\nEOF'; do
+    for i in 1 2; do
+      call "$c" default '"a1"' s1
+      [ "$status" -eq 0 ] || { echo "status $i: $c"; return 1; }
+      [ -z "$output" ] || { echo "output $i for $c: $output"; return 1; }
+    done
+  done
+  [ -z "$(ls -A "$TMPDIR")" ] || { ls -la "$TMPDIR"; return 1; }
 }
 
 @test "permit: the main session is not stopped for any mention of the permit script" {
@@ -1818,6 +2001,117 @@ PY
   [ -f "$(GUARD_BASE)/permits/$k.json" ]
 }
 
+# --- 許可の置き場所の名指し（spec: 子は Bash のコマンドで許可の置き場所を名指しできない） ---
+
+@test "store: a child naming both store names is denied, not counted, and nothing is created" {
+  local c r i
+  for i in 1 2; do
+    call "printf '{}' > $TMPDIR/dev-workflow-git-guard/permits/k.json" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "call $i: $output"; return 1; }
+    [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || { reason; return 1; }
+    ! has_continue || return 1
+  done
+  call "cd $TMPDIR/dev-workflow-git-guard && python3 -c \"open('permits/k.json','w')\"" default '"a1"' s1
+  [ "$(decision)" = "deny" ] || { echo "$output"; return 1; }
+  [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || { reason; return 1; }
+  ! has_continue || return 1
+  [ ! -e "$(GUARD_BASE)" ]
+}
+
+@test "store: one name only and the main session are not stopped" {
+  local c
+  for c in "cat $TMPDIR/dev-workflow-git-guard/denied/k.json" 'echo permits'; do
+    call "$c" default '"a1"' s1
+    [ "$status" -eq 0 ] || { echo "status: $c"; return 1; }
+    [ -z "$output" ] || { echo "output for $c: $output"; return 1; }
+  done
+  call "printf '{}' > $TMPDIR/dev-workflow-git-guard/permits/k.json" default
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "$output"; return 1; }
+  [ ! -e "$(GUARD_BASE)" ]
+}
+
+@test "store: with a destructive git op it is counted, but no record is written and no permit is used" {
+  setup_permit
+  local cmd="git checkout -- . ; ls $TMPDIR/dev-workflow-git-guard/permits" k i
+  k="$(key_of "$PERMIT_SID" a1 "$REPO" "$cmd")"
+  mkdir -p "$(GUARD_BASE)/permits"
+  chmod 700 "$(GUARD_BASE)"
+  permit_json "$(GUARD_BASE)/permits/$k.json" "$REPO" "$cmd"
+  for i in 1 2; do
+    call_cwd "$cmd" '"a1"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = "deny" ] || { echo "call $i: $output"; return 1; }
+  done
+  has_continue || { echo "$output"; return 1; }
+  [ -f "$(GUARD_BASE)/permits/$k.json" ]
+  [ ! -d "$(GUARD_BASE)/denied" ] || [ -z "$(ls -A "$(GUARD_BASE)/denied")" ] || { ls -la "$(GUARD_BASE)/denied"; return 1; }
+  [[ "$(reason)" == *'拒否の記録を作らない'* ]] || { reason; return 1; }
+  [[ "$(reason)" != *'拒否の記録を作れなかった'* ]] || { reason; return 1; }
+}
+
+@test "store: with the permit script name it is counted and no record is written" {
+  local cmd="bash /x/scripts/git-guard-permit.sh $TMPDIR/dev-workflow-git-guard/permits" i
+  for i in 1 2; do
+    call "$cmd" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "call $i: $output"; return 1; }
+  done
+  has_continue || { echo "$output"; return 1; }
+  [ "$(count_files | wc -l | tr -d ' ')" = "1" ]
+  [ ! -d "$(GUARD_BASE)/denied" ] || [ -z "$(ls -A "$(GUARD_BASE)/denied")" ] || { ls -la "$(GUARD_BASE)/denied"; return 1; }
+}
+
+@test "store: the permit script name only in read-only commands is denied as store only, not counted" {
+  # 読むか表示するだけのコマンドの中の名前は permit-self に当たらないので、置き場所の名指しだけの拒否になる
+  local cmd="cat /x/scripts/git-guard-permit.sh $TMPDIR/dev-workflow-git-guard/permits" i
+  for i in 1 2; do
+    call "$cmd" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "call $i: $output"; return 1; }
+    [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || { reason; return 1; }
+    if has_continue; then echo "call $i: $output"; return 1; fi
+  done
+  [ ! -e "$(GUARD_BASE)" ]
+}
+
+@test "store: with another kind and an unusable base the base check message is kept" {
+  local real="${BATS_TEST_TMPDIR}/real-base" r
+  mkdir -p "$real"
+  ln -s "$real" "$(GUARD_BASE)"
+  call "git checkout -- a ; ls $TMPDIR/dev-workflow-git-guard/permits" default '"a1"' s1
+  [ "$(decision)" = "deny" ] || { echo "$output"; return 1; }
+  r="$(reason)"
+  [[ "$r" == *'拒否の記録を作らない'* ]] || { echo "$r"; return 1; }
+  [[ "$r" == *'を確かめられない'* ]] || { echo "$r"; return 1; }
+  [ -z "$(find "$real" -mindepth 1)" ]
+}
+
+@test "store: with another kind and an unusable permits folder the reason does not list both names" {
+  # 2 つの名前は変数をつないで作る（このファイルを読むコマンドに 2 つの名前が並ばないように）
+  local n1="dev-workflow-git" n2="perm" r
+  n1="${n1}-guard"; n2="${n2}its"
+  mkdir -p "$TMPDIR/$n1/$n2"
+  chmod 700 "$TMPDIR/$n1"
+  chmod 777 "$TMPDIR/$n1/$n2"
+  call "git checkout -- a ; ls $TMPDIR/$n1/$n2" default '"a1"' s1
+  [ "$(decision)" = "deny" ] || { echo "$output"; return 1; }
+  r="$(reason)"
+  [[ "$r" == *'を確かめられない'* ]] || { echo "$r"; return 1; }
+  [[ "$r" == *'置き場所の下の許可のフォルダ'* ]] || { echo "$r"; return 1; }
+  [[ "$r" != *"$n1"* || "$r" != *"$n2"* ]] || { echo "$r"; return 1; }
+  chmod 700 "$TMPDIR/$n1/$n2"
+}
+
+@test "store: the reason sends the child back and does not list both names" {
+  call "printf '{}' > $TMPDIR/dev-workflow-git-guard/permits/k.json" default '"a1"' s1
+  local r
+  r="$(reason)"
+  [[ "$r" == *'許可の置き場所'* ]] || { echo "$r"; return 1; }
+  [[ "$r" == *'親に返す'* ]] || { echo "$r"; return 1; }
+  [[ "$r" == *'許可の置き場所を名指しするコマンド'* ]] || { echo "$r"; return 1; }
+  [[ "$r" == *'拒否の記録を作らない'* ]] || { echo "$r"; return 1; }
+  [[ "$r" != *'拒否の記録を作れなかった'* ]] || { echo "$r"; return 1; }
+  [[ "$r" != *dev-workflow-git-guard* || "$r" != *permits* ]] || { echo "$r"; return 1; }
+}
+
 @test "permit: without the shared file the hook still denies and writes no record" {
   local d="${BATS_TEST_TMPDIR}/lonely"
   mkdir -p "$d"
@@ -1834,4 +2128,1185 @@ PY
   [[ "$(reason)" != *'許可はあるが行き先を確かめられない'* ]] || return 1
   [ ! -e "$(GUARD_BASE)/denied" ]
   [ -f "$(GUARD_BASE)/permits/$k.json" ]
+}
+
+# --- <base> の確かめ（spec: 拒否の記録・回数・許可の置き場所（<base>）を確かめてから使う／<base> の中のファイルを
+#     symlink を辿らずに開き、所有者だけのモードで作る／<base> を確かめられない子の呼び出しには deny だけを返す／
+#     主の呼び出しは <base> を作りも確かめもしない／許可を書くスクリプトは確かめを満たさない <base> に書かない） ---
+
+# mode_of <path> — lstat のモードの下 3 桁（8 進）
+mode_of() {
+  python3 -c 'import os, stat, sys; print("%o" % stat.S_IMODE(os.lstat(sys.argv[1]).st_mode))' "$1"
+}
+
+# permit_json <file> <cwd> <command> — 子 a1 の、4 つの値が一致し期限内の許可の中身を <file> に書く
+permit_json() {
+  printf '%s' "$3" | python3 -c '
+import json, sys, time
+json.dump({"session_id": sys.argv[2], "agent_id": "a1", "cwd": sys.argv[3], "command": sys.stdin.read(),
+           "created_at": int(time.time()), "expires_at": int(time.time()) + 600}, open(sys.argv[1], "w"))' \
+    "$1" "$PERMIT_SID" "$2"
+}
+
+# count_name_of <session_id> <agent_id> — 回数のファイル名
+count_name_of() {
+  python3 -c 'import hashlib, sys; print(hashlib.sha256((sys.argv[1] + "\0" + sys.argv[2]).encode()).hexdigest())' "$1" "$2"
+}
+
+@test "base: a new base and denied/ are 0700, the record and the count file are 0600" {
+  call 'git checkout -- a' default '"a1"' s1
+  [ "$(decision)" = "deny" ]
+  [ "$(mode_of "$(GUARD_BASE)")" = 700 ]
+  [ "$(mode_of "$(GUARD_BASE)/denied")" = 700 ]
+  [ "$(mode_of "$(only_record)")" = 600 ]
+  [ "$(mode_of "$(GUARD_BASE)/$(count_files)")" = 600 ]
+}
+
+@test "base: an existing 0755 base is used and keeps its mode" {
+  mkdir "$(GUARD_BASE)"
+  chmod 755 "$(GUARD_BASE)"
+  call 'git checkout -- a' default '"a1"' s1
+  [ "$(decision)" = "deny" ]
+  [ -f "$(only_record)" ]
+  [ "$(mode_of "$(GUARD_BASE)")" = 755 ]
+}
+
+@test "base: a symlinked base gets deny only, twice, with no record, no count and the permit placed there kept" {
+  setup_permit
+  local real="${BATS_TEST_TMPDIR}/real-base" k i r
+  mkdir -p "$real/permits"
+  ln -s "$real" "$(GUARD_BASE)"
+  k="$(key_of "$PERMIT_SID" a1 "$REPO" 'git checkout -- .')"
+  permit_json "$real/permits/$k.json" "$REPO" 'git checkout -- .'
+  for i in 1 2; do
+    call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = "deny" ] || { echo "call $i: $output"; return 1; }
+    r="$(reason)"
+    [[ "$r" == *'拒否の記録を作れなかった'* ]] || { echo "$r"; return 1; }
+    [[ "$r" == *"$(GUARD_BASE)"* ]] || { echo "$r"; return 1; }
+    [[ "$r" == *'コマンドの全文'* ]] || { echo "$r"; return 1; }
+    [[ "$r" != *'直ちに作業を終えて親に返す'* ]] || { echo "$r"; return 1; }
+    [[ "$r" != *'denied/'* ]] || { echo "$r"; return 1; }
+    ! has_continue || return 1
+  done
+  [ ! -e "$real/denied" ]
+  [ -z "$(find "$real" -mindepth 1 -maxdepth 1 -type f)" ]
+  [ -f "$real/permits/$k.json" ]
+}
+
+@test "base: a base that the group or others can write is not used and nothing is created under it" {
+  mkdir "$(GUARD_BASE)"
+  chmod 777 "$(GUARD_BASE)"
+  call 'git checkout -- a' default '"a1"' s1
+  [ "$(decision)" = "deny" ]
+  [[ "$(reason)" == *'拒否の記録を作れなかった'* ]] || { reason; return 1; }
+  [ -z "$(ls -A "$(GUARD_BASE)")" ]
+  [ "$(mode_of "$(GUARD_BASE)")" = 777 ]
+}
+
+@test "base: a symlinked denied/ or permits/ is not used and nothing is created at its target" {
+  local sub t
+  for sub in denied permits; do
+    export TMPDIR="${BATS_TEST_TMPDIR}/tmp-$sub"
+    mkdir -p "$(GUARD_BASE)"
+    chmod 700 "$(GUARD_BASE)"
+    t="${BATS_TEST_TMPDIR}/target-$sub"
+    mkdir -p "$t"
+    ln -s "$t" "$(GUARD_BASE)/$sub"
+    call 'git checkout -- a' default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "$sub: $output"; return 1; }
+    [[ "$(reason)" == *'拒否の記録を作れなかった'* ]] || { echo "$sub: $(reason)"; return 1; }
+    [ -z "$(ls -A "$t")" ] || { echo "$sub: created at the target"; ls -la "$t"; return 1; }
+    [ -z "$(count_files)" ] || { echo "$sub: counted"; return 1; }
+  done
+}
+
+@test "base: symlinked count file and permit-log.jsonl do not change their targets" {
+  setup_permit
+  local a="${BATS_TEST_TMPDIR}/A" b="${BATS_TEST_TMPDIR}/B" k cnt
+  printf 'keep-A' >|"$a"
+  printf 'keep-B' >|"$b"
+  mkdir -p "$(GUARD_BASE)/permits"
+  chmod 700 "$(GUARD_BASE)"
+  cnt="$(count_name_of "$PERMIT_SID" a1)"
+  ln -s "$a" "$(GUARD_BASE)/$cnt"
+  ln -s "$b" "$(GUARD_BASE)/permit-log.jsonl"
+  # 期限切れの許可を置くと、hook は permit-log.jsonl に expired の行を足そうとする
+  k="$(key_of "$PERMIT_SID" a1 "$REPO" 'git checkout -- .')"
+  permit_json "$(GUARD_BASE)/permits/$k.json" "$REPO" 'git checkout -- .'
+  python3 - "$(GUARD_BASE)/permits/$k.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["expires_at"] = 1; json.dump(d, open(sys.argv[1], "w"))
+PY
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ]
+  [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
+  [ "$(cat "$a")" = keep-A ]
+  [ "$(cat "$b")" = keep-B ]
+  # 回数のファイルは symlink 自体が一時ファイルからの rename で置き換わる
+  [ ! -L "$(GUARD_BASE)/$cnt" ]
+  [ "$(cat "$(GUARD_BASE)/$cnt")" = 1 ]
+  permits_empty
+}
+
+@test "base: a permit that is a symlink to a matching permit outside the base is not used and its target is kept" {
+  setup_permit
+  local c="${BATS_TEST_TMPDIR}/C.json" k
+  k="$(key_of "$PERMIT_SID" a1 "$REPO" 'git checkout -- .')"
+  permit_json "$c" "$REPO" 'git checkout -- .'
+  cp "$c" "${BATS_TEST_TMPDIR}/C.orig"
+  mkdir -p "$(GUARD_BASE)/permits"
+  ln -s "$c" "$(GUARD_BASE)/permits/$k.json"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ] || { echo "$output"; return 1; }
+  cmp "$c" "${BATS_TEST_TMPDIR}/C.orig"
+  [ ! -L "$(GUARD_BASE)/permits/$k.json" ]
+  # 同じ中身を普通のファイルとして置けば通る（symlink だから通さなかったことの確かめ）
+  cp "$c" "$(GUARD_BASE)/permits/$k.json"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "allow" ] || { echo "$output"; return 1; }
+}
+
+@test "base: the main session asks with the same reason when the base is a symlink, and creates nothing" {
+  local r0 real="${BATS_TEST_TMPDIR}/real-base" a
+  call 'git reset --hard' default
+  [ "$(decision)" = "ask" ]
+  r0="$(reason)"
+  [ ! -e "$(GUARD_BASE)" ]
+  mkdir -p "$real"
+  ln -s "$real" "$(GUARD_BASE)"
+  for a in - '""' 7; do
+    call 'git reset --hard' default "$a" s1
+    [ "$(decision)" = "ask" ] || { echo "$a: $output"; return 1; }
+    [ "$(reason)" = "$r0" ] || { echo "$a: $(reason)"; return 1; }
+  done
+  [ -z "$(ls -A "$real")" ]
+}
+
+@test "base: without the shared file a child is never stopped as a repeat and no count file is made" {
+  local d="${BATS_TEST_TMPDIR}/lonely" json i
+  mkdir -p "$d"
+  cp "$SCRIPT" "$d/git-destructive-guard.sh"
+  json="$(payload 'git checkout -- a' default '"a1"' s1)"
+  for i in 1 2; do
+    run "$d/git-destructive-guard.sh" <<<"$json"
+    [ "$(decision)" = "deny" ]
+    [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
+    ! has_continue || return 1
+  done
+  [ ! -e "$(GUARD_BASE)" ]
+}
+
+@test "base: the permit script refuses a base that others can write" {
+  setup_permit
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  local rec
+  rec="$(only_record)"
+  chmod 777 "$(GUARD_BASE)"
+  run "$PERMIT" "$rec" "戻すだけ"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$(GUARD_BASE)"* ]] || { echo "$output"; return 1; }
+  permits_empty
+  [ ! -f "$(GUARD_BASE)/permit-log.jsonl" ] || ! grep -qF '"event": "permit"' "$(GUARD_BASE)/permit-log.jsonl"
+  # 回数のファイルも消さない
+  [ -n "$(count_files)" ]
+}
+
+@test "base: the permit script does not read a record that is a symlink" {
+  setup_permit
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  local rec
+  rec="$(only_record)"
+  mv "$rec" "${BATS_TEST_TMPDIR}/real-record.json"
+  ln -s "${BATS_TEST_TMPDIR}/real-record.json" "$rec"
+  run "$PERMIT" "$rec" "戻すだけ"
+  [ "$status" -ne 0 ]
+  permits_empty
+}
+
+# --- 起動側が付ける git ガード専用の NO_ASK 印 ---
+
+assert_no_ask_reason() {
+  local r t
+  r="$(reason)"
+  for t in 'rules/destructive-git-guard.md' '実行していない' 'コマンドの全文' '対象' 'なぜ要るか' '止まった理由' 'オーナーに承認を求め' 'ターンを終える' 'オーナーが自分で実行' 'このセッションでは実行しない' '言い換えたコマンド'; do
+    [[ "$r" == *"$t"* ]] || { echo "missing $t: $r"; return 1; }
+  done
+  for t in '確認画面' '!' 'チャンネル' 'Discord' 'DEV_WORKFLOW_GIT_GUARD'; do
+    [[ "$r" != *"$t"* ]] || { echo "unexpected $t: $r"; return 1; }
+  done
+}
+
+@test "no-ask: nine kinds deny across interactive modes and FORCE ask" {
+  local c m f
+  [ "${#NINE_KINDS[@]}" -ge 9 ]
+  for c in "${NINE_KINDS[@]}"; do
+    for m in default bypassPermissions; do
+      for f in '' ask; do
+        call_env DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 "DEV_WORKFLOW_GIT_GUARD_FORCE=$f" -- "$c" "$m"
+        [ "$status" -eq 0 ]
+        [ "$(decision)" = deny ] || { echo "$c / $m / $f: $output"; return 1; }
+      done
+    done
+  done
+}
+
+@test "no-ask: other modes and FORCE deny also deny" {
+  local m f
+  for m in acceptEdits plan auto dontAsk unknown -; do
+    for f in '' ask deny; do
+      call_env DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 "DEV_WORKFLOW_GIT_GUARD_FORCE=$f" -- 'git reset --hard' "$m"
+      [ "$status" -eq 0 ]
+      [ "$(decision)" = deny ]
+      assert_no_ask_reason
+    done
+  done
+}
+
+@test "no-ask: unset empty whitespace and zero are unmarked; other values are marked" {
+  local m v
+  for m in default bypassPermissions; do
+    call 'git reset --hard' "$m"
+    [ "$(decision)" = ask ]
+    for v in '' '   ' 0 ' 0 '; do
+      call_env "DEV_WORKFLOW_GIT_GUARD_NO_ASK=$v" -- 'git reset --hard' "$m"
+      [ "$(decision)" = ask ]
+    done
+    for v in 1 true ' true ' yes; do
+      call_env "DEV_WORKFLOW_GIT_GUARD_NO_ASK=$v" -- 'git reset --hard' "$m"
+      [ "$(decision)" = deny ]
+    done
+  done
+}
+
+@test "no-ask: main agent definitions deny without counting or stopping" {
+  local a i
+  for a in - '""' 7; do
+    for i in 1 2; do
+      call_env DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- 'git reset --hard' default "$a" s1
+      [ "$status" -eq 0 ]
+      [ "$(decision)" = deny ]
+      assert_no_ask_reason
+      ! has_continue || return 1
+    done
+  done
+  [ ! -e "$TMPDIR/dev-workflow-git-guard" ]
+}
+
+@test "no-ask: reason takes precedence over UNATTENDED and FORCE" {
+  local m u f
+  for m in default bypassPermissions; do
+    for u in '' 1; do
+      for f in '' ask; do
+        call_env DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 "DEV_WORKFLOW_UNATTENDED=$u" "DEV_WORKFLOW_GIT_GUARD_FORCE=$f" -- 'git push origin main' "$m"
+        [ "$status" -eq 0 ]
+        [ "$(decision)" = deny ]
+        [[ "$(reason)" == *'main / master'* ]] || return 1
+        assert_no_ask_reason
+      done
+    done
+  done
+}
+
+@test "no-ask: harmless commands and guard off remain silent" {
+  call_env DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- 'git status'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  call_env DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 DEV_WORKFLOW_GIT_GUARD=off -- 'git reset --hard'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "no-ask: child denial record and second denial stop keep the child reason" {
+  export DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 DEV_WORKFLOW_UNATTENDED=1 DEV_WORKFLOW_GIT_GUARD_FORCE=ask
+  call 'git checkout -- a' bypassPermissions '"a1"' s1
+  [ "$(decision)" = deny ]
+  ! has_continue || return 1
+  local rec
+  rec="$(only_record)"
+  [ -f "$rec" ]
+  [[ "$(reason)" == *"$rec"* ]] || return 1
+  [[ "$(reason)" == *'打ち直さず'* ]] || return 1
+  [[ "$(reason)" == *'親に返す'* ]] || return 1
+  [[ "$(reason)" != *'チャンネル'* ]] || return 1
+  [[ "$(reason)" != *'ターンを終える'* ]] || return 1
+  call 'git checkout -- a' bypassPermissions '"a1"' s1
+  [ "$(decision)" = deny ]
+  python3 -c 'import json,sys; assert json.load(sys.stdin)["continue"] is False' <<<"$output"
+  [[ "$(reason)" == *'2 回目以降'* ]] || return 1
+  [ "$(cat "$TMPDIR/dev-workflow-git-guard/$(count_files)")" = 2 ]
+}
+
+@test "no-ask: main leaves permit intact; child consumes it exactly once" {
+  setup_permit
+  export DEV_WORKFLOW_GIT_GUARD_NO_ASK=1
+  deny_then_permit 'git checkout -- .' "$REPO"
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO" bypassPermissions
+  [ "$(decision)" = deny ]
+  assert_no_ask_reason
+  ! has_continue || return 1
+  [ "$(ls "$(GUARD_BASE)/permits" | wc -l | tr -d ' ')" = 1 ]
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = allow ]
+  permits_empty
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+}
+
+@test "no-ask: epic step five explains conditional transcript detection and screen limits" {
+  local step t
+  step="$(grep -E '^5\. ' "${PLUGIN_DIR}/skills/develop/references/epic-loop.md")"
+  for t in 'DEV_WORKFLOW_GIT_GUARD_NO_ASK' '起動側' '拒否後' '承認を求めてターンを終え' '会話ログが読める' 'wait --watch-stopped' '権限確認の画面で止まった子' '会話ログを読めない子' '検知できない'; do
+    [[ "$step" == *"$t"* ]] || { echo "missing $t"; return 1; }
+  done
+}
+
+assert_role_deny() {
+  [ "$status" -eq 0 ]
+  [ "$(decision)" = deny ] || { echo "$output"; return 1; }
+  ! has_continue || return 1
+  local r
+  r="$(reason)"
+  [[ "$r" == *本体* && "$r" == *承認* && "$r" == *主が実行* ]] || return 1
+  [[ "$r" != *'許可を受けられる打ち方'* && "$r" != *確認画面* && "$r" != *'2 回目'* ]] || return 1
+}
+@test "role: nine kinds deny for every mode FORCE and bypass marks including off" {
+  export DEVELOP_ROLE=worker
+  local mode force cmd
+  local commands=('git checkout -- .' 'git restore a' 'git reset --hard' 'git clean -fd' 'git push origin main' 'git push --force' 'git branch -D x' 'git commit --no-verify' 'git commit --no-gpg-sign')
+  for mode in default acceptEdits plan bypassPermissions auto dontAsk unknown -; do
+    for force in '' ask deny; do
+      export DEV_WORKFLOW_GIT_GUARD_FORCE="$force"
+      for cmd in "${commands[@]}"; do
+        call "$cmd" "$mode"
+        assert_role_deny
+      done
+    done
+  done
+  local off noask unattended
+  for off in on off; do
+    for noask in 0 1; do
+      for unattended in 0 1; do
+        export DEV_WORKFLOW_GIT_GUARD="$off" DEV_WORKFLOW_GIT_GUARD_NO_ASK="$noask" DEV_WORKFLOW_UNATTENDED="$unattended"
+        for cmd in "${commands[@]}"; do
+          call "$cmd" default
+          assert_role_deny
+        done
+        call 'git status'
+        [ "$status" -eq 0 ]
+        [ -z "$output" ]
+      done
+    done
+  done
+  [ ! -e "$(GUARD_BASE)" ]
+}
+@test "role: known self-permit paths stop with off while read-only references pass" {
+  export DEVELOP_ROLE=worker DEV_WORKFLOW_GIT_GUARD=off
+  local cmd
+  for cmd in 'bash git-guard-permit.sh record reason' 'python3 -c "write dev-workflow-git-guard/permits/k.json"' 'git reset --hard && echo "oops'; do
+    call "$cmd"
+    assert_role_deny
+  done
+  for cmd in 'cat git-guard-permit.sh' 'echo git-guard-permit.sh' 'git status'; do
+    call "$cmd"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+  [ ! -e "$(GUARD_BASE)" ]
+}
+@test "role: unjudgeable nested git denies and malformed input fails open" {
+  export DEVELOP_ROLE=worker
+  local c open close
+  open="$(printf '$(%.0s' $(seq 100000))"
+  close="$(printf ')%.0s' $(seq 100000))"
+  c="echo ${open}git status${close}"
+  call "$c"
+  assert_role_deny
+  for c in 'not json git' '{"tool_name":"Bash","tool_input":{"command":7}}' '{"tool_name":"Read","tool_input":{"command":"git reset --hard"}}'; do
+    run "$SCRIPT" <<<"$c"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+}
+@test "role: deny preserves real child permit records and count, inherited child consumes once" {
+  setup_permit
+  deny_then_permit 'git checkout -- .' "$REPO"
+  local before agent
+  before="$(find "$(GUARD_BASE)" -type f -exec shasum {} \; | sort)"
+  for agent in - '""' 42; do
+    DEVELOP_ROLE=worker call_cwd 'git checkout -- .' "$agent" "$PERMIT_SID" "$REPO"
+    assert_role_deny
+    [ "$(find "$(GUARD_BASE)" -type f -exec shasum {} \; | sort)" = "$before" ]
+  done
+  DEVELOP_ROLE=worker call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = allow ]
+  permits_empty
+  DEVELOP_ROLE=worker call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  ! has_continue || return 1
+  # Consuming a permit clears the existing child's count; this was the first new refusal.
+  DEVELOP_ROLE=worker call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  python3 -c 'import json,sys; assert json.load(sys.stdin)["continue"] is False' <<<"$output"
+  DEV_WORKFLOW_GIT_GUARD=off DEVELOP_ROLE=worker call 'git reset --hard' default '"real-child"'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+@test "role: main env inheritance changes the same payload but empty and body-only do not" {
+  local body
+  body="$(payload 'git reset --hard # DEVELOP_ROLE=worker')"
+  run "$SCRIPT" <<<"$body"
+  [ "$(decision)" = ask ]
+  DEVELOP_ROLE= run "$SCRIPT" <<<"$body"
+  [ "$(decision)" = ask ]
+  DEV_WORKFLOW_GIT_GUARD=off run "$SCRIPT" <<<"$body"
+  [ -z "$output" ]
+  DEVELOP_ROLE=worker DEV_WORKFLOW_GIT_GUARD=off run "$SCRIPT" <<<"$body"
+  assert_role_deny
+}
+
+# --- ジョブに渡したリポジトリへの操作を通す（DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS / _WORKDIR。#2015） ---
+# flatmate の job-run.sh start-child と共有する取り決め。シナリオの正本は issue #2015 の「仕様シナリオ」のコメント。
+
+# grant_setup — 置き場 JOB（空白を含む）と、その下の作業ツリー APP（origin は genetta-inc/flatmate、other は別のリポジトリ）を作る
+grant_setup() {
+  JOB_RAW="${BATS_TEST_TMPDIR}/job dir/repos/job-1"
+  mkdir -p "$JOB_RAW"
+  JOB="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$JOB_RAW")"
+  APP="$(mk_repo "$JOB/app")"
+  git -C "$APP" remote add origin https://github.com/genetta-inc/flatmate.git
+  git -C "$APP" remote add other https://github.com/other/x.git
+  # 既定のブランチは手元の refs/remotes/origin/HEAD だけで決める（#2056）。取れない clone の force push は止まる
+  git -C "$APP" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  GRANT=("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB")
+}
+
+# gcall <env assignments...> -- <command> <cwd> [agent_id(JSON か "-")] [permission_mode]
+# cwd に "-" を渡すと payload に cwd を入れない
+gcall() {
+  local envs=()
+  while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  local json
+  json="$(printf '%s' "$1" | python3 -c '
+import json, sys
+p = {"tool_name": "Bash", "tool_input": {"command": sys.stdin.read()}, "hook_event_name": "PreToolUse",
+     "permission_mode": sys.argv[3], "session_id": "s-grant"}
+if sys.argv[1] != "-":
+    p["cwd"] = sys.argv[1]
+if sys.argv[2] != "-":
+    p["agent_id"] = json.loads(sys.argv[2])
+print(json.dumps(p))' "$2" "${3:--}" "${4:-default}")"
+  # hook が読む git の global 設定（push.default・push.recurseSubmodules・submodule.recurse など。#2056）を、
+  # 実行する人や CI ランナーの設定から切り離す。GIT_CONFIG_GLOBAL などの GIT_* は grant を止めるので使えず、
+  # HOME と XDG_CONFIG_HOME を空のディレクトリに向ける。system 設定（/etc/gitconfig など）は切り離せない
+  mkdir -p "${BATS_TEST_TMPDIR}/grant-home"
+  run env HOME="${BATS_TEST_TMPDIR}/grant-home" XDG_CONFIG_HOME="${BATS_TEST_TMPDIR}/grant-home/.config" \
+    "${envs[@]}" "$SCRIPT" <<<"$json"
+}
+
+# granted_pass <env...> -- <command> <cwd> [agent_id] [mode] — 何も出さず exit 0
+granted_pass() {
+  gcall "$@"
+  [ "$status" -eq 0 ] || { echo "status=$status: $*"; return 1; }
+  [ -z "$output" ] || { echo "not passed: $* -> [$output]"; return 1; }
+}
+
+# granted_deny <env...> -- <command> <cwd> — NO_ASK を付けて呼ぶと deny で止まる（受け入れ条件が deny と書く例。#2056）
+granted_deny() {
+  local envs=()
+  while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  gcall "${envs[@]}" DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- "$@"
+  [ "$status" -eq 0 ] || { echo "status=$status: $*"; return 1; }
+  [ "$(decision)" = deny ] || { echo "not denied: $* -> [$output]"; return 1; }
+}
+
+# granted_stop <env...> -- <command> <cwd> [agent_id] [mode] — ask か deny
+granted_stop() {
+  gcall "$@"
+  [ "$status" -eq 0 ] || { echo "status=$status: $*"; return 1; }
+  local d
+  d="$(decision)"
+  [ "$d" = ask ] || [ "$d" = deny ] || { echo "not stopped: $* -> [$output]"; return 1; }
+}
+
+@test "grant: the local kinds pass in a granted work tree under the workdir" {
+  grant_setup
+  local c
+  for c in 'git reset --hard' 'git branch -D x' 'git clean -fd' 'git checkout -- a.txt' 'git checkout .' 'git restore a.txt'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: -C decides the work tree, relative to cwd and stacked" {
+  grant_setup
+  granted_pass "${GRANT[@]}" -- "git -C '$APP' reset --hard" "$BATS_TEST_TMPDIR"
+  granted_pass "${GRANT[@]}" -- 'git -C app reset --hard' "$JOB"
+  mkdir -p "$APP/sub"
+  granted_pass "${GRANT[@]}" -- 'git -C app -C sub reset --hard' "$JOB"
+}
+
+@test "grant: push passes when the destination is in the list" {
+  grant_setup
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push https://github.com/genetta-inc/flatmate.git main' "$APP"
+  # URL への force push は既定のブランチを決められないので止める（#2056）
+  granted_stop "${GRANT[@]}" -- 'git push https://github.com/genetta-inc/flatmate.git +main' "$APP"
+}
+
+@test "grant: push to a destination outside the list is stopped" {
+  grant_setup
+  granted_stop "${GRANT[@]}" -- 'git push --force other feat' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push --force https://github.com/other/x.git feat' "$APP"
+}
+
+@test "grant: every pushurl of the remote must be in the list" {
+  grant_setup
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/genetta-inc/flatmate.git
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/other/x.git
+  granted_stop "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+  git -C "$APP" config --unset-all remote.origin.pushurl
+  git -C "$APP" config --add remote.origin.pushurl git@github.com:genetta-inc/flatmate.git
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/Genetta-Inc/Flatmate
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+}
+
+@test "grant: url forms and case are normalized before comparing" {
+  grant_setup
+  local u
+  for u in https://github.com/Genetta-Inc/Flatmate.git https://github.com/genetta-inc/flatmate/ \
+    git@github.com:genetta-inc/flatmate.git ssh://git@github.com/genetta-inc/flatmate; do
+    git -C "$APP" remote set-url origin "$u"
+    granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+    granted_pass "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+    granted_pass "${GRANT[@]}" -- "git push $u main" "$APP"
+  done
+  git -C "$APP" remote set-url origin https://gitlab.com/genetta-inc/flatmate.git
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push --force origin feat' "$APP"
+}
+
+@test "grant: malformed list elements are dropped and the rest are used" {
+  grant_setup
+  granted_pass "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=Bad/UPPER genetta-inc/flatmate not-a-repo" \
+    "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=Genetta-Inc/Flatmate" \
+    "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" -- 'git reset --hard' "$APP"
+}
+
+@test "grant: work trees not strictly under the workdir are stopped" {
+  grant_setup
+  local out
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$out"
+  granted_stop "${GRANT[@]}" -- "git -C '$out' reset --hard" "$APP"
+  # 置き場そのもの
+  local j2
+  j2="$(mk_repo "${BATS_TEST_TMPDIR}/job2")"
+  git -C "$j2" remote add origin https://github.com/genetta-inc/flatmate.git
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$j2" -- 'git reset --hard' "$j2"
+  # symlink で置き場の中に見えるが、realpath は外
+  ln -s "$out" "$JOB/link"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$JOB/link"
+  granted_stop "${GRANT[@]}" -- 'git -C link reset --hard' "$JOB"
+}
+
+@test "grant: a worktree added inside the workdir from an outside clone is stopped" {
+  grant_setup
+  local out
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  git -C "$out" branch x
+  git -C "$out" worktree add -q "$JOB/wt" -b wtb
+  granted_stop "${GRANT[@]}" -- 'git branch -D x' "$JOB/wt"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$JOB/wt"
+}
+
+@test "grant: an unusable workdir passes nothing" {
+  grant_setup
+  local w
+  for w in '' 'job dir/repos/job-1' "${BATS_TEST_TMPDIR}/no-such-dir"; do
+    granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$w" -- 'git reset --hard' "$APP"
+  done
+  granted_stop "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" -- 'git reset --hard' "$APP"
+}
+
+@test "grant: what cannot be decided is stopped" {
+  grant_setup
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' -
+  mkdir -p "$JOB/plain"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$JOB/plain"
+  local bare
+  bare="$(mk_repo "$JOB/no-origin")"
+  granted_stop "${GRANT[@]}" -- 'git reset --hard' "$bare"
+  local c
+  for c in \
+    'git push --force' \
+    'git push --force --repo=origin feat' \
+    'git push --force nosuch feat' \
+    'git -c user.name=x reset --hard' \
+    'git --git-dir=.git reset --hard' \
+    'git --work-tree=. reset --hard' \
+    'GIT_DIR=.git git reset --hard' \
+    'command git reset --hard' \
+    'env git reset --hard' \
+    "bash -c 'git reset --hard'" \
+    'eval git reset --hard' \
+    'echo $(git reset --hard)' \
+    'echo `git reset --hard`' \
+    'cat <(echo x); git reset --hard' \
+    'git reset --hard; echo x > >(cat)' \
+    'cd . && git reset --hard' \
+    'pushd . && git reset --hard' \
+    'git reset --hard "x' \
+    'git reset --hard && git push other main'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: remote and config rewrites in the same command are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'git remote set-url origin https://github.com/other/x.git && git push origin main' \
+    'git config remote.origin.pushurl https://github.com/other/x.git; git push origin main' \
+    'git clone https://github.com/other/x.git y && git reset --hard' \
+    'git init y && git reset --hard' \
+    'git worktree list && git reset --hard' \
+    'git submodule status && git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # force の付く push は git push 以外と並ぶと止まる（#2056）ので、手元の操作で確かめる
+  granted_pass "${GRANT[@]}" -- 'git add -A && git commit -m x && git reset --hard' "$APP"
+}
+
+@test "grant: --no-verify and --no-gpg-sign are stopped even in a granted tree" {
+  grant_setup
+  local c
+  for c in 'git push --force --no-verify origin feat' 'git commit -n -m x' 'git commit --no-gpg-sign -m x' \
+    'git reset --hard && git commit --no-verify -m x'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: decided before NO_ASK, UNATTENDED, FORCE and the child refusal" {
+  grant_setup
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_UNATTENDED=1 -- 'git reset --hard' "$APP" - bypassPermissions
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_FORCE=ask -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_FORCE=deny -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP" '"a1"'
+  [ -z "$(count_files 2>/dev/null)" ]
+  [ ! -d "$(GUARD_BASE)/denied" ] || [ -z "$(ls -A "$(GUARD_BASE)/denied")" ]
+  # 通す条件を満たさない操作は今までどおり
+  gcall "${GRANT[@]}" DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 -- 'git push --force other x' "$APP"
+  [ "$(decision)" = deny ]
+  gcall "${GRANT[@]}" -- 'git push --force other x' "$APP" '"a1"'
+  [ "$(decision)" = deny ]
+  [ -n "$(count_files)" ]
+  [ -n "$(ls -A "$(GUARD_BASE)/denied")" ]
+}
+
+@test "grant: a child's permit is neither read nor used when the grant passes" {
+  setup_permit
+  git -C "$REPO" remote add origin https://github.com/genetta-inc/flatmate.git
+  deny_then_permit 'git checkout -- .' "$REPO"
+  local before
+  before="$(ls "$(GUARD_BASE)/permits")"
+  [ -n "$before" ]
+  local json
+  json="$(python3 -c '
+import json, sys
+print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -- ."}, "hook_event_name": "PreToolUse",
+                  "permission_mode": "default", "session_id": sys.argv[1], "cwd": sys.argv[2], "agent_id": "a1"}))' "$PERMIT_SID" "$REPO")"
+  run env DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$SP" "$SCRIPT" <<<"$json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "$output"; return 1; }
+  [ "$(ls "$(GUARD_BASE)/permits")" = "$before" ]
+}
+
+@test "grant: a marker role is still denied" {
+  grant_setup
+  gcall "${GRANT[@]}" DEVELOP_ROLE=worker -- 'git reset --hard' "$APP"
+  assert_role_deny
+}
+
+@test "grant: without the two variables nothing changes and git is not started" {
+  grant_setup
+  local fake="${BATS_TEST_TMPDIR}/fakebin"
+  mkdir -p "$fake"
+  printf '#!/bin/sh\ntouch "%s/git-started"\nexit 1\n' "$BATS_TEST_TMPDIR" >"$fake/git"
+  chmod +x "$fake/git"
+  gcall "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  # 片方だけでも git を起動しない
+  gcall "DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  gcall "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ ! -e "$BATS_TEST_TMPDIR/git-started" ]
+  # 2 つが揃うと git で確かめる（偽の git は失敗するので止める側）
+  gcall "${GRANT[@]}" "PATH=$fake:$PATH" -- 'git reset --hard' "$APP"
+  [ "$(decision)" = ask ]
+  [ -e "$BATS_TEST_TMPDIR/git-started" ]
+}
+
+@test "grant: environment rewrites in the same command line are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'export GIT_DIR=/x; git reset --hard' \
+    'declare -x GIT_DIR=/x; git reset --hard' \
+    'typeset -x GIT_DIR=/x; git reset --hard' \
+    'set -a; git reset --hard' \
+    'source ./env.sh; git reset --hard' \
+    '. ./env.sh; git reset --hard' \
+    'readonly GIT_DIR=/x; git reset --hard' \
+    'local GIT_DIR=/x; git reset --hard' \
+    'unset HOME; git reset --hard' \
+    'GIT_DIR=/x; git reset --hard' \
+    '{ HOME=/x; }; git reset --hard' \
+    'if true; then HOME=/x; fi; git push origin main' \
+    'f() { HOME=/x; }; f; git push origin main'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: git location variables in the hook environment stop the grant" {
+  grant_setup
+  local v
+  for v in "GIT_DIR=$APP/.git" "GIT_WORK_TREE=$APP" "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_COUNT=0" "GIT_NAMESPACE=x"; do
+    granted_stop "${GRANT[@]}" "$v" -- 'git reset --hard' "$APP"
+  done
+  # 行き先を変えない表示用の変数は止めない
+  granted_pass "${GRANT[@]}" GIT_EDITOR=true GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" GIT_SEQUENCE_EDITOR=true -- 'git reset --hard' "$APP"
+}
+
+@test "grant: output redirects in the same command line are stopped" {
+  grant_setup
+  granted_stop "${GRANT[@]}" -- 'echo x > .git/config; git push origin main' "$APP"
+  granted_stop "${GRANT[@]}" -- 'echo x >> .git/config && git push origin main' "$APP"
+  # 記述子の複製と /dev/null への捨てだけなら通す
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feat 2>&1' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>&1' "$APP"
+}
+
+@test "grant: shell expansions in -C values and push destinations are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'git -C $D reset --hard' \
+    'git -C ~/x reset --hard' \
+    'git -C ap* reset --hard' \
+    'git -C ap? reset --hard' \
+    'git -C ap[p] reset --hard' \
+    'git -C {app,x} reset --hard' \
+    'git push --force $R feat' \
+    'git push --force ~/r feat' \
+    'git push --force orig* feat' \
+    'git push --force {origin,other} feat' \
+    "git -C \$'app' reset --hard" \
+    "git push --force \$'origin' feat"; do
+    granted_stop "${GRANT[@]}" -- "$c" "$JOB"
+  done
+  granted_pass "${GRANT[@]}" -- 'git -C app push --force origin feat' "$JOB"
+}
+
+@test "grant: cd, eval and shells after reserved words are still stopped" {
+  grant_setup
+  local c
+  for c in \
+    '{ cd /tmp; }; git reset --hard' \
+    'if true; then cd /tmp; fi; git reset --hard' \
+    'while false; do :; done; until true; do pushd /tmp; done; git reset --hard' \
+    '! cd /tmp; git reset --hard' \
+    'for d in a; do cd /tmp; done; git reset --hard' \
+    'f() { cd /tmp; }; f; git reset --hard' \
+    'function f { cd /tmp; }; f; git reset --hard' \
+    'if true; then eval x; fi; git reset --hard' \
+    '{ bash -c x; }; git reset --hard' \
+    'trap "cd /tmp" DEBUG; git reset --hard' \
+    'if git diff --quiet; then echo same; fi; git reset --hard' \
+    '{ git status; }; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'if true; then echo ok; fi; git reset --hard' "$APP"
+}
+
+@test "grant: zsh chdir and cd behind zsh syntax are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'chdir /tmp; git reset --hard' \
+    'repeat 1 cd /tmp; git reset --hard' \
+    'noglob cd /tmp; git reset --hard' \
+    'nocorrect cd /tmp; git reset --hard' \
+    '{ true } always { cd /tmp }; git reset --hard' \
+    'if [[ -d x ]] cd /tmp; git reset --hard' \
+    'repeat 1 eval x; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # cd ではない語の . は止めない
+  granted_pass "${GRANT[@]}" -- 'git checkout .' "$APP"
+}
+
+@test "grant: only exact fd duplications and /dev/null discards are allowed as redirects" {
+  grant_setup
+  local c
+  for c in \
+    'git reset --hard >&1x' \
+    'git reset --hard 2>&1.git' \
+    'git reset --hard >>&2' \
+    'git reset --hard >&-x'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'git reset --hard 2>&1' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >&- ; git clean -fd 1>&2' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >/dev/null 2>/dev/null' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git reset --hard >>/dev/null' "$APP"
+  # 引用の中の > も止める側に倒す（字句を読まずに文字列で見る）
+  granted_stop "${GRANT[@]}" -- 'git commit -m "a>b" && git push origin main' "$APP"
+}
+
+@test "grant: only a safe character set outside quotes passes" {
+  grant_setup
+  local c
+  for c in \
+    '{cd /tmp}; git reset --hard' \
+    '(){cd /tmp}; git reset --hard' \
+    'repeat 1 {cd /tmp}; git reset --hard' \
+    '{ true } always {cd /tmp}; git reset --hard' \
+    'for x in 1; {cd /tmp}; git reset --hard' \
+    '{cd}; git reset --hard' \
+    '{chdir /tmp}; git reset --hard' \
+    '{trap "cd /tmp" DEBUG}; git reset --hard' \
+    '{HOME=/tmp/h }; git push origin main' \
+    '{export HOME=/tmp/h }; git push origin main' \
+    'true &!cd /tmp; git reset --hard' \
+    'HOME+=/x; git push origin main' \
+    'for HOME in /x; do :; done; git push origin main' \
+    'integer HOME=1; git push origin main' \
+    'a[HOME=1]=x; git push origin main' \
+    '[[ 1 -eq HOME=1 ]]; git push origin main' \
+    'true $[HOME=1]; git push origin main' \
+    "true *(e:'cd /tmp':); git reset --hard" \
+    'true {HOME}>/dev/null; git push origin main'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  for c in \
+    'if true; then echo ok; fi; git reset --hard' \
+    'npm test && git reset --hard' \
+    'git add -A && git commit -m x && git reset --hard' \
+    'git commit -m "{wip}" && git reset --hard' \
+    'git reset --hard HEAD@{1}' \
+    'git push --force origin feat 2>&1' \
+    'git reset --hard >/dev/null 2>&1'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- "git -C \"$APP\" reset --hard" "$BATS_TEST_TMPDIR"
+}
+
+@test "grant: builtins that set variables in the same command line are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'read HOME <<< /tmp/h; git push origin main' \
+    'printf -v HOME %s /tmp/h; git push origin main' \
+    ': ${HOME::=/tmp/h}; git push origin main' \
+    'print -v HOME /tmp/h; git push origin main' \
+    'for HOME in /tmp/h; do :; done; git push origin main' \
+    'read HOME; git push origin main' \
+    'let HOME=1; git push origin main' \
+    'getopts a HOME; git push origin main' \
+    'mapfile HOME; git push origin main' \
+    'readarray HOME; git push origin main' \
+    'vared HOME; git push origin main' \
+    'zparseopts -A HOME a; git push origin main' \
+    'float HOME=1; git push origin main' \
+    'print -rv HOME /tmp/h; git push origin main'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  granted_pass "${GRANT[@]}" -- 'printf x; git reset --hard' "$APP"
+}
+
+@test "grant: builtins that change how later commands resolve are stopped" {
+  grant_setup
+  local c
+  for c in \
+    'alias git=true; git reset --hard' \
+    'unalias git; git reset --hard' \
+    'hash -p /tmp/x git; git reset --hard' \
+    'setopt autocd; git reset --hard' \
+    'unsetopt autocd; git reset --hard' \
+    'shopt -s expand_aliases; git reset --hard' \
+    'emulate sh; git reset --hard' \
+    'enable -n cd; git reset --hard' \
+    'disable cd; git reset --hard' \
+    'functions -c true git; git reset --hard' \
+    'autoload -U git; git reset --hard' \
+    'zmodload zsh/files; git reset --hard' \
+    'builtin alias git=true; git reset --hard' \
+    'if true; then alias git=true; fi; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant: environment rewrites and other gits behind repeat, always and function are stopped" {
+  grant_setup
+  local out c
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  # repeat の回数の語・function -T のオプションと名前・function の 2 つ目以降の名前・} のあとの always を
+  # 先頭の語と取り違えると、後ろの export や git を見落とす
+  for c in \
+    'repeat 1 export GIT_DIR=/tmp/x/.git; git reset --hard' \
+    "repeat 1 git -C $out reset --hard; git reset --hard" \
+    'repeat 2 alias git=true; git reset --hard' \
+    'function -T f { export GIT_DIR=/tmp/x/.git; }; f; git reset --hard' \
+    "function -T f { git -C $out reset --hard; }; f; git reset --hard" \
+    'function f g { export GIT_DIR=/tmp/x/.git; }; g; git reset --hard' \
+    "function f g { git -C $out reset --hard; }; g; git reset --hard" \
+    '{ true } always { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    "{ true } always { git -C $out reset --hard }; git reset --hard" \
+    '{ true; } always { export GIT_DIR=/tmp/x/.git; }; git reset --hard'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # 許可の 2 変数が無ければ今までどおり止まる
+  for c in \
+    'repeat 1 export GIT_DIR=/tmp/x/.git; git reset --hard' \
+    "function -T f { git -C $out reset --hard; }; f; git reset --hard"; do
+    granted_stop -- "$c" "$APP"
+  done
+  # 語を含まない許可の経路は今までどおり通る
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+}
+
+@test "grant: environment rewrites and other gits behind a brace list after if, while, until, elif and else are stopped" {
+  grant_setup
+  local out c
+  out="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+  git -C "$out" remote add origin https://github.com/genetta-inc/flatmate.git
+  # zsh の { list } を条件にした短い形で、予約語のあとの true を先頭の語と取り違えると、後ろの export や git を見落とす。
+  # 判定する語の後ろに波括弧があれば決められない扱いで止める（個別の変形を数え上げない）
+  for c in \
+    "if { true } git -C $out reset --hard; git reset --hard" \
+    'if { true } { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'if { false } { true } else { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'if { false } { true } elif { true } { export GIT_DIR=/tmp/x/.git }; git reset --hard' \
+    'while { true } { export GIT_DIR=/tmp/x/.git; break }; git reset --hard' \
+    "until { false } { git -C $out reset --hard; break }; git reset --hard" \
+    'if { true } { alias git=true }; git reset --hard' \
+    'if { true } { GIT_DIR=/tmp/x/.git }; git reset --hard'; do
+    gcall "${GRANT[@]}" -- "$c" "$APP"
+    [ "$status" -eq 0 ] || { echo "status=$status: $c"; return 1; }
+    [ "$(decision)" = ask ] || { echo "not asked: $c -> [$output]"; return 1; }
+  done
+  # 波括弧を含まない許可の経路と、{ …; } で囲んだ git は今までどおり通る
+  granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
+  granted_pass "${GRANT[@]}" -- '{ git reset --hard; }' "$APP"
+  granted_pass "${GRANT[@]}" -- 'if true; then git reset --hard; fi' "$APP"
+}
+
+# --- 渡したリポジトリでも既定のブランチへの force push は止める（#2056） ---
+# シナリオの正本は issue #2056 の最新の「仕様シナリオ」のコメント。grant_setup の clone は refs/remotes/origin/HEAD が
+# origin/main を指す。force の付く refspec は、--force 系の旗があればすべて、無ければ + の付いたものだけ。
+
+@test "grant force: pushes to other branches and non-force pushes to main still pass" {
+  grant_setup
+  local c
+  for c in 'git push --force origin feature' 'git push origin +feature' 'git push origin main +feature' \
+    'git push origin main' 'git push -f origin feature:refs/heads/feature' 'git push -f origin HEAD:feature' \
+    'git push --force-with-lease origin feature' 'git push --force origin feature --recurse-submodules=no' \
+    'git push --force --no-recurse-submodules origin feature' 'git push -f --tags origin feature'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant force: force pushes to main, master or the default branch are stopped" {
+  grant_setup
+  local c
+  for c in 'git push --force origin main' 'git push origin +master' 'git push -f origin HEAD:refs/heads/main' \
+    'git push origin +feature:main' 'git push --force-with-lease origin main' 'git push --force-with-lease=main origin main' \
+    'git push origin +feature:heads/main' 'git push -f origin feature:refs/heads/master' 'git push origin +:main' \
+    'git push -f -d origin main' 'git push origin +feature +main' 'git push -f origin feature main'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # 既定のブランチが trunk の clone
+  git -C "$APP" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+  granted_deny "${GRANT[@]}" -- 'git push --force origin trunk' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push origin +feature:refs/heads/trunk' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push --force origin main' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push --force origin feature' "$APP"
+}
+
+@test "grant force: HEAD is read as the current branch" {
+  grant_setup
+  git -C "$APP" switch -q -C main
+  granted_deny "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  git -C "$APP" switch -q -C feature
+  granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  git -C "$APP" switch -q --detach
+  granted_deny "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD:feature' "$APP"
+}
+
+@test "grant force: a source-only name is also compared as the ref git resolves it to" {
+  grant_setup
+  git -C "$APP" switch -q -C main
+  git -C "$APP" switch -q -C feature
+  # refs/heads/alias が main を指す symbolic ref なら、git は alias を main に読み替えて push する
+  git -C "$APP" symbolic-ref refs/heads/alias refs/heads/main
+  granted_deny "${GRANT[@]}" -- 'git push -f origin alias' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push origin +alias' "$APP"
+  # refs/remotes/foo/HEAD が refs/heads/main を指せば、foo は main に読み替わる
+  git -C "$APP" symbolic-ref refs/remotes/foo/HEAD refs/heads/main
+  granted_deny "${GRANT[@]}" -- 'git push -f origin foo' "$APP"
+  # 読み替えた先が main でなければ通す
+  git -C "$APP" symbolic-ref refs/heads/alias2 refs/heads/feature
+  granted_pass "${GRANT[@]}" -- 'git push -f origin alias2' "$APP"
+  # 大小を区別しない FS（macOS の既定）では .git/head が .git/HEAD に当たり、head は今のブランチに読み替わる。
+  # 区別する FS では head は HEAD に当たらないので、refs/heads/head を main に向けて同じ読み替えを作る
+  # （大小を区別しない FS で refs/heads/head を作ると .git/head と曖昧になり git が push しないので、作り分ける）
+  git -C "$APP" switch -q main
+  if [ -e "$APP/.git/head" ]; then
+    granted_deny "${GRANT[@]}" -- 'git push -f origin head' "$APP"
+    granted_deny "${GRANT[@]}" -- 'git push origin +Head' "$APP"
+  else
+    git -C "$APP" symbolic-ref refs/heads/head refs/heads/main
+    granted_deny "${GRANT[@]}" -- 'git push -f origin head' "$APP"
+  fi
+}
+
+@test "grant force: force pushes whose destination cannot be decided are stopped" {
+  grant_setup
+  local c
+  for c in 'git push -f' 'git push -f origin' 'git push -f https://github.com/genetta-inc/flatmate.git feature' \
+    'git push -f --all origin' 'git push -f --mirror origin' 'git push -f --branches origin' \
+    "git push origin '+refs/heads/*:refs/heads/*'" 'git push -f --tags origin' 'git push -f origin feature:HEAD' \
+    'git push -f origin @' 'git push -f origin feature~1' 'git push -f origin feature^'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant force: a clone without refs/remotes/origin/HEAD stops force pushes" {
+  grant_setup
+  git -C "$APP" symbolic-ref --delete refs/remotes/origin/HEAD
+  granted_deny "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_deny "${GRANT[@]}" -- 'git push origin +feature' "$APP"
+  # force の付かない push は既定のブランチを調べない
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+}
+
+@test "grant force: push and fetch URLs must name the same repository" {
+  grant_setup
+  local two=("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS=genetta-inc/flatmate genetta-inc/other" "DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR=$JOB")
+  git -C "$APP" config --add remote.origin.pushurl https://github.com/genetta-inc/other.git
+  granted_stop "${two[@]}" -- 'git push -f origin feature' "$APP"
+  # force の付かない push は URL の食い違いを調べない（どちらも一覧にある）
+  granted_pass "${two[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config --unset-all remote.origin.pushurl
+  # url が複数あれば 1 つ目を fetch 用とし、push 用の全部がそれと同じ名前のときだけ通す
+  git -C "$APP" config --add remote.origin.url git@github.com:Genetta-Inc/Flatmate.git
+  granted_pass "${two[@]}" -- 'git push -f origin feature' "$APP"
+  git -C "$APP" config --add remote.origin.url https://github.com/genetta-inc/other.git
+  granted_stop "${two[@]}" -- 'git push -f origin feature' "$APP"
+}
+
+@test "grant force: remote.<name>.push and push.default upstream or tracking stop force pushes" {
+  grant_setup
+  git -C "$APP" config remote.origin.push refs/heads/feature:refs/heads/main
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config --unset-all remote.origin.push
+  # upstream が origin/main のブランチ feat を checkout した状態（読み替わるかは確かめず、設定の値だけで止める）
+  git -C "$APP" switch -q -C feat
+  git -C "$APP" config branch.feat.remote origin
+  git -C "$APP" config branch.feat.merge refs/heads/main
+  local v
+  for v in upstream tracking; do
+    git -C "$APP" config push.default "$v"
+    granted_stop "${GRANT[@]}" -- 'git push -f origin feat' "$APP"
+    granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  done
+  git -C "$APP" config push.default simple
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feat' "$APP"
+}
+
+@test "grant force: submodule recursion stops force pushes" {
+  grant_setup
+  local c
+  for c in 'git push -f --recurse-submodules=on-demand origin feature' 'git push -f --recurse-submodules=check origin feature' \
+    'git push -f --recurse-submodules=only origin feature' 'git push -f --recurse-submodules origin feature'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  git -C "$APP" config push.recurseSubmodules on-demand
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config push.recurseSubmodules no
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  # submodule.recurse が true なら push.recurseSubmodules の値によらず止める
+  git -C "$APP" config submodule.recurse true
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  git -C "$APP" config --unset push.recurseSubmodules
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
+  git -C "$APP" config submodule.recurse false
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+}
+
+@test "grant force: the global git config of the person running the tests does not leak in" {
+  grant_setup
+  mkdir -p "$BATS_TEST_TMPDIR/grant-home"
+  printf '[push]\n\tdefault = upstream\n' >"$BATS_TEST_TMPDIR/grant-home/.gitconfig"
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  rm -f "$BATS_TEST_TMPDIR/grant-home/.gitconfig"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+}
+
+@test "grant force: force pushes pass only when every command on the line is git push" {
+  grant_setup
+  # 判定の時点では feature にいるので、HEAD の push だけなら通る
+  git -C "$APP" switch -q -C feature
+  granted_pass "${GRANT[@]}" -- 'git push -f origin HEAD' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature && git -C . push origin +feature2' "$APP"
+  local c
+  for c in 'git checkout main && git push -f origin HEAD' 'git switch main; git push -f origin HEAD' \
+    'git symbolic-ref HEAD refs/heads/main && git push -f origin HEAD' \
+    'git update-ref refs/heads/feature HEAD && git push -f origin feature' \
+    'git branch -m main && git push -f origin HEAD' 'git rebase main && git push -f origin HEAD' \
+    'git fetch origin && git push -f origin feature' 'git co main && git push -f origin HEAD' \
+    'git push -f origin HEAD && git checkout main' 'git -C . switch main && git push origin +HEAD' \
+    'git diff --output=.git/HEAD && git push -f origin feature' 'git log --output=x; git push -f origin feature' \
+    'git status && git push -f origin feature' 'git add -A && git commit -m x && git push --force origin feat' \
+    'gh pr checkout 1 && git push -f origin HEAD' 'npm test && git push --force origin feat' \
+    'printf x; git push --force origin feat' 'git-switch main && git push -f origin HEAD' \
+    'true && git push -f origin feature' 'git && git push -f origin feature'; do
+    granted_stop "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # force の付かない push は今までどおり、他のコマンドと並んでも通す
+  granted_pass "${GRANT[@]}" -- 'git switch -q -C feature && git push origin main' "$APP"
+  granted_pass "${GRANT[@]}" -- 'npm test && git push origin main' "$APP"
+}
+
+@test "grant force: pushes to a remote with remote.<name>.mirror set are stopped" {
+  grant_setup
+  git -C "$APP" config remote.origin.mirror true
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push origin +feature' "$APP"
+  granted_stop "${GRANT[@]}" -- 'git push origin main' "$APP"
+  # 真偽として読めない値も止める
+  git -C "$APP" config remote.origin.mirror maybe
+  granted_stop "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  git -C "$APP" config remote.origin.mirror false
+  granted_pass "${GRANT[@]}" -- 'git push -f origin feature' "$APP"
+  granted_pass "${GRANT[@]}" -- 'git push origin main' "$APP"
 }

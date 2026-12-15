@@ -24,11 +24,14 @@
 # サブコマンドと出力の契約の正本は openspec の dev-workflow-epic-state spec
 # 「起動部品は epic-launch-<名前>.sh の 1 本ずつで…」と「tmux の部品は…」。
 set -uo pipefail
+child_cli="${EPIC_DISPATCH_CHILD_CLI:-claude}"
+# shellcheck source=plugins/dev-workflow/scripts/epic-launch-codex.sh
+source "${BASH_SOURCE[0]%/*}/epic-launch-codex.sh"
 
 # Claude Code が入力待ちのとき、ペインの画面の最下部に出ている文字列（grep -E の式）。Claude Code の版で変わりうるので
 # ここ 1 か所に置く。変わると start は failed ready になり、黙って誤送信しない
 # 実機で確かめた画面（Claude Code 2.1.305）: 既定の画面は「? for shortcuts」、状態行を持つ環境では「<モード> on (shift+tab to cycle)」
-READY_PATTERN='\? for shortcuts|\(shift\+tab to cycle\)'
+READY_PATTERN='\? for shortcuts|\(shift\+tab to cycle\)|manual mode on'
 # 許可・選択・信頼の確認画面が出ているときの文字列（grep -E の式）。最下部にこれが出ている間は何も送らない。
 # 実機で確かめた画面（2.1.305）: フォルダの信頼の確認は「Enter to confirm · Esc to cancel」と選択肢の行、許可の確認は
 # 「Do you want to ...?」と番号付きの選択肢の行。版で文言が変わると見逃すので、変わったら送らずに止まる側（READY_PATTERN が当たらない）に倒れる
@@ -50,6 +53,7 @@ usage:
   epic-launch-tmux.sh create <clone> <repo_id> <child number> <base> <parent worktree>
   epic-launch-tmux.sh start <worktree> <start command> <first prompt> <child label>
   epic-launch-tmux.sh deliver <worktree> <relaunch 0|1> <text> <start command> <relaunch prompt>
+  epic-launch-tmux.sh keepalive <worktree> <text>
   epic-launch-tmux.sh close <worktree> <child label>
   epic-launch-tmux.sh remove <worktree>
   epic-launch-tmux.sh mirror <current|worktree> <done|waiting|stopped|resumed|stopped-seen> <state record>
@@ -83,23 +87,53 @@ screen_tail() {
 # 最下部が入力待ちで、確認画面が出ていないか（<ペイン ID>）。画面の上のほうにだけ入力待ちの印があっても入力待ちとは見ない
 pane_ready() {
   local tail
+  if [ "$child_cli" = codex ]; then
+    local screen
+    screen="$(tmux capture-pane -p -e -t "$1")" || return 1
+    [ "$(printf '%s' "$screen" | codex_check tmux)" = ready ]
+    return
+  fi
   tail="$(screen_tail "$1")"
   printf '%s\n' "$tail" | grep -Eq -- "$READY_PATTERN" || return 1
   ! printf '%s\n' "$tail" | grep -Eq -- "$DIALOG_PATTERN"
 }
 
+# 最下部に確認画面が出ていないか（<ペイン ID>）。入力待ちの印は見ない
+pane_no_dialog() {
+  ! screen_tail "$1" | grep -Eq -- "$DIALOG_PATTERN"
+}
+
+# 入力欄に文の先頭が残っているか（<ペイン ID> <文の先頭 20 文字>）。入力欄は、画面全体の最後の 2 本の罫線（─ か ━ だけの行）の
+# 間の行とする。文の先頭が会話の履歴など入力欄の外に出ているだけでは当たらない。罫線が 2 本無ければ入力欄を特定できないので
+# 残っていないと見る（重ね送りしない側）。既定のモードでは入力欄に文があると入力待ちの印が消えることがあるので、印は見ない
+input_has_text() {
+  local line n region="" borders=() lines=()
+  while IFS= read -r line; do lines+=("$line"); done < <(tmux capture-pane -p -t "$1" 2>/dev/null | awk 'NF')
+  for (( n = 0; n < ${#lines[@]}; n++ )); do
+    [[ "${lines[$n]}" =~ ^[[:space:]]*(─|━)+[[:space:]]*$ ]] && borders+=("$n")
+  done
+  [ "${#borders[@]}" -ge 2 ] || return 1
+  for (( n = borders[${#borders[@]}-2] + 1; n < borders[${#borders[@]}-1]; n++ )); do
+    region+="${lines[$n]}"$'\n'
+  done
+  case "$region" in *"$2"*) return 0 ;; *) return 1 ;; esac
+}
+
 # ペインで Claude Code が動き、入力待ちの画面か（<ペイン ID> <前面のコマンド>）
-is_claude_pane() {
+is_child_pane() {
+  if [ "$child_cli" = codex ]; then
+    [ "$2" = codex ] || return 1
+  fi
   case "$SHELL_COMMANDS" in *" $2 "*) return 1 ;; esac
   pane_ready "$1"
 }
 
 # 送った文が会話ログに現れたか（<ワークツリー> <この時刻より後> <送った文>）。ログは
-# ${CLAUDE_PROJECTS_DIR:-~/.claude/projects}/<パスの英数字以外を - にした名前>/*.jsonl で、送る直前に控えた時刻より後の
+# ${CLAUDE_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-~/.claude}/projects}/<パスの英数字以外を - にした名前>/*.jsonl で、送る直前に控えた時刻より後の
 # user の行の本文が、送った文の先頭 40 文字（短ければ全体）を含むこと
 log_has_prompt() {
   local wt="$1" since="$2" text="$3" root key d phys
-  root="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
+  root="${CLAUDE_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"
   phys="$(cd "$wt" 2>/dev/null && pwd -P)" || phys=""
   for d in "$wt" "$phys"; do
     [ -n "$d" ] || continue
@@ -130,6 +164,14 @@ type_line() {
 send_and_confirm() {
   local pane="$1" wt="$2" text="$3" since i tries head20 resend=1
   pane_ready "$pane" || return 1
+  if [ "$child_cli" = codex ]; then
+    local identity
+    [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || [ -z "${EPIC_CODEX_HANDLE:-}" ] || \
+      [ "$pane" = "$EPIC_CODEX_HANDLE" ] || return 1
+    identity="$(codex_check foreground "$wt" tmux "$pane")" && pane_ready "$pane" && since="$(codex_send_time)" || return 1
+    type_line "$pane" "$text" && codex_confirm tmux "$wt" tmux "$pane" "$since" "$text" "$identity"
+    return
+  fi
   head20="$(printf '%s' "$text" | jq -Rr '.[0:20]')"
   since="$(date -u +%Y-%m-%dT%H:%M:%S)"
   type_line "$pane" "$text" || return 1
@@ -139,10 +181,10 @@ send_and_confirm() {
     sleep 1
     # 起動して間もない Claude Code は最初の Enter を取りこぼすことがある（実機 2.1.305。指示は入力欄に残る）。
     # 文は打ち直さず、届くまで 4 秒ごとに Enter だけを重ねる（空の入力欄への Enter は何もしない）。重ねる前に毎回画面の
-    # 最下部を読み、入力待ちで・確認画面が出ておらず・送った文の先頭がまだ入力欄に残っているときだけ重ねる。
+    # 最下部を読み、確認画面が出ておらず・送った文の先頭がまだ入力欄（最後の 2 本の罫線の間）に残っているときだけ重ねる。入力待ちの印は条件にしない。
     # 一度でも満たさなければ重ね送りをやめる（会話ログの確認は続ける。確認画面に Enter が選択として届くのを避けるため）
     if [ "$resend" -eq 1 ] && [ $(( i % 4 )) -eq 3 ]; then
-      if pane_ready "$pane" && screen_tail "$pane" | grep -qF -- "$head20"; then
+      if pane_no_dialog "$pane" && input_has_text "$pane" "$head20"; then
         tmux send-keys -t "$pane" C-m
       else
         resend=0
@@ -152,6 +194,150 @@ send_and_confirm() {
   return 1
 }
 
+
+# Classify observed foreground input. An unknown display never authorizes a send.
+# A background shell alone does not make the foreground busy.
+keepalive_screen_reason() {
+  if [ "$child_cli" = codex ]; then
+    printf '%s' "$1" | codex_check tmux
+    return
+  fi
+  SCREEN="$1" python3 - "$2" <<'PYCODE'
+import json, os, re, sys
+raw = os.environ["SCREEN"]
+mode = sys.argv[1]
+if mode == "orca":
+    try:
+        d = json.loads(raw)["result"]
+        if not isinstance(d, dict) or not isinstance(d.get("tail"), list) or not all(isinstance(x, str) for x in d["tail"]):
+            raise ValueError()
+        if d.get("source") != "screen":
+            print("skipped unknown-state"); sys.exit()
+        raw = "\n".join(d["tail"])
+        draft = d.get("draft", "")
+        if not isinstance(draft, str):
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        print("failed observe"); sys.exit()
+else:
+    draft = ""
+ansi = r"\x1b\[[0-?]*[ -/]*[@-~]"
+plain = re.sub(ansi, "", raw)
+lines = [s for s in plain.splitlines() if s.strip()]
+screen = "\n".join(lines)
+if re.search(r"Enter to (?:select|confirm)|Esc to cancel|Do you want to ", screen, re.I):
+    print("skipped dialog")
+elif re.search(r"[^\w\s].*(?:…|\.\.\.).*\([^\n]*\d+(?:s|m).*·", screen) or "esc to interrupt" in screen.lower():
+    print("skipped busy")
+elif draft:
+    print("skipped input-not-empty")
+elif not re.search(r"\? for shortcuts|\(shift\+tab to cycle\)|manual mode on", screen):
+    print("skipped unknown-state")
+else:
+    # Resolve the frame before inspecting input. Never choose a later prompt,
+    # border or footer from the body: multiple possible openers are ambiguous.
+    # Keep the complete observation so long input/busy/dialog evidence survives.
+    rows = [(s, re.sub(ansi, "", s)) for s in raw.splitlines()]
+    visible = [i for i, (_, p) in enumerate(rows) if p.strip()]
+    footer = r"\s*(?:\? for shortcuts|.*\(shift\+tab to cycle\).*|.*manual mode on.*)\s*"
+    border = r"\s*[─━]+\s*"
+    openers = [i for i in range(len(rows) - 1)
+               if re.fullmatch(border, rows[i][1])
+               and re.match(r"^\s*❯(?:\s|$)", rows[i + 1][1])]
+    if (len(openers) != 1 or len(visible) < 4
+            or not re.fullmatch(footer, rows[visible[-1]][1])
+            or not re.fullmatch(border, rows[visible[-2]][1])
+            or openers[0] + 1 >= visible[-2]):
+        print("skipped unknown-state")
+    else:
+        region = rows[openers[0] + 1:visible[-2]]
+        candidate = "\n".join(s.replace("❯", "", 1) if i == 0 else s
+                              for i, (s, _) in enumerate(region))
+        # Track SGR dim across line wraps. A reset ends the suggestion; normal
+        # characters after it are human input even when the first line was dim.
+        dim = False
+        nonempty = False
+        for token in re.split("(" + ansi + ")", candidate):
+            if re.fullmatch(ansi, token):
+                if token.endswith("m"):
+                    for code in token[2:-1].split(";"):
+                        if code in ("", "0", "22"):
+                            dim = False
+                        elif code == "2" and token == "\x1b[2m":
+                            dim = True
+            elif token.strip() and not (mode == "tmux" and dim):
+                nonempty = True
+        print("skipped input-not-empty" if nonempty else "ready")
+PYCODE
+}
+
+# Existing sessions only. Observe twice, literal text + Enter once, then read
+# the log for arrival. Never create/kill, erase input, or repeat Enter.
+# stdout/exit: sent or skipped <reason>/0, failed <reason>/1; arity/2.
+cmd_keepalive() {
+  argc 2 "$#"
+  local all panes pane cmd screen reason i tries since selected="" selected_reason="" count=0
+  all="$(tmux list-panes -a -F "#{pane_id}${TAB}#{pane_current_path}${TAB}#{pane_current_command}")" \
+    || { echo 'failed terminal-list'; return 1; }
+  # A nonempty malformed row is an observation failure, not an empty list.
+  if ! printf '%s\n' "$all" | awk -F '\t' 'NF && (NF != 3 || $1 !~ /^%[0-9]+$/ || $2 == "" || $3 == "") {exit 1}'; then
+    echo 'failed terminal-list'; return 1
+  fi
+  panes="$(printf '%s\n' "$all" | awk -F '\t' -v wt="$1" 'NF == 3 && ($2 == wt || index($2, wt "/") == 1) {print $1 "\t" $3}')"
+  [ -n "$panes" ] || { echo 'skipped no-terminal'; return 0; }
+  # A plain shell alongside Claude is not an additional Claude session. Use the
+  # screen even when pane_current_command says bash (observed in Orca's tmux).
+  while IFS=$'\t' read -r pane cmd; do
+    if [ "$child_cli" = codex ] && [ "$cmd" != codex ]; then continue; fi
+    screen="$(tmux capture-pane -p -e -t "$pane")" || { echo 'failed observe'; return 1; }
+    reason="$(keepalive_screen_reason "$screen" tmux)" || { echo 'failed observe'; return 1; }
+    case "$reason" in
+      'failed observe') echo "$reason"; return 1 ;;
+      'skipped unknown-state') continue ;;
+    esac
+    count=$((count + 1)); selected="$pane"; selected_reason="$reason"
+  done <<EOF_PANES
+$panes
+EOF_PANES
+  [ "$count" -gt 0 ] || { echo 'skipped unknown-state'; return 0; }
+  [ "$count" -eq 1 ] || { echo 'skipped ambiguous-terminal'; return 0; }
+  [ "$selected_reason" = ready ] || { echo "$selected_reason"; return 0; }
+  pane="$selected"
+  screen="$(tmux capture-pane -p -e -t "$pane")" || { echo 'failed observe'; return 1; }
+  reason="$(keepalive_screen_reason "$screen" tmux)" || { echo 'failed observe'; return 1; }
+  case "$reason" in
+    ready) ;;
+    failed*) echo "$reason"; return 1 ;;
+    skipped*) echo "$reason"; return 0 ;;
+    *) echo 'failed observe'; return 1 ;;
+  esac
+  if [ "$child_cli" = codex ]; then
+    local identity now
+    if ! { [ -z "${EPIC_CODEX_HANDLE:-}" ] || [ "$pane" = "$EPIC_CODEX_HANDLE" ]; } \
+      || ! identity="$(codex_check foreground "$1" tmux "$pane")" || ! pane_ready "$pane" || ! since="$(codex_send_time)"; then
+      echo 'failed send'; return 1
+    fi
+    if [ -n "${EPIC_CODEX_KEEPALIVE_DEADLINE:-}" ]; then
+      now="$(date +%s)" || { echo 'failed observe'; return 1; }
+      if ! [ "$now" -lt "$EPIC_CODEX_KEEPALIVE_DEADLINE" ]; then
+        echo 'skipped out-of-window'; return 0
+      fi
+    fi
+    if type_line "$pane" "$2" && codex_confirm none "$1" tmux "$pane" "$since" "$2" "$identity"; then
+      echo sent; return 0
+    fi
+    echo 'failed send'; return 1
+  fi
+  since="$(date -u +%Y-%m-%dT%H:%M:%S)"
+  type_line "$pane" "$2" || { echo 'failed send'; return 1; }
+  tries="$submit"; [ "$tries" -ge 1 ] 2>/dev/null || tries=1
+  for (( i = 0; i < tries; i++ )); do
+    if log_has_prompt "$1" "$since" "$2"; then echo sent; return 0; fi
+    sleep 1
+  done
+  echo 'failed send'; return 1
+}
+
 # シェルに貼れる形の単一引用符で囲む
 shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
@@ -159,10 +345,14 @@ shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # 先にペインと入力欄の状態を確かめる（届いているのに送ると二重に送る）。送り直しは deliver（relaunch 0。Claude Code が
 # 動いているペインがちょうど 1 つのときだけ、入力待ちを確かめてから送る）
 resend_hint() {
+  local provider_prefix="" command="$4"
+  [ -z "${EPIC_CODEX_ATTEMPT:-}" ] || command=""
+  [ "$child_cli" != codex ] || provider_prefix="EPIC_DISPATCH_CHILD_CLI=codex "
   {
     echo "the prompt may not have reached pane $1 (worktree $2)."
+    echo "the pane and the worktree are still there (not closed or removed), and the prompt may still sit in the input line."
     echo "check the input line and whether a turn started before resending: tmux capture-pane -p -t $1"
-    echo "resend: bash $(shq "$0") deliver $(shq "$2") 0 $(shq "$3") $(shq "$4") $(shq "$5")"
+    echo "resend: ${provider_prefix}bash $(shq "$0") deliver $(shq "$2") 0 $(shq "$3") $(shq "$command") $(shq "$5")"
   } >&2
 }
 
@@ -170,11 +360,19 @@ resend_hint() {
 # 記録とワークツリーは残るので launch の再実行では skipped になる。先にワークツリーのペインを確かめる（Claude Code が
 # 既に動いていれば作らず、上の送り直しにする。作ると同じ子が二重に走る）。残ったペインがシェルだけなら閉じてから start で作り直す
 recreate_hint() {
+  local provider_prefix="" agent=claude
+  if [ "$child_cli" = codex ]; then
+    provider_prefix="EPIC_DISPATCH_CHILD_CLI=codex "; agent=codex
+  fi
   {
     echo "no agent session is running in $1 (relaunching launch skips this child: the record and worktree remain)."
-    echo "check that no pane is already running claude there before creating one: tmux list-panes -a -F '#{pane_id} #{pane_current_path} #{pane_current_command}'"
-    [ -z "${4-}" ] || echo "close the stuck pane if it is not running claude: tmux kill-pane -t $4"
-    echo "create: bash $(shq "$0") start $(shq "$1") $(shq "$2") $(shq "$3") $(shq "${1##*/}")"
+    echo "check that no pane is already running $agent there before creating one: tmux list-panes -a -F '#{pane_id} #{pane_current_path} #{pane_current_command}'"
+    [ -z "${4-}" ] || echo "close the stuck pane if it is not running $agent: tmux kill-pane -t $4"
+    if [ -n "${EPIC_CODEX_RETRY:-}" ]; then
+      echo "create: $EPIC_CODEX_RETRY"
+    else
+      echo "create: ${provider_prefix}bash $(shq "$0") start $(shq "$1") $(shq "$2") $(shq "$3") $(shq "${1##*/}")"
+    fi
   } >&2
 }
 
@@ -184,24 +382,33 @@ START_RESULT=""
 start_session() {
   local wt="$1" cmd="$2" prompt="$3" pane tries i cmdname
   START_RESULT=""
+  [ "$child_cli" = codex ] || cmd+=" --prompt-suggestions false"
   if ! pane="$(tmux new-window -d -P -F '#{pane_id}' -c "$wt")" || [ -z "$pane" ]; then
     echo "tmux new-window failed in $wt" >&2
     recreate_hint "$wt" "$cmd" "$prompt"
     START_RESULT="failed terminal"; return 1
   fi
   if ! type_line "$pane" "$cmd"; then
-    echo "could not type the start command into pane $pane. type it by hand: $cmd" >&2
+    if [ -n "${EPIC_CODEX_ATTEMPT:-}" ]; then
+      echo "could not type the start command into pane $pane." >&2
+    else
+      echo "could not type the start command into pane $pane. type it by hand: $cmd" >&2
+    fi
     recreate_hint "$wt" "$cmd" "$prompt" "$pane"
     START_RESULT="failed terminal $pane"; return 1
   fi
   tries=$(( ready / 1000 )); [ "$tries" -ge 1 ] || tries=1
   for (( i = 0; i < tries; i++ )); do
     cmdname="$(tmux display-message -p -t "$pane" '#{pane_current_command}' 2>/dev/null)"
-    if is_claude_pane "$pane" "$cmdname"; then break; fi
+    if is_child_pane "$pane" "$cmdname"; then break; fi
     sleep 1
   done
   if [ "$i" -ge "$tries" ]; then
-    echo "Claude Code did not reach an input prompt in pane $pane within ${ready}ms (looked for: $READY_PATTERN)" >&2
+    if [ "$child_cli" = codex ]; then
+      echo "Codex did not reach an input prompt in pane $pane within ${ready}ms" >&2
+    else
+      echo "Claude Code did not reach an input prompt in pane $pane within ${ready}ms (looked for: $READY_PATTERN)" >&2
+    fi
     recreate_hint "$wt" "$cmd" "$prompt" "$pane"
     START_RESULT="failed ready $pane"; return 1
   fi
@@ -278,7 +485,7 @@ case "$sub" in
       cand=""; ncand=0
       while IFS=$'\t' read -r pid pcmd; do
         [ -n "$pid" ] || continue
-        if is_claude_pane "$pid" "$pcmd"; then cand="$pid"; ncand=$(( ncand + 1 )); fi
+        if is_child_pane "$pid" "$pcmd"; then cand="$pid"; ncand=$(( ncand + 1 )); fi
       done <<EOF
 $panes
 EOF
@@ -287,16 +494,22 @@ EOF
       resend_hint "$cand" "$wt" "$text" "$cmd" "$rprompt"
       echo "failed send"; exit 1
     fi
+    if [ "$child_cli" = codex ] && { [ -z "$cmd" ] ||
+      { [ -n "${EPIC_CODEX_THREAD:-}" ] && [ -z "${EPIC_CODEX_ATTEMPT:-}" ]; }; }; then
+      echo "failed no-terminal"; exit 1
+    fi
     if [ -n "$panes" ]; then
       kill_panes "$wt" || { echo "failed close"; exit 1; }
     fi
     if start_session "$wt" "$cmd" "$rprompt"; then
       echo "relaunched ${START_RESULT#started }"; exit 0
     fi
-    stage="${START_RESULT#failed }"; stage="${stage%% *}"
-    [ "$stage" = terminal ] && stage=create
+    stage="${START_RESULT#failed }"
+    [ -n "${EPIC_CODEX_ATTEMPT:-}" ] || stage="${stage%% *}"
+    [ "${stage%% *}" != terminal ] || stage="create${stage#terminal}"
     echo "failed $stage"; exit 1
     ;;
+  keepalive) cmd_keepalive "$@"; exit $? ;;
   close)
     argc 2 "$#"
     kill_panes "$1"; rc=$?

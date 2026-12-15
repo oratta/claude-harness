@@ -1,0 +1,1457 @@
+{
+ "schema_version": 2,
+ "limits": {
+  "context_cap": 150000,
+  "context_cap_source": "anonymized: effective context cap of the planning session",
+  "record_cap": 60000000,
+  "record_cap_source": "anonymized: parent grant of the child PR token cap"
+ },
+ "context": {
+  "startup_tokens": 40000,
+  "startup_tokens_source": "anonymized planning estimate",
+  "reserve_tokens": 10000,
+  "reserve_tokens_source": "policy reserve"
+ },
+ "worker_slots": {
+  "max_parallel": 2,
+  "occupied": 0,
+  "source": "anonymized planning snapshot"
+ },
+ "items": [
+  {
+   "id": "i01",
+   "repo": "example/app",
+   "experience": "experience-01",
+   "capabilities": [
+    "capability-01",
+    "capability-02"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-01",
+     "access": "edit",
+     "read_id": "read-01",
+     "read_scope": "fixed-rev:read-01",
+     "tokens": 12000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-02",
+     "access": "edit",
+     "read_id": "read-02",
+     "read_scope": "fixed-rev:read-02",
+     "tokens": 9000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-03",
+     "access": "edit",
+     "read_id": "read-03",
+     "read_scope": "fixed-rev:read-03",
+     "tokens": 5000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-04",
+     "access": "edit",
+     "read_id": "read-04",
+     "read_scope": "fixed-rev:read-04",
+     "tokens": 2000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-05",
+     "access": "edit",
+     "read_id": "read-05",
+     "read_scope": "fixed-rev:read-05",
+     "tokens": 9000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-06",
+     "access": "edit",
+     "read_id": "read-06",
+     "read_scope": "fixed-rev:read-06",
+     "tokens": 6000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-07",
+     "access": "read",
+     "read_id": "read-07",
+     "read_scope": "fixed-rev:read-07",
+     "tokens": 10000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-08",
+     "read_scope": "fixed-rev:read-08",
+     "tokens": 5000,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 600,
+   "context_extra_tokens": 20000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": [
+    "https://github.com/example/app/issues/1"
+   ]
+  },
+  {
+   "id": "i02",
+   "repo": "example/app",
+   "experience": "experience-02",
+   "capabilities": [
+    "capability-02"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-09",
+     "access": "edit",
+     "read_id": "read-09",
+     "read_scope": "fixed-rev:read-09",
+     "tokens": 18000,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-10",
+     "access": "edit",
+     "read_id": "read-10",
+     "read_scope": "fixed-rev:read-10",
+     "tokens": 0,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-11",
+     "read_scope": "fixed-rev:read-11",
+     "tokens": 3000,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 500,
+   "context_extra_tokens": 20000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": [
+    "https://github.com/example/app/issues/1"
+   ]
+  },
+  {
+   "id": "i03",
+   "repo": "example/app",
+   "experience": "experience-03",
+   "capabilities": [
+    "capability-02",
+    "capability-03"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-02",
+     "access": "edit",
+     "read_id": "read-12",
+     "read_scope": "fixed-rev:read-12",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-12",
+     "access": "edit",
+     "read_id": "read-13",
+     "read_scope": "fixed-rev:read-13",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 250,
+   "context_extra_tokens": 10000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i04",
+   "repo": "example/app",
+   "experience": "experience-04",
+   "capabilities": [
+    "capability-02",
+    "capability-04"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "minor_of": "experience-03",
+   "minor_reason": "small change kept with its related experience (anonymized)",
+   "files": [
+    {
+     "path": "src/file-02",
+     "access": "edit",
+     "read_id": "read-12",
+     "read_scope": "fixed-rev:read-12",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-04",
+     "access": "edit",
+     "read_id": "read-15",
+     "read_scope": "fixed-rev:read-15",
+     "tokens": 3760,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-13",
+     "access": "read",
+     "read_id": "read-16",
+     "read_scope": "fixed-rev:read-16",
+     "tokens": 3900,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 40,
+   "context_extra_tokens": 4000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i05",
+   "repo": "example/app",
+   "experience": "experience-05",
+   "capabilities": [
+    "capability-02",
+    "capability-03"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-02",
+     "access": "edit",
+     "read_id": "read-12",
+     "read_scope": "fixed-rev:read-12",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-14",
+     "access": "read",
+     "read_id": "read-17",
+     "read_scope": "fixed-rev:read-17",
+     "tokens": 5264,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-15",
+     "access": "edit",
+     "read_id": "read-18",
+     "read_scope": "fixed-rev:read-18",
+     "tokens": 3900,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 120,
+   "context_extra_tokens": 6000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": [
+    "https://github.com/example/app/issues/2"
+   ]
+  },
+  {
+   "id": "i06",
+   "repo": "example/app",
+   "experience": "experience-06",
+   "capabilities": [
+    "capability-02",
+    "capability-05"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-16",
+     "access": "edit",
+     "read_id": "read-19",
+     "read_scope": "fixed-rev:read-19",
+     "tokens": 5590,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-17",
+     "access": "edit",
+     "read_id": "read-20",
+     "read_scope": "fixed-rev:read-20",
+     "tokens": 3250,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-18",
+     "access": "edit",
+     "read_id": "read-21",
+     "read_scope": "fixed-rev:read-21",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-02",
+     "access": "edit",
+     "read_id": "read-12",
+     "read_scope": "fixed-rev:read-12",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-04",
+     "access": "edit",
+     "read_id": "read-15",
+     "read_scope": "fixed-rev:read-15",
+     "tokens": 3760,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 200,
+   "context_extra_tokens": 8000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i07",
+   "repo": "example/app",
+   "experience": "experience-07",
+   "capabilities": [
+    "capability-02",
+    "capability-06"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-01",
+     "access": "edit",
+     "read_id": "read-22",
+     "read_scope": "fixed-rev:read-22",
+     "tokens": 13621,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-19",
+     "access": "edit",
+     "read_id": "read-23",
+     "read_scope": "fixed-rev:read-23",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-20",
+     "access": "read",
+     "read_id": "read-24",
+     "read_scope": "fixed-rev:read-24",
+     "tokens": 3244,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-21",
+     "access": "read",
+     "read_id": "read-25",
+     "read_scope": "fixed-rev:read-25",
+     "tokens": 5298,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 250,
+   "context_extra_tokens": 8000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i08",
+   "repo": "example/app",
+   "experience": "experience-08",
+   "capabilities": [
+    "capability-02",
+    "capability-07"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "minor_of": "experience-07",
+   "minor_reason": "small change kept with its related experience (anonymized)",
+   "files": [
+    {
+     "path": "src/file-22",
+     "access": "edit",
+     "read_id": "read-26",
+     "read_scope": "fixed-rev:read-26",
+     "tokens": 3635,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 10,
+   "context_extra_tokens": 0,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i09",
+   "repo": "example/app",
+   "experience": "experience-09",
+   "capabilities": [
+    "capability-02",
+    "capability-08"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-01",
+     "access": "edit",
+     "read_id": "read-22",
+     "read_scope": "fixed-rev:read-22",
+     "tokens": 13621,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-23",
+     "access": "read",
+     "read_id": "read-27",
+     "read_scope": "fixed-rev:read-27",
+     "tokens": 7800,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-24",
+     "access": "read",
+     "read_id": "read-28",
+     "read_scope": "fixed-rev:read-28",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-25",
+     "access": "read",
+     "read_id": "read-29",
+     "read_scope": "fixed-rev:read-29",
+     "tokens": 3172,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-26",
+     "access": "read",
+     "read_id": "read-30",
+     "read_scope": "fixed-rev:read-30",
+     "tokens": 3742,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-27",
+     "access": "read",
+     "read_id": "read-31",
+     "read_scope": "fixed-rev:read-31",
+     "tokens": 16021,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-28",
+     "access": "read",
+     "read_id": "read-32",
+     "read_scope": "fixed-rev:read-32",
+     "tokens": 896,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-29",
+     "access": "edit",
+     "read_id": "read-33",
+     "read_scope": "fixed-rev:read-33",
+     "tokens": 3388,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 450,
+   "context_extra_tokens": 10000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i10",
+   "repo": "example/app",
+   "experience": "experience-10",
+   "capabilities": [
+    "capability-02",
+    "capability-09"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-05",
+     "access": "edit",
+     "read_id": "read-35",
+     "read_scope": "fixed-rev:read-35",
+     "tokens": 7800,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-30",
+     "access": "read",
+     "read_id": "read-36",
+     "read_scope": "fixed-rev:read-36",
+     "tokens": 2816,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-31",
+     "access": "read",
+     "read_id": "read-37",
+     "read_scope": "fixed-rev:read-37",
+     "tokens": 4170,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 150,
+   "context_extra_tokens": 6000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i11",
+   "repo": "example/app",
+   "experience": "experience-11",
+   "capabilities": [
+    "capability-02",
+    "capability-09"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "minor_of": "experience-10",
+   "minor_reason": "small change kept with its related experience (anonymized)",
+   "files": [
+    {
+     "path": "src/file-05",
+     "access": "edit",
+     "read_id": "read-35",
+     "read_scope": "fixed-rev:read-35",
+     "tokens": 7800,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-32",
+     "access": "read",
+     "read_id": "read-38",
+     "read_scope": "fixed-rev:read-38",
+     "tokens": 3132,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 40,
+   "context_extra_tokens": 2000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i12",
+   "repo": "example/app",
+   "experience": "experience-12",
+   "capabilities": [
+    "capability-02",
+    "capability-10"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-33",
+     "access": "edit",
+     "read_id": "read-39",
+     "read_scope": "fixed-rev:read-39",
+     "tokens": 21827,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-34",
+     "access": "read",
+     "read_id": "read-40",
+     "read_scope": "fixed-rev:read-40",
+     "tokens": 3900,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-35",
+     "access": "edit",
+     "read_id": "read-41",
+     "read_scope": "fixed-rev:read-41",
+     "tokens": 15634,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-36",
+     "access": "read",
+     "read_id": "read-42",
+     "read_scope": "fixed-rev:read-42",
+     "tokens": 5930,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-37",
+     "access": "edit",
+     "read_id": "read-43",
+     "read_scope": "fixed-rev:read-43",
+     "tokens": 5984,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-05",
+     "access": "edit",
+     "read_id": "read-35",
+     "read_scope": "fixed-rev:read-35",
+     "tokens": 7800,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 350,
+   "context_extra_tokens": 10000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i13",
+   "repo": "example/app",
+   "experience": "experience-13",
+   "capabilities": [
+    "capability-02",
+    "capability-11"
+   ],
+   "depends_on": [],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-38",
+     "access": "edit",
+     "read_id": "read-44",
+     "read_scope": "fixed-rev:read-44",
+     "tokens": 2258,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-39",
+     "access": "edit",
+     "read_id": "read-45",
+     "read_scope": "fixed-rev:read-45",
+     "tokens": 12694,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-40",
+     "access": "edit",
+     "read_id": "read-46",
+     "read_scope": "fixed-rev:read-46",
+     "tokens": 2784,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-41",
+     "access": "edit",
+     "read_id": "read-47",
+     "read_scope": "fixed-rev:read-47",
+     "tokens": 1898,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 200,
+   "context_extra_tokens": 6000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i14",
+   "repo": "example/app",
+   "experience": "experience-14",
+   "capabilities": [
+    "capability-02",
+    "capability-12"
+   ],
+   "depends_on": [],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-42",
+     "access": "edit",
+     "read_id": "read-48",
+     "read_scope": "fixed-rev:read-48",
+     "tokens": 8805,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-43",
+     "access": "read",
+     "read_id": "read-49",
+     "read_scope": "fixed-rev:read-49",
+     "tokens": 2021,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-44",
+     "access": "edit",
+     "read_id": "read-50",
+     "read_scope": "fixed-rev:read-50",
+     "tokens": 6354,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-34",
+     "access": "read",
+     "read_id": "read-40",
+     "read_scope": "fixed-rev:read-40",
+     "tokens": 3900,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-19",
+     "access": "edit",
+     "read_id": "read-23",
+     "read_scope": "fixed-rev:read-23",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 250,
+   "context_extra_tokens": 8000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i15",
+   "repo": "example/app",
+   "experience": "experience-15",
+   "capabilities": [
+    "capability-02",
+    "capability-13"
+   ],
+   "depends_on": [
+    "i03"
+   ],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-45",
+     "access": "edit",
+     "read_id": "read-51",
+     "read_scope": "fixed-rev:read-51",
+     "tokens": 2775,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 120,
+   "context_extra_tokens": 6000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i16",
+   "repo": "example/app",
+   "experience": "experience-16",
+   "capabilities": [
+    "capability-02",
+    "capability-13"
+   ],
+   "depends_on": [],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-46",
+     "access": "edit",
+     "read_id": "read-52",
+     "read_scope": "fixed-rev:read-52",
+     "tokens": 1501,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-02",
+     "access": "edit",
+     "read_id": "read-12",
+     "read_scope": "fixed-rev:read-12",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-12",
+     "access": "edit",
+     "read_id": "read-13",
+     "read_scope": "fixed-rev:read-13",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 180,
+   "context_extra_tokens": 6000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i17",
+   "repo": "example/app",
+   "experience": "experience-17",
+   "capabilities": [
+    "capability-02",
+    "capability-14"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-47",
+     "access": "edit",
+     "read_id": "read-53",
+     "read_scope": "fixed-rev:read-53",
+     "tokens": 4963,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 100,
+   "context_extra_tokens": 4000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i18",
+   "repo": "example/app",
+   "experience": "experience-18",
+   "capabilities": [
+    "capability-02",
+    "capability-15"
+   ],
+   "depends_on": [
+    "i03"
+   ],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-48",
+     "access": "edit",
+     "read_id": "read-54",
+     "read_scope": "fixed-rev:read-54",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-49",
+     "access": "edit",
+     "read_id": "read-55",
+     "read_scope": "fixed-rev:read-55",
+     "tokens": 10104,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-50",
+     "access": "edit",
+     "read_id": "read-56",
+     "read_scope": "fixed-rev:read-56",
+     "tokens": 239,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 250,
+   "context_extra_tokens": 8000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i19",
+   "repo": "example/app",
+   "experience": "experience-19",
+   "capabilities": [
+    "capability-02",
+    "capability-16"
+   ],
+   "depends_on": [],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-51",
+     "access": "edit",
+     "read_id": "read-57",
+     "read_scope": "fixed-rev:read-57",
+     "tokens": 4746,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-52",
+     "access": "edit",
+     "read_id": "read-58",
+     "read_scope": "fixed-rev:read-58",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-06",
+     "access": "read",
+     "read_id": "read-59",
+     "read_scope": "fixed-rev:read-59",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 120,
+   "context_extra_tokens": 8000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i20",
+   "repo": "example/app",
+   "experience": "experience-20",
+   "capabilities": [
+    "capability-02",
+    "capability-17"
+   ],
+   "depends_on": [],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-53",
+     "access": "edit",
+     "read_id": "read-60",
+     "read_scope": "fixed-rev:read-60",
+     "tokens": 2016,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-54",
+     "access": "edit",
+     "read_id": "read-61",
+     "read_scope": "fixed-rev:read-61",
+     "tokens": 6073,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 80,
+   "context_extra_tokens": 4000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i21",
+   "repo": "example/app",
+   "experience": "experience-21",
+   "capabilities": [
+    "capability-02",
+    "capability-18"
+   ],
+   "depends_on": [],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-55",
+     "access": "edit",
+     "read_id": "read-62",
+     "read_scope": "fixed-rev:read-62",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-01",
+     "access": "edit",
+     "read_id": "read-22",
+     "read_scope": "fixed-rev:read-22",
+     "tokens": 13621,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-56",
+     "access": "edit",
+     "read_id": "read-63",
+     "read_scope": "fixed-rev:read-63",
+     "tokens": 4531,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-57",
+     "access": "edit",
+     "read_id": "read-64",
+     "read_scope": "fixed-rev:read-64",
+     "tokens": 1526,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-19",
+     "access": "edit",
+     "read_id": "read-23",
+     "read_scope": "fixed-rev:read-23",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 500,
+   "context_extra_tokens": 10000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": [
+    "https://github.com/example/app/issues/3"
+   ]
+  },
+  {
+   "id": "i22",
+   "repo": "example/app",
+   "experience": "experience-22",
+   "capabilities": [
+    "capability-02",
+    "capability-19"
+   ],
+   "depends_on": [
+    "i21"
+   ],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-58",
+     "access": "edit",
+     "read_id": "read-65",
+     "read_scope": "fixed-rev:read-65",
+     "tokens": 7800,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-59",
+     "access": "edit",
+     "read_id": "read-66",
+     "read_scope": "fixed-rev:read-66",
+     "tokens": 6007,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-60",
+     "access": "edit",
+     "read_id": "read-67",
+     "read_scope": "fixed-rev:read-67",
+     "tokens": 6890,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 400,
+   "context_extra_tokens": 10000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": [
+    "https://github.com/example/app/issues/4"
+   ]
+  },
+  {
+   "id": "i23",
+   "repo": "example/app",
+   "experience": "experience-23",
+   "capabilities": [
+    "capability-02",
+    "capability-20"
+   ],
+   "depends_on": [
+    "i09"
+   ],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-61",
+     "access": "edit",
+     "read_id": "read-68",
+     "read_scope": "fixed-rev:read-68",
+     "tokens": 4803,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-27",
+     "access": "read",
+     "read_id": "read-31",
+     "read_scope": "fixed-rev:read-31",
+     "tokens": 16021,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 120,
+   "context_extra_tokens": 6000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": [
+    "https://github.com/example/app/issues/5"
+   ]
+  },
+  {
+   "id": "i24",
+   "repo": "example/app",
+   "experience": "experience-24",
+   "capabilities": [
+    "capability-21"
+   ],
+   "depends_on": [],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-62",
+     "access": "edit",
+     "read_id": "read-69",
+     "read_scope": "fixed-rev:read-69",
+     "tokens": 0,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-63",
+     "access": "edit",
+     "read_id": "read-70",
+     "read_scope": "fixed-rev:read-70",
+     "tokens": 2600,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 60,
+   "context_extra_tokens": 2000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i25",
+   "repo": "example/app",
+   "experience": "experience-25",
+   "capabilities": [
+    "capability-22"
+   ],
+   "depends_on": [
+    "i05",
+    "i09",
+    "i12",
+    "i13",
+    "i14",
+    "i15",
+    "i16",
+    "i17",
+    "i18",
+    "i21",
+    "i22",
+    "i23"
+   ],
+   "sanctuary": false,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-64",
+     "access": "edit",
+     "read_id": "read-71",
+     "read_scope": "fixed-rev:read-71",
+     "tokens": 8955,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-65",
+     "access": "edit",
+     "read_id": "read-72",
+     "read_scope": "fixed-rev:read-72",
+     "tokens": 6500,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-11",
+     "access": "edit",
+     "read_id": "read-34",
+     "read_scope": "fixed-rev:read-34",
+     "tokens": 3943,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-08",
+     "access": "edit",
+     "read_id": "read-14",
+     "read_scope": "fixed-rev:read-14",
+     "tokens": 5850,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 150,
+   "context_extra_tokens": 6000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  },
+  {
+   "id": "i26",
+   "repo": "example/app",
+   "experience": "experience-26",
+   "capabilities": [
+    "capability-23"
+   ],
+   "depends_on": [
+    "i03",
+    "i05",
+    "i16"
+   ],
+   "sanctuary": true,
+   "approval_wait": false,
+   "files": [
+    {
+     "path": "src/file-66",
+     "access": "edit",
+     "read_id": "read-73",
+     "read_scope": "fixed-rev:read-73",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-12",
+     "access": "edit",
+     "read_id": "read-13",
+     "read_scope": "fixed-rev:read-13",
+     "tokens": 5200,
+     "source": "anonymized planning estimate"
+    },
+    {
+     "path": "src/file-02",
+     "access": "read",
+     "read_id": "read-12",
+     "read_scope": "fixed-rev:read-12",
+     "tokens": 9750,
+     "source": "anonymized planning estimate"
+    }
+   ],
+   "estimated_changed_lines": 200,
+   "context_extra_tokens": 8000,
+   "estimate_source": "anonymized planning estimate",
+   "source_issues": []
+  }
+ ]
+}

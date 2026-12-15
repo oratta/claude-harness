@@ -1,0 +1,9 @@
+# エピックの禁止の一覧のプリセット。1 行 1 項目で <項目 ID>（中身は plugins/casting/catalog/prohibitions.md）。# で始まる行は読まない。
+# delegate: 主が任せた日（どこでも効く禁止事項の 7 項目だけ）
+production
+money
+external
+irreversible
+owner-only
+sanctuary
+grant

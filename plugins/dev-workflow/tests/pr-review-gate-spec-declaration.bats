@@ -5,6 +5,8 @@
 # spec-touch-check の参照、auto-merge 範囲外の明記を 段のファイル（declarations.md・stages/prepare.md・stages/pass.md）の記述として検証する。
 # spec: dev-workflow-pr-review-gate
 
+load lib/gate-docs
+
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   DECLARATIONS="${PLUGIN_DIR}/skills/pr-review-gate/declarations.md"
@@ -18,6 +20,7 @@ setup() {
   SKILL="${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
   MANIFEST="${PLUGIN_DIR}/.claude-plugin/plugin.json"
   MARKETPLACE="${PLUGIN_ROOT}/.claude-plugin/marketplace.json"
+  gate_test_docs
 }
 
 head_sec() { awk '/^## 前提と理由/{f=1} /^## 手順/{f=0} f' "$DECLARATIONS"; }
@@ -37,11 +40,11 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
 }
 
 @test "step 3: both forms (updated / no-change with reason) are templated" {
-  step3 | grep -q '仕様: 更新した'
+  step3 | grep -q '仕様: シナリオの流れ — 紙'
   step3 | grep -q '仕様: 変更なし'
-  step3 | grep -q 'archive 済み'
-  step3 | grep -q '仕様レビュー: APPROVE'
+  step3 | grep -qF '仕様レビュー: <APPROVE | 省略>'
   step3 | grep -qE '変更なし.*理由'
+  if step3 | grep -qE '仕様: 更新した|archive 済み'; then echo "step 3 still has the updated-change form"; return 1; fi
 }
 
 @test "step 3: declaration is mandatory (not writing is not an option)" {
@@ -60,9 +63,10 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
   step5 | grep -q '仕様化判断: する'
   step5 | grep -q '仕様化判断: しない'
   step5 | grep -q '記録なし'
-  step5 | grep -qE 'archive.*実測|実測.*archive'
   step5 | grep -qE 'しない.*openspec.*(差分|矛盾)|差分.*しない.*矛盾'
   step5 | grep -q '仕様レビュー: APPROVE'
+  step5 | grep -E '^\| `仕様化判断: する`' | grep -qF '`変えるテストの確認: 一致`'
+  if step5 | grep -qE 'archive.*実測|実測.*archive'; then echo "step 5 still measures archive"; return 1; fi
 }
 
 @test "step 5: issue is resolved from Closes/Fixes/Refs and issue side wins" {
@@ -85,7 +89,9 @@ fixture_pages() {
   prog="$(jq_prog '仕様レビュー')"
   [ -n "$prog" ]
   out="$(fixture_pages | jq -r "$prog")"
-  [ "$out" = "仕様レビュー: REQUEST_CHANGES" ]
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = "仕様レビュー: REQUEST_CHANGES" ]
+  out="$(printf '[[{"body":"仕様レビュー: APPROVE"}],[{"body":"仕様レビュー: 省略\\n理由: x"}]]' | jq -r "$prog")"
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = "仕様レビュー: 省略" ]
 }
 
 @test "step 5 jq: decision picks the latest exact-format comment across pages" {
@@ -128,10 +134,10 @@ fixture_pages() {
 step1() { awk '/^### 1\. /{f=1} /^### 2\. /{f=0} f' "$PREPARE"; }
 
 # 指定した手順の fenced bash ブロックのうち ISSUE= を含むものから、実行対象の行だけを抜く
-# （説明コメント行と <plugin> プレースホルダを含む spec-touch-check 行は除く）
+# （説明コメント行と <plugin> プレースホルダを含む spec-touch-check 行は除く。if/elif/else/fi と継続行は残す）
 issue_block_cmds() {
   "$1" | awk '/^ *```bash/{f=1; b=""; next} /^ *```/{ if (f && b ~ /ISSUE=/) printf "%s", b; f=0; next } f{ b = b $0 "\n" }' \
-    | grep -E '^ *(ISSUE=|REC=|gh api|if \[)'
+    | grep -vE '^ *#|<plugin>'
 }
 
 install_fake_gh() {
@@ -141,9 +147,22 @@ install_fake_gh() {
 printf '%s\n' "$*" >> "$GH_LOG"
 path=""
 for a in "$@"; do case "$a" in repos/*) path="$a" ;; esac; done
+jqexpr=""; prev=""
+for a in "$@"; do [ "$prev" = "--jq" ] && jqexpr="$a"; prev="$a"; done
 case "$path" in
-  repos/*/issues/*/comments) printf '%s' "$MOCK_PAGES" ;;          # --paginate --slurp のページ配列
-  repos/*/pulls/*)           printf '%s\n' "$MOCK_PR_BODY" ;;      # PR 本文（--jq .body）
+  repos/*/issues/*/comments) printf '%s' "$MOCK_PAGES"; exit "${MOCK_COMMENTS_RC:-0}" ;;   # --paginate --slurp のページ配列
+  repos/*/pulls/*/files)     # 差分のファイル一覧。JSON を本物の jq で --jq の式に当てる。MOCK_FILES_PARTIAL は途中まで出して落ちる形
+    printf '%s' "${MOCK_FILES_JSON:-[]}" | jq -r "$jqexpr" | { if [ -n "${MOCK_FILES_PARTIAL:-}" ]; then head -1; else cat; fi; }
+    exit "${MOCK_FILES_RC:-0}" ;;
+  repos/*/contents/*)        # auto-merge.yml。MOCK_WF_ERR があればその stderr で落ちる
+    if [ -n "${MOCK_WF_ERR:-}" ]; then printf '%s\n' "$MOCK_WF_ERR" >&2; exit 1; fi
+    printf '%s' "${MOCK_WF:-}" | base64; exit 0 ;;
+  repos/*/pulls/*)
+    if [ "$jqexpr" = ".base.ref" ]; then
+      [ -n "${MOCK_BASE_FAIL:-}" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+      printf '%s\n' "${MOCK_BASE:-main}"; exit 0
+    fi
+    printf '%s\n' "$MOCK_PR_BODY" ;;      # PR 本文（--jq .body）
   repos/*/issues/*)          printf 'ISSUE BODY %s\n' "${path##*/}" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
@@ -182,7 +201,7 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
   install_fake_gh
   out="$(run_step_cmds step5 'Refs #7 の続き')"
   [ "$(printf '%s\n' "$out" | sed -n 1p)" = "仕様化判断: しない" ]
-  [ "$(printf '%s\n' "$out" | sed -n 2p)" = "仕様レビュー: REQUEST_CHANGES" ]
+  [ "$(printf '%s\n' "$out" | sed -n 2p)" = "SR_NG" ]   # 最新が REQUEST_CHANGES なので不可
   grep -q 'repos/o/r/issues/7/comments' "$GH_LOG"
   ! grep -q 'repos/o/r/issues/42/comments' "$GH_LOG" || return 1
 }
@@ -193,6 +212,75 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
   [ "$(printf '%s\n' "$out" | sed -n 1p)" = "仕様化判断: しない" ]
   grep -q 'repos/o/r/issues/42/comments' "$GH_LOG"
   ! grep -q 'issues//comments' "$GH_LOG" || return 1
+}
+
+# --- 仕様レビューの省略の合否（#2076 F1）: 取得や照合が失敗したら合格させない ---
+
+HARNESS_MC="MERGE_CONDITION='^\.github/workflows/|^plugins/dev-workflow/skills/pr-review-gate/|^plugins/dev-workflow/templates/auto-merge/'"
+SKIP_PAGES='[[{"body":"仕様化判断: する"},{"body":"仕様レビュー: 省略\n理由: 文言だけの変更"}]]'
+GATE_PATH='plugins/dev-workflow/skills/pr-review-gate/stages/pass.md'
+
+sr_of() {  # 手順 5 のコマンドを今の MOCK_* で実行し、SR_OK / SR_NG の行だけを返す
+  run_step_cmds step5 'Refs #7' 2>/dev/null | grep -E '^SR_(OK|NG)$'
+}
+skip_case() {  # $1 = 差分のファイル一覧の JSON
+  install_fake_gh
+  unset MOCK_COMMENTS_RC MOCK_FILES_RC MOCK_FILES_PARTIAL MOCK_WF_ERR MOCK_BASE_FAIL
+  export MOCK_PAGES="$SKIP_PAGES" MOCK_WF="$HARNESS_MC" MOCK_FILES_JSON="$1"
+}
+
+@test "skip verdict: a skip with a reason outside MERGE_CONDITION passes and a gate file fails" {
+  skip_case '[{"filename":"README.md"}]'
+  [ "$(sr_of)" = "SR_OK" ]
+  skip_case "[{\"filename\":\"$GATE_PATH\"}]"
+  [ "$(sr_of)" = "SR_NG" ]
+  skip_case "[{\"filename\":\"README.md\",\"previous_filename\":\"$GATE_PATH\"}]"
+  [ "$(sr_of)" = "SR_NG" ]
+}
+
+@test "skip verdict: a skip without a reason fails" {
+  skip_case '[{"filename":"README.md"}]'
+  export MOCK_PAGES='[[{"body":"仕様レビュー: 省略"}]]'
+  [ "$(sr_of)" = "SR_NG" ]
+}
+
+@test "skip verdict: a failed or partial file list fails the skip" {
+  skip_case '[{"filename":"README.md"}]'
+  export MOCK_FILES_JSON='[]' MOCK_FILES_RC=1
+  [ "$(sr_of)" = "SR_NG" ]
+  skip_case "[{\"filename\":\"README.md\"},{\"filename\":\"$GATE_PATH\"}]"
+  export MOCK_FILES_PARTIAL=1 MOCK_FILES_RC=1
+  [ "$(sr_of)" = "SR_NG" ]
+}
+
+@test "skip verdict: auto-merge.yml fails other than 404 and the skip fails; 404 falls back to workflows" {
+  skip_case "[{\"filename\":\"$GATE_PATH\"}]"
+  export MOCK_WF_ERR='gh: Server Error (HTTP 502)'
+  [ "$(sr_of)" = "SR_NG" ]
+  skip_case '[{"filename":".github/workflows/x.yml"}]'
+  export MOCK_WF_ERR='gh: Not Found (HTTP 404)'
+  [ "$(sr_of)" = "SR_NG" ]
+  skip_case '[{"filename":"README.md"}]'
+  export MOCK_WF_ERR='gh: Not Found (HTTP 404)'
+  [ "$(sr_of)" = "SR_OK" ]
+}
+
+@test "skip verdict: a failed base ref or a broken MERGE_CONDITION fails the skip" {
+  skip_case '[{"filename":"README.md"}]'
+  export MOCK_BASE_FAIL=1
+  [ "$(sr_of)" = "SR_NG" ]
+  skip_case '[{"filename":"README.md"}]'
+  export MOCK_WF="MERGE_CONDITION='['"
+  [ "$(sr_of)" = "SR_NG" ]
+}
+
+@test "skip verdict: a failed comment fetch does not pass on a stale APPROVE, and APPROVE ignores the file list" {
+  skip_case '[{"filename":"README.md"}]'
+  export MOCK_PAGES='[[{"body":"仕様レビュー: APPROVE"}]]' MOCK_COMMENTS_RC=1
+  [ "$(sr_of)" = "SR_NG" ]
+  skip_case '[]'
+  export MOCK_PAGES='[[{"body":"仕様レビュー: APPROVE"}]]' MOCK_FILES_RC=1
+  [ "$(sr_of)" = "SR_OK" ]
 }
 
 @test "step 1 and 5: prose names the fallback target (PR itself) next to the commands" {
@@ -211,11 +299,38 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文
 
 # --- 配布 ---
 
-@test "manifest: description mentions the spec declaration" {
-  jq -r '.description' "$MANIFEST" | grep -q '仕様宣言'
+@test "pr-review-gate skill: the pass conditions name the spec declaration" {
+  # plugin.json の description は /plugin メニュー用に 1 文へ短縮したので、スキル本文の通過条件で確かめる
+  grep -q '②仕様宣言' "${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
 }
 
 @test "skill frontmatter: version above 1.3.0" {
   v="$(awk '/^version:/{print $2; exit}' "$SKILL")"
   [ "$(printf '1.3.0\n%s\n' "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "1.3.0" ]
+}
+
+# spec: split-pr-on-growth（ゲートは区切りの PR を写した受け入れ条件だけで判定する）
+@test "split PR: prepare judges only the copied criteria and fails criteria not in the original" {
+  grep -qF '本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR' "$PREPARE" || return 1
+  grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$PREPARE" || return 1
+  grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$PREPARE" || return 1
+  grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$PREPARE" || return 1
+}
+
+@test "split PR: the unarchived declaration form is accepted only for Refs PRs" {
+  # 区切りの PR もシナリオの形の宣言を使い、未 archive の形は無い
+  if step3 | grep -qF '未 archive'; then echo "step 3 still has the unarchived form"; return 1; fi
+  if step5 | grep -qF '未 archive'; then echo "step 5 still has the unarchived form"; return 1; fi
+  step3 | grep -qF '区切りの PR も同じ形' || return 1
+}
+
+# spec: dev-workflow-pr-split（ゲートは区切りの PR を写した受け入れ条件だけで判定する。PR #1981 のゲートの指摘 P5-F3）
+@test "split PR: reviewer brief and triage use only the copied criteria" {
+  grep -qF '区切りの PR（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR）では、起こす側は節に写した条件だけを受け入れ条件として依頼文に入れ、記録先のほかの条件は区画の対象外として扱わせる' "$REVIEWER_BRIEF" || return 1
+  stop="$(grep -F '**マージを止めるかの判定（全周共通）**' "$TRIAGE")"
+  printf '%s\n' "$stop" | grep -qF '区切りの PR（`stages/prepare.md` 手順 3）では、根拠の引用元が節 `## この PR で満たす受け入れ条件` に写した条件のときだけ受け入れ条件の中とする' || return 1
+  row2="$(grep -E '^\| 2 \|' "$TRIAGE")"
+  printf '%s\n' "$row2" | grep -qF '区切りの PR では、根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' || return 1
+  SPEC="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-split/spec.md"
+  grep -qF '`stages/reviewer-brief.md` のレビュアーの依頼文では節に写した条件だけを受け入れ条件として渡し、`stages/triage.md` の止める判定と止める指摘の仕分け表の順 2 では根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' "$SPEC" || return 1
 }

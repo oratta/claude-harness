@@ -12,11 +12,21 @@ Context 91%  │  Cache 82%  │  API ¥1,446,038/mo  │  Session ¥1,240
 | 行 | 内容 |
 |---|---|
 | 1 | カレントディレクトリ / モデル / git ブランチ（未コミット変更は `✱`） |
-| 2 | コンテキスト残量 / プロンプトキャッシュのヒット率 / 直近30日の使用量を API 従量課金に換算した月額ペース / このセッションの API 換算コスト |
-| 3 | 5時間ウィンドウのレートリミット消化率 |
+| 2 | コンテキスト残量 / cost limit（新しいセッションに切り替えた方が安くなる残量の線） / プロンプトキャッシュのヒット率 / 直近30日の使用量を API 従量課金に換算した月額ペース / このセッションの API 換算コスト |
+| 3 | 5時間ウィンドウのレートリミット消化率（サーバーが5時間枠を返さないときは行が出ない） |
 | 4 | 7日ウィンドウのレートリミット消化率（全体 + Fable） |
 
 `Cache` は、メイン会話のセッション累計のプロンプトキャッシュのヒット率（Claude Code が渡す `prompt_cache.hit_ratio` を四捨五入した百分率。サブエージェントの分は含まない）。値によって色は変えない。直近にキャッシュのミスがあれば、そのうしろに `miss:<原因>` が付く。これは直近のミスの原因で、次のミスが起きるまで出続ける。短い名前は `tools`（`tools_changed`）・`system`（`system_prompt_changed`）・`ttl5m`（`ttl_expired_5m`）・`server`（`likely_server_side`）で、これ以外の原因名は 16 文字までそのまま出し、原因が複数あれば先頭だけを出して `+1` のように残りの件数を添える。`prompt_cache` を渡さない版と、最初の API 応答の前は区画を出さない。原因は Claude Code 2.1.260 以降でだけ出る。`caching_observed` は見ないので、キャッシュのトークン数を報告しないプロバイダやゲートウェイでは `Cache 0%` と出る。消したいときは `STATUSLINE_PROMPT_CACHE=0`。
+
+`Context N%` の隣の `（cost limit M%）` は、「引き継いで新しいセッションを立ち上げ直す方が安くなる」文脈の大きさを、`Context` と同じ残量 % で示す線。残量が M% を下回ったら黄色になり、それまでは暗い色で出る。往復数は数えにくいので % にしている。 cost limit は、残量がここを下回ったら区切りのよいところで新しいセッションに切り替えた方が安い、という目安。
+
+- **M の出し方**: 線をトークン数 L で決め、毎回 M = 100 − (100 − R) × L / C で % に直す。R は Claude Code が渡す `context_window.remaining_percentage`（自動圧縮の位置までの残量）、C は stdin の `transcript_path` が指す会話ログの最後の assistant（サイドチェーン `isSidechain: true` は除く）の入力側トークン合計（`input_tokens + cache_read_input_tokens + cache_creation_input_tokens`＝今の文脈）。自動圧縮の位置が環境で違うので、% は固定値にせず今の文脈と残量から計算する。M は 0〜100 に丸める。R は Claude Code 側で整数に丸められていて（使用分 = round(C / 自動圧縮の窓 × 100)）、渡される `context_window` には、丸めの影響を受けない自動圧縮の窓の大きさが無い（`total_input_tokens` は C と同じ値、`context_window_size` は自動圧縮の窓とは限らない）。使用分の丸め誤差 ±0.5 は線に ±0.5 × L / C ポイント出るので、L / C が 10 を超える間（C が L の 10 分の 1 未満。誤差が ±5 ポイントを超える）と R = 100 のときは線を出さない
+- **2 本の線**: キャッシュが続いているときは L = 20 万トークン、最後の assistant の `timestamp` から 1 時間以上あいた（キャッシュが切れた直後）ときは L = 10 万トークン。`timestamp` が読めないときは続いている扱い。判定は会話ログの時刻と現在時刻の差で行い、`prompt_cache` は見ない（`prompt_cache` は有効期限を渡さないため）
+- **20 万トークンの根拠（実測）**: 作業者の手渡し 17 組（Opus 5.5、[#1799 のコメント](https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012)）で、手渡しが元を取れる残り往復数は、前任の文脈 10 万で 55、15 万で 25、22 万で 14。この 3 点は「損益分岐の往復数 = 230 万 ÷（今の文脈 − 5.8 万）」にほぼ乗る（5.8 万は後任が作業に戻れた文脈の中央値）。残りを「次の依頼 1 回分 = 約 16 往復」に決め打ちすると、線は約 20 万トークンになる
+- **10 万トークンの根拠（見積もり）**: 実測ではない。キャッシュが切れると今の文脈を全部、入力の 2 倍の単価で書き直すので、後任の大きさ 5.8 万をはっきり上回れば再起動が安い、という考えで余裕を持たせて置いた値
+- **限界**: 16 往復は依頼の重さでぶれる。実測は Opus 5.5 のサブエージェントのもので、Fable のメイン会話では未測定。引き継ぎの取りこぼしの費用は入っていない。キャッシュが続いているときの得は小さい（手渡し全部で総費用の約 1%）ので、黄色になっても急いで再起動する必要はない。残量 0%（自動圧縮が走る位置）は賢さが落ちやすい線で、この線はコストの線。2 本は別のものとして読む
+- **出ないとき**: 会話ログが無い・読めない・assistant の usage が無い、`remaining_percentage` が渡されないときは線だけを出さず、`Context N%` はこれまでどおり出る。旧表示の「N往復以上続くなら再起動が得」（式 N = 20B / (C − B)）は、再起動後の読み直し（実測で中央値 11 往復・0.46 ドル）を数えておらず、実測より 3〜4 倍早く出すぎるので廃止した
+- **設定**: 消したいときは `STATUSLINE_RESTART_BREAKEVEN=0`。線のトークン数は `STATUSLINE_RESTART_LINE_TOKENS`（既定 200000）と `STATUSLINE_RESTART_LINE_EXPIRED_TOKENS`（既定 100000）で上書きできる
 
 `Session` は、このセッションのメイン会話と、このセッションが立ち上げたサブエージェントを合算した API 換算コスト。Claude Code がステータスラインに渡す `cost.total_cost_usd`（セッション内のすべての API 呼び出しを定価で見積もった値）をそのまま円に換算している。`/clear` で 0 に戻る。30日の数字は ccusage がログから計算したものなので、料金表の違いで両者は多少ずれることがある。為替は30日コストの背景更新が保存したレートを読むだけで、まだ無ければ USD（`Session $1.23`）で出す。
 
@@ -87,9 +97,9 @@ Fable の週次消化率は Claude Code がステータスラインに渡して�
 
 `dev-workflow` を入れていない、あるいは snapshot が6時間以上古い場合は Fable セグメントを黙って省く。
 
-逆方向に、このステータスラインは、値が前回書いたものから変わった描画で、受け取った 5 時間枠と全体の週次を、起動アカウント別の記録 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.usage-sessions/<アカウント鍵>.json`（`USAGE_SESSIONS_DIR` で上書き可）に書き出す。アカウント鍵は `CLAUDE_SECURESTORAGE_CONFIG_DIR`（下記）が未設定なら `default`、設定されていれば Keychain のサービス名の末尾と同じ 8 桁で、レジストリや snapshot の `active` からは決めない（別アカウントの値を取り違えないため）。`dev-workflow` の残量モードの判定・アカウント選択・複数アカウント表示の非 active 行はこの記録を主な情報源にし、usage API の snapshot は Fable 週次と記録の無いアカウントの補助に使う。記録の `observed_at` は値を新しく受け取った時刻で、セッションごとに前回書いた値を記録ディレクトリ内の `.sessions/`（session_id を JSON 文字列として引用符付きのまま sha256 した先頭 16 桁のファイル、7 日より古いものは書き込みのついでに消す）に覚え、前回と同じ値の描き直しでは書かない（止まっているセッションの古い値が、別セッションの新しい値を新しい時刻で潰さないため）。書けなかったときは黙って諦め、表示は変えない。
+逆方向に、このステータスラインは、値が前回書いたものから変わった描画で、受け取った 5 時間枠と全体の週次を、起動アカウント別の記録 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.usage-sessions/<アカウント鍵>.json`（`USAGE_SESSIONS_DIR` で上書き可）に書き出す。アカウント鍵は `CLAUDE_SECURESTORAGE_CONFIG_DIR`（下記）が未設定なら `default`、設定されていれば Keychain のサービス名の末尾と同じ 8 桁で、レジストリや snapshot の `active` からは決めない（別アカウントの値を取り違えないため）。`dev-workflow` の残量モードの判定・アカウント選択・複数アカウント表示の非 active 行はこの記録を主な情報源にし、usage API の snapshot は Fable 週次と記録の無いアカウントの補助に使う。記録の `observed_at` は値を新しく受け取った時刻で、セッションごとに前回書いた値を記録ディレクトリ内の `.sessions/`（session_id を JSON 文字列として引用符付きのまま sha256 した先頭 16 桁のファイル、7 日より古いものは書き込みのついでに消す）に覚え、前回と同じ値の描き直しでは書かない（止まっているセッションの古い値が、別セッションの新しい値を新しい時刻で潰さないため）。書けなかったときは黙って諦め、表示は変えない。サーバーが 5 時間枠を返さない描画でも週次の値があれば記録を書き、`five_hour_pct` と `five_hour_resets_epoch` は `null` にする（0 にはしない）。
 
-あわせて、5h の使用率と空でない `session_id` がある既定アカウントの描画では、`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.rate-limit-snapshot` に rate snapshot を書く。`CLAUDE_SECURESTORAGE_CONFIG_DIR` が非空のセッションでは書かない。JSON は `ts`、`observed_at`、`written_at`、`obs_sig`、`host`、`storage_binding`、`session_id`、`five_hour_pct`、`five_hour_resets_at`、`seven_day_pct`、`seven_day_resets_at` を持つ。`ts` と `observed_at` は同じ観測時刻で、枠値・`storage_binding`・`session_id` が変わらない再表示では進まない。`written_at` は書込時刻。`session_id` は入力値をそのまま保存し、`host` は `hostname -s` の英数字・`.`・`_`・`-` 以外を文字ごとに `_` に置き換える。`$HOME/.claude.json` の `oauthAccount.accountUuid` が有効な場合だけ `account_id` も含む。欠けた任意の枠値は `null` とする。書込は同じディレクトリの一時ファイルから原子的に置き換える。
+あわせて、5h か 7d の使用率と空でない `session_id` がある既定アカウントの描画では、`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.rate-limit-snapshot` に rate snapshot を書く。`CLAUDE_SECURESTORAGE_CONFIG_DIR` が非空のセッションでは書かない。JSON は `ts`、`observed_at`、`written_at`、`obs_sig`、`host`、`storage_binding`、`session_id`、`five_hour_pct`、`five_hour_resets_at`、`seven_day_pct`、`seven_day_resets_at` を持つ。`ts` と `observed_at` は同じ観測時刻で、枠値・`storage_binding`・`session_id` が変わらない再表示では進まない。`written_at` は書込時刻。`session_id` は入力値をそのまま保存し、`host` は `hostname -s` の英数字・`.`・`_`・`-` 以外を文字ごとに `_` に置き換える。`$HOME/.claude.json` の `oauthAccount.accountUuid` が有効な場合だけ `account_id` も含む。欠けた任意の枠値は `null` とし、キーは省かない。`five_hour_pct` の `null` は、その観測に 5 時間枠が無かった（欠測）ことを表し、使用率 0 ではない。これは読み手との契約で、読み手は `null` を判定にも表示にも 0 として使わず、同じ snapshot の週次の値は読む。書込は同じディレクトリの一時ファイルから原子的に置き換える。
 
 共有先を設定すると `<共有先>/<host>.json` にローカルと同じ JSON を書く。共有先は次の順で最初に定まったものを使う。(1) `CLAUDE_RATE_SHARE_DIR` が定義されていればその値（前後の空白は除く。空文字や空白だけなら共有を無効にする）、(2) 旧名の `FLATMATE_RATE_SHARE_DIR`（互換。主は `CLAUDE_RATE_SHARE_DIR`。同じく空文字や空白だけなら無効）、(3) `CLAUDE_RATE_SHARE_CONF`（既定 `$HOME/.claude/rate-share`）の先頭の非コメント・非空行、(4) 旧名の `FLATMATE_RATE_SHARE_CONF`（互換。主は `CLAUDE_RATE_SHARE_CONF`。既定 `$HOME/.claude/flatmate-rate-share`）の先頭の非コメント・非空行。(3) の設定ファイルが無いか有効な行が無いときだけ (4) を読む。環境変数・設定ファイル由来のパスは前後空白を除き、先頭の `~` を HOME に展開する。共有先に書けなくてもローカルの保存と表示は続く。
 
@@ -170,7 +180,7 @@ SCRIPTS=~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflo
 ~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflow/scripts/accounts.sh off b
 ```
 
-オフのアカウントは、ステータスラインから消え、`dev-workflow` の起動時の自動選択（`cld`）の候補から外れ、使用量の取得もされない。
+オフのアカウントも登録簿のスロットであり続けるので、登録できる 8 個の上限には数えられる（枠を空けるには `accounts.json` の要素を手で消す）。オフのアカウントは、ステータスラインから消え、`dev-workflow` の起動時の自動選択（`cld`）の候補から外れ、使用量の取得もされない。
 
 表示するアカウントが 1 つだけになると、左端の名前と `▸` も出ない 1 アカウントの表示に戻る。
 
@@ -182,6 +192,8 @@ SCRIPTS=~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflo
 戻すときは `accounts.sh on <id>` を実行する。認証情報と、それまでに記録された使用量は残っているので、登録をやり直す必要は無い（書き換える前の登録簿は `accounts.json.bak` に 1 世代だけ残る。`accounts-init.sh` で同じ id を登録し直しても `enabled` は消えない）。オフのアカウントがいま使っているアカウントになっているセッション（`CLAUDE_SECURESTORAGE_CONFIG_DIR` を手で設定して起動した場合のほか、オフにした既定アカウントへ `cld` の自動選択が縮退して起動した場合、起動したあとでそのアカウントをオフにした場合）では、そのアカウントは消さずにライブ値で描く（他のアカウントがオンなら複数アカウントの表示になる）。
 
 ### 表示の読み方（複数アカウント時）
+
+サーバーが 5 時間枠を返さないアカウントは `5h` の行を出さず、`7d All` の行だけを描く。経過時間やリセット権の区画もその行に付く。5 時間も週次も無い active の行だけが `取得待ち` になる。5 時間枠がまた返るようになれば、そのまま元の 2 行に戻る。
 
 - **いま使っているアカウント**は行頭に `▸` が付き、label が通常の明るさになる。値は Claude Code から渡るライブ値で描き、Fable セグメントには従来どおり 6 時間の鮮度ゲートが効く
   - 記号と明るさの両方で示すのは、片方が落ちる環境があるため。スクリーンショットやログに貼ると色（明るさ）が失われ、フォントに `▸` が無い端末では記号が豆腐になる。どちらか一方でも残れば、どちらのアカウントの数字を見ているかは分かる
@@ -202,6 +214,9 @@ SCRIPTS=~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflo
 | `STATUSLINE_BAR_WIDTH` | `16` | バーのセル数 |
 | `STATUSLINE_BAR_GLYPH` | `▂` | 日程線の太さ。細い順に `▁` `▂` `▃` `▄` |
 | `STATUSLINE_PROMPT_CACHE` | `1` | `0` でプロンプトキャッシュのヒット率表示を止める |
+| `STATUSLINE_RESTART_BREAKEVEN` | `1` | `0` で `Context N%` の隣の `（cost limit M%）` の線を止める |
+| `STATUSLINE_RESTART_LINE_TOKENS` | `200000` | キャッシュが続いているときの線のトークン数 |
+| `STATUSLINE_RESTART_LINE_EXPIRED_TOKENS` | `100000` | キャッシュが切れた直後（最後の応答から 1 時間以上）の線のトークン数 |
 | `STATUSLINE_API_PACE` | `1` | `0` で API 換算コスト表示を止める |
 | `STATUSLINE_SESSION_COST` | `1` | `0` でセッションコスト表示を止める |
 | `STATUSLINE_CURRENCY` | `JPY` | API 換算コスト（30日・セッションとも）の通貨。`USD` なら為替変換なし |

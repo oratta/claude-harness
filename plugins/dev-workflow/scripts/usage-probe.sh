@@ -25,26 +25,40 @@
 #     （cedar_ember が無い・eligible が true でない・grants が配列でない・全要素が不正なら欄なし。元から空なら []）。
 #     寿命: 取得に成功したスロットは応答から作り直す／取得を試みて失敗したスロットは欄を出さない
 #     （全スロット失敗で snapshot を書かない場合も、その欄だけは既存 snapshot から除く。他は変えない）／
-#     取得を試みなかったスロット（間隔内・オフ）は前回の値を保つ。読み手はダッシュボードと statusline
+#     取得を試みなかったスロット（間隔内・429 の待ち中・オフ）は前回の値を保つ。読み手はダッシュボードと statusline
+#   - snapshot の置き換えに成功した直後に headroom.py write --refresh-codex を呼び、
+#     ${CLAUDE_CONFIG_DIR:-~/.claude}/.headroom.json を書き直す（正本: dev-workflow-headroom。
+#     reset_grants を除くための書き直しでも呼ぶ。出力と終了コードは probe に伝えない）
 #   - レジストリで enabled が false のスロット（オフ）は叩かない。認証情報も読まず、試行も記録しない。
 #     snapshot の同スロットの項目は、取得しなかったスロットと同じく前回値のまま引き継ぐ
+#   - 引数 --refresh（手で取り直す呼び出し元用）: 実行条件のうち鮮度（${USAGE_PROBE_STALE}）と前回の試行からの
+#     間隔（${USAGE_PROBE_INTERVAL}）を外し、429 の待ち（長さは引数なしと同じ式）とオフは残す。待ち中のスロットは
+#     叩かず、試行状態も変えない。その 1 回の実行にだけ効く（環境変数にしないのは、子プロセスへ漏れて hook など
+#     別の probe 呼び出しまで毎回取り直すのを避けるため）。ロック・試行の記録・fail-open は引数なしと同じ。
+#     USAGE_PROBE_INTERVAL=0 で間隔を外すと 429 の待ちも 0 になり、待ち中のアカウントを叩いてしまう
 #
 # refresh_token を使ったアクセストークンの更新は意図的に実装しない。
 # リフレッシュはトークンをローテートするため、Claude Code 本体が同じ refresh_token で
 # リフレッシュしたときに無効化され、そのアカウントがログアウトしうる。使用量表示のために
 # 認証を壊すのは割に合わないので、非 active アカウントは前回値＋取得時刻の併記で扱う。
 #
+# USAGE_PROBE_SKIP_CODEX_REFRESH=1: snapshot 後の headroom write は保ち、付随 Codex 更新だけ省く。
 # テスト用オーバーライド（本番は未設定）:
 #   - USAGE_PROBE_RESPONSE_FILE:      全スロット共通で生 API JSON をこのファイルから読む
 #   - USAGE_PROBE_RESPONSE_FILE_<ID>: スロット別（id を大文字化し `-` を `_` に変換）。優先
 #   - USAGE_PROBE_STATUS[_<ID>]:      テスト経路の HTTP ステータス（既定は応答ファイルがあれば 200）
 #   - USAGE_PROBE_NOW:                現在 epoch を固定する（実行条件と試行時刻もこの時刻で測る）
 #   いずれかが設定されていれば全スロットがテスト経路になり、Keychain / curl は使わない。
+#   テスト経路では USAGE_PROBE_HEADROOM が空でないときだけ headroom を呼ぶ（既存のテストが本物の
+#   ~/.claude/.headroom.json と ~/.codex の cache に触れないため。書き先と Codex の home はテストが
+#   CLAUDE_CONFIG_DIR と CODEX_HOME で作業用ディレクトリに向ける）。
 #   - USAGE_PROBE_USER_AGENT:         本番経路で送る User-Agent を固定する（テスト経路には切り替えない。
 #                                     既定は claude-cli/<claude --version の版> (external, cli)）
 #
 # サブコマンド:
 #   --print-slots  レジストリを解決して `id<TAB>label<TAB>securestorage<TAB>service` を出力する
+#   --refresh      鮮度と間隔の条件を外して取り直す（429 の待ちとオフは残す。上の契約を参照）
+#   それ以外の引数は無視する（引数なしと同じ）
 #
 # fail-open のため set -e は使わない（フェッチ失敗で誤って落とさない）。
 set -uo pipefail
@@ -167,6 +181,10 @@ if [ "${1:-}" = "--print-slots" ]; then
   exit 0
 fi
 
+# 手で取り直す指定（環境変数としては受け取らない。判定の python へだけ渡す）
+refresh=0
+[ "${1:-}" = "--refresh" ] && refresh=1
+
 # ---- マシン全体で 1 本: ロックを取れなければ何もしない ----
 # ロックの古さは実時刻と mtime で測る（USAGE_PROBE_NOW は導出の決定論化用で、mtime は実時刻のため混ぜない）。
 # GNU の stat（-c）を先に試す。逆順にすると Linux で `stat -f` がファイルシステム情報の表示として
@@ -211,7 +229,7 @@ for i in $(seq 0 $(( ${#slot_ids[@]} - 1 ))); do
   [ "${slot_enabled[$i]}" = "1" ] || continue
   slot_pairs+="${slot_ids[$i]}"$'\t'"${slot_secures[$i]}"$'\n'
 done
-due="$(SLOT_PAIRS="$slot_pairs" USAGE_NOW="$NOW" STALE="$STALE" INTERVAL="$INTERVAL" \
+due="$(SLOT_PAIRS="$slot_pairs" USAGE_NOW="$NOW" STALE="$STALE" INTERVAL="$INTERVAL" REFRESH="$refresh" \
   STATE="$STATE" SNAPSHOT="$SNAPSHOT" USAGE_VIEW_DIR="$(dirname "$0")" python3 -I - <<'PY' 2>/dev/null
 import json, os, sys
 sys.path.insert(0, os.environ["USAGE_VIEW_DIR"])
@@ -219,6 +237,7 @@ import usage_view  # 記録の鍵と置き場所は読み手と同じ規則で�
 
 now = int(os.environ["USAGE_NOW"])
 stale, interval = int(os.environ["STALE"]), int(os.environ["INTERVAL"])
+refresh = os.environ.get("REFRESH") == "1"  # 鮮度と間隔を外す。429 の待ちは残す
 
 def load(path):
     try:
@@ -243,11 +262,14 @@ for line in os.environ["SLOT_PAIRS"].splitlines():
     slot_id, _, secure = line.partition("\t")
     record = load(os.path.join(sessions, usage_view.session_key(secure) + ".json"))
     entry = entries.get(slot_id) if isinstance(entries.get(slot_id), dict) else {}
-    if not (old(record.get("observed_at")) or old(entry.get("fetched_at"))):
+    if not refresh and not (old(record.get("observed_at")) or old(entry.get("fetched_at"))):
         continue
     tried = state.get(slot_id) if isinstance(state.get(slot_id), dict) else {}
     last, streak = tried.get("last_attempt"), min(count(tried.get("consecutive_429")), 32)
-    wait = interval if streak == 0 else min(interval * 2 ** (streak - 1), 86400)
+    if streak == 0:
+        wait = 0 if refresh else interval
+    else:
+        wait = min(interval * 2 ** (streak - 1), 86400)
     if usage_view.finite_number(last) and now - last < wait:
         continue
     print(slot_id)
@@ -288,7 +310,7 @@ fi
 
 # $1=Keychain サービス名 $2=securestorage パス → OAuth アクセストークン（取れなければ空）
 slot_token() {
-  local service="$1" secure="$2" token="" cred
+  local service="$1" secure="$2" token="" cred stale="" out
   # Linux 等の平文 credentials.json を先に試す（既定スロットは従来どおり ~/.claude を見る）
   if [ -n "$secure" ]; then
     cred="${secure}/.credentials.json"
@@ -296,13 +318,32 @@ slot_token() {
     cred="$HOME/.claude/.credentials.json"
   fi
   if [ -f "$cred" ]; then
-    token="$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get('claudeAiOauth',{}).get('accessToken',''))" "$cred" 2>/dev/null || true)"
+    # 1 行目=期限切れなら 1（それ以外は 0）、2 行目=トークン。
+    # expiresAt は 1e11 以上ならミリ秒、未満なら秒とみなして NOW（秒）と比べる。
+    # 数値でない・欠損・負のときは切れていない扱い（従来どおり平文を使う）。
+    out="$(python3 -I -c "
+import json,sys
+o=json.load(open(sys.argv[1])).get('claudeAiOauth',{})
+e=o.get('expiresAt')
+x=0
+if isinstance(e,(int,float)) and not isinstance(e,bool) and e>=0:
+    if e>=1e11: e=e/1000.0
+    x=1 if e<float(sys.argv[2]) else 0
+print(x);print(o.get('accessToken') or '')" "$cred" "$NOW" 2>/dev/null || true)"
+    if [ "$(printf '%s\n' "$out" | sed -n 1p)" = "1" ]; then
+      # 期限切れの平文は控えに残し、Keychain から取れたときだけ Keychain を使う
+      stale="$(printf '%s\n' "$out" | sed -n 2p)"
+    else
+      token="$(printf '%s\n' "$out" | sed -n 2p)"
+    fi
   fi
   # サービス名が空のまま Keychain を引くと全件検索になり固まる。念のための番人。
   if [ -z "$token" ] && [ -n "$service" ] && command -v security >/dev/null 2>&1; then
     token="$(security find-generic-password -s "$service" -w 2>/dev/null \
-      | python3 -I -c "import json,sys;print(json.load(sys.stdin).get('claudeAiOauth',{}).get('accessToken',''))" 2>/dev/null || true)"
+      | python3 -I -c "import json,sys;print(json.load(sys.stdin).get('claudeAiOauth',{}).get('accessToken') or '')" 2>/dev/null || true)"
   fi
+  # Keychain を引けない・取れないときは、期限切れの平文のトークンのまま（従来の動き）
+  [ -n "$token" ] || token="$stale"
   printf '%s' "$token"
 }
 
@@ -427,7 +468,7 @@ PY
 # ---- パースして snapshot を組み立てる（fail-open） ----
 out="$(SLOTS_TSV="$slots_tsv" RAW_DIR="$raw_dir" PREV_SNAPSHOT="$SNAPSHOT" USAGE_NOW="$NOW" \
        ACTIVE_SECURE="${CLAUDE_SECURESTORAGE_CONFIG_DIR-}" python3 -I <<'PY' 2>/dev/null || true
-import hashlib, json, os, unicodedata
+import hashlib, json, os, re, unicodedata
 
 now = int(os.environ.get("USAGE_NOW") or 0)
 raw_dir = os.environ["RAW_DIR"]
@@ -436,6 +477,26 @@ FIELDS = ("fetched_at",
           "five_hour_pct", "five_hour_resets_at", "five_hour_resets_epoch",
           "weekly_all_pct", "weekly_resets_at", "weekly_resets_epoch",
           "fable_weekly_pct", "fable_active")
+# どのアカウントの値かの印（#1932）。値と一緒に引き継ぎ、得られないときはキーごと出さない
+BINDING_FIELDS = ("storage_binding", "account_id")
+DEFAULT_BINDING = "storage-v1:default"
+
+def default_account_id():
+    """$HOME/.claude.json の oauthAccount.accountUuid だけを読む（statusline と同じ規則）。
+    前後の空白を除いて 1〜256 文字・CR/LF なしの文字列でなければ None。UUID の形は確かめない。"""
+    try:
+        with open(os.path.join(os.environ.get("HOME", ""), ".claude.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return None
+    oauth = data.get("oauthAccount") if isinstance(data, dict) else None
+    value = oauth.get("accountUuid") if isinstance(oauth, dict) else None
+    if not isinstance(value, str):
+        return None
+    value = re.sub(r"^\s+|\s+$", "", value)
+    if not value or len(value) > 256 or "\r" in value or "\n" in value:
+        return None
+    return value
 
 def service(sec):
     if not sec:
@@ -559,8 +620,15 @@ for sid, label, sec, _svc in slots:
             values = None
     attempted = os.path.exists(os.path.join(raw_dir, sid + ".status"))
     carried_grants = None
+    binding = {}
     if values is not None:
         fresh.add(sid)
+        # 既定の認証ストアで動いているときの既定スロットだけに印を付ける（statusline と同じ条件）
+        if not sec and not os.environ.get("ACTIVE_SECURE", ""):
+            binding["storage_binding"] = DEFAULT_BINDING
+            acct = default_account_id()
+            if acct is not None:
+                binding["account_id"] = acct
     else:
         if not attempted:
             cand = (prev_accounts.get(sid) or {}).get("reset_grants") if isinstance(prev_accounts.get(sid), dict) else None
@@ -569,10 +637,14 @@ for sid, label, sec, _svc in slots:
         old = prev_accounts.get(sid)
         if isinstance(old, dict):
             values = {k: old.get(k) for k in FIELDS}
+            # 前回値と一緒に前回の印も引き継ぐ（値と印の組を崩さない）
+            binding = {k: old[k] for k in BINDING_FIELDS
+                       if isinstance(old.get(k), str)}
         else:
             values = {k: None for k in FIELDS}
     entry = {"label": label, "securestorage": sec or None}
     entry.update(values)
+    entry.update(binding)
     if carried_grants is not None:
         entry["reset_grants"] = carried_grants
     accounts[sid] = entry
@@ -615,6 +687,9 @@ snap = {"schema": 2, "active": active}
 mirror = accounts.get(active, {})
 for key in FIELDS:
     snap[key] = mirror.get(key)
+for key in BINDING_FIELDS:
+    if key in mirror:
+        snap[key] = mirror[key]
 snap["accounts"] = accounts
 
 print(json.dumps(snap, ensure_ascii=False))
@@ -630,7 +705,21 @@ mkdir -p "$dir" 2>/dev/null || exit 0
 tmp="$(mktemp "${dir}/.usage-snapshot.XXXXXX" 2>/dev/null || true)"
 [ -n "$tmp" ] || exit 0
 if printf '%s\n' "$out" > "$tmp" 2>/dev/null; then
-  mv -f "$tmp" "$SNAPSHOT" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  if mv -f "$tmp" "$SNAPSHOT" 2>/dev/null; then
+    # snapshot を書いた実行だけ余りを書き直す（正本: dev-workflow-headroom）。
+    # headroom の出力と終了コードは probe の結果に伝えない。テスト経路では、テストが
+    # USAGE_PROBE_HEADROOM で明示したときだけ呼ぶ（本番の .headroom.json と ~/.codex の cache に触れないため）
+    if [ "$test_mode" -eq 0 ] || [ -n "${USAGE_PROBE_HEADROOM:-}" ]; then
+      refresh_args=()
+      if [ "${USAGE_PROBE_SKIP_CODEX_REFRESH:-}" != 1 ]; then
+        refresh_args=(--refresh-codex)
+      fi
+      USAGE_SNAPSHOT="$SNAPSHOT" python3 -I "$(dirname "$0")/headroom.py" write ${refresh_args[@]+"${refresh_args[@]}"} \
+        --now "$NOW" >/dev/null 2>&1 || true
+    fi
+  else
+    rm -f "$tmp" 2>/dev/null
+  fi
 else
   rm -f "$tmp" 2>/dev/null
 fi
