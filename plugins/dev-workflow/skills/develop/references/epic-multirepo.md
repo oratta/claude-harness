@@ -14,7 +14,7 @@
 | `子 #N マージ → 残り k 件`・`子 #N 見送り（<state_reason>）→ 残り k 件`・`子 #N のワークツリーを残した`・`親の判断: 子 #N 通した — ...` | 別のリポジトリの子は `子 <owner>/<repo>#N` の同じ形（`親の判断: 子 <owner>/<repo>#N 通した — ...`）。完了報告も同じ呼び方 |
 | 手順 3 (b) の起点ブランチ | その子の記録の `base`（子のリポジトリの既定ブランチか `--base` の値）。親のリポジトリの `main` ではない |
 | 手順 4 の `gh api repos/{owner}/{repo}/issues/<N> --jq .state_reason` | `gh api repos/<子の owner>/<子の repo>/issues/<N> --jq .state_reason`（親のリポジトリの同じ番号を読んで `completed` と `not_planned` を取り違えない） |
-| 手順 8・マージ待ちの子・PR トークン上限の子の、子 issue の `子の停止: 主の返事待ち` と `親の判断:` のコメントの読み先（`author_association` を含む） | 子のリポジトリ（`repos/<子の owner>/<子の repo>/issues/<N>/comments`） |
+| 手順 8・マージ待ちの子・実装の差分の上限の子の、子 issue の `子の停止: 主の返事待ち` と `親の判断:` のコメントの読み先（`author_association` を含む） | 子のリポジトリ（`repos/<子の owner>/<子の repo>/issues/<N>/comments`） |
 | マージ待ちの子の入力収集と判断の印 | `parent-merge-inputs.sh` に子を `<owner>/<repo>#<N>` で渡す。PR と base の `auto-merge.yml` は PR の URL から読み先を決める。印も子の PR に付ける（コメントは `gh pr comment <PR> -R <子の repo>`、ラベルは `gh api repos/<子の repo>/issues/<PR番号>/labels`）。印が数えられるのは `gh` の認証アカウントが子のリポジトリの OWNER・MEMBER・COLLABORATOR のときだけで、そうでなければ決める役を起こさず手順 8 の形で主に上げる |
 | 注意書き `親エピックからの注意書き: #<エピック番号>` | `親エピックからの注意書き: <エピックの owner>/<repo>#<E>`（子のリポジトリの issue に残る） |
 | 親から届く返事の頭 | `親エピック #<E>（<owner>/<repo>）の判断（主の承認ではない）: ` と `主の返事（親エピック #<E>（<owner>/<repo>）経由）: `（番号のあとにエピックのリポジトリが付く） |

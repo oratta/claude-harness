@@ -77,7 +77,7 @@ experience は、その項目が属するユーザー体験の変更の名前。
 
 段のあいだに実機の確認待ちがある項目（基準の表の「段」）は、後の段の項目に任意の欄 `device_check_after`（前の段の項目の id の配列）を書く。前の段とは別の experience にする（同じ repo で同じ実効の体験の項目は指せない）。`device_check_after` は依存の辺にも数える。無ければ空の配列と同じ。
 
-`limits` の値は例のコピーで決めない。context_cap は `scripts/subagent-context.sh` の実効 `cap`（`--cap`、`DEV_WORKFLOW_CONTEXT_CAP`、既定値の解決箇所）、record_cap は `scripts/pr-token-budget.sh` の実効 `cap`（`--cap`、`DEV_WORKFLOW_PR_TOKEN_CAP`、既定値の順）から本体が取得する。計測できない起動前は各スクリプトの設定解決箇所と現在の環境を確認する。親の信頼できる `子の PR トークン権限:` がある場合だけその値を使い、コメント URL と投稿者の権限を source に記す。60M を自動付与しない。CLI に上限の既定値はない。
+`limits` の値は例のコピーで決めない。context_cap は `scripts/subagent-context.sh` の実効 `cap`（`--cap`、`DEV_WORKFLOW_CONTEXT_CAP`、既定値の解決箇所）、record_cap は `scripts/pr-token-budget.sh` の実効 `cap`（`--cap`、`DEV_WORKFLOW_PR_TOKEN_CAP`、既定値の順）から本体が取得する。計測できない起動前は各スクリプトの設定解決箇所と現在の環境を確認する。CLI に上限の既定値はない。
 
 files は repo 相対の正規化済み path、read/edit、必須の read_id・read_scope、予定出力の非負整数 tokens、source を持つ。read_scope は固定 revision の行範囲、diff の revision と hunk、検索条件など出力を特定する文字列。全文を読むときだけ全文量を渡す。Read の結果なら `ceil(文字数 × 0.77)`、Bash なら `ceil(文字数 × 0.65)`。例えば Read 1,299 文字は 1,001 tokens、Bash 1,538 文字は 1,000 tokens。source に revision/URL・範囲・出力文字数・換算方法を記す。
 
@@ -127,7 +127,7 @@ CLI 実行→記録先へ入力・出力を保存→代表子の作成の順。�
 
 W の return の `区切りのきっかけ:` に `段の切れ目` があれば、ほかのきっかけが無くても必ず出す。上限の数値は `plugins/dev-workflow/references/pr-split-thresholds.json` にだけ置き、ここには書かない。
 
-**確かめ方**: W の return に `区切り:` の行があったら、本体は worktree で `bash scripts/pr-split-check.sh`（dev-workflow の scripts） を走らせ直す（終了コードは 0 = きっかけなし／2 = きっかけあり／1 = 測れない）。切れる区切りは、出力の `head_is_boundary` が true・`impl_lines` が 0 より大きい・残りの項目がある、の 3 つがそろうこと。そろわなければ区切りの PR は出さず、W を残りの項目へ進める（待ちなら今までどおり主に問う。PR トークン上限なら今までどおり上限の問い）。
+**確かめ方**: W の return に `区切り:` の行があったら、本体は worktree で `bash scripts/pr-split-check.sh`（dev-workflow の scripts） を走らせ直す（終了コードは 0 = きっかけなし／2 = きっかけあり／1 = 測れない）。切れる区切りは、出力の `head_is_boundary` が true・`impl_lines` が 0 より大きい・残りの項目がある、の 3 つがそろうこと。そろわなければ区切りの PR は出さない。待ちなら今までどおり主に問う。実装の差分が上限（`impl_lines_limit`）を超えているなら W を進めず、親（エピックの外は主）の `続ける` か `範囲外として閉じる` の返事を待って止まる（`references/pr-token-budget.md`「exit 2」）。それ以外は W を残りの項目へ進める。
 
 **区切らない記録先**: 軽い通し方・記録先が Draft PR のときは、段の切れ目の印や `区切りのきっかけ:` の行があっても区切らない。きっかけが `待ち` なら今までどおり主に問い、それ以外なら W を残りの項目へ進める（Draft PR の記録先には `Refs #<issue>` を書く issue が無く、同じブランチから 2 本目の PR も作れないため）。
 
