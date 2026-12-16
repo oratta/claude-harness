@@ -1063,9 +1063,11 @@ EOF
 # --- launch: 触るファイルの重なり ---
 # spec: dev-workflow-develop「launch は触る予定のファイルが重なる子を後回しにする」とそこから指す要件
 
-# 子 issue の本文（標準入力）の「触るファイル」「触る範囲」の欄から、触る予定のパスを 1 行 1 件で出す
+# 子 issue の本文（標準入力）の「触るファイル」「触る範囲」の欄から、触る予定のパスを 1 行 1 件で出す。
+# <子の issue 番号>。<番号>・<N>・<issue 番号> はこの番号に置き換える（changes/<番号>.md を丸めると、
+# 子ごとに別のファイルなのに全部の子と重なる）。`<issue 番号>` は空白を含むので語に分ける前に置き換える
 ov_paths() {
-  jq -Rrs '
+  jq -Rrs --arg num "$1" '
     def section: gsub("\r"; "") | split("\n")
       | reduce .[] as $l ({level: 0, out: []};
           (($l | capture("^(?<h>#{1,6})[ \t]+(?<t>.*)$")) // null) as $h
@@ -1076,7 +1078,7 @@ ov_paths() {
             elif .level > 0 then .out += [$l] else . end)
       | .out | join("\n");
     def norm: sub("[:：#].*$"; "") | sub("^(\\./)+"; "") | sub("(^|/)[^/]*[*?{<].*$"; "") | sub("/+$"; "");
-    section | gsub("https?://[^\\s　`、・,。()（）「」『』【】\\[\\]]+"; " ")
+    section | gsub("<(番号|N|issue ?番号)>"; $num) | gsub("https?://[^\\s　`、・,。()（）「」『』【】\\[\\]]+"; " ")
     | ([scan("`([^`\n]+)`")[0] | splits("[\\s　]+") | {w: ., dir: test("/")}]
        + [gsub("`[^`\n]+`"; " ") | splits("[\\s　、・,。()（）「」『』【】\\[\\]]+") | {w: ., dir: false}])
     | map(select((.w | test("^[/~]") or test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]")) | not)
@@ -1108,7 +1110,7 @@ ov_add() {
 # 1 つも取れなければ stderr に出して 1
 ov_plan() {
   local body plan=""
-  body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths)"
+  body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths "${1##*/}")"
   [ -n "$plan" ] || { echo "could not read the touched files of $2${3-}" >&2; return 1; }
   printf '%s\n' "$plan"
 }

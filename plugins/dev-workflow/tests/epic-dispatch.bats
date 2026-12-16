@@ -1985,6 +1985,23 @@ plan_case() {
   overlap_pair no p/q p/q2/r.sh
 }
 
+@test "launch overlap: an issue number placeholder is read as the child's own number (#2170)" {
+  make_stub orca
+  put_peer 11
+  local c=plugins/dev-workflow/changes ph
+  for ph in '<番号>' '<N>' '<issue 番号>' '<issue番号>'; do
+    set_files 12 "$c/$ph.md"
+    plan_case no "$c/$ph.md" || return 1
+    plan_case no "$c/11.md" || return 1
+    plan_case yes "$c/12.md" || return 1
+  done
+  set_files 12 "$c/1669.md"
+  plan_case yes "$c/1669.md" || return 1
+  # 番号以外の置き場所は親ディレクトリに丸めたまま
+  set_files 12 'references/roles/<役>/spec.md'
+  plan_case yes references/roles/worker/common.md
+}
+
 @test "launch overlap: a child without the field waits for the other children of its repository" {
   make_stub orca
   put_peer 11
