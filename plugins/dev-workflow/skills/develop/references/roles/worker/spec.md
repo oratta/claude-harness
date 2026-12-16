@@ -60,11 +60,11 @@ bash <plugin>/scripts/spec-setup.sh   # 「する」のとき。目次があれ�
 
 ## 分割判定（単一 change か複数 change か）
 
-仕様化すると判定した場合、`skills/develop/references/spec-decision.md` Step C と `references/epic-granularity.md` に従い作業を粒度計算に通し、入力・出力を記録する。個数や容量で分けず、計画の group と依存順を使う。記録先の記述から見て差分が 600 行を超える見込みなら、粒度計算の前に Step C のとおり独立にマージできる単位があるかを確かめ、見込みと結果を記録する。
+仕様化すると判定した場合、`skills/develop/references/spec-decision.md` Step C と `references/epic-granularity.md` に従い作業を粒度計算に通し、入力・出力を記録する。個数や容量で分けず、計画の group と依存順を使う。600 行超の見込みは Step C。
 
 複数 change に割れた場合の振る舞いはモードで分かれる:
 
-- **interactive**: change 候補（名前・範囲・依存順）を return し、本体が change ごとに 1 ループを回す（本体はエピック化も選べる）。本体から「この change を進めよ」と再開されたら、その 1 change について以下を続ける
+- **interactive**: change 候補（名前・範囲・依存順）を return し、本体が change ごとに 1 ループを回す（エピック化も選べ、600 行超はエピック）。本体から「この change を進めよ」と再開されたら、その 1 change について以下を続ける
 - **unmanned（1 サイクル 1 仕事）**: その場で全部やらず、**change 単位で子 issue を作成**する。各子 issue は自然言語でも「それ単体で実装可能」な記述（受け入れ条件付き）にし、`gh` の依存関係で順序を付ける:
   ```bash
   gh api -X POST repos/<owner>/<repo>/issues/<後続>/dependencies/blocked_by -F issue_id=<前提の issue id>

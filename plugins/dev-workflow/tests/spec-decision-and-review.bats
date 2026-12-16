@@ -438,18 +438,14 @@ stepc_sec() { awk '/^## Step C/{f=1; print; next} /^## /{f=0} f' "$CRITERIA"; }
 
 @test "split (#1700): step C checks for independently mergeable units over 600 estimated lines" {
   l="$(stepc_sec | grep -F '600 行')"
-  grep -qF 'review-partitions.sh' <<<"$l"
-  grep -qF '記録先の記述から見込みの差分' <<<"$l"
-  grep -qF '独立にマージできる単位があるかを確かめ' <<<"$l"
-  grep -qF '記録先に記録する' <<<"$l"
-  grep -qF '子 issue（エピック）に分ける' <<<"$l"
+  grep -qF '記録先の記述から見て差分が 600 行を超えるなら' <<<"$l"
+  grep -qF '独立にマージできる単位（別のユーザー体験）の有無を記録する' <<<"$l"
+  grep -qF '粒度計算が複数 group なら子 issue（エピック）に分け' <<<"$l"
 }
 
 @test "split (#1700): one experience is not split by size and falls back to PR cuts" {
   l="$(stepc_sec | grep -F '600 行')"
-  grep -qF '単独で取り消せて残りが壊れないユーザー体験の変更' <<<"$l"
-  grep -qF '大きさを理由に子 issue に分けず' <<<"$l"
-  grep -qF '動いている時の PR の区切り' <<<"$l"
+  grep -qF '体験 1 つなら大きさでは分けず PR の区切りで受ける' <<<"$l"
 }
 
 @test "split (#1700): body length and mentioned file count stay excluded as inputs" {
@@ -458,7 +454,6 @@ stepc_sec() { awk '/^## Step C/{f=1; print; next} /^## /{f=0} f' "$CRITERIA"; }
 
 @test "split (#1700): worker spec stage points at the 600-line check" {
   l="$(section "$WORKER" '分割判定' | grep -F '600 行')"
-  grep -qF '独立にマージできる単位' <<<"$l"
-  grep -qF '記録' <<<"$l"
-  grep -qF 'Step C' <<<"$l"
+  grep -qF '600 行超の見込みは Step C' <<<"$l"
+  section "$WORKER" '分割判定' | grep -qF 'エピック化も選べ、600 行超はエピック'
 }
