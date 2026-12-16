@@ -30,7 +30,7 @@ setup() {
   WORK="$(cd "$(mktemp -d)" && pwd -P)"
   GH_LOG="${WORK}/gh.log"
   STATE_DIR="${WORK}/state"
-  mkdir -p "${WORK}/bin" "${WORK}/view" "${WORK}/ann"
+  mkdir -p "${WORK}/bin" "${WORK}/view" "${WORK}/ann" "${WORK}/runs"
   # gh の偽物: 呼び出しを記録する。pr view は呼ばれた回数 n ごとに view/<n>.json を返し、無ければ
   # 最後に返したものを返す。view/fail があれば非 0 で終わる。check-runs/<job>/annotations には
   # ann/<job>.json（無ければ []）を返す。それ以外の呼び出しは記録だけして 0 で終わる
@@ -43,6 +43,14 @@ if [ "\$1 \$2" = "pr view" ]; then
   echo "\$n" > "${WORK}/view/count"
   [ -e "${WORK}/view/\${n}.json" ] && cp "${WORK}/view/\${n}.json" "${WORK}/view/last.json"
   cat "${WORK}/view/last.json"
+  exit 0
+fi
+if [ "\$1 \$2" = "run list" ]; then
+  [ -e "${WORK}/runs/fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+  n=\$(( \$(cat "${WORK}/runs/count" 2>/dev/null || echo 0) + 1 ))
+  echo "\$n" > "${WORK}/runs/count"
+  [ -e "${WORK}/runs/\${n}.json" ] && cp "${WORK}/runs/\${n}.json" "${WORK}/runs/last.json"
+  cat "${WORK}/runs/last.json" 2>/dev/null || echo '[]'
   exit 0
 fi
 job="\$(printf '%s' "\$*" | sed -nE 's#.*check-runs/([0-9]+)/annotations.*#\1#p')"
@@ -604,4 +612,70 @@ resume_section() {
 
 @test "gate-runner: G returns passed without starting the CI watch" {
   grep -q 'G は CI の見張りを始めずに `passed` を return する' "$PASS_STAGE"
+}
+
+# ── Ready 化直後: 同じ HEAD の run が終わるまで ready にしない（#1580）──────────
+
+# gh run list の n 回目の応答を置く: $1=n $2..=run の status（以降の回は最後のものを返す）
+put_runs() {
+  local n="$1"
+  shift
+  jq -cn '[$ARGS.positional[] | {status: .}]' --args "$@" > "${WORK}/runs/${n}.json"
+}
+
+@test "next: only skipped checks and a queued run on the same HEAD is not ready" {  # skipping だけ＋queued の run
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 completed queued
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = none ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+  grep -q '^run list --repo o/r --commit h1 ' "$GH_LOG"
+}
+
+@test "next: only skipped checks and every run completed is ready" {  # 全 run が決着済みなら従来どおり
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 completed completed
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = ready ]
+}
+
+@test "next: a run list failure exits non-zero and leaves the state file unchanged" {  # run 一覧を取れなければ非 0
+  mkdir -p "$STATE_DIR"
+  echo '{"state":"wait","head":"h0"}' > "$(state_file)"
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ "$(cat "$(state_file)")" = '{"state":"wait","head":"h0"}' ]
+}
+
+@test "wait: keeps waiting while a run on the HEAD is queued and settles once it completes" {  # run が終わってから決着
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 queued
+  put_runs 2 in_progress
+  put_runs 3 completed
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .obs.state <<<"$output")" = ready ]
+  [ "$(cat "${WORK}/runs/count")" -eq 3 ]
+}
+
+@test "wait: times out with a wait observation while a run stays queued" {  # queued のままなら timeout
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 queued
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=2 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}
+
+@test "wait: five consecutive run list failures print error, not ready" {  # run 一覧の連続失敗は error
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"result":"error","obs":null}' ]
 }
