@@ -13542,3 +13542,21 @@ split_waiting() {
   [ "$output" = 'timeout 11' ]
   [ "$(calls 'pulls/')" -eq 0 ]
 }
+
+# spec: dev-workflow-epic-dispatch（#2118 で消した epic-token-raise-delegated.bats から移した。範囲外の指示は上限の決まりと別の決まりなので残す）
+@test "epic-loop.md: the parent checks the scope and tells the child to split out" {
+  f="${PLUGIN_DIR}/skills/develop/references/epic-loop.md"
+  p="$(grep '^\*\*範囲の広がり\*\*' "$f")"
+  [ -n "$p" ]
+  grep -qF '（差分のコードは読まない）' <<<"$p"
+  grep -qF '範囲外か判断できないとき（触るファイルに無いが受け入れ条件に要ると読めるファイルを含む）は指示しない' <<<"$p"
+  grep -F '手順 8 を読む（その前に下の **範囲の広がり** を見る）' "$f" | grep -qF '依存待ちは'
+  grep -qF "範囲外: <何が>（<根拠の URL>）。別 issue に切り出し、この PR は受け入れ条件の範囲に戻す" <<<"$p"
+  grep -qF '範囲外の指示: 子 #<N> <何が>' <<<"$p"
+  grep -qF 'gh pr view' <<<"$p"
+  grep -qF '手順 8 は本文に `Closes`・`Fixes`・`Refs` の `#<子の番号>` を持つ開いた PR。手順 10 は wait の stderr の `split-merged <N> <PR の URL>` の PR（マージ済み）' <<<"$p"
+  grep -qF '仕分け' <<<"$p"
+  s="$(grep -F '**範囲外の判定の守備範囲**' "$f")"
+  grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
+  grep -qF '1 行目が `仕分け` で始まらないゲートのコメント' <<<"$s"
+}

@@ -21,5 +21,3 @@ PR のトークン上限（記録先の計測が exit 2）を超えた子が、�
 
 - plugins/dev-workflow/skills/develop/references/parent-pass-criteria.md
 - plugins/dev-workflow/skills/develop/references/pr-token-budget.md
-- plugins/dev-workflow/skills/develop/references/epic-stop.md
-- plugins/dev-workflow/skills/develop/references/epic-child-stop.md

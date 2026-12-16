@@ -20,7 +20,7 @@
 - `reply` は止まっていない子（主が子のタブに打ち込んで再開済み・owner-away の子を含む）にも `skipped <N> not-stopped` で捨てず、起動し直さずに今の端末へ送り、送る段が失敗したら `skipped <N> busy`。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「reply: a resumed child still gets the answer in its own terminal, which is not closed」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「reply: a failing send to a resumed child is skipped busy and nothing is posted」
 - `wait --resolve` は送る直前に再開された子（止まっていない子）には何も送らず判断も記録せず、`reply` のように今の端末へ送らない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait --resolve: a child resumed just before the send gets nothing and no decision is recorded」
 - `launch` と `reply` の起動し直しは、子のコピーの禁止の一覧を書き、起動コマンドに `EPIC_DENYLIST_FILE=` でそのパスを付ける。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「launch: writes the child's copy of the epic denylist and passes it as EPIC_DENYLIST_FILE」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「reply: relaunching the child rewrites its denylist copy and passes it as EPIC_DENYLIST_FILE」
-- 別セッション方式の親は、子の `stopped` か `split-merged` で起こされたとき、子の PR の変更ファイルの名前かゲートの最新の仕分けのコメントで「この PR で直す」に回った指摘が子 issue の受け入れ条件と `## 触るファイル` の外にあれば、差分のコードを読まずに `範囲外:` で始まる返事で別 issue への切り出しを指示し、エピックに `範囲外の指示:` の行を残す。判断できないときは指示しない。テスト: plugins/dev-workflow/tests/epic-token-raise-delegated.bats「epic-loop.md: the parent checks the scope and tells the child to split out」
+- 別セッション方式の親は、子の `stopped` か `split-merged` で起こされたとき、子の PR の変更ファイルの名前かゲートの最新の仕分けのコメントで「この PR で直す」に回った指摘が子 issue の受け入れ条件と `## 触るファイル` の外にあれば、差分のコードを読まずに `範囲外:` で始まる返事で別 issue への切り出しを指示し、エピックに `範囲外の指示:` の行を残す。判断できないときは指示しない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「epic-loop.md: the parent checks the scope and tells the child to split out」
 
 ## 守らないもの
 
