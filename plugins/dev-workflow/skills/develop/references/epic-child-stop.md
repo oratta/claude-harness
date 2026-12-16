@@ -30,16 +30,13 @@ Codex は完了した現行ターンの最終状態行で停止・完了を判�
 
 `route` が `nested` の子が別 issue・PR の完了待ちを見つけたら、前提 issue の数値 id を `gh api repos/<前提-owner>/<前提-repo>/issues/<前提> --jq .id` で得る。自分の `repos/<child-owner>/<child-repo>/issues/<child>/dependencies/blocked_by` を `gh api` で GET し、未登録なら `-X POST -F issue_id=<数値 id>` で追加して再度 GET で確認する。PR 待ちは完了を表す対応 issue を特定し、両方の URL を残す。自分の PR のマージ待ちは定型の止まりを使う。
 
-止まる前に、前提が誰かに進められているかを確かめる。見るのは親と同じ 3 つで（正本は `references/epic-loop.md` の **前提が進んでいるかの確認**）、前提を閉じる開いた PR（`gh pr list -R <前提の owner/repo> --state open --search "<前提の番号> in:body" --json url,body` のうち本文に `Closes` / `Fixes` / `Refs #<前提の番号>` があるもの）、どこかのエピックの子として起動済みであること（`${EPIC_STATE_ROOT:-~/.claude/epic-state}/*/<前提の owner>.<repo>-<前提の番号>.json` の記録）、担当（`gh api repos/<前提の owner/repo>/issues/<前提の番号> --jq '.assignees | length'` が 1 以上）。結果は下の `前提の進み具合:` の行に書く。3 つともなければ `前提は誰も進めていない` と書く。前提を自分で起動したり子 issue にしたりはしない（親がエピックの子に入れて起動する）。読めない項目があり、ほかの項目で進んでいると分からないときは `確かめられなかった（<読めなかった項目>）` と書く。
-
 次を子 issue に投稿（主の返事待ちの 7 項目とは別）。
 
 ```
 子の停止: 依存待ち
 依存先: <issue と、PR 待ちなら PR の URL>
-待つ理由: <何の完了が必要か>
+待つ理由: <何の完了が必要か。前提を誰かが進めているか（開いた PR・担当・動いている子のセッション）、誰も進めていないか>
 再開条件: <続行できる条件>
-前提の進み具合: <進めている PR・エピック・担当のどれかとその URL / 前提は誰も進めていない / 確かめられなかった（<読めなかった項目>）>
 再開に要る途中経過: <ブランチ・commit・PR・残作業・引き継ぎ URL>
 再開手順: <main の取り込み・ゲートの取り直し等>
 ```
