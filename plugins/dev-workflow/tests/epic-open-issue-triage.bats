@@ -49,3 +49,7 @@ has() { printf '%s\n' "$SECTION" | grep -qF -- "$1"; }
   has 'エピックにコメント'
   has 'やり直さない'
 }
+
+@test "epic.md: open issue listing is not cut at the gh default of 30" {
+  has 'gh issue list --state open --limit 1000'
+}
