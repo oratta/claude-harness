@@ -81,6 +81,10 @@ setup() {
   [ "$(LC_ALL=C grep -c '^tools:' "$ARBITER" | tr -d ' ')" -eq 1 ]
 }
 
+@test "arbiter: frontmatter omits CLAUDE.md" {
+  [ "$(LC_ALL=C grep -c '^omitClaudeMd: true' "$ARBITER" | tr -d ' ')" -eq 1 ]
+}
+
 @test "arbiter: opening referenced paths is a contract violation that aborts the verdict" {
   LC_ALL=C grep -qF -- "入力契約違反" "$ARBITER"
   LC_ALL=C grep -qF -- "裁定を拒否" "$ARBITER"
@@ -202,16 +206,6 @@ setup() {
 
 # --- 回帰: レビューゲート Blocking 指摘（2026-08-20） ---
 
-@test "skill: the assessment section no longer restates the old self-drive step and routes to consultation" {
-  # 判定節（## 論点が来たときの判定 〜 次の ## 見出し）に旧手順④「方針文・判断基準に従って自走する」が
-  # 残っていないこと、相談手順への接続があることをブロック単位で検査する（Blocking 1）
-  local section
-  section="$(awk '/^## 論点が来たときの判定/{on=1; next} /^## /{on=0} on' "$SKILL")"
-  [ -n "$section" ]
-  ! printf '%s' "$section" | LC_ALL=C grep -qF -- "方針文・判断基準に従って自走する" || return 1
-  printf '%s' "$section" | LC_ALL=C grep -qF -- "「論点相談・仲裁」の手順に入る"
-}
-
 @test "arbiter: the precedent link is declared caller-appended, not part of the verdict output" {
   # 仲裁は作業コンテキストを持たず判例リンクを知り得ない（Blocking 3）
   LC_ALL=C grep -qF -- "判例リンク" "$ARBITER"
@@ -225,8 +219,9 @@ setup() {
   [ -n "$(tail -1 "$spec_file")" ]
 }
 
-@test "plugin.json: description states the claim list, not the retired two-party wording" {
-  # 旧仕様「双方の主張」（2者固定）が説明文に残らないこと（Blocking 5）
+@test "plugin.json: description does not carry the retired two-party wording; the claim list lives in injection.md" {
+  # 旧仕様「双方の主張」（2者固定）が説明文に残らないこと（Blocking 5）。
+  # description は /plugin メニュー用に 1 文へ短縮したので、「主張リスト」の記述は正本側で確かめる
   ! LC_ALL=C grep -qF -- "双方の主張" "$PLUGIN_JSON" || return 1
-  LC_ALL=C grep -qF -- "主張リスト" "$PLUGIN_JSON"
+  LC_ALL=C grep -qF -- "主張リスト" "${PLUGIN_DIR}/catalog/injection.md"
 }

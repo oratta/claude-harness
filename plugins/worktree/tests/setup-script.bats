@@ -10,8 +10,10 @@
 #   - plugin.json parses
 
 load "$(dirname "$BATS_TEST_FILENAME")/helper.bash"
+load ../../../tests/lib/git-isolate
 
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   wt_setup_paths
 }
 

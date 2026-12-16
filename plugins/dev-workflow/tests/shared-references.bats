@@ -7,6 +7,8 @@
 # reference は実行コードではないため、規定の記述が存在することを grep で検証する。
 # テスト名は ASCII のみ。
 
+load lib/develop-docs
+
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
@@ -22,12 +24,10 @@ setup() {
   RULE="${REPO_ROOT}/rules/subagent-model-selection.md"
   CONSUMERS=(
     "plugins/infra/skills/infra-setup/SKILL.md"
-    "plugins/weekly-report/skills/weekly-report/SKILL.md"
-    "plugins/daily-report/skills/daily-report/SKILL.md"
-    "plugins/experience-to-skill/skills/experience-to-skill/SKILL.md"
     "plugins/worktree/skills/wt-setup/SKILL.md"
     "plugins/worktree/skills/wt-clean/SKILL.md"
     "plugins/worktree/references/wt-clean-verification.md"
+    "plugins/dev-workflow/skills/push-guard-setup/SKILL.md"
   )
 }
 
@@ -65,18 +65,18 @@ setup() {
   ! grep -q 'plugins/longrun/' "$SELFV" || return 1
 }
 
-@test "self-verification audit list has the six live skills and no retired ones" {
+@test "self-verification audit list has the four live skills and no retired or moved ones" {
   grep -q '対象スキル一覧' "$SELFV"
   for p in \
     "plugins/worktree/skills/wt-setup/SKILL.md" \
     "plugins/worktree/skills/wt-clean/SKILL.md" \
-    "plugins/daily-report/skills/daily-report/SKILL.md" \
-    "plugins/weekly-report/skills/weekly-report/SKILL.md" \
     "plugins/infra/skills/infra-setup/SKILL.md" \
-    "plugins/experience-to-skill/skills/experience-to-skill/SKILL.md"; do
+    "plugins/dev-workflow/skills/push-guard-setup/SKILL.md"; do
     grep -qF "$p" "$SELFV" || { echo "missing ${p}"; return 1; }
   done
   ! grep -q 'longrun-plan\|loops-design\|loops-goalify\|longrun-feedback\|longrun-mvp' "$SELFV" || return 1
+  # daily-report・weekly-report は #1129 で個人版のリポジトリに移した
+  ! grep -q 'plugins/daily-report/\|plugins/weekly-report/' "$SELFV" || return 1
 }
 
 @test "all seven consumers reference the new self-verification path and none the old" {
@@ -140,6 +140,12 @@ setup() {
   grep -q 'Build Contract' "$WFEXEC"
 }
 
+@test "workflow-execution does not use escalation tripwire 1 as its entry (#1912)" {
+  ! grep -qE 'トリップワイヤー 1(（規模超過）)?が発火' "$WFEXEC" || return 1
+  ! grep -qF 'トリップワイヤーの発火' "$WFEXEC" || return 1
+  grep -qF '本体がエピック化では足りないと判断した場合' "$WFEXEC"
+}
+
 @test "workflow-execution keeps the verifier posture with thresholds and schema reports" {
   grep -q '100%' "$WFEXEC"
   grep -q '80%' "$WFEXEC"
@@ -161,7 +167,9 @@ setup() {
 
 @test "tripwires and develop SKILL.md route large work to workflow-execution instead of /lr:e" {
   grep -q 'workflow-execution.md' "$TRIPWIRES"
-  grep -q 'workflow-execution.md' "$SKILL"
+  local docs
+  docs="$(develop_docs)"
+  grep -qF 'workflow-execution.md' <<< "$docs"
   ! grep -qF '/lr:' "$TRIPWIRES" || return 1
   ! grep -qF '/lr:' "$SKILL" || return 1
   ! grep -q 'longrun' "$SKILL" || return 1

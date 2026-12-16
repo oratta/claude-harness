@@ -73,7 +73,7 @@ if [ -z "$SACRED" ]; then
 else
   ok "聖域パスの正規表現を抽出できた"
 
-  # 聖域に**必ず**一致しなければならないパス（既定4系統）。
+  # 聖域に**必ず**一致しなければならないパス（エージェントの権限とマージの条件を決めるファイル）。
   # .github/workflows/ は「ディレクトリ丸ごと」であることを、まだ存在しないファイル名
   # （evil.yml / nested/）でも確かめる — 個別ファイル列挙に退行したら落ちる。
   # 【展開時】auto-merge.yml の SACRED にリポ固有の聖域を足したら、ここにも代表パスを足す。
@@ -83,14 +83,12 @@ else
     ".github/workflows/revert-pr.yml" \
     ".github/workflows/evil.yml" \
     ".github/workflows/nested/deploy.yml" \
-    "CLAUDE.md" \
-    "workspace/moko/CLAUDE.md" \
-    ".claude/skills/cron-triggers/SKILL.md" \
     ".claude/settings.json" \
-    "docs/agent-loop.md" \
-    "docs/agent-loop-steps.md" \
-    "docs/agent-loop/steps.md"; do
-    if printf '%s\n' "$p" | grep -qE "$SACRED"; then
+    ".claude/settings.local.json" \
+    ".claude/Settings.json" \
+    ".Claude/hooks/x.sh" \
+    ".claude/hooks/guard.sh"; do
+    if printf '%s\n' "$p" | grep -qiE "$SACRED"; then
       ok "聖域と判定される: $p"
     else
       ng "聖域と判定されない（自動マージされてしまう）: $p"
@@ -106,8 +104,16 @@ else
     "README.md" \
     "notCLAUDE.md" \
     ".github/ISSUE_TEMPLATE/bug.md" \
+    "CLAUDE.md" \
+    "workspace/example/CLAUDE.md" \
+    ".claude/skills/cron-triggers/SKILL.md" \
+    ".claude/commands/opsx/apply.md" \
+    "docs/agent-loop.md" \
+    "docs/agent-loop-steps.md" \
+    "docs/agent-loop/steps.md" \
+    "rules/destructive-git-guard.md" \
     "openspec/specs/rate-guard/spec.md"; do
-    if printf '%s\n' "$p" | grep -qE "$SACRED"; then
+    if printf '%s\n' "$p" | grep -qiE "$SACRED"; then
       ng "聖域と誤判定される（人間マージに落ちてしまう）: $p"
     else
       ok "聖域ではないと判定される: $p"
@@ -115,8 +121,67 @@ else
   done
 fi
 
+# ── (1-a) マージ条件そのもののパス: 親の判断の印があっても外せない範囲 ──
+# MERGE_CONDITION は SACRED の部分集合。ここに一致するパスに触れた PR は、親の判断の印
+# （parent-merge-approved）があっても human-merge が外れず、主が手でマージする。
+# 【展開時】auto-merge.yml の MERGE_CONDITION にリポ固有のパスを足したら、ここにも代表パスを足す。
+MERGE_CONDITION=$(extract_block "$WF" "merge-condition-paths" | grep "MERGE_CONDITION='" | sed "s/^ *MERGE_CONDITION='//; s/'\$//")
+if [ -z "$MERGE_CONDITION" ]; then
+  ng "マージ条件そのもののパスの正規表現を auto-merge.yml から抽出できない（# >>> merge-condition-paths マーカーを確認）"
+else
+  ok "マージ条件そのもののパスの正規表現を抽出できた"
+
+  # 一致しなければならないパス。SACRED にも一致すること（部分集合）を同時に確かめる
+  for p in \
+    ".github/workflows/ci.yml" \
+    ".github/workflows/auto-merge.yml" \
+    ".github/workflows/nested/deploy.yml"; do
+    if printf '%s\n' "$p" | grep -qiE "$MERGE_CONDITION"; then
+      ok "マージ条件そのものと判定される: $p"
+    else
+      ng "マージ条件そのものと判定されない（親の判断でマージされてしまう）: $p"
+    fi
+    if [ -n "$SACRED" ] && printf '%s\n' "$p" | grep -qiE "$SACRED"; then
+      ok "マージ条件のパスが聖域にも含まれる: $p"
+    else
+      ng "マージ条件のパスが聖域に含まれない（MERGE_CONDITION が SACRED の部分集合でない）: $p"
+    fi
+  done
+
+  # 一致してはならないパス（聖域でも、親の判断で human-merge を外してよいもの）
+  for p in \
+    "CLAUDE.md" \
+    "workspace/example/CLAUDE.md" \
+    ".claude/settings.json" \
+    "docs/agent-loop.md" \
+    "rules/example.md" \
+    "scripts/test-auto-merge-workflow.sh" \
+    "docs/auto-merge.md"; do
+    if printf '%s\n' "$p" | grep -qiE "$MERGE_CONDITION"; then
+      ng "マージ条件そのものと誤判定される（親の判断でも外れなくなる）: $p"
+    else
+      ok "マージ条件そのものではないと判定される: $p"
+    fi
+  done
+fi
+
+# ── (1-a2) 聖域とマージ条件の判定が大文字小文字を区別しない ──────────
+# 大文字小文字を区別しないファイルシステムでは .Claude/Settings.json も .claude/settings.json として
+# 読まれる。上の検査は grep -i で当てているので、workflow 側の grep が -i を落とすとすり抜ける。
+# workflow の中で "$SACRED" / "$MERGE_CONDITION" を当てる grep がすべて -i を持つことを確かめる。
+for v in SACRED MERGE_CONDITION; do
+  grep -vE '^ *#' "$WF" | grep -E "grep [^|]*\"\\\$$v\"" > "$TMPD/case-$v.txt" || true
+  if [ ! -s "$TMPD/case-$v.txt" ]; then
+    ng "workflow の中に \$$v を当てる grep が見つからない"
+  elif grep -vE "grep -[a-zA-Z]*i[a-zA-Z]* +\"\\\$$v\"" "$TMPD/case-$v.txt" | grep -q .; then
+    ng "\$$v を大文字小文字を区別して当てる grep がある（-i を付ける）: $(grep -vE "grep -[a-zA-Z]*i[a-zA-Z]* +\"\\\$$v\"" "$TMPD/case-$v.txt" | head -1 | sed 's/^ *//')"
+  else
+    ok "\$$v の判定は大文字小文字を区別しない（grep -i）"
+  fi
+done
+
 # ── (1-b) 攻撃再現: 聖域ファイルを非聖域パスへ rename して迂回する ───
-# filename（変更後）だけを見ていると、docs/agent-loop.md → docs/innocuous.md の rename が
+# filename（変更後）だけを見ていると、.claude/settings.json → docs/innocuous.md の rename が
 # 素通りする。workflow が実際に使う jq プログラムを抜き出し、rename の fixture に当てて
 # 「rename 元パスが列挙される」→「聖域判定が発火する」ことを確かめる。
 FILES_JQ=$(extract_block "$WF" "sacred-paths-jq" | grep "FILES_JQ='" | sed "s/^ *FILES_JQ='//; s/'\$//")
@@ -127,34 +192,43 @@ elif ! command -v jq >/dev/null 2>&1; then
 else
   cat > "$TMPD/files.json" <<'JSON'
 [
-  {"filename": "docs/innocuous-notes.md", "previous_filename": "docs/agent-loop.md", "status": "renamed"},
+  {"filename": "docs/innocuous-notes.md", "previous_filename": ".claude/settings.json", "status": "renamed"},
   {"filename": "scripts/feature.sh", "status": "modified"},
   {"filename": ".github/workflows/ci.yml", "status": "removed"}
 ]
 JSON
   jq -r "$FILES_JQ" "$TMPD/files.json" > "$TMPD/paths.txt" 2>/dev/null || true
 
-  if grep -qxF "docs/agent-loop.md" "$TMPD/paths.txt"; then
+  if grep -qxF ".claude/settings.json" "$TMPD/paths.txt"; then
     ok "rename 元パス（previous_filename）が判定対象に列挙される"
   else
     ng "rename 元パスが列挙されない（聖域ファイルを rename すれば迂回できてしまう）"
   fi
 
   # 攻撃そのものの再現: 変更後の名前だけでは聖域に当たらない（＝防御が要る証明）
-  if printf '%s\n' "docs/innocuous-notes.md" | grep -qE "$SACRED"; then
+  if printf '%s\n' "docs/innocuous-notes.md" | grep -qiE "$SACRED"; then
     ng "fixture の rename 先が偶然に聖域一致している（テストとして無効）"
   else
     ok "攻撃再現: rename 後の名前だけでは聖域に一致しない"
   fi
 
-  if grep -E "$SACRED" "$TMPD/paths.txt" >/dev/null; then
+  if grep -iE "$SACRED" "$TMPD/paths.txt" >/dev/null; then
     ok "rename fixture 全体では聖域判定が発火する（迂回が塞がれている）"
   else
     ng "rename fixture で聖域判定が発火しない（迂回可能）"
   fi
 
+  # rename の行だけで聖域判定が発火する（削除の行に頼らずに rename 迂回の防ぎを確かめる）
+  jq '[.[] | select(.status == "renamed")]' "$TMPD/files.json" > "$TMPD/rename-only.json" 2>/dev/null || true
+  jq -r "$FILES_JQ" "$TMPD/rename-only.json" > "$TMPD/rename-paths.txt" 2>/dev/null || true
+  if grep -iE "$SACRED" "$TMPD/rename-paths.txt" >/dev/null; then
+    ok "rename の行だけで聖域判定が発火する（rename 元が聖域）"
+  else
+    ng "rename の行だけでは聖域判定が発火しない（rename 迂回の防ぎを確かめられていない）"
+  fi
+
   # 削除も聖域: .github/workflows/ci.yml を消す PR は human-merge に落ちる
-  if printf '%s\n' ".github/workflows/ci.yml" | grep -qE "$SACRED"; then
+  if printf '%s\n' ".github/workflows/ci.yml" | grep -qiE "$SACRED"; then
     ok "聖域ファイルの削除（status=removed）も聖域判定に当たる"
   else
     ng "聖域ファイルの削除が聖域判定に当たらない"
@@ -383,6 +457,56 @@ else
   fi
 fi
 
+# ── (1-g) 親の判断の印: human-merge を外す入口が条件どおりに狭いこと ───
+# 挙動（印の真偽）は plugins/dev-workflow/tests/automerge-templates.bats がスタブの gh で
+# 動かして確かめる。ここでは入口の形を静的に固定する。
+if grep -qE "^ *if: .*github\.event\.label\.name == 'agent-review:passed'" "$WF" \
+   && grep -qE "^ *if: .*github\.event\.label\.name == 'parent-merge-approved'" "$WF"; then
+  ok "ジョブの if: が agent-review:passed と parent-merge-approved の付与で走る"
+else
+  ng "ジョブの if: が parent-merge-approved の付与で走らない（親の判断の印に即応できない）"
+fi
+
+extract_block "$WF" "parent-merge-judgment" | grep -vE '^ *#' > "$TMPD/parent-judgment.txt"
+if [ ! -s "$TMPD/parent-judgment.txt" ]; then
+  ng "親の判断の判定ブロックを抽出できない（# >>> parent-merge-judgment マーカーを確認）"
+else
+  if grep -qF '親のマージ判断: 可' "$TMPD/parent-judgment.txt" && grep -qF '親が見た HEAD: ' "$TMPD/parent-judgment.txt"; then
+    ok "親の判断の印は 1 行目「親のマージ判断: 可」と「親が見た HEAD:」の行で判定する"
+  else
+    ng "親の判断の印の書式（親のマージ判断: 可 / 親が見た HEAD:）が判定ブロックに無い"
+  fi
+  # 親のコメントが合格の HEAD 束縛（grep -F "対象 HEAD: <SHA>"）を満たさないよう、キーに
+  # 「対象 HEAD:」を使わない
+  if grep -qF '対象 HEAD:' "$TMPD/parent-judgment.txt"; then
+    ng "親の判断の判定が「対象 HEAD:」を使っている（親のコメントが合格の HEAD 束縛として数えられてしまう）"
+  else
+    ok "親の判断の判定は「対象 HEAD:」を使わない（合格の HEAD 束縛と混ざらない）"
+  fi
+  if grep -qF 'OWNER' "$TMPD/parent-judgment.txt" && grep -qF 'MEMBER' "$TMPD/parent-judgment.txt" && grep -qF 'COLLABORATOR' "$TMPD/parent-judgment.txt"; then
+    ok "印のコメントの投稿者を OWNER・MEMBER・COLLABORATOR に絞っている"
+  else
+    ng "印のコメントの投稿者を author_association で絞っていない"
+  fi
+  if grep -qF 'MERGE_CONDITION' "$TMPD/parent-judgment.txt" && grep -qF 'SACRED' "$TMPD/parent-judgment.txt"; then
+    ok "親の判断の判定が聖域接触とマージ条件のパスの両方を見ている"
+  else
+    ng "親の判断の判定が SACRED / MERGE_CONDITION を見ていない"
+  fi
+fi
+
+if extract_block "$WF" "pre-merge-recheck" | grep -vE '^ *#' | grep -qF 'parent_merge_judgment'; then
+  ok "マージ直前の取り直しでも親の判断を判定し直している"
+else
+  ng "マージ直前の取り直しで親の判断を判定し直していない（印が外された直後にマージされうる）"
+fi
+
+if has "$WF" 'gh label create "parent-merge-approved"'; then
+  ok "parent-merge-approved ラベルを処理の側で作っている"
+else
+  ng "parent-merge-approved ラベルを作っていない"
+fi
+
 # ── (2) 必須チェック名 == ci.yml のジョブ名（完全一致）────────
 extract_block "$WF" "required-checks" \
   | grep -v '# >>>' | grep -v '# <<<' \
@@ -433,6 +557,25 @@ if extract_script "$WF" "automerge-script" | grep -q 'if \[ -z "\$MERGE_TOKEN" \
   ok "PAT 未設定時は何もマージしない（fail-closed）"
 else
   ng "PAT 未設定時の fail-closed が無い"
+fi
+
+# マージ失敗のログが「認証・認可の失敗」と「それ以外」に分かれているか。
+# 一本のメッセージに丸めると、PAT 失効（401）が 409 と同じ「次回イベントで再検証する」に
+# 見え、実際には差し替えるまで永久に通らないことに誰も気付けない（#157）。
+# 分岐の骨格（case の判定対象・分岐ラベル・gh の理由文の再表示）は、コメントを剥がした
+# am-code.txt で見る。文字列の有無だけを見ると、case の判定対象を定数に書き換えて
+# 401 を *) 側に落とす壊し方が素通りする。
+# 一方でメッセージ本文は am-code.txt では見られない（`PR #$N` の `#` 以降が sed で切られる）ため、
+# 剥がす前の本文に対して照合する。
+AM_SCRIPT="$(extract_script "$WF" "automerge-script")"
+if grep -qF 'case "$MERGE_HTTP" in' "$TMPD/am-code.txt" \
+  && grep -qF '401|403)' "$TMPD/am-code.txt" \
+  && grep -qF '"$MERGE_ERR" >&2' "$TMPD/am-code.txt" \
+  && printf '%s\n' "$AM_SCRIPT" | grep -qF 'AUTOMERGE_PAT が失効' \
+  && [ "$(printf '%s\n' "$AM_SCRIPT" | grep -cF '次回イベントで再検証する')" -eq 1 ]; then
+  ok "マージ失敗のログが認証失敗（401/403）とそれ以外（409 等）で分かれ、gh の理由文も残る"
+else
+  ng "マージ失敗のログが一本化されている／判定対象がズレている／gh の理由文が捨てられている"
 fi
 
 if has "$WF" 'secrets.AUTOMERGE_PAT' && grep -qF 'GH_TOKEN="$MERGE_TOKEN" gh api -X PUT' "$TMPD/am-code.txt"; then
@@ -560,11 +703,14 @@ for token in \
   'dry_run' \
   'revert-pr.yml' \
   '.github/workflows/' \
-  'CLAUDE.md' \
-  '.claude/' \
-  'docs/agent-loop*.md' \
+  '.claude/settings' \
+  '.claude/hooks/' \
   'REQUIRED_CHECKS' \
-  '対象 HEAD'; do
+  '対象 HEAD' \
+  'parent-merge-approved' \
+  '親が見た HEAD' \
+  'MERGE_CONDITION' \
+  'human-only'; do
   if has "$DOC" "$token"; then
     ok "docs/auto-merge.md が $token に言及している"
   else
