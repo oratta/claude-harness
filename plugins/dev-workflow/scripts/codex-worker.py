@@ -643,6 +643,14 @@ class TurnState:
         self.usage = None
 
 
+def server_message(error):
+    """One bounded line from a server error object, or None when it carries no usable message."""
+    message = error.get('message') if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        return None
+    return ' '.join(message.splitlines())[:200].rstrip() or None
+
+
 def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
     # One app-server turn, from handshake to terminal status. Returns
     # (status, text, error_kind); text is None when it must not be set.
@@ -728,7 +736,7 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
             continue
         if params.get('turnId') == turn:
             if msg.get('method') == 'error':
-                turn_error_message = (params.get('error') or {}).get('message')
+                turn_error_message = server_message(params.get('error')) or turn_error_message
             if msg.get('method') == 'thread/tokenUsage/updated':
                 state.usage = params.get('tokenUsage')
                 recorder.record_usage(state.usage)
@@ -755,12 +763,9 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
             if status == 'failed' and error_kind is None:
                 error_kind = 'turn_failed'
                 # Only server messages are safe here; exception text can contain credentials.
-                message = (params['turn']['error'].get('message')
-                           if params['turn'].get('error') else turn_error_message)
-                if isinstance(message, str):
-                    detail = ' '.join(message.splitlines())[:200]
-                    if detail:
-                        error_kind += ': ' + detail
+                detail = server_message(params['turn'].get('error')) or turn_error_message
+                if detail:
+                    error_kind += ': ' + detail
             return (status, text, error_kind)
 
 
