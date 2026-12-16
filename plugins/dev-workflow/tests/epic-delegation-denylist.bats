@@ -164,7 +164,7 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   p="$(grep -F '**禁止の一覧**（手順 8 の続き' "$STOP")"
   [ -n "$p" ]
   grep -qF 'epic-denylist.sh check <項目> --epic <E> --child <N>' <<<"$p"
-  for h in '`禁止の一覧: <項目>（<操作>）`' '`PR のリスク許容: ` なら `pr-risk`' '`聖域の変更の承認: ` なら `sanctuary`' '`破壊的な git 操作の承認: ` なら `owner-only`' 'マージ待ちなら `pr-merge`' 'PR トークン上限なら `token-cap`'; do
+  for h in '`禁止の一覧: <項目>（<操作>）`' '`PR のリスク許容: ` なら `pr-risk`' '`聖域の変更の承認: ` なら `sanctuary`' '`破壊的な git 操作の承認: ` なら `owner-only`' 'マージ待ちなら `pr-merge`'; do
     grep -qF "$h" <<<"$p" || { echo "missing: $h"; return 1; }
   done
   grep -F -- '- **exit 0（許可）**' "$STOP" | grep -qF '主に上げず'

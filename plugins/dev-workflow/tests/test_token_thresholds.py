@@ -16,7 +16,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/token_thresholds.py'
 TABLE = SCRIPT.parent.parent / 'references/token-thresholds.json'
 MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5']
 VALUES = dict(context_cap=150000, context_hard_cap=220000,
-              pr_token_cap=30000000, epic_child_token_cap=60000000)
+              pr_token_cap=30000000)
 ENVS = dict(context_cap='DEV_WORKFLOW_CONTEXT_CAP',
             context_hard_cap='DEV_WORKFLOW_CONTEXT_HARD_CAP',
             pr_token_cap='DEV_WORKFLOW_PR_TOKEN_CAP')
@@ -57,9 +57,8 @@ class ThresholdTests(unittest.TestCase):
         self.assertIn('1410', table['fallback']['context_cap']['evidence'])
         self.assertIn('17', table['fallback']['context_cap']['evidence'])
         self.assertIn('未検証', table['fallback']['context_hard_cap']['evidence'])
-        for metric in ('pr_token_cap', 'epic_child_token_cap'):
-            self.assertIn('混合', table['fallback'][metric]['evidence'])
-            self.assertIn('単一モデル', table['fallback'][metric]['evidence'])
+        self.assertIn('混合', table['fallback']['pr_token_cap']['evidence'])
+        self.assertIn('単一モデル', table['fallback']['pr_token_cap']['evidence'])
 
     def test_known_models_and_silent_api(self):
         for model in MODELS:
@@ -122,12 +121,11 @@ class ThresholdTests(unittest.TestCase):
 
     def test_override_diagnostics_environment_default_and_authority(self):
         env = {name: str(index) for index, name in enumerate(ENVS.values())}
-        env['DEV_WORKFLOW_EPIC_CHILD_TOKEN_CAP'] = '999'
         result = self.resolve('unknown', env)
         self.assertTrue(result['fallback_used'])
         self.assertTrue(result['revalidation_required'])
-        self.assertEqual(len(result['diagnostics']), 5)
-        self.assertEqual(result['thresholds']['epic_child_token_cap']['value'], 60000000)
+        self.assertEqual(len(result['diagnostics']), 4)
+        self.assertNotIn('epic_child_token_cap', result['thresholds'])
         self.assertEqual(result['thresholds']['pr_token_cap']['value'], 2)
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(self.module.resolve_thresholds('unknown'), result)

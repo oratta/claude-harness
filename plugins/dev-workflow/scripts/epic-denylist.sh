@@ -46,7 +46,7 @@ here="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 . "$here/epic-state.sh"
 
 PRESETS="default delegate"
-STANDING_FIXED="production money external irreversible owner-only sanctuary grant pr-risk pr-merge token-cap"
+STANDING_FIXED="production money external irreversible owner-only sanctuary grant pr-risk pr-merge"
 
 die() { echo "epic-denylist: $1" >&2; exit "${2:-1}"; }
 usage_err() { die "$1" 2; }
@@ -121,7 +121,7 @@ check_file() {
 # --standing: 主の環境のプリセットの上書きから項目を消す
 if [ "$cmd" = allow ] && [ -n "$standing" ]; then
   [ -z "$epic$child$target$repo" ] || usage_err "--standing does not take --epic, --repo, --child or --target"
-  case " $STANDING_FIXED " in *" $item "*) usage_err "$item は --standing で消せない（禁止事項の 7 項目と pr-risk・pr-merge・token-cap）" ;; esac
+  case " $STANDING_FIXED " in *" $item "*) usage_err "$item は --standing で消せない（禁止事項の 7 項目と pr-risk・pr-merge）" ;; esac
   d="${DEV_WORKFLOW_DENYLIST_PRESET_DIR:-}"
   [ -n "$d" ] || die "DEV_WORKFLOW_DENYLIST_PRESET_DIR is not set" 3
   anc="$d"; while [ ! -d "$anc" ]; do anc="$(dirname "$anc")"; done

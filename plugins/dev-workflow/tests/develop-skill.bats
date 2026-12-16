@@ -788,15 +788,17 @@ refute() {
   sed -n '/^## 1 ループ/,/^## モデル/p' "$SKILL" | grep -q 'references/pr-token-budget.md'
 }
 
-@test "token budget: exit 2 stops before spawn / SendMessage / Codex and asks continue-or-close with materials" {
+@test "token budget: exit 2 stops before spawn / SendMessage / Codex, decides by the criteria, and asks only at the 800-line stop" {
   s="$(develop_procedures)"
   grep -q 'exit 2' <<<"$s"
-  grep -q 'spawn / .*op:role-resume.*/ Codex への委譲をしない' <<<"$s"
-  grep -q 'needs-approval' <<<"$s"
-  grep -qF '続けるか、範囲外として閉じるか' <<<"$s"
-  grep -q '合計（Claude 分と Codex 分の内訳）・体数・上限・残工程' <<<"$s"
-  grep -q '・推奨（どちらを選ぶかとその理由）' <<<"$s"
-  grep -q 'unmanned' <<<"$s"
+  grep -q 'spawn / .*op:role-resume.*/ Codex への委譲をせず' <<<"$s"
+  sec="$(awk '/\*\*exit 2（上限超）\*\*/{f=1} /^決めたあとの動き:/{f=0} f' <<<"$s")"
+  grep -qF 'needs-approval' <<<"$sec"
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF '続けるか、範囲外として閉じるか'
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF '実物の行つき'
+  grep -F 'それ以外' <<<"$sec" | grep -F 'parent-pass-criteria.md` の上限の判断基準の節' | grep -qF '主にも親にも聞かない'
+  grep -qF '全モデル週次枠が depleted でも止まらない' <<<"$sec"
+  grep -q 'unmanned' <<<"$sec"
 }
 
 @test "token budget: description carries the record number #N regardless of role" {
@@ -886,27 +888,23 @@ refute() {
   grep -q '1 サイクルに 1 回まで' <<<"$s"
 }
 
-# spec: dev-workflow-pr-token-budget（エピックの子は主に聞く前に親の権限に照らす。#1245）
+# spec: dev-workflow-pr-token-cap（上限の判断は子・親・主が同じ節を指す。権限・倍率・委任の分かれ道は無い。#2118）
 
-@test "token budget: an epic child is checked against the parent's authority before asking the owner" {
+@test "token budget: the cap decision has one criteria section that child, parent and owner point to, and no per-child authority" {
   s="$(develop_procedures)"
-  grep -qF '`子の PR トークン権限: <値>`' <<<"$s"
-  grep -qF '既定 60000000' <<<"$s"
-  echo "$s" | grep -F 'references/epic-stop.md' | grep -qF '**PR トークン上限の子**'
-  echo "$s" | grep -F '別セッション方式の子' | grep -qF 'references/epic-child-stop.md'
-  echo "$s" | grep -F 'サブエージェント方式' | grep -F '見込みを子の記録先にコメント' | grep -qF '照らす'
-  echo "$s" | grep -F '照らす前に' | grep -qF '既定値で投稿'
-  echo "$s" | grep -F '新上限は' | grep -qF '権限の値'
-  grep -qF -- '--cap <権限>' <<<"$s"
-  grep -qF 'PR トークン上限: <権限>' <<<"$s"
-  grep -qF '決めた人: <親エピック #<E> の判断（親の権限の内。主の承認ではない）か、' <<<"$s"
-  grep -qF 'エピック #<E> の本体（親の権限の内）' <<<"$s"
-  grep -qF '権限: <権限のコメントの URL>' <<<"$s"
-  grep -qF '停止の記録: <停止の記録の URL か なし>' <<<"$s"
-  echo "$s" | grep -F '親の返事' | grep -qF '主に聞き直さない'
-  echo "$s" | grep -F '既定の上限' | grep -qF '変えない'
-  # エピックの子でない記録先の「続ける」の式は残る
+  crit="$(awk '/^## PR トークン上限の判断基準/{f=1;next} /^## /{f=0} f' "${SKILL_DIR}/references/parent-pass-criteria.md")"
+  for k in '子・親・主は、この節を同じ基準として指す' '先に、受け入れ条件の外の指摘を全件' '1 止める指摘が周ごとに減っている' '2 同じ型を繰り返していない' '3 条件外の指摘を切り出した' '4 残りの工程を具体的に言える' \
+    '`impl_lines_limit` を超えて区切れない子' '親は子の終了を照合するとき' '守備範囲:' '`止める指摘の数（周ごと）:`・`テスト:`・`実装の差分の行数:`・`残りの工程:`'; do
+    grep -qF -- "$k" <<<"$crit" || { echo "missing: $k"; return 1; }
+  done
+  echo "$s" | grep -F 'references/epic-stop.md' | grep -qF '**実装の差分の上限の子**'
+  ! grep -qF '子の PR トークン権限' <<<"$s" || return 1
+  ! grep -qE '^\*\*PR トークン上限の子\*\*' <<<"$s" || return 1
+  ! grep -qF '委任中の子' "${SKILL_DIR}/references/pr-token-budget.md" || return 1
+  ! grep -qF '親の権限' "${SKILL_DIR}/references/pr-token-budget.md" || return 1
+  # 続ける式は 1 つ（エピックの子かどうかで分けない）
   grep -qF 'その時点の合計 ＋ 直前の計測で上限に使った値' <<<"$s"
+  ! grep -rqF 'pr-token-delegated' "${SKILL_DIR}" || return 1
 }
 
 @test "token budget: measurement is not placed in the Codex adapter reference" {
@@ -1045,8 +1043,9 @@ refute() {
 @test "fix-check (#722): only two conditions ask the owner" {
   s="$(section 'レビューの周を主に聞かずに続ける（直し方の判定）' "$FIX_CHECK")"
   grep -qF '方針の選び直し' <<<"$s"
-  grep -qF '`pr-token-budget.sh` が exit 2' <<<"$s"
+  grep -qF '基準で決めて続けられるなら' <<<"$s"
   grep -qF '2 つだけ' <<<"$s"
+  grep -qF 'エピックの外の子が実装の差分の上限を超えて区切れないとき' <<<"$s"
   grep -qF '回数に上限は置かない' <<<"$s"
   grep -qF '`2 周キャップ超え`' <<<"$s"
 }
@@ -1338,7 +1337,7 @@ refute() {
 
 @test "skill: pass lines carry the stop's uuid, and step 7 matches them by uuid before the URL" {
   grep -qF '親の判断: 子 #N 通した — <理由> 発言 <止まりの uuid か 不明>' "$EPIC"
-  grep -F 'PR トークン上限を親の権限 <権限> まで上げた' "$EPIC" | grep -qF '発言 <止まりの uuid> <停止の記録の URL>'
+  grep -F '実装の差分の上限（<行数> / 上限 <値>）で' "$EPIC" | grep -qF '発言 <止まりの uuid> <停止の記録の URL>'
   run grep -F '<理由> <停止の記録の URL>' "$EPIC"; [ "$status" -eq 1 ]
   p7="$(grep -E '^7\. `回し方: Orca`' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p7" | grep -qF '`発言 <uuid>` が記録の `stop_uuid` と一致するもの'
@@ -1894,11 +1893,11 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 
 }
 
-@test "epic: the merge wait and the token cap read this stop's record, not the latest one" {
+@test "epic: the merge wait and the implementation-diff cap read this stop's record, not the latest one" {
   p="$(grep -F '**マージ待ちの子**' "$EPIC")"
   printf '%s\n' "$p" | grep -qF 'のうち、今回の止まった理由が `PR のマージ待ち（` で始まる子は'
-  p="$(grep -F '**PR トークン上限の子**' "$EPIC")"
-  printf '%s\n' "$p" | grep -qF '手順 8 で、今回の止まった理由が `PR トークン上限（` で始まる子は'
+  p="$(grep -F '**実装の差分の上限の子**' "$EPIC")"
+  printf '%s\n' "$p" | grep -qF '手順 8 で、今回の止まった理由が `実装の差分の上限（` で始まる子（'
   ! grep -qF '最新の `子の停止: 主の返事待ち` の記録' "$EPIC" || return 1
   grep -qF '今回の停止の記録' "$PLUGIN_DIR/skills/develop/references/parent-merge-criteria.md"
   ! grep -qF '最新の `子の停止: 主の返事待ち` の記録' "$PLUGIN_DIR/skills/develop/references/parent-merge-criteria.md" || return 1
@@ -1934,7 +1933,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   printf '%s\n' "$p" | grep -qF 'この行だけで何かを承認しない'
   [ "$(grep -cF '**今回の止まった理由**は' "$EPIC")" -eq 1 ]
   # 分岐は定義した語で読む
-  printf '%s\n' "$p" | grep -qF '今回の止まった理由が `PR トークン上限（` で始まる止まりは'
+  printf '%s\n' "$p" | grep -qF '今回の止まった理由が `実装の差分の上限（` で始まる止まりは'
   printf '%s\n' "$p" | grep -qF '今回の止まった理由が `PR のマージ待ち（` で始まる止まりは'
   ! printf '%s\n' "$p" | grep -qF '今回の停止の記録の `止まった理由:` が' || return 1
 }
@@ -1949,10 +1948,9 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -F '発言に主への問いが無く' "$c" | grep -qF '行頭 `止まった理由: ` の行も無く'
 }
 
-@test "skill: the parent reads the token estimate and the merge-wait PR from the last message" {
-  p="$(grep -F '**PR トークン上限の子**' "$EPIC")"
-  printf '%s\n' "$p" | grep -qF '更新前の版の子は記録の `前提:` の中の同じ行'
-  printf '%s\n' "$p" | grep -qF '今回の止まった理由の上限が権限より小さい'
+@test "skill: the parent reads the cap-stop evidence and the merge-wait PR from the last message" {
+  p="$(grep -F '**実装の差分の上限の子**' "$EPIC")"
+  printf '%s\n' "$p" | grep -qF '実物（子の記録先の G の周ごとの止める指摘の数・テスト結果・`pr-split-check.sh` の行数）'
   m="$(grep -F '**マージ待ちの子**' "$EPIC")"
   printf '%s\n' "$m" | grep -qF 'parent-merge-inputs.sh'
   ! printf '%s\n' "$m" | grep -qF '記録の PR の本文' || return 1
@@ -1963,7 +1961,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 @test "epic: escalated stops are recorded with told, and wait's expired ends the watch with a restart note" {
   p8="$(grep -E '^8\. `stopped <N>...`' "$EPIC")"
   printf '%s\n' "$p8" | grep -qF '上げた子ごとに `scripts/epic-dispatch.sh told <N> <止まりの uuid>` を呼ぶ'
-  printf '%s\n' "$p8" | grep -qF '`epic-merge-wait.md`「マージ待ちの子」 と **PR トークン上限の子** の手順で主に上げた場合を含む'
+  printf '%s\n' "$p8" | grep -qF '`epic-merge-wait.md`「マージ待ちの子」の手順で主に上げた場合を含む'
   printf '%s\n' "$p8" | grep -qF '`skipped <N> ...`・`failed <N> ...` は主に上げずに `references/epic-loop.md` の手順 2 に戻る'
   p7="$(grep -E '^7\. ' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p7" | grep -qF '報告を出し直した子には、待ちに入る前に手順 8 と同じく `scripts/epic-dispatch.sh told <N> <止まりの uuid>` を呼ぶ。'
@@ -2188,18 +2186,18 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
     | grep -F '`基準:` の行を持つ `PR トークン上限:` のコメントのうち最新の 1 件' | grep -qF '無ければ 0'
 }
 
-@test "pr split budget (#1958): a child whose moved cap exceeds the permission asks the owner" {
-  budget_doc | grep -F '区切りで基準を移しても、権限は今までどおり記録先の累計' | grep -qF '親の権限で上限を上げず主に問う'
-  grep -F '**PR トークン上限の子**' "${SKILL_DIR}/references/epic-stop.md" | grep -qF '基準を移すことは上限を上げることに数えず、権限は記録先の累計に掛ける'
+@test "pr split budget (#1958): moving the base is not raising the cap, and no permission is compared (#2118)" {
+  budget_doc | grep -F '基準を移すことは上限を上げることに数えない' | grep -qF '例: `cap` 30000000'
+  ! budget_doc | grep -qF '親の権限で上限を上げず主に問う' || return 1
 }
 
-@test "pr split budget (#1958): split without asking when a boundary exists, ask otherwise" {
+@test "pr split budget (#1958): split without asking when a boundary exists, otherwise decide by the criteria" {
   l="$(budget_doc | grep -F '**exit 2（上限超）**')"
   printf '%s' "$l" | grep -qF 'pr-split-check.sh'
-  printf '%s' "$l" | grep -qF 'あれば主に問わず'
-  printf '%s' "$l" | grep -qF '無いときだけ次のとおり問う'
-  printf '%s' "$l" | grep -qF '「続けるか、範囲外として閉じるか」'
-  printf '%s' "$l" | grep -qF '容量を理由に分割する選択肢・推奨を置かない'
+  printf '%s' "$l" | grep -qF '主にも親にも問う前に'
+  printf '%s' "$l" | grep -qF '区切りの PR を出し'
+  printf '%s' "$l" | grep -qF '無いときは'
+  budget_doc | grep -F '`triggers` に `impl_lines` があり' | grep -qF '止まる'
 }
 
 # #1958: 区切りの PR が開いているあいだと、マージのあと
