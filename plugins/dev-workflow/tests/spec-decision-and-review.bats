@@ -439,7 +439,8 @@ stepc_sec() { awk '/^## Step C/{f=1; print; next} /^## /{f=0} f' "$CRITERIA"; }
 @test "split (#1700): step C checks for independently mergeable units over 600 estimated lines" {
   l="$(stepc_sec | grep -F '600 行')"
   grep -qF '記録先の記述から見て差分が 600 行を超えるなら' <<<"$l"
-  grep -qF '独立にマージできる単位（別のユーザー体験）の有無を記録する' <<<"$l"
+  grep -qF '見込み行数と独立にマージできる単位（別のユーザー体験）の有無を記録先に残し' <<<"$l"
+  grep -qF '体験ごとに item を分けて粒度計算に通す' <<<"$l"
   grep -qF '粒度計算が複数 group なら子 issue（エピック）に分け' <<<"$l"
 }
 
