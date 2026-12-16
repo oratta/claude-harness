@@ -129,9 +129,10 @@ PY
   done
 }
 
-@test "pr token cap: the choices and the recommendation never include splitting" {
-  grep -qF '容量を理由に分割する選択肢・推奨を置かない' "$REF/pr-token-budget.md"
-  grep -qF '続けるか、範囲外として閉じるか' "$REF/pr-token-budget.md"
+@test "pr token cap: the 800-line stop asks only continue-or-close, and a criteria decision has no split option" {
+  grep -F '`triggers` に `impl_lines` があり' "$REF/pr-token-budget.md" | grep -qF '続けるか、範囲外として閉じるか'
+  ! grep -qF '分割する選択肢' "$REF/pr-token-budget.md" || return 1
+  grep -F '分割を求めない' "$REF/epic-child-stop.md" | grep -qF '作業者の文脈'
 }
 
 @test "aggregation procedure forbids nested originals, active sessions and unsafe reattachment" {

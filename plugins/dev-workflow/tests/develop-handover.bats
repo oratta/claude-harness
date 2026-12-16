@@ -127,11 +127,11 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   printf '%s' "$s" | grep -qF '完了条件にしない'
 }
 
-@test "loop: the hold row and the token-cap exit 2 point to the handover section" {
+@test "loop: the hold row and the implementation-diff cap stop point to the handover section" {
   body="$(develop_procedures)"
   grep -n '保留 → needs-approval' <<<"$body" | grep -qF 'references/handover.md'
   body="$(develop_procedures)"
-  awk '/\*\*exit 2（上限超）\*\*/{print}' <<<"$body" | grep -qF 'references/handover.md'
+  awk '/\*\*exit 2（上限超）\*\*/{f=1} /^決めたあとの動き:/{f=0} f' <<<"$body" | grep -F '`triggers` に `impl_lines` があり' | grep -qF 'references/handover.md'
 }
 
 @test "command: an existing handover comment routes to the resume steps regardless of the label" {
@@ -147,9 +147,11 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   ! grep -qF 'ラベルの付け先' "$HOLD" || return 1
 }
 
-@test "loop: the token-cap exit 2 puts the label where the handover's label target says (PR if any, else the record)" {
+@test "loop: the implementation-diff cap stop puts the label where the handover's label target says (PR if any, else the record), and a criteria-failing child closes without the label" {
   body="$(develop_procedures)"
-  awk '/\*\*exit 2（上限超）\*\*/{print}' <<<"$body" | grep -qF 'PR があれば PR、無ければ記録先に `needs-approval` を付け'
+  sec="$(awk '/\*\*exit 2（上限超）\*\*/{f=1} /^決めたあとの動き:/{f=0} f' <<<"$body")"
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF 'PR があれば PR、無ければ記録先に `needs-approval` を付け'
+  grep -F '満たさない（範囲外として閉じる）' <<<"$body" | grep -qF '親か主の返事を待たない'
 }
 
 @test "handover (#721): guidance accepts a conversation reply or /develop args without a PR comment" {

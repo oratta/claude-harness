@@ -156,12 +156,12 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   # SKILL.md の 1 ループの (2)（列 0 の "(2) " から列 0 の "(3) " の手前まで）
   step2="$(loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f')"
   [ -n "$step2" ] || { echo "no step (2)"; return 1; }
-  for token in '直し方が決まっている' '主に聞かず次の周を回す' '方針の選び直し' '`pr-token-budget.sh` が exit 2'; do
+  for token in '直し方が決まっている' '主に聞かず次の周を回す' '方針の選び直し' 'エピックの外の子が実装の差分の上限を超えて区切れないとき'; do
     grep -qF "$token" "$REF" || { echo "spec-reviewer.md lacks: $token"; return 1; }
   done
   # #2077: (2) は fix-check.md を Read する案内に縮め、続ける条件の中身は fix-check.md に移した
   echo "$step2" | grep -qF '`references/fix-check.md` を Read して続けるかを決める' || { echo "SKILL.md (2) lacks the fix-check pointer"; return 1; }
-  for token in '直し方が決まっている' '主に聞かず次の周を回' '方針の選び直し' '`pr-token-budget.sh` が exit 2'; do
+  for token in '直し方が決まっている' '主に聞かず次の周を回' '方針の選び直し' 'エピックの外の子が実装の差分の上限を超えて区切れないとき'; do
     grep -qF "$token" "$FIX_CHECK" || { echo "fix-check.md lacks: $token"; return 1; }
   done
   # 判定と書式の正本は develop の references/fix-check.md の節（#1222 で SKILL.md から移した）で、spec-reviewer.md は書式を再掲しない
