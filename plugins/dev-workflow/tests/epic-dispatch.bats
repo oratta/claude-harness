@@ -5415,6 +5415,35 @@ reply_ready() {
   [ "$(calls '^orca terminal close')" -eq 0 ]
 }
 
+# #2095: 止まりの印が無く、送り手が owner のターンで主の返事待ちになった子にも、親の reply は今の端末へ送る
+@test "reply: a child waiting for the owner in an owner-started turn (no stop mark) gets the parent's reply in its terminal" {
+  reply_ready term-a-11
+  put_record 11 status=waiting
+  put_turn 11 owner
+  [ "$(rec_get 11 stop)" = "" ]
+  run dispatch reply --as parent 400 11 'A で通す'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; false; }
+  [ "$output" = "sent 11" ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
+  [ "$(calls '^orca terminal create')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+}
+
+@test "reply: a failing send to that owner-started child is skipped busy, sends nothing twice and closes nothing" {
+  denylist_ready 1122
+  reply_ready term-a-11
+  put_record 11 status=waiting
+  put_turn 11 owner
+  echo 1 > "$STUB_CFG/send_exit_term-a-11"
+  run dispatch reply --as parent 400 11 'A で通す'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; false; }
+  [ "$output" = "skipped 11 busy" ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
+  [ "$(calls '^gh issue comment')" -eq 0 ]
+  [ "$(calls '^orca terminal create')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+}
+
 @test "reply: a stopped-seen child whose log moved past the stop still gets the answer without a relaunch" {
   reply_ready term-a-11
   old="$(jq -rn '(now - 900) | floor | todate')"
