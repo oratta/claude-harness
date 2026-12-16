@@ -10,6 +10,7 @@
 #   git : common_<パスの / を _ にしたもの>（rev-parse --git-common-dir の出力。既定は <パス>/.git）/ common_exit
 #         / show_ref_exit（既定 1 = ブランチ無し）/ wtadd_exit / wtrm_exit
 #   orca: 呼ばれたら失敗する（tmux の部品は orca を呼ばない）
+# ヘルパーを通さない直接呼び出しには、setup がテスト自身の PATH の先頭に置く git / tmux / orca の守りのスタブ（exit 99）が当たる。
 # 会話ログは $CLAUDE_PROJECTS_DIR の下に置く。スクリプトは PATH="<スタブ置き場>:/usr/bin:/bin" で走らせる（jq は実物）。
 #
 # spec: dev-workflow-epic-state（tmux の部品は子を独立した Claude Code のセッションとして tmux のウィンドウに起動する）
@@ -28,6 +29,23 @@ setup() {
   WT="${BATS_TEST_TMPDIR}/repo/.claude/worktrees/issue-5"
   mkdir -p "$WT"
   make_stub tmux; make_stub git; make_stub orca; make_stub sleep
+  # tm / tm_no_tmux は PATH を作り直すのでこの守りは見えない。通さずに $SCRIPT を直接呼んだテストを、実物に届かせない
+  GUARD_BIN="${BATS_TEST_TMPDIR}/guard-bin"
+  mkdir -p "$GUARD_BIN"
+  guard_stub orca; guard_stub git; guard_stub tmux
+  export PATH="$GUARD_BIN:$PATH"
+}
+
+# 呼ばれたら必ず失敗（exit 99）し、呼び出しを ${STUB_LOG} に残すスタブを $GUARD_BIN に置く
+guard_stub() {
+  local name="$1"
+  {
+    echo '#!/bin/bash'
+    echo "{ printf '%s' '$name'; printf ' %q' \"\$@\"; echo; } >> \"\$STUB_LOG\""
+    echo "echo \"$name: guard stub (unstubbed call)\" >&2"
+    echo 'exit 99'
+  } > "$GUARD_BIN/$name"
+  chmod +x "$GUARD_BIN/$name"
 }
 
 make_stub() {
@@ -129,6 +147,23 @@ put_log() {
 
 # 子のワークツリーのペインを置く（<ペイン ID> <コマンド>）
 put_pane() { printf '%s\t%s\t%s\n' "$1" "${3-$WT}" "$2" >> "$STUB_CFG/panes"; }
+
+@test "a direct call that bypasses tm() reaches only the guard stubs, never the real git tmux orca" {
+  # 先に解決先を確かめる（守りが外れていたら、実物を 1 つも呼ばずにここで落ちる）
+  local name
+  for name in git tmux orca; do
+    [ "$(command -v "$name")" = "${BATS_TEST_TMPDIR}/guard-bin/$name" ]
+  done
+  run bash "$SCRIPT" create "${BATS_TEST_TMPDIR}/no-clone" '' 5 main /work/parent
+  [ "$status" -ne 0 ]
+  [ "$(calls '^git ')" -ge 1 ]
+  for name in git tmux orca; do
+    run bash -c '"$1" --guard-probe' _ "$name"
+    [ "$status" -eq 99 ]
+    [ "$output" = "$name: guard stub (unstubbed call)" ]
+    [ "$(calls "^$name --guard-probe\$")" -eq 1 ]
+  done
+}
 
 @test "unknown subcommand prints usage to stderr and exits 2" {
   run tm nosuch
