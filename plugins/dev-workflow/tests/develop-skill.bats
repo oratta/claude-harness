@@ -894,7 +894,7 @@ refute() {
   s="$(develop_procedures)"
   crit="$(awk '/^## PR トークン上限の判断基準/{f=1;next} /^## /{f=0} f' "${SKILL_DIR}/references/parent-pass-criteria.md")"
   for k in '子・親・主は、この節を同じ基準として指す' '先に、受け入れ条件の外の指摘を全件' '1 止める指摘が周ごとに減っている' '2 同じ型を繰り返していない' '3 条件外の指摘を切り出した' '4 残りの工程を具体的に言える' \
-    '`impl_lines_limit`（800 行）' '親は子の終了を照合するとき' '守備範囲:' '`止める指摘の数（周ごと）:`・`テスト:`・`実装の差分の行数:`・`残りの工程:`'; do
+    '`impl_lines_limit` を超えて区切れない子' '親は子の終了を照合するとき' '守備範囲:' '`止める指摘の数（周ごと）:`・`テスト:`・`実装の差分の行数:`・`残りの工程:`'; do
     grep -qF -- "$k" <<<"$crit" || { echo "missing: $k"; return 1; }
   done
   echo "$s" | grep -F 'references/epic-stop.md' | grep -qF '**実装の差分の上限の子**'
