@@ -5420,7 +5420,6 @@ reply_ready() {
   reply_ready term-a-11
   put_record 11 status=waiting
   put_turn 11 owner
-  jq -c '.turn_state = null' "$(rec_of 1122 11)" > "$BATS_TEST_TMPDIR/rec.tmp" && mv "$BATS_TEST_TMPDIR/rec.tmp" "$(rec_of 1122 11)"
   [ "$(rec_get 11 stop)" = "" ]
   run dispatch reply --as parent 400 11 'A で通す'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; false; }
@@ -5435,7 +5434,6 @@ reply_ready() {
   reply_ready term-a-11
   put_record 11 status=waiting
   put_turn 11 owner
-  jq -c '.turn_state = null' "$(rec_of 1122 11)" > "$BATS_TEST_TMPDIR/rec.tmp" && mv "$BATS_TEST_TMPDIR/rec.tmp" "$(rec_of 1122 11)"
   echo 1 > "$STUB_CFG/send_exit_term-a-11"
   run dispatch reply --as parent 400 11 'A で通す'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; false; }
