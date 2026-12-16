@@ -51,7 +51,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   run dl init --epic 9 --repo o/r
   [ "$status" -eq 0 ]
   [ -f "$DL/epic.txt" ]
-  for i in production money external irreversible owner-only sanctuary pr-risk pr-merge token-cap review-narrow policy add-child; do
+  for i in production money external irreversible owner-only sanctuary pr-risk pr-merge review-narrow policy add-child; do
     awk -F'\t' -v k="$i" '$1 == k { f = 1 } END { exit !f }' "$DL/epic.txt"
   done
   [ "$(cat "$DL/preset")" = default ]
@@ -181,7 +181,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
 @test "allow, preset and --standing refuse words that owner-reply-check --locate does not find (MATCHES=0), exit 2" {
   dl init --epic 9 --repo o/r
   n="$(cat "$POSTED-count")"
-  run dl allow token-cap --epic 9 --repo o/r --child 5 --said "上限を上げてよい" --session "$SID"
+  run dl allow policy --epic 9 --repo o/r --child 5 --said "上限を上げてよい" --session "$SID"
   [ "$status" -eq 2 ]
   [[ "$output" == *MATCHES=0* ]] || return 1
   run dl preset delegate --epic 9 --repo o/r --said "上限を上げてよい" --session "$SID"
@@ -258,9 +258,9 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   cp "$DL/epic.txt" "$T/before"
   n="$(cat "$POSTED-count")"
   export EPIC_DENYLIST_FILE="$DL/o.r-5.txt"
-  run dl allow token-cap --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  run dl allow policy --epic 9 --repo o/r --child 5 "${SAID[@]}"
   [ "$status" -eq 2 ]
-  run dl allow token-cap --epic 9 --repo o/r "${SAID[@]}"
+  run dl allow policy --epic 9 --repo o/r "${SAID[@]}"
   [ "$status" -eq 2 ]
   run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
   [ "$status" -eq 2 ]
@@ -279,7 +279,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ ! -e "$DL/o.r-5.allow" ]
   [ "$(cat "$POSTED-count")" = "$n" ]
   # 読むのはできる
-  run dl check token-cap
+  run dl check policy
   [ "$status" -eq 1 ]
   run dl show --epic 9 --repo o/r --child 5
   [ "$status" -eq 0 ]
@@ -390,11 +390,11 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
 
 @test "copy: writes one child's copy and prints its absolute path (used by epic-dispatch launch)" {
   dl init --epic 9 --repo o/r
-  dl allow token-cap --epic 9 --repo o/r --child 7 "${SAID[@]}"
+  dl allow policy --epic 9 --repo o/r --child 7 "${SAID[@]}"
   run dl copy --epic 9 --repo o/r --child 7
   [ "$status" -eq 0 ]
   [ "$output" = "$DL/o.r-7.txt" ]
-  EPIC_DENYLIST_FILE="$output" run bash "$SCRIPT" check token-cap
+  EPIC_DENYLIST_FILE="$output" run bash "$SCRIPT" check policy
   [ "$status" -eq 0 ]
   run dl copy --epic 9 --repo o/r --child other/x#3
   [ "$output" = "$DL/other.x-3.txt" ]
@@ -414,9 +414,9 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$status" -eq 1 ]
 }
 
-@test "--standing: refuses the seven items and pr-risk, pr-merge, token-cap with exit 2" {
+@test "--standing: refuses the seven items and pr-risk, pr-merge with exit 2" {
   export DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/presets"
-  for i in production money external irreversible owner-only sanctuary grant pr-risk pr-merge token-cap; do
+  for i in production money external irreversible owner-only sanctuary grant pr-risk pr-merge; do
     run bash "$SCRIPT" allow "$i" --standing "${SAID[@]}"
     [ "$status" -eq 2 ]
   done
