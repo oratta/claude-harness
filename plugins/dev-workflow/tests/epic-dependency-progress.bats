@@ -27,6 +27,6 @@ setup() {
 
 @test "epic: out-of-scope work that affects completion conditions becomes a child, dated children carry the date in the dependency column" {
   ! grep -qF '子にできる' "$EPIC"
-  grep -qF '段 C で完了条件に効くものだけを、未起動の子への合流を照らしたうえで必ず子にする' "$EPIC"
-  grep -qF '依存の欄に日付を書く' "$EPIC"
+  grep -qF '段 C で完了条件に効くものだけを、未起動の子への合流を照らして子にする' "$EPIC"
+  grep -qF '子の表の依存の列に日付を書く' "$EPIC"
 }
