@@ -60,7 +60,7 @@ bash <plugin>/scripts/spec-setup.sh   # 「する」のとき。目次があれ�
 
 ## 分割判定（単一 change か複数 change か）
 
-仕様化すると判定した場合、`skills/develop/references/spec-decision.md` Step C と `references/epic-granularity.md` に従い作業を粒度計算に通し、入力・出力を記録する。個数や容量で分けず、計画の group と依存順を使う。
+仕様化すると判定した場合、`skills/develop/references/spec-decision.md` Step C と `references/epic-granularity.md` に従い作業を粒度計算に通し、入力・出力を記録する。個数や容量で分けず、計画の group と依存順を使う。記録先の記述から見て差分が 600 行を超える見込みなら、粒度計算の前に Step C のとおり独立にマージできる単位があるかを確かめ、見込みと結果を記録する。
 
 複数 change に割れた場合の振る舞いはモードで分かれる:
 
