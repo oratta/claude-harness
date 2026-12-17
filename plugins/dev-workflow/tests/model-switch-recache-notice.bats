@@ -315,14 +315,25 @@ assert "claude[31m-opus-5" in m, m
   rec="${BATS_TEST_TMPDIR}/rec"
   shim="${BATS_TEST_TMPDIR}/pyshim"
   mkdir -p "$shim"
-  printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s.args"\nenv > "%s.env"\nexec "%s" "$@"\n' "$rec" "$rec" "$real_py" > "${shim}/python3"
+  # 環境変数は値を保存せず、読んだ行数と目印に当たった行数だけを呼び出しごとに 1 行残す
+  cat > "${shim}/python3" <<EOF
+#!/bin/bash
+printf '%s\n' "\$@" >> "${rec}.args"
+env | awk '/abc123/ || /1.1396/ { hits++ } END { print NR, hits + 0 }' >> "${rec}.envcount"
+exec "${real_py}" "\$@"
+EOF
   chmod +x "${shim}/python3"
   run --separate-stderr env PATH="${shim}:${PATH}" bash -c "'$SCRIPT' < '$PAYLOAD'"
   M="$(msg_of)"
   [ -s "${rec}.args" ]
+  # 環境変数を丸ごと保存しない（実行した人のトークンが一時ファイルに残る）
+  [ ! -e "${rec}.env" ]
   # 基準の入力の目印（session_id の値・estimated_cache_write_usd の値）が引数にも環境変数にも無い
-  run grep -c -e 'abc123' -e '1.1396' "${rec}.args" "${rec}.env"
+  run grep -c -e 'abc123' -e '1.1396' "${rec}.args"
   [ "$status" -eq 1 ]
+  [ -s "${rec}.envcount" ]
+  run awk '$1 < 1 || $2 != 0 { print; bad = 1 } END { exit bad }' "${rec}.envcount"
+  [ "$status" -eq 0 ]
 }
 
 # system_python_usable <パス> — そのパスの python3 を使ってよいか。
