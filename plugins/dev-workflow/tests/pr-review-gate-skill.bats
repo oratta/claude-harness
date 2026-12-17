@@ -2605,7 +2605,8 @@ doc_check() {  # stages/pass.md の 4-2
   s="$(doc_check)"
   has_all "$s" '## ドキュメント文字列の整合確認' '対象 HEAD: <$HEAD_SHA 40桁フル>' \
     'follow-up issue や別の PR に回さない' '`agent-review:failed`' '`次の段: 前提確認と重さ判定`' \
-    '段 A だけ（昇格なし）' '取り直し: 説明の整合（周に数えない）' 'G はコードを直さない'
+    '段 A だけ（昇格なし）' '取り直し: 説明の整合（周に数えない）' 'G はコードを直さない' \
+    '前からある食い違い（この PR は変えていない）' 'この PR が変えた振る舞いの食い違いが残っていないコメントだけが合格の証拠になる'
   g="$(awk '/^## G として動くとき/{f=1;next} /^## /{f=0} f' "${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md")"
   grep -qx '取り直し: 説明の整合（周に数えない）' <<<"$g"
 }
@@ -2640,7 +2641,7 @@ doc_check() {  # stages/pass.md の 4-2
 @test "doc-consistency (#166): 4-2 opens unresolved doc-mismatch findings even when the search misses them" {
   s="$(doc_check)"
   has_all "$s" '仕分けコメントで「説明の食い違い」とされた未解決の指摘' '検索に当たるかによらず' \
-    '- 指摘 <ID>: <file:line> — <一致する / 食い違う: 内容>' '振る舞いを変えないと判断した場合も、この確認は省かない' \
+    '- 指摘 <ID>: <file:line> — <一致する / 食い違う: 内容 / 前からある食い違い（この PR は変えていない）: 内容>' '振る舞いを変えないと判断した場合も、この確認は省かない' \
     '仕分けコメントの未解決の説明の食い違いの指摘' '言い換えの説明のうち指摘されていないもの'
 }
 
