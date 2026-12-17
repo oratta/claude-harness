@@ -90,7 +90,7 @@ observe_with_runs() {
 # view $1 に、同じ名前のチェックが複数の run にあるか。あるときは run の一覧なしでは新旧を決められない
 has_multi_run_checks() {
   jq -e '[.statusCheckRollup[]?
-          | {n: (.name // .context), r: ((.detailsUrl // "") | (capture("/actions/runs/(?<id>[0-9]+)") | .id) // null)}
+          | {n: (.name // .context), r: ((.detailsUrl // .targetUrl // "") | tostring | (capture("/actions/runs/(?<id>[0-9]+)") | .id) // null)}
           | select(.r != null)]
          | group_by(.n) | any(map(.r) | unique | length > 1)' <<<"$1" >/dev/null 2>&1
 }

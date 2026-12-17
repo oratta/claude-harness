@@ -776,3 +776,11 @@ put_same_workflow_runs() {
   [ "$(jq -r .result <<<"$output")" = timeout ]
   [ "$(jq -r .obs.state <<<"$output")" = wait ]
 }
+
+@test "next: a run list failure does not rerun the old run when the newer check carries targetUrl" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78 | jq -c '.targetUrl = .detailsUrl | del(.detailsUrl)')]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5 --unrelated test
+  [ "$status" -ne 0 ]
+  [ ! -e "$(state_file)" ]
+}
