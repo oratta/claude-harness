@@ -136,6 +136,7 @@ cmd_wait() {
         CLOSED) emit closed null; return 0 ;;
       esac
       if obs="$(printf '%s' "$view" | "$PR_STATE" observe)"; then
+        local have_obs=1
         # ready は、同じ HEAD の run が全部終わっているのを見てから決着にする
         if [ "$until_merged" -eq 0 ] && [ "$(jq -r .state <<<"$obs")" = ready ]; then
           if obs="$(observe_with_runs "$view")"; then
@@ -147,10 +148,15 @@ cmd_wait() {
               emit error null
               return 0
             fi
+            # 取れなかった回は観測ではない。last に入れず、決着もさせない
+            have_obs=0
             obs='{"state":"wait"}'
           fi
+        else
+          # run を照会しない正常な観測の回は、run 一覧の連続失敗を数え直す
+          run_fails=0
         fi
-        last="$obs"
+        [ "$have_obs" -eq 0 ] || last="$obs"
         # --until-merged は ready だけを待ち続け、ci-fail・conflict は決着として返す
         if [ "$(jq -r .state <<<"$obs")" != wait ] &&
            { [ "$until_merged" -eq 0 ] || [ "$(jq -r .state <<<"$obs")" != ready ]; }; then

@@ -173,7 +173,7 @@ pr_view_calls() {
   put_view 1 OPEN MERGEABLE "[$(actions_check build SUCCESS 11 77)]" h1
   put_view 2 OPEN MERGEABLE "[$(actions_check build FAILURE 12 78)]" h1
   jq -cn --arg m "$LOST" '[{message: $m}]' > "${WORK}/ann/78.json"
-  DEV_WORKFLOW_CI_WATCH_TIMEOUT=10 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=13 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
   [ "$status" -eq 0 ]
   [ "$(jq -r .result <<<"$output")" = settled ]
   [ "$(jq -r .obs.state <<<"$output")" = ci-fail ]
@@ -185,7 +185,7 @@ pr_view_calls() {
 @test "wait: --until-merged settles on conflict after ready without waiting for the timeout" {  # ready のあとの競合は settled
   put_view 1 OPEN MERGEABLE "[$(actions_check build SUCCESS 11 77)]" h1
   put_view 2 OPEN CONFLICTING "[$(actions_check build SUCCESS 11 77)]" h1
-  DEV_WORKFLOW_CI_WATCH_TIMEOUT=10 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=13 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
   [ "$status" -eq 0 ]
   [ "$(jq -r .result <<<"$output")" = settled ]
   [ "$(jq -r .obs.state <<<"$output")" = conflict ]
@@ -678,4 +678,27 @@ put_runs() {
   run --separate-stderr "$SCRIPT" wait o/r 5
   [ "$status" -eq 0 ]
   [ "$output" = '{"result":"error","obs":null}' ]
+}
+
+@test "wait: run list failures that alternate with healthy observations do not add up to error" {  # 断続した失敗は 5 回でも error にならない
+  # 奇数回は run 照会が要る候補（SKIPPED だけ）で一覧の取得に失敗し、偶数回は実行中で照会しない正常な観測
+  local i
+  for i in 1 3 5 7 9 11 13 15 17 19; do
+    put_view "$i" OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+    put_view "$((i + 1))" OPEN MERGEABLE "[$(actions_check build '' 11 77)]" h1
+  done
+  touch "${WORK}/runs/fail"
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=13 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+}
+
+@test "wait: a run list failure does not replace the last observation reported on timeout" {  # 取れなかった回は最後の観測を潰さない
+  put_view 1 OPEN MERGEABLE "[$(actions_check build '' 11 77)]" hA
+  put_view 2 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" hB
+  touch "${WORK}/runs/fail"
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=3 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.head <<<"$output")" = hA ]
 }
