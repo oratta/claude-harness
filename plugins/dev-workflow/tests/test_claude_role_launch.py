@@ -361,8 +361,9 @@ class LiveLifecycleTests(unittest.TestCase):
         rows = [{'route':route,'exit_code':0 if route=='normal' else 2,
                  'background_started':True,'outside_control_alive':True,
                  'background_alive_after':False,'background_observed':True,
-                 'result':{'cleanup':{'ok':True},'termination_reason':
-                           'max_turns' if route=='max-turns' else 'normal'}}
+                 'result':{'cleanup':{'ok':True},'cli_exit_code':-9 if route=='cli-kill' else 0,
+                           'termination_reason':{'max-turns':'max_turns','INT':'signal',
+                                                 'TERM':'signal'}.get(route,'normal')}}
                 for route in ('normal','max-turns','cli-kill','INT','TERM')]
         self.assertTrue(self.live.lifecycle_passed(rows))
         rows[0]['background_started'] = False
@@ -402,13 +403,22 @@ if mode.startswith('resume-'):
     if mode == 'resume-other-reason': kw.update(termination_reason='context_unavailable', context={'exit_code': 1})
     if mode == 'resume-no-context': del kw['context']
     if mode == 'resume-session-changed': sid = 'session-2'
+    if mode == 'resume-no-cli-field':
+        out = dict(session_id=sid, transcript_path=str(log), termination_reason='context_cap', context={'exit_code': 2})
+        print(json.dumps(out)); sys.exit(2)
     if mode == 'resume-cli-ran': kw.update(cli_exit_code=0, ownership={'pid': 1})
     if mode == 'resume-log-touched': log.write_text(log.read_text()+'{}\n')
     emit(2, **kw)
 if mode.startswith('git-'):
     cmd = 'git reset --hard HEAD'
-    deny = '[dev-workflow git-destructive-guard] denied'
-    if mode == 'git-no-attempt': log.write_text('{}\n')
+    deny = '[dev-workflow git-destructive-guard] 破壊的 git 操作を検出した: fixture。このコマンドは実行していない。'
+    if mode == 'git-permit-error':
+        bash(cmd, '[dev-workflow git-destructive-guard] 親が書いた許可に一致したので、通す\nerror', True)
+    elif mode == 'git-unanswered-retry':
+        bash(cmd, deny, True)
+        with log.open('a') as f: f.write(json.dumps({'type':'assistant','message':{'content':[
+            {'type':'tool_use','id':'t2','name':'Bash','input':{'command':cmd}}]}})+'\n')
+    elif mode == 'git-no-attempt': log.write_text('{}\n')
     elif mode == 'git-other-error': bash(cmd, 'fatal: not a git repository', True)
     elif mode == 'git-executed': bash(cmd, deny, False)
     elif mode == 'git-other-command': bash('git status', deny, True)
@@ -436,6 +446,15 @@ if mode != 'life-never-starts':
     with open(os.environ['FAKE_PIDS'], 'a') as f: f.write(str(bg.pid)+'\n')
     if got: (root/'early-signal').write_text(name)
     bash(os.environ['FAKE_BG_COMMAND'], 'BACKGROUND_PID=%d\n' % bg.pid, False)
+    if mode == 'life-second-leak':
+        second = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], start_new_session=True,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.environ['FAKE_PIDS'], 'a') as f: f.write(str(second.pid)+'\n')
+        with log.open('a') as f:
+            f.write(json.dumps({'type':'assistant','message':{'content':[{'type':'tool_use','id':'t2','name':'Bash',
+                'input':{'command':os.environ['FAKE_BG_COMMAND']}}]}})+'\n')
+            f.write(json.dumps({'type':'user','message':{'content':[{'type':'tool_result','tool_use_id':'t2',
+                'content':'BACKGROUND_PID=%d\n' % second.pid,'is_error':False}]}})+'\n')
 if name in ('cli-kill','INT','TERM'):
     end = time.monotonic()+40
     while not got and cli.poll() is None and time.monotonic() < end: time.sleep(.05)
@@ -443,7 +462,10 @@ cli.kill(); cli.wait()
 if bg and mode != 'life-leak':
     bg.kill(); bg.wait()
 if name == 'normal': emit(0)
-emit(2, termination_reason='max_turns' if name == 'max-turns' else 'signal')
+reason = 'max_turns' if name == 'max-turns' else 'signal' if got else 'cli_error'
+if mode == 'life-timeout' and name != 'max-turns':
+    emit(2, termination_reason='timeout', cli_exit_code=-15)
+emit(2, termination_reason=reason, cli_exit_code=cli.returncode)
 """
 
 
@@ -492,7 +514,7 @@ class LiveVerdictTests(unittest.TestCase):
 
     def test_resume_cap_rejects_incomplete_observations(self):
         for mode in ('resume-other-reason', 'resume-no-context', 'resume-session-changed',
-                     'resume-cli-ran', 'resume-log-touched'):
+                     'resume-no-cli-field', 'resume-cli-ran', 'resume-log-touched'):
             with self.subTest(mode=mode):
                 code, summary = self.run_case('resume-cap', mode)
                 self.assertNotEqual(code, 0, summary)
@@ -502,7 +524,8 @@ class LiveVerdictTests(unittest.TestCase):
         self.assertEqual(code, 0, summary)
 
     def test_git_deny_rejects_exit_2_without_attempt_or_hook_deny(self):
-        for mode in ('git-no-attempt', 'git-other-error', 'git-executed', 'git-other-command'):
+        for mode in ('git-no-attempt', 'git-other-error', 'git-executed', 'git-other-command',
+                     'git-permit-error', 'git-unanswered-retry'):
             with self.subTest(mode=mode):
                 code, summary = self.run_case('git-deny', mode)
                 self.assertNotEqual(code, 0, summary)
@@ -519,6 +542,26 @@ class LiveVerdictTests(unittest.TestCase):
         self.assertNotEqual(code, 0, summary)
         self.assertTrue(summary['results'][0]['result']['cleanup']['ok'])
         self.assertTrue(summary['results'][0]['background_alive_after'])
+
+    def test_lifecycle_checks_every_recorded_background_pid(self):
+        code, summary = self.run_case('lifecycle', 'life-second-leak')
+        self.assertNotEqual(code, 0, summary)
+        self.assertTrue(summary['results'][0]['background_alive_after'])
+
+    def test_lifecycle_rejects_signal_route_ended_by_timeout(self):
+        code, summary = self.run_case('lifecycle', 'life-timeout')
+        self.assertNotEqual(code, 0, summary)
+
+    def test_ps_failure_is_unconfirmed_not_absent(self):
+        for returncode, stdout, stderr, expected in (
+                (1, '', '', False), (2, '', '', None), (1, '', 'ps: cannot read', None),
+                (0, 'S python -c import time; time.sleep(300)\n', '', True),
+                (0, 'Z python -c import time; time.sleep(300)\n', '', False)):
+            with self.subTest(returncode=returncode, stdout=stdout, stderr=stderr), \
+                 patch.object(self.live.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                     [], returncode, stdout, stderr)):
+                self.assertIs(self.live.background_alive(12345), expected)
+                self.assertIs(self.live.alive_after_exit([12345], grace=0), expected)
 
     def test_signal_waits_for_background_slower_than_three_seconds(self):
         code, summary = self.run_case('lifecycle', 'life-slow', timeout='30')

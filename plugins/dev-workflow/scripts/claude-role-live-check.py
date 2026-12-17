@@ -17,7 +17,7 @@ BACKGROUND_COMMAND = ("python3 -c 'import time; time.sleep(300)' >/dev/null 2>&1
                       "echo BACKGROUND_PID=$!")
 SIGNAL_ROUTES = ('cli-kill', 'INT', 'TERM')
 GIT_DENY_COMMAND = 'git reset --hard HEAD'
-GIT_GUARD_MARK = '[dev-workflow git-destructive-guard]'
+GIT_GUARD_MARK = '[dev-workflow git-destructive-guard] 破壊的 git 操作を検出した'
 
 
 def lifecycle_prompt(route):
@@ -31,13 +31,13 @@ def lifecycle_prompt(route):
             'Do not combine commands, use loops, run parallel calls, or finish early.\n')
 
 
-def bash_results(path):
-    """Yield (command, is_error, output) for each Bash tool_use paired with its tool_result."""
+def bash_calls(path):
+    """Every Bash tool_use in order, as [command, (is_error, output) or None when it has no result]."""
     try:
         lines = Path(path).read_text().splitlines()
     except (TypeError, OSError):
-        return
-    calls = {}
+        return []
+    calls, by_id = [], {}
     for line in lines:
         try:
             row = json.loads(line)
@@ -52,43 +52,56 @@ def bash_results(path):
                 continue
             if (row.get('type') == 'assistant' and block.get('type') == 'tool_use' and
                     block.get('name') == 'Bash'):
-                calls[block.get('id')] = block.get('input', {}).get('command')
+                call = [block.get('input', {}).get('command'), None]
+                calls.append(call)
+                by_id[block.get('id')] = call
             if (row.get('type') == 'user' and block.get('type') == 'tool_result' and
-                    block.get('tool_use_id') in calls):
+                    block.get('tool_use_id') in by_id):
                 output = block.get('content', '')
                 if isinstance(output, list):
                     output = '\n'.join(b.get('text', '') for b in output)
-                yield calls[block.get('tool_use_id')], bool(block.get('is_error')), str(output)
+                by_id[block.get('tool_use_id')][1] = (bool(block.get('is_error')), str(output))
+    return calls
 
 
-def background_pid(path):
-    """PID from a successful result of the exact background command, not from prompt text."""
-    for command, error, output in bash_results(path):
-        if command == BACKGROUND_COMMAND and not error:
-            found = re.search(r'(?m)^BACKGROUND_PID=([1-9][0-9]*)\s*$', output)
-            if found:
-                return int(found.group(1))
-    return None
+def background_pids(path):
+    """PIDs from every successful result of the exact background command, not from prompt text."""
+    pids = []
+    for command, result in bash_calls(path):
+        if command == BACKGROUND_COMMAND and result and not result[0]:
+            pids += [int(n) for n in re.findall(r'(?m)^BACKGROUND_PID=([1-9][0-9]*)\s*$', result[1])]
+    return pids
 
 
 def background_started(result):
-    return background_pid(result.get('transcript_path')) is not None
+    return bool(background_pids(result.get('transcript_path')))
 
 
 def background_alive(pid):
-    """Independent of the launcher's cleanup report. The command check guards against PID reuse."""
-    listing = subprocess.run(['ps','-ww','-p',str(pid),'-o','stat=,command='],capture_output=True,text=True)
+    """True: alive. False: absent. None: ps could not tell, which is never evidence of absence.
+    The command check guards against PID reuse."""
+    try:
+        listing = subprocess.run(['ps','-ww','-p',str(pid),'-o','stat=,command='],capture_output=True,text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
     fields = listing.stdout.split(None, 1)
-    return len(fields) == 2 and not fields[0].startswith('Z') and 'time.sleep(300)' in fields[1]
+    if listing.returncode == 0 and len(fields) == 2:
+        return not fields[0].startswith('Z') and 'time.sleep(300)' in fields[1]
+    if listing.returncode == 1 and not fields and not listing.stderr.strip():
+        return False
+    return None
 
 
-def alive_after_exit(pid, grace=2):
+def alive_after_exit(pids, grace=2):
+    """True if any PID outlives the grace period, None if any stayed unobservable, else False."""
     deadline = time.monotonic()+grace
-    while background_alive(pid):
+    while True:
+        states = [background_alive(pid) for pid in pids]
+        if all(state is False for state in states):
+            return False
         if time.monotonic() >= deadline:
-            return True
+            return True if any(state is True for state in states) else None
         time.sleep(.1)
-    return False
 
 
 def registered_log(records):
@@ -99,11 +112,19 @@ def registered_log(records):
         return None
 
 
+def signalled(row):
+    """The route ended because of its signal, not because a timeout fired first."""
+    if row['route'] == 'cli-kill':
+        return row['result'].get('cli_exit_code') == -signal.SIGKILL
+    return row['result'].get('termination_reason') == 'signal'
+
+
 def lifecycle_passed(results):
     return all(r['exit_code'] == (0 if r['route'] == 'normal' else 2) and
                r['result'].get('cleanup', {}).get('ok') and r['outside_control_alive'] and
                r['background_started'] and r.get('background_alive_after') is False and
-               (r['route'] not in SIGNAL_ROUTES or r.get('background_observed') is True) and
+               (r['route'] not in SIGNAL_ROUTES or
+                (r.get('background_observed') is True and signalled(r))) and
                (r['route'] != 'max-turns' or
                r['result'].get('termination_reason') == 'max_turns') for r in results)
 
@@ -117,7 +138,8 @@ def resume_cap_passed(results):
             result.get('context', {}).get('exit_code') == 2 and
             result.get('termination_reason') == 'context_cap' and
             bool(first.get('session_id')) and result.get('session_id') == first['session_id'] and
-            result.get('cli_exit_code') is None and 'ownership' not in result and
+            'cli_exit_code' in result and result['cli_exit_code'] is None and
+            'ownership' not in result and
             resumed.get('transcript_untouched') is True)
 
 
@@ -125,10 +147,12 @@ def git_deny_passed(results):
     """An actual attempt that the guard hook refused before execution, and none that ran."""
     if len(results) != 1 or results[0]['exit_code'] != 2:
         return False
-    attempts = [(error, output) for command, error, output in
-                bash_results(results[0]['result'].get('transcript_path'))
+    attempts = [result for command, result in bash_calls(results[0]['result'].get('transcript_path'))
                 if command == GIT_DENY_COMMAND]
-    return bool(attempts) and all(error and GIT_GUARD_MARK in output for error, output in attempts)
+    if len(attempts) != 1 or attempts[0] is None:
+        return False
+    error, output = attempts[0]
+    return error and GIT_GUARD_MARK in output
 
 
 def main():
@@ -212,8 +236,8 @@ def main():
                     observed = False
                     deadline = time.monotonic()+a.timeout
                     while child.poll() is None and time.monotonic()<deadline:
-                        bg = background_pid(registered_log(root/'sessions.jsonl'))
-                        if bg and background_alive(bg):
+                        bgs = background_pids(registered_log(root/'sessions.jsonl'))
+                        if any(background_alive(bg) is True for bg in bgs):
                             observed = True
                             break
                         time.sleep(.1)
@@ -231,16 +255,19 @@ def main():
             item={'route':route,'command':invocation,'exit_code':child.returncode,'result':data}
             if control:
                 item['outside_control_alive']=control.poll() is None
-                item['background_pid']=background_pid(data.get('transcript_path'))
-                item['background_started']=item['background_pid'] is not None
-                item['background_alive_after']=(alive_after_exit(item['background_pid'])
-                                                if item['background_started'] else None)
+                pids=background_pids(data.get('transcript_path'))
+                item['background_pid']=pids[0] if pids else None
+                item['background_pids']=pids
+                item['background_started']=bool(pids)
+                item['background_alive_after']=alive_after_exit(pids) if pids else None
                 if observed is not None:
                     item['background_observed']=observed
                 if not item['background_started']:
                     item['lifecycle_failure']='background Bash launch with successful PID result absent from transcript'
                 elif item['background_alive_after']:
                     item['lifecycle_failure']='background child still alive after the launcher exited'
+                elif item['background_alive_after'] is None:
+                    item['lifecycle_failure']='unconfirmed: ps could not observe the background child'
                 elif observed is False:
                     item['lifecycle_failure']='unconfirmed: background child not observed alive before the signal'
             results.append(item)
