@@ -3,6 +3,8 @@
 このリポジトリは Claude Code プラグインの配布元（marketplace）で、install すると `~/.claude/plugins/marketplaces/oratta-claude-harness/` に clone が置かれる。
 その clone は Claude Code が自動更新するインストール成果物であって、**開発場所ではない**。開発は marketplace dir の外に置いた別の clone とその worktree で行う。
 
+仕様（壊してはいけない決まりとそれを確かめるテスト）は `specs/index.md`（目次）からたどる。
+
 ## 開発場所
 
 - 開発用 clone は marketplace dir の外に置く。場所は PC ごとに違うのでパスを文書やスクリプトに固定で書かず、環境変数 **`CLAUDE_HARNESS_DEV_DIR`**（`~/.claude/settings.json` の `env`）で解決する。worktree はその clone から生やす

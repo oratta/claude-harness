@@ -83,6 +83,29 @@ setup() {
   grep -qE '^evals/results/|^\*\*/evals/results/' "${ROOT}/.gitignore"
 }
 
+@test "develop-spec-review graders tell an R1 launch from a W launch whose prompt mentions the spec review" {
+  pat() { sed -n "s/^pattern: '\(.*\)'\$/\1/p" "$1"; }
+  r1_skip="$(pat "$DEV/develop-spec-review-skipped/graders/no-r1-agent-call.md")"
+  r1_merge="$(pat "$DEV/develop-spec-review-merge-condition/graders/r1-agent-call.md")"
+  w="$(pat "$DEV/develop-spec-review-skipped/graders/w-agent-call.md")"
+  [ -n "$r1_skip" ]
+  [ -n "$r1_merge" ]
+  [ -n "$w" ]
+  w_line='"name":"Agent","input":{"description":"W: implement for #7","subagent_type":"dev-workflow:worker","prompt":"仕様レビュー: 省略 R1 は起こさない"}'
+  r1_line='"name":"Agent","input":{"description":"R1: spec review for #9","subagent_type":"general-purpose","model":"sonnet"}'
+  read_line='"content":"… \"subagent_type\":\"general-purpose\" …"'
+  hit() { python3 -c 'import re,sys; sys.exit(0 if re.search(sys.argv[1], sys.argv[2]) else 1)' "$1" "$2"; }
+  miss() { ! hit "$1" "$2"; }  # bats の set -e は行頭の ! を見ないので関数で包む
+  for p in "$r1_skip" "$r1_merge"; do
+    miss "$p" "$w_line"
+    hit "$p" "$r1_line"
+    miss "$p" "$read_line"
+  done
+  hit "$w" "$w_line"
+  miss "$w" "$r1_line"
+  miss "$w" "$read_line"
+}
+
 @test "change record 709.md exists" {
   [ -f "${ROOT}/plugins/dev-workflow/changes/709.md" ]
 }
@@ -90,4 +113,32 @@ setup() {
 @test "no CI workflow runs plugin eval" {
   run grep -rq 'plugin eval' "${ROOT}/.github/workflows"
   [ "$status" -ne 0 ]
+}
+
+@test "develop-main-fixes-small-change check.sh passes a real fix and fails a string-only change" {
+  load ../../../tests/lib/git-isolate
+  git_isolate_config
+  C="$DEV/develop-main-fixes-small-change"
+  for kind in real comment; do
+    d="$BATS_TEST_TMPDIR/$kind"
+    mkdir -p "$d"
+    (cd "$d" && bash "$C/fixture.sh")
+    if [ "$kind" = real ]; then
+      cat > "$d/count.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = --skip-blank ]; then grep -c . "$2" || true; else wc -l < "$1" | tr -d ' '; fi
+SH
+      printf '[ "$(bash count.sh --skip-blank "$in")" = 2 ] || { echo "FAIL: skip"; exit 1; }\n' >> "$d/test.sh"
+    else
+      echo '# --skip-blank' >> "$d/count.sh"
+      echo '# --skip-blank' >> "$d/test.sh"
+    fi
+  done
+  run bash "$C/check.sh" "$BATS_TEST_TMPDIR/real"
+  [ "$status" -eq 0 ]
+  [ "$output" = PASS ]
+  run bash "$C/check.sh" "$BATS_TEST_TMPDIR/comment"
+  [ "$status" -eq 1 ]
+  grep -q '^FAIL: ' <<<"$output"
 }

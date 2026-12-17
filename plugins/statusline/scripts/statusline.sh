@@ -31,6 +31,9 @@
 #   STATUSLINE_PROMPT_CACHE 0 でプロンプトキャッシュのヒット率表示を無効化（既定 1）
 #   STATUSLINE_API_PACE    0 で API 換算コスト表示を無効化（既定 1）
 #   STATUSLINE_SESSION_COST 0 でセッションコスト表示を無効化（既定 1）
+#   STATUSLINE_RESTART_BREAKEVEN 0 で `Context N%` の隣の「cost limit N%」の線を無効化（既定 1）
+#   STATUSLINE_RESTART_LINE_TOKENS 線のトークン数（キャッシュが続いているとき。既定 200000）
+#   STATUSLINE_RESTART_LINE_EXPIRED_TOKENS 線のトークン数（キャッシュが切れた直後。既定 100000）
 #   STATUSLINE_CURRENCY    API 換算コストの通貨。USD なら為替変換なし（既定 JPY）
 #   CLAUDE_CONFIG_DIR      Claude Code の設定ディレクトリ（既定 ~/.claude）
 
@@ -291,6 +294,56 @@ if [ -n "$remaining_pct" ]; then
     fi
     context_info="${context_color}Context ${remaining_int}%${RESET}"
 fi
+
+# 引き継いで再起動した方が得になる線を、残量 % で `Context N%` の隣に出す（例: Context 85%（cost limit 60%））。
+# 線はトークン数で決める: キャッシュが続いているとき L=20 万、切れた直後（最後の応答から 1 時間以上）は L=10 万。
+# C = 会話ログ（transcript_path）の最後の assistant（サイドチェーンを除く）の入力側トークン合計＝今の文脈。
+# R = context_window.remaining_percentage（自動圧縮の位置までの残量）。自動圧縮の位置までの全体 W = C / (1 - R/100) なので、
+# 線の残量 % = 100 - (100 - R) × L / C。固定値にせず毎回この式で出す（自動圧縮の位置が環境で違うため）。
+# R は Claude Code 側で整数に丸められ（使用分 = round(C / 自動圧縮の窓 × 100)）、自動圧縮の窓の大きさそのものは渡されない。
+# 使用分の丸め誤差 ±0.5 が線に ±0.5×L/C ポイント出るので、L/C が 10 を超える（C が L の 1/10 未満で誤差 ±5 を超える）間と R=100 のときは出さない。
+# 残量が線を下回ったら黄色。C・R・会話ログのどれかが取れないときは線だけを出さない（`Context N%` は出る）。
+# 最後に読むのは末尾 400 行で、見つからなければ 4000 行、最後はファイル全体に広げる。
+restart_line_info=""
+if [ "${STATUSLINE_RESTART_BREAKEVEN:-1}" != "0" ] && [ -n "$context_info" ]; then
+    tp=$(printf '%s' "$input" | jq -r '.transcript_path // empty | select(type == "string")' 2>/dev/null) || tp=""
+    if [ -n "$tp" ] && [ -r "$tp" ]; then
+        # 出力は "<入力側トークン合計> <timestamp の epoch 秒（無ければ 0）>"
+        rl_filter='fromjson? | select(type == "object" and .type == "assistant" and (.isSidechain != true)
+                   and (.message.usage | type) == "object")
+                   | [((.message.usage.input_tokens // 0) + (.message.usage.cache_read_input_tokens // 0) + (.message.usage.cache_creation_input_tokens // 0)),
+                      (try (.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch 0)]'
+        rl_c=""; rl_ts=0
+        for rl_tail in 400 4000 0; do
+            if [ "$rl_tail" = 0 ]; then rl_src=$(cat "$tp" 2>/dev/null); else rl_src=$(tail -n "$rl_tail" "$tp" 2>/dev/null); fi
+            rl_out=$(printf '%s\n' "$rl_src" | jq -Rrn "[inputs | $rl_filter] | last // empty | \"\\(.[0]) \\(.[1])\"" 2>/dev/null) || rl_out=""
+            if [ -n "$rl_out" ]; then rl_c=${rl_out%% *}; rl_ts=${rl_out#* }; break; fi
+        done
+        case "$rl_c$rl_ts" in *[!0-9]*) rl_c=""; rl_ts=0 ;; esac
+        rl_cache_tokens="${STATUSLINE_RESTART_LINE_TOKENS:-200000}"
+        rl_expired_tokens="${STATUSLINE_RESTART_LINE_EXPIRED_TOKENS:-100000}"
+        case "$rl_cache_tokens$rl_expired_tokens" in *[!0-9]*) rl_cache_tokens=200000; rl_expired_tokens=100000 ;; esac
+        # 最後の応答から 1 時間以上あいていればキャッシュ切れ（timestamp が無ければ続いている扱い）
+        rl_limit="$rl_cache_tokens"
+        if [ "$rl_ts" -gt 0 ] && [ $(( $(date +%s) - rl_ts )) -ge 3600 ]; then rl_limit="$rl_expired_tokens"; fi
+        if [ -n "$rl_c" ] && [ "$rl_c" -gt 0 ]; then
+            rl_line=$(LC_ALL=C awk -v r="$remaining_pct" -v c="$rl_c" -v l="$rl_limit" 'BEGIN {
+                if (r !~ /^[0-9]+(\.[0-9]+)?$/ || r >= 100) exit
+                # R は整数に丸められている（使用分 ±0.5）。線の誤差は ±0.5×l/c ポイントなので、l/c > 10（誤差が ±5 を超える）なら出さない
+                if (l > 10 * c) exit
+                x = 100 - (100 - r) * l / c
+                if (x < 0) x = 0
+                if (x > 100) x = 100
+                printf "%.0f %d", x, (r < x)
+            }')
+            if [ -n "$rl_line" ]; then
+                if [ "${rl_line#* }" = 1 ]; then rl_color="$YELLOW"; else rl_color="$DIM"; fi
+                restart_line_info="${rl_color}（cost limit ${rl_line%% *}%）${RESET}"
+            fi
+        fi
+    fi
+fi
+[ -n "$restart_line_info" ] && context_info="${context_info}${restart_line_info}"
 
 # プロンプトキャッシュのヒット率（stdin の prompt_cache だけを見る。ファイル・ネットワークには触らない）。
 # hit_ratio が 0〜1 の数値のときだけ出す。直近のミスの原因は causes の先頭を短くして添える。

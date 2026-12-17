@@ -1,6 +1,6 @@
 # W（作業者）の指示書 — 仕様づくり（`段: spec`）
 
-(1) 仕様化までと、R1 の `REQUEST_CHANGES` を受けた artifact の修正で読む。全段で要る規則は `worker/common.md`。
+(1) 仕様化までと、R1 の `REQUEST_CHANGES` を受けた仕様シナリオの修正で読む。全段で要る規則は `worker/common.md`。
 
 ## 記録先の用意（Draft PR を記録先にする場合。仕様化判断より先）
 
@@ -22,27 +22,22 @@ EOF
 )"
 ```
 
+- **PR 作成直後・仕様化判断と編集前に必須検査**: 本体から引き継いだ、実際に読んだ SKILL.md から解決した読込元 `<plugin-root>` で `python3 <plugin-root>/scripts/develop-procedure-freshness.py check --loaded-plugin-root <plugin-root> --record <作成したPRの完全URL>` を実行する。exit 1 は停止、2 は入力を直す。取得不能・投稿失敗の扱いと印は `skills/develop/references/procedure-freshness.md` を Read する。`recording: "failed"` なら `body` 全文を既存 return に載せ、記録未完了と報告する（本体が代理投稿する）。追加 return や各工程の再検査は設けない
 - **受け入れ条件は PR 本文に書く**（issue に書かない分の省略であって、受け入れ条件自体は省けない）
 - PR 本文に `Closes #N` / `Fixes #N` / `Refs #N` の issue 参照を**書かない**（書くと pr-review-gate の照合先がその issue に移る。エピックの子は子 issue が記録先なので、その場合は `Closes #子` を書く）
 - 以降、この PR が記録先。`gh issue comment` の代わりに `gh pr comment <PR番号>` でコメントする
 
 issue が記録先のときはこの節は不要（PR は (3) で作る）。
 
+## CI fix から起きた場合の先行確認
+
+軽い通し方の `ci-fail` による fix から起きた新しい W は、次節へ入る前に `skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」に従い、仕様化判断の再投稿より先に共有手順の関係確認を行う。`cause` が `real` の落ちたチェックのすべてが無関係なら、次節の判断記録の一般手順へ進まず、該当するすべてのチェック名と根拠を本体へ返す。1 つでも関係がある／無関係と判断できない場合（ほかが無関係でも）や `conflict` は、正本どおり次節から通常復帰する。
+
 ## 仕様化判断（opsx / openspec の要否）と記録
 
-まず `openspec --version` で CLI の有無を確認する。opsx コマンドがあっても openspec CLI が無ければ仕様化経路は発生せず、理由に「openspec 不在」と書いてコード直行する。
+この依頼を**仕様として残すべきか**を判定する。判定の基準（仕様化する・しない・迷ったときの倒し方・どの判定でもテスト作成は必須）は `skills/develop/references/spec-decision.md` Step B。
 
-```bash
-openspec --version
-```
-次に、この依頼を**仕様として残すべきか**を判定する（詳細は `skills/develop/references/decision-criteria.md` Step B）:
-
-- **仕様化する**（一次基準: 設計判断・トレードオフを含むか）: 複数案からの選択・採用理由など「なぜこう作ったか」を決定履歴に残す価値のある設計判断を含む／外部から観測可能な振る舞いの変更のうち実装方針に選択肢が残るもの／既存 capability の要件や docs に触れる
-- **仕様化しない（コード直行）**: typo・lint・コメント・フォーマットのみ／振る舞い不変の内部リファクタ・ワンライナー fix・依存バージョン上げのみ／**受け入れ条件が記録先に明記された機械的な振る舞い変更**（設計判断なし。記録先とテストが記録として十分）
-- どの判定でも**テスト作成は必須**（テストはドキュメントであると同時に、昇格トリップワイヤーの信号源）
-- 判定に迷ったら: interactive は return で本体に聞いてもらう（本体が AskUserQuestion）。unmanned は**仕様化する側に倒す**
-
-**判定したら、先に進む前に記録先へ記録する**（interactive / unmanned 共通）。後から「不要と判断した」のか「飛ばした」のかを区別し、pr-review-gate が出口で機械照合できるようにするため。コメントの 1 行目は正規表現 `^仕様化判断: (する|しない)$` に完全一致させる（太字・全角コロン・末尾句点を付けない）。2 行目以降に理由（`skills/develop/references/decision-criteria.md` のどの条件に当たったか）を書く:
+**判定したら、先に進む前に記録先へ記録する**（interactive / unmanned 共通）。後から「不要と判断した」のか「飛ばした」のかを区別し、pr-review-gate が出口で機械照合できるようにするため。コメントの 1 行目は正規表現 `^仕様化判断: (する|しない)$` に完全一致させる（太字・全角コロン・末尾句点を付けない）。2 行目以降に理由（`skills/develop/references/spec-decision.md` のどの条件に当たったか）を書く:
 
 ```bash
 # issue が記録先
@@ -51,29 +46,25 @@ gh issue comment <issue番号> --body "$(printf '仕様化判断: する\n理由
 gh pr comment <PR番号> --body "$(printf '仕様化判断: しない\n理由: 受け入れ条件が PR 本文に明記された機械的な振る舞い変更（設計判断なし）')"
 ```
 
-**仕様化すると判定したら、続けて文言合わせの通し方を当てるかを判定する**（対象・当てる条件・省くものの正本は `skills/develop/references/decision-criteria.md` Step B「仕様化するが軽く通す（仕様の文言合わせ）」。ここは要約）。対象は、既存の要件の文を実装に合わせて直すだけで、差分が `## MODIFIED Requirements` だけで書け、設計の選択が無く、1 つの capability の spec に収まる変更。当てる条件は、記録先の受け入れ条件に「どの仕様のどの文をどう直すか」（直す要件ごとに spec のパスか capability 名・要件名・直し方）が書けていること。迷ったら当てない（interactive でも主に聞かず、通常の「する」として進める。unmanned も同じ）。当てるときは、同じコメントの 2 行目以降に `通し方: 文言合わせ` の行（この文字列ちょうどの 1 行）と、直す要件ごとの `直す文:` の行を書く（1 行目は変えない。行の書式の正本は `references/roles/spec-reviewer.md`「判断記録の契約」）:
+**「する」と判定したら、判断を投稿する前に目次を用意する。** 作業ツリーの根で `spec-setup.sh` を走らせる（目次 `specs/index.md` があれば何もしない）。目次ができたら commit してから判断を投稿する。「しない」では走らせない。判断のコメントに `通し方:` の行は書かない（`通し方: 軽い` は本体だけが書く）。
 
 ```bash
-# 文言合わせの通し方を当てる（issue が記録先）
-gh issue comment <issue番号> --body "$(printf '仕様化判断: する\n理由: 既存 capability の要件の文言を実装に合わせて直すだけ（新しい要件なし・設計の選択なし）\n通し方: 文言合わせ\n直す文: openspec/specs/<capability>/spec.md「<要件名>」— <どう直すか>')"
+bash <plugin>/scripts/spec-setup.sh   # 「する」のとき。目次があれば何もしない
+# 目次ができたとき（status に出たとき）だけ add・commit する。出なければ何もせず exit 0
+[ -z "$(git status --short specs/index.md)" ] || { git add specs/index.md && git commit -m '…'; }
 ```
 
 判定をやり直したら同じ書式で投稿し直す（照合側は最新 1 件を正とする。契約の正本は `references/roles/spec-reviewer.md`「判断記録の契約」）。**記録する前に分割判定へ進まない**（実装へ進まない規則は `worker/common.md`「実装に入る前の確認」）。
 
-仕様化しないと判定した場合は分割判定と `openspec new change` を飛ばし、本体に「仕様化しない」と return する（本体は (3a) の実装から W を再開する。同じコンテキストなのでそのまま続けてよいと本体が指示することもある）。本体が同じコンテキストのまま (3a) へ進むよう指示したら、`worker/implement.md` を読んでから進む。この return には作業項目ごとに `触る範囲: <パス>:<開始行>-<終了行>` を書く（書き方は下の「仕様化する場合（(1) の終わり）」の `tasks.md` と同じ。`tasks.md` が無いので return が置き場になる）。
+仕様化しないと判定した場合は分割判定と仕様シナリオの投稿を飛ばし、本体に「仕様化しない」と return する（本体は (3a) の実装から W を再開する。同じコンテキストなのでそのまま続けてよいと本体が指示することもある）。本体が同じコンテキストのまま (3a) へ進むよう指示したら、`worker/implement.md` を読んでから進む。この return には作業項目ごとに `触る範囲: <パス>:<開始行>-<終了行>` を書く（書き方は下の「仕様化する場合（(1) の終わり）」と同じ）。
 
 ## 分割判定（単一 change か複数 change か）
 
-仕様化すると判定した場合、規模を判定する（詳細は `skills/develop/references/decision-criteria.md` Step C）。根拠は**記録先の記述**（受け入れ条件・機能単位）だけで、機械的なシグナル（本文の長さやラベル）は使わない:
-
-- **単一 change で足りる**（すべて満たす）: 単一 capability に閉じる／受け入れ条件が概ね数個で 1 PR で完結／独立した設計判断が 1 つ以内
-- **複数 change に割れる**（いずれか成立）: 複数の独立 capability に跨る／受け入れ条件が多く順序依存のあるサブタスクに割れる／1 実装サイクルで完結しない規模
-
-境界の一言定義: **「opsx change が 2 つ以上必要になりそうなら複数 change」**。
+仕様化すると判定した場合、`skills/develop/references/spec-decision.md` Step C と `references/epic-granularity.md` に従い作業を粒度計算に通し、入力・出力を記録する。個数や容量で分けず、計画の group と依存順を使う。600 行超の見込みは Step C。
 
 複数 change に割れた場合の振る舞いはモードで分かれる:
 
-- **interactive**: change 候補（名前・範囲・依存順）を return し、本体が change ごとに 1 ループを回す（本体はエピック化も選べる）。本体から「この change を進めよ」と再開されたら、その 1 change について以下を続ける
+- **interactive**: change 候補（名前・範囲・依存順）を return し、本体が change ごとに 1 ループを回す（エピック化も選べ、600 行超はエピック）。本体から「この change を進めよ」と再開されたら、その 1 change について以下を続ける
 - **unmanned（1 サイクル 1 仕事）**: その場で全部やらず、**change 単位で子 issue を作成**する。各子 issue は自然言語でも「それ単体で実装可能」な記述（受け入れ条件付き）にし、`gh` の依存関係で順序を付ける:
   ```bash
   gh api -X POST repos/<owner>/<repo>/issues/<後続>/dependencies/blocked_by -F issue_id=<前提の issue id>
@@ -83,10 +74,11 @@ gh issue comment <issue番号> --body "$(printf '仕様化判断: する\n理由
 
 ## 仕様化する場合（(1) の終わり）
 
-**対象の change が既に存在し artifact（proposal / design / tasks / specs）が揃っているなら、`openspec new change` を再実行しない。** 本体や主が `/opsx:ff` で先に作った change もそのまま使い、「仕様できた: openspec/changes/<change-name>/」と本体に return する。
+仕様化判断が「する」なら、openspec の変更フォルダを作らない。`openspec/changes/` にファイルを作らない（proposal・design・tasks・delta spec を書かない）。本体や主が先に作った change が残っていても使わない。
 
-openspec CLI で artifact を作る場合は `openspec new change <change-name>` を実行し、`openspec status --change <change-name>` で依存順を確認する。`openspec instructions <artifact> --change <change-name>` で各 artifact の指示を得て、proposal / design / tasks / specs を直書きする。`tasks.md` の各タスクの末尾には `触る範囲: <パス>:<開始行>-<終了行>` を書く（複数なら読点で並べる。新しく作るファイルは `<パス>（新規）`。節の見出しや関数名が分かるときは添える）。行番号は仕様づくりの時点の値で、前のタスクの編集でずれうる。実装の担い手はこれを案内にして、編集前に該当範囲を読む。揃ったら本体に return し、同じ仕様レビューを受ける。R1 の APPROVE を確認してから実装に入る規則は `worker/common.md`「実装に入る前の確認」。
-
-R1 が記録先にコメントした仕様レビュー結果（書式は `worker/common.md`「実装に入る前の確認」）が `REQUEST_CHANGES` なら、本体からの再開指示を受けて artifact を直し、修正箇所を列挙して return する（再レビューは差分限定。周回と続行は本体が develop の `references/fix-check.md` の節「レビューの周を主に聞かずに続ける（直し方の判定）」で決める）。
-
-**文言合わせの通し方を当てた場合**（仕様化判断のコメントに `通し方: 文言合わせ` の行を書いた場合）は、上の 2 段落の代わりに次のとおり進める。分割判定は行わない（対象が 1 つの capability の 1 ファイルに限られる）。`openspec new change <change-name>` のあと `openspec/changes/<change-name>/specs/<capability>/spec.md` の 1 ファイルだけを書き（中身は `## MODIFIED Requirements` だけ。見出しは既存の要件名と一致させる）、proposal・design・tasks を作らない（`openspec new change` が作る `.openspec.yaml` は成果物に数えない）。`openspec validate <change-name> --type change --strict` を通す（`--type change` を付けない形の結果は openspec の版で変わり、change を見つけられず `Unknown item` で終了コード 1 になる版もある。付ければ版によらず change として検証される）。`tasks.md` が無いので、文言合わせの通し方では作業項目と項目ごとの `触る範囲: <パス>:<開始行>-<終了行>` を return に書く（「仕様化しない」と判定したときと同じ置き場）。R1 のレビューは受けず、本体の再開指示を待つ（本体は記録先のコメントで `通し方: 文言合わせ` の行を確かめてから W を再開する）。書く途中で対象から外れると分かったら（新しい要件が要る・設計の選択が出た・2 つ以上の capability に広がった）、手を止めて return し、`通し方:` の行の無い仕様化判断を投稿し直してから artifact 一式を作り、R1 のレビューを受ける。R1 を一度起こした change は、あとから文言合わせの通し方に切り替えない。
+- 1 行目が `仕様シナリオ` ちょうど（正規表現 `^仕様シナリオ$`）のコメントを記録先に投稿する。中身は、変わるシナリオごとに見出し `### <シナリオ名>` と `- WHEN …` / `- THEN …` の行。既存のテストファイルの行を消す・書き換えるなら、1 ファイル 1 行で `変えるテスト: <リポジトリ相対パス> — <振る舞いがどう変わるか>` の行を書く（パスと ` — ` のあいだに `「<テスト名>」` を添えてよい。突き合わせはパスだけを読み、パスは最初の `「` か ` — ` の手前まで。ファイルの削除・リネームは旧ファイルの行を書く）。行が要るのは、base にあるファイルのうち、仕様書（`specs/*.md`）の `テスト:` の行が指すファイルと、パスに `test` か `spec` を含むファイル（大文字小文字を区別しない。`.md` は前者だけ）。名前で拾われるテスト以外のファイル（例 `scripts/spec-setup.sh`・`tests/` の下の fixture）にも要る。紙に足す予定の決まりがあれば `足す決まり: <紙のパス> — <決まり>` の行（紙のパスは `worker/finish.md` の仕様書の名前の決め方で選ぶ）、設計の選択があれば `決めたこと: <選んだもの>（他の案: …）` の行を置いてよい（マージ後に読まれない前提で短く書く）
+- `変えるテスト:` の行が無い既存テストの書き換えは、ゲートの突き合わせ（`scripts/changed-tests-check.py`）で `原因: 変えるテストの記録漏れ` として戻される
+- 作業項目と項目ごとの `触る範囲:` の行（`触る範囲: <パス>:<開始行>-<終了行>`）は return に書く（「仕様化しない」と判定したときと同じ置き場。複数なら読点で並べる。新しく作るファイルは `<パス>（新規）`。節の見出しや関数名が分かるときは添える）。行番号は仕様づくりの時点の値で、前の項目の編集でずれうる。実装の担い手はこれを案内にして、編集前に該当範囲を読む。分割判定はこれまでどおり行う
+- 記録先の本文に段の切れ目（子を作る時点で、ここで別の段に分かれると書かれた区切り）が書かれていれば、return の作業項目のうち切れ目で終わる項目の見出しの末尾に `（段の切れ目）` と書く（仕様化しないと判定したときの return でも、切れ目で終わる項目の末尾に同じ印を書く）。記録先に段の切れ目が無ければ印を付けない（使い方は `worker/implement.md`「項目の区切りと区切りのきっかけ」）
+- 投稿したら本体に return し、仕様レビューを受ける（事前分類に当たらなければ本体が R1 を起こさず `仕様レビュー: 省略` を記録する。R1 の入力と観点は `references/roles/spec-reviewer.md`）。R1 の APPROVE か理由つきの省略が記録先に記録される前に実装に入らない（規則は `worker/common.md`「実装に入る前の確認」）
+- R1 の `REQUEST_CHANGES` で直すとき、ゲートから戻されたときは、直した全文を新しい `仕様シナリオ` のコメントとして投稿し直す。修正箇所を列挙して return する（差分だけを投稿しない。照合は最新の 1 件だけを読む。周回と続行は本体が develop の `references/fix-check.md` の節「レビューの周を主に聞かずに続ける（直し方の判定）」で決める）。ゲートが `原因: 変えるテストの記録漏れ` で戻したときは、`変えるテストの確認: 漏れあり` の PR コメントの `漏れ:` の行を `変えるテスト:` の行に足し（受け入れ条件から書き換えが必要と言えないなら、書き換えを戻す）、全文を投稿し直して return する（本体が訂正後の `仕様シナリオ` で事前分類を当て直し、当たれば R1 が足した行だけを見て、当たらなければ R1 を起こさず `仕様レビュー: 省略` と `理由:` を投稿し直す）

@@ -386,6 +386,8 @@ statusline が読む項目は `schema`・`computed_at`・各要素の `provider`
 
 ファイルは全アカウント分を jq 1 回で読まなければならない（SHALL）。ファイルが無いときは jq を起動してはならない（MUST NOT）。
 
+**既知の制約（意図して直さない）**: `usage-probe.sh` は週次リセットをまたいでも、取り直しの間隔（`USAGE_PROBE_INTERVAL` / `USAGE_PROBE_STALE`、既定 10800 秒）が経つまで `.usage-snapshot` と `.headroom.json` を取り直さない。そのため Claude の週次リセット直後の最大 3 時間ほど、`.headroom.json` の `weekly_reset_at` はリセット前の時刻のまま残り、条件 4 の差が 3600 秒を超えて値を使えず、ロケットモードを描かない。リセット権の失効が新しい週の中に入りロケットモードの条件を満たしていても同じである。この間は普通の表示になるだけで、誤った値は描かない。これを直す変更（リセット時刻を過ぎたら取り直す・古い `weekly_reset_at` を読み替える等）はこの要件に含めない。手で回避するときは `usage-probe.sh --refresh` で取り直す。
+
 **守備範囲**（この要件の `.headroom.json` の読み取りに限る）
 - 入力の出どころ: 同じマシンの dev-workflow の `headroom.py`（oratta/claude-harness#1300）が書く自分のファイル。外部の第三者が作る入力ではない。probe が止まれば古いまま残り、#1300 の版が変われば形が変わりうる
 - 拾う誤り: 条件 1〜7 の外れ（JSON として読めない・`schema` が 1 でない・`accounts` が配列でない・`computed_at` が古い・当たる要素が 0 個か 2 個以上・`status` が `ok` でない・`weekly_reset_at` が描く値とずれる・`rocket` / `tickets` / `capacity_pct` の型崩れ・失効を過ぎた `earliest_expiry`）。どれもそのアカウントを「使えない」に倒し、今の描き方に戻す
