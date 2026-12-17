@@ -118,6 +118,14 @@ class Shared(unittest.TestCase):
             table.write_text(raw)
             self.sync('--codex','--account-home-file',table,ok=False)
 
+    def test_account_home_with_empty_file(self):
+        # An empty --account-home-file value means no file, so it is not a combined-use error.
+        home = self.root/'registered';home.mkdir()
+        self.sync('--codex','--account-home',f'a={home}','--account-home-file','')
+        self.assertTrue((home/'AGENTS.md').is_file())
+        table = self.root/'table.json';table.write_text(json.dumps({'b':str(home)}))
+        self.sync('--codex','--account-home',f'a={home}','--account-home-file',table,ok=False)
+
     def test_unsafe(self):
         home = self.root/'.codex';home.mkdir()
         begin,end = self.m.BEGIN,self.m.END
