@@ -635,3 +635,24 @@ _pj_fixture() { # $1=出力先ディレクトリ $2=表の前に置く本文（p
   [ "$status" -eq 0 ]
   [ "$output" = "missing=0" ]
 }
+
+# front_matter の定義だけを取り出して、ファイル $2 を $1（作業ディレクトリ）から読む
+_front_matter_in() {
+  ( cd "$1" || exit 1
+    eval "$(awk '/^front_matter\(\)/ { on = 1 } on { print } on && /^}/ { exit }' "$SCRIPT")"
+    front_matter "$2" < /dev/null )
+}
+
+@test "front_matter: a relative path that looks like an awk assignment is still read as a file" {
+  printf '%s\n' '---' 'catalog_version: 1' 'no closing line' > "${BATS_TEST_TMPDIR}/found=demo"
+  run _front_matter_in "$BATS_TEST_TMPDIR" 'found=demo'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "front_matter: a closing --- on line 2 ends the front matter instead of reading the body" {
+  printf '%s\n' '---' '---' 'catalog_version: 1' 'more' > "${BATS_TEST_TMPDIR}/empty-fm.md"
+  run _front_matter_in "$BATS_TEST_TMPDIR" 'empty-fm.md'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
