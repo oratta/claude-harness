@@ -702,3 +702,38 @@ put_runs() {
   [ "$(jq -r .result <<<"$output")" = timeout ]
   [ "$(jq -r .obs.head <<<"$output")" = hA ]
 }
+
+# ── 同じ HEAD に古い run の行が残っているときは新しい run で判定する（#1595）──────────
+
+# workflow 名つきの actions_check: $1=名前 $2=conclusion（空なら実行中） $3=run $4=job
+wf_check() {
+  actions_check "$@" | jq -c '.workflowName = "CI"'
+}
+
+@test "next: an old cancelled run next to a newer successful run of the same check is ready" {
+  put_view 1 OPEN MERGEABLE "[$(wf_check test CANCELLED 11 77),$(wf_check test SUCCESS 12 78)]" h1
+  put_runs 1 completed completed
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = ready ]
+  if grep -q 'check-runs/77/' "$GH_LOG"; then return 1; fi
+}
+
+@test "wait: an old cancelled run does not settle while the newer run of the same check is running" {
+  put_view 1 OPEN MERGEABLE "[$(wf_check test CANCELLED 11 77),$(wf_check test '' 12 78)]" h1
+  put_view 2 OPEN MERGEABLE "[$(wf_check test CANCELLED 11 77),$(wf_check test SUCCESS 12 78)]" h1
+  put_runs 1 completed completed
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = settled ]
+  [ "$(jq -r .obs.state <<<"$output")" = ready ]
+  [ "$(pr_view_calls)" -eq 2 ]
+}
+
+@test "wait: an old failed run does not settle while the newer run of the same check is running" {
+  put_view 1 OPEN MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test '' 12 78)]" h1
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=2 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}

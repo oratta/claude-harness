@@ -18,6 +18,9 @@
 #       通信切れの文言）→ job-timeout（同じく、ジョブの上限時間での打ち切りの文言）→
 #       unrelated（--unrelated の名前）→ real の順。retry は ci-fail で、
 #       落ちたチェックがすべて real でなく、すべてに run ID があるときだけ true
+#       同じ workflow の同名のチェックが複数の run にあるときは、run ID が新しい run の行だけを数える
+#       （打ち切られた古い run の行が statusCheckRollup に残るため。新しい run の行が SKIPPED / NEUTRAL
+#       なら置き換えず、workflowName か run ID の無い行は置き換えの対象にしない）。annotations も同じ
 #   decide [<前回の状態の JSON>]
 #       observe の出力 → {act, next, obs}。act: none / ready / rerun / fix / escalate
 #       状態のキー: state / head / reran_head（やり直した HEAD）/
@@ -63,7 +66,16 @@ def checks:
    | { name: ((.name // .context // "?") | tostring | gsub("[\t\n,]"; " ")),
        v: verdict,
        run: ($u | (capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id) // null),
-       job: ($u | (capture("/actions/runs/[0-9]+/job/(?<id>[0-9]+)") | .id) // null) }];
+       job: ($u | (capture("/actions/runs/[0-9]+/job/(?<id>[0-9]+)") | .id) // null),
+       wf: ((.workflowName // "") | tostring),
+       skip: ((.conclusion // "") | tostring | ascii_upcase | IN("NEUTRAL","SKIPPED")) }]
+  | . as $all
+  | map(select(. as $c
+      | $c.run == null or $c.wf == ""
+        or (any($all[];
+              .run != null and .wf == $c.wf and .name == $c.name and (.skip | not)
+              and (.run | tonumber) > ($c.run | tonumber)) | not))
+    | del(.wf, .skip));
 def observe($hints; $runs; $unrelated):
   checks as $cs
   | ($cs | map(select(.v == "fail"))) as $f
