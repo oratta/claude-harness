@@ -1673,11 +1673,11 @@ deliver_reply() {
   # 送る前の止まりの組（stop_turn・stop_uuid）を控え、送信後はそれが同じときだけ印を外す（送信中の新しい止まりを消さない）
   # 死亡印（dead）と止まりの組は、生存確認より前に同じ 1 回の読み取りから控える（確認中に書き換わった値を拾わない）
   local revived=0 revived_turn="" dead_snap=""
-  # 死亡印の有無を読めなければ、起動し直さず今の端末への経路で送る。死亡印があって生死を決めきれない（unknown）ときも、
+  # 死亡印の有無を読めなければ、起動し直さず送りもせず読み取りの失敗を返す。死亡印があって生死を決めきれない（unknown）ときは、
   # 今の端末を閉じずにそこへ送り、印は外さない（起動し直すのは全部確かめて dead のときだけ）
   dead_snap="$(es_read "$rec" 2>/dev/null)" || dead_snap=""
   if [ -z "$dead_snap" ] || ! printf '%s' "$dead_snap" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    relaunch=0
+    echo "failed $n state-unreadable"; return 1
   elif printf '%s' "$dead_snap" | jq -e '.dead != null' >/dev/null 2>&1; then
     revived_turn="$(printf '%s' "$dead_snap" | jq -c '{dead: .dead, turn: [.stop_turn, (.stop_uuid // "")]}')" || revived_turn=""
     dead_child_check "$dead_snap" "$rec"
