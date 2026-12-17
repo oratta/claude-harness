@@ -274,7 +274,8 @@ pipe_count() {
 # 1行目が --- でない・閉じの --- が無いファイルは front matter 無しとして何も出力しない
 front_matter() {
   head -1 "$1" | LC_ALL=C grep -qx -- '---' || return 0
-  tail -n +2 "$1" | LC_ALL=C grep -qx -- '---' || return 0
+  # パイプにしない: grep -q が一致で先に終わると書き手が SIGPIPE を受け、pipefail 下で失敗になる
+  LC_ALL=C awk 'NR > 1 && $0 == "---" { found = 1; exit } END { exit !found }' "$1" || return 0
   sed -n '2,/^---$/p' "$1" | sed '$d'
 }
 
