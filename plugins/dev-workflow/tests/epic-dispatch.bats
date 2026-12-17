@@ -13838,6 +13838,18 @@ put_log() {
   grep -q 'could not read the files of the open PR of 11' "$BATS_TEST_TMPDIR/stderr"
 }
 
+@test "launch dead child: a non-empty local diff is still unioned with every open PR's files" {
+  make_stub orca; dead_stubs
+  set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  printf 'c/z.sh\n' > "$STUB_CFG/diff_11"
+  printf '[{"number":5,"headRefName":"oratta/issue-11"},{"number":6,"headRefName":"oratta/issue-11"}]\n' > "$STUB_CFG/pr_out"
+  printf 'b/y.sh\n' > "$STUB_CFG/prfiles_5"
+  printf 'a/x.sh\n' > "$STUB_CFG/prfiles_6"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+}
+
 @test "reply dead child: a child marked dead that is running again gets the reply in its terminal and the dead mark is cleared" {
   reply_ready term-a-11
   dead_stubs
