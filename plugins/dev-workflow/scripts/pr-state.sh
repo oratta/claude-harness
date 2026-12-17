@@ -9,9 +9,11 @@
 #     | pr-state.sh decide "$prev"      # → {"act":..., "next":{...}, "obs":{...}}
 #
 # サブコマンド（入力はどれも標準入力、出力は 1 行 JSON）:
-#   observe [--hints <file>] [--unrelated <check名>]...
+#   observe [--hints <file>] [--runs <file>] [--unrelated <check名>]...
 #       gh pr view の JSON → {head, state, failed, runs, checks, retry}
-#       state: conflict / ci-fail / ready / wait。checks は落ちたチェックごとの
+#       state: conflict / ci-fail / ready / wait。--runs（runs の出力）に status が completed でない
+#       run が 1 つでもあれば、ready でなく wait（Ready 化直後は Draft のときの skipping だけが
+#       チェックに残り、新しい run はまだチェックに現れないため）。checks は落ちたチェックごとの
 #       {name, run, job, cause}、cause は runner-lost（--hints の annotations_by_job.<job> に
 #       通信切れの文言）→ job-timeout（同じく、ジョブの上限時間での打ち切りの文言）→
 #       unrelated（--unrelated の名前）→ real の順。retry は ci-fail で、
@@ -32,7 +34,11 @@
 #       （Actions ではジョブ ID とチェックラン ID が同じ）。gh の認証と対象リポジトリの checks の
 #       読み取り権限が要る。1 件の取得に失敗したらそのジョブを除いて警告し、残りを続けて exit 0
 #
-# gh を呼ぶのは annotations だけ。observe / decide は入力だけで決まる。
+#   runs <owner/repo>
+#       gh pr view の JSON → headRefOid の workflow run の一覧 [{"status": ...}, ...]（新しい順に 100 件）
+#       取得に失敗したら標準出力に何も出さず exit 1
+#
+# gh を呼ぶのは annotations と runs だけ。observe / decide は入力だけで決まる。
 # 読めない入力（JSON でない標準入力・前回の状態・--hints）は標準出力に何も出さず exit 1。
 # 仕様の正本: openspec の dev-workflow-pr-state。
 set -uo pipefail
@@ -58,7 +64,7 @@ def checks:
        v: verdict,
        run: ($u | (capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id) // null),
        job: ($u | (capture("/actions/runs/[0-9]+/job/(?<id>[0-9]+)") | .id) // null) }];
-def observe($hints; $unrelated):
+def observe($hints; $runs; $unrelated):
   checks as $cs
   | ($cs | map(select(.v == "fail"))) as $f
   | ($f | map({name, run, job,
@@ -71,7 +77,7 @@ def observe($hints; $unrelated):
                          else "real" end)})) as $fc
   | (if .mergeable == "CONFLICTING" then "conflict"
      elif ($f | length) > 0 then "ci-fail"
-     elif .mergeable == "MERGEABLE" and all($cs[]; .v == "ok") then "ready"
+     elif .mergeable == "MERGEABLE" and all($cs[]; .v == "ok") and all($runs[]; .status == "completed") then "ready"
      else "wait" end) as $state
   | { head: ((.headRefOid // "") | tostring),
       state: $state,
@@ -105,13 +111,18 @@ def decide($prev; $obs):
 die() { echo "pr-state.sh: $*" >&2; exit 1; }
 
 cmd_observe() {
-  local hints='{}' unrelated=()
+  local hints='{}' runs='[]' unrelated=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --hints)
         [ -n "${2-}" ] || die "--hints needs a file"
         hints="$(jq -cse 'if length == 1 and (.[0] | type == "object") and ((.[0].annotations_by_job // {}) | type == "object" and all(.[]; type == "array" or type == "null")) then .[0] else error("bad hints") end' "$2" 2>/dev/null)" \
           || die "cannot read --hints file: $2"
+        shift 2 ;;
+      --runs)
+        [ -n "${2-}" ] || die "--runs needs a file"
+        runs="$(jq -cse 'if length == 1 and (.[0] | type == "array" and all(.[]; type == "object")) then .[0] else error("bad runs") end' "$2" 2>/dev/null)" \
+          || die "cannot read --runs file: $2"
         shift 2 ;;
       --unrelated)
         [ -n "${2-}" ] || die "--unrelated needs a check name"
@@ -121,8 +132,8 @@ cmd_observe() {
   done
   local names
   names="$(jq -cn '$ARGS.positional' --args ${unrelated[@]+"${unrelated[@]}"})"
-  jq -ce --arg lost "$RUNNER_LOST_MSG" --arg timedout "$JOB_TIMEOUT_MSG" --argjson hints "$hints" --argjson unrelated "$names" \
-    "$PR_STATE_JQ"' if type == "object" then observe($hints; $unrelated) else error("not an object") end' \
+  jq -ce --arg lost "$RUNNER_LOST_MSG" --arg timedout "$JOB_TIMEOUT_MSG" --argjson hints "$hints" --argjson runs "$runs" --argjson unrelated "$names" \
+    "$PR_STATE_JQ"' if type == "object" then observe($hints; $runs; $unrelated) else error("not an object") end' \
     2>/dev/null || die "cannot read gh pr view JSON from stdin"
 }
 
@@ -152,9 +163,20 @@ cmd_annotations() {
   jq -cn --argjson a "$out" '{annotations_by_job: $a}'
 }
 
+cmd_runs() {
+  local repo="${1-}" head
+  [ -n "$repo" ] || die "usage: pr-state.sh runs <owner/repo>"
+  head="$(jq -er 'if type == "object" then .headRefOid // empty else error("not an object") end' 2>/dev/null)" \
+    && [ -n "$head" ] || die "cannot read headRefOid from stdin"
+  gh run list --repo "$repo" --commit "$head" --limit 100 --json status 2>/dev/null \
+    | jq -ce 'if type == "array" then . else error("not an array") end' 2>/dev/null \
+    || die "cannot list workflow runs for ${head} in ${repo}"
+}
+
 case "${1-}" in
+  runs) shift; cmd_runs "$@" ;;
   observe) shift; cmd_observe "$@" ;;
   decide) shift; cmd_decide "$@" ;;
   annotations) shift; cmd_annotations "$@" ;;
-  *) die "usage: pr-state.sh observe [--hints F] [--unrelated NAME]... | decide [PREV] | annotations OWNER/REPO" ;;
+  *) die "usage: pr-state.sh observe [--hints F] [--runs F] [--unrelated NAME]... | decide [PREV] | annotations OWNER/REPO | runs OWNER/REPO" ;;
 esac

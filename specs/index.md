@@ -23,6 +23,7 @@
   - [dev-workflow の途中計測（上限超の通知と経過時間の通知）](dev-workflow-context-tripwire.md)
   - [dev-workflow の develop の本文の大きさ](dev-workflow-develop-skill.md)
   - [dev-workflow の PR トークン上限の判断](dev-workflow-pr-token-cap.md)
+  - [dev-workflow の PR の CI の見張り](dev-workflow-ci-watch.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
 - infra — plugins/infra/
   - 仕様書はまだない
