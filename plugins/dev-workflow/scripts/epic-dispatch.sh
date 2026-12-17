@@ -1139,16 +1139,28 @@ ov_add_record() {
     # （第 4 引数 dead:<PR 有り 1|無し 0>[:<PR 番号>]）。差分が空で open の PR があれば、その PR の変更ファイルと比べ、
     # PR のファイルを読めなければ比べられない子にする（重なりを確かめられないので後回しにされる）
     if [ -n "$dead" ]; then
-      local dpr dprnum="" prfiles
+      # 死んだ子は、ローカルの差分の有無にかかわらず、ブランチの open の PR 全件の変更ファイルを取り、ローカルの差分との和集合で比べる。
+      # PR 番号の欠落・一覧や変更ファイルの取得の失敗は比べられない子にする
+      local dpr dprnum="" prfiles prnums pn branch
       dpr="${dead#dead:}"; case "$dpr" in *:*) dprnum="${dpr#*:}"; dpr="${dpr%%:*}" ;; esac
-      if [ -z "$diff" ]; then
-        [ "$dpr" = 1 ] || return 0
-        if [ -n "$dprnum" ] && prfiles="$(gh api "repos/$repo/pulls/$dprnum/files" --paginate --jq '.[].filename' 2>/dev/null)"; then
-          diff="$prfiles"
+      if [ "$dpr" = 1 ]; then
+        branch="$(es_get "$rec" branch)"
+        if [ -n "$dprnum" ] && prnums="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" \
+          && prnums="$(printf '%s' "$prnums" | jq -r --arg b "$branch" '.[] | select(.headRefName == $b) | .number' 2>/dev/null)"; then
+          prnums="$(printf '%s\n%s\n' "$dprnum" "$prnums" | grep -E '^[0-9]+$' | sort -u)"
+          for pn in $prnums; do
+            if prfiles="$(gh api "repos/$repo/pulls/$pn/files" --paginate --jq '.[].filename' 2>/dev/null)"; then
+              diff="$(printf '%s\n%s\n' "$diff" "$prfiles" | grep -v '^$' | sort -u)"
+            else
+              unread=1
+            fi
+          done
         else
           unread=1
-          echo "could not read the files of the open PR of $label; not compared for overlap" >&2
         fi
+        [ "$unread" = 0 ] || echo "could not read the files of the open PR of $label; not compared for overlap" >&2
+      elif [ -z "$diff" ]; then
+        return 0
       fi
     else
       plan="$(ov_plan "$api" "$label" "; comparing its committed changes only")" || plan=""
