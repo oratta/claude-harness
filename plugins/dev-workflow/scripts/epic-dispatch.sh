@@ -22,6 +22,7 @@
 #   epic-dispatch.sh adopt <epic> <child>...
 #   epic-dispatch.sh clear <epic>
 #   epic-dispatch.sh max-parallel
+#   epic-dispatch.sh in-use
 #
 # Orca のコマンドはこのスクリプトから直接呼ばず、同じディレクトリの起動部品 epic-launch-orca.sh の
 #   サブコマンドを別のプロセスとして呼ぶ（develop の手順書には orca のコマンドを書かない）。下の各コマンドの説明に
@@ -317,6 +318,7 @@ usage:
   epic-dispatch.sh adopt <epic> <child>...
   epic-dispatch.sh clear <epic>
   epic-dispatch.sh max-parallel
+  epic-dispatch.sh in-use
 EOF
   exit 1
 }
@@ -440,6 +442,9 @@ clear <epic>
 
 max-parallel
   同時に動く子の上限（整数 1 行）を出す。exit 0。
+
+in-use
+  launch と同じ数え方で、同じ親ワークツリーの全エピックの子の枠の使用数と空きを 1 行で出す。exit 0。
 
 子の起動コマンド（launch・reply が組み立てる）:
   [CLD_DEFAULT_ARGS=...] <コマンド> --settings '{"idleCompaction":false}' --model '<model>'
@@ -1192,6 +1197,51 @@ ${OV_DIFF[i]}")"
   if [ "$OV_CUNREAD" -eq 1 ]; then OV_REASON="files-unreadable$list"; else OV_REASON="overlap$list"; fi
 }
 
+# 枠を使っている子の数（in_use）・一覧（in_use_list）・記録ファイル（in_use_files）を、呼び出し側の変数に入れる。
+# $1 = 親ワークツリー、$2 = 重なりの相手に足すエピックのリポジトリ（空なら足さない。in-use が読むだけのとき）
+count_slots_in_use() {
+  local parent="$1" erepo="$2"
+  # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
+  # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
+  local rf rec cst clabel capi cwt cstopped
+  in_use=0 in_use_list="" in_use_files=" "
+  for rf in "$ES_ROOT"/*/*.json; do
+    [ -f "$rf" ] || continue
+    if ! rec="$(es_read "$rf")"; then
+      echo "unreadable state record (counted as in use): $rf" >&2
+      in_use=$(( in_use + 1 )); in_use_list="$in_use_list $rf"; in_use_files="$in_use_files$rf "; continue
+    fi
+    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 || continue
+    # 止まった子は枠を使わないが、差分がまだ起点に無いので重なりの相手にはする（worktree が空なら相手にもしない）
+    cstopped=0
+    case "$(printf '%s' "$rec" | jq -r '.stop')" in stopped|stopped-seen) cstopped=1 ;; esac
+    cwt="$(printf '%s' "$rec" | jq -r '.worktree')"
+    [ "$cstopped" -eq 0 ] || [ -n "$cwt" ] || continue
+    clabel="$(printf '%s' "$rec" | jq -r 'if .repo == (.epic | split("#")[0]) then "#\(.number)" else .child end')"
+    capi="$(issue_api "${clabel#\#}" "$rf")"
+    cst="$(gh api "$capi" --jq .state)" || cst=""
+    [ "$cst" = closed ] && continue
+    [ -z "$cwt" ] || [ -z "$erepo" ] || ov_add_record "$erepo" "$rf" "$capi"
+    [ "$cstopped" -eq 0 ] || continue
+    [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
+    in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
+  done
+}
+
+# in-use: launch と同じ数え方（全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの記録）で枠の使用数を出す。
+# launch を呼ばない起こし直しのターンで、同じ親ワークツリーの別エピックの子まで空きに数えるために使う（読むだけ）。
+# stdout に `max parallel <上限>; in use <使用数>:<一覧>; free <空き>` の 1 行
+cmd_in_use() {
+  [ "$#" -eq 0 ] || usage
+  max_parallel_setup || usage
+  command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
+  local parent in_use=0 in_use_list="" in_use_files=" " free
+  parent="$(git rev-parse --show-toplevel)" && [ -n "$parent" ] || { echo "git rev-parse failed" >&2; exit 1; }
+  count_slots_in_use "$parent" ""
+  free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
+  echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list; free $free"
+}
+
 cmd_launch() {
   local note="" base_opt="${EPIC_DISPATCH_BASE:-}" base child_cli=claude
   while [ "$#" -gt 0 ]; do
@@ -1262,30 +1312,8 @@ cmd_launch() {
   # 起動部品が知っている子のワークツリー（1 行 1 件の JSON。読めなければ部品が理由を出す）
   list="$(launcher list)" || exit 1
 
-  # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
-  # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
-  local rf rec cst clabel capi cwt cstopped in_use=0 in_use_list="" in_use_files=" " free
-  for rf in "$ES_ROOT"/*/*.json; do
-    [ -f "$rf" ] || continue
-    if ! rec="$(es_read "$rf")"; then
-      echo "unreadable state record (counted as in use): $rf" >&2
-      in_use=$(( in_use + 1 )); in_use_list="$in_use_list $rf"; in_use_files="$in_use_files$rf "; continue
-    fi
-    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 || continue
-    # 止まった子は枠を使わないが、差分がまだ起点に無いので重なりの相手にはする（worktree が空なら相手にもしない）
-    cstopped=0
-    case "$(printf '%s' "$rec" | jq -r '.stop')" in stopped|stopped-seen) cstopped=1 ;; esac
-    cwt="$(printf '%s' "$rec" | jq -r '.worktree')"
-    [ "$cstopped" -eq 0 ] || [ -n "$cwt" ] || continue
-    clabel="$(printf '%s' "$rec" | jq -r 'if .repo == (.epic | split("#")[0]) then "#\(.number)" else .child end')"
-    capi="$(issue_api "${clabel#\#}" "$rf")"
-    cst="$(gh api "$capi" --jq .state)" || cst=""
-    [ "$cst" = closed ] && continue
-    [ -z "$cwt" ] || ov_add_record "$erepo" "$rf" "$capi"
-    [ "$cstopped" -eq 0 ] || continue
-    [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
-    in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
-  done
+  local in_use=0 in_use_list="" in_use_files=" " free
+  count_slots_in_use "$parent" "$erepo"
   echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list" >&2
   free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
   ov_warn_running "$erepo"
@@ -3657,5 +3685,6 @@ case "$sub" in
   adopt) cmd_adopt "$@" ;;
   clear) cmd_clear "$@" ;;
   max-parallel) cmd_max_parallel "$@" ;;
+  in-use) cmd_in_use "$@" ;;
   *) usage ;;
 esac

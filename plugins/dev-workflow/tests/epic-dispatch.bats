@@ -1681,6 +1681,25 @@ launch_ignores_idle_compact() {
   grep -q 'in use 2: #13 #12$' "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; false; }
 }
 
+@test "in-use: counts the children of every epic under this parent without launch, and not another parent or done (#1727)" {
+  make_stub orca
+  set_current 400
+  put_record 11
+  put_record 12 epic=oratta/claude-harness#900
+  put_record 13 parent_worktree=/work/other
+  put_record 14 status=done
+  gh_seq 11 open
+  gh_seq 12 open
+  EPIC_DISPATCH_MAX_PARALLEL=2 run dispatch in-use
+  [ "$status" -eq 0 ]
+  [ "$output" = "max parallel 2 (EPIC_DISPATCH_MAX_PARALLEL); in use 2: #11 #12; free 0" ]
+  EPIC_DISPATCH_MAX_PARALLEL=3 run dispatch in-use
+  [ "$status" -eq 0 ]
+  [[ "$output" = *"free 1" ]]
+  run dispatch in-use extra
+  [ "$status" -eq 1 ]
+}
+
 @test "launch: an unreadable record of another child uses one slot" {
   make_stub orca
   set_current 400
@@ -10908,8 +10927,8 @@ rejudge_ready() {
 @test "dependency wait docs: loop checks the parallel cap before relaunching a released child (#1727)" {
   local doc="$PLUGIN_DIR/skills/develop/references/epic-loop.md" p
   p="$(grep -F '手順 4 の closed 後と手順 7 の復元時に依存と保存した再開条件を読み直し' "$doc")"
-  for text in '空き（`scripts/epic-dispatch.sh max-parallel` − 動いている子の数' \
-    '`launch` と同じく同じ親ワークツリーの全エピックの子を数える（stderr の `in use`）' \
+  for text in '空き（`scripts/epic-dispatch.sh in-use` の `free`' \
+    '`scripts/epic-dispatch.sh in-use` の `free`。これは同じ親ワークツリーの全エピックの子を数え' '`launch` を呼ばないターンでも' \
     '未起動の子の `launch` のあと' 'の件数まで起こし' \
     '残りは依存待ちのまま、手順 3・4 で枠が空いたときにやり直す' \
     'ステータスが `未起動（主の判断待ち）` の子は `launch` に渡さない'; do
