@@ -884,7 +884,7 @@ refute() {
 }
 
 @test "consumption mark: the start comment body begins with the phrase the reader matches on (#1539)" {
-  local rule='コメントは本文の先頭を `develop 開始` で始める（読み取り側が先頭で判定する）'
+  local rule='本文は `develop 開始` で始める'
   grep -F -- '- 置き場は 3 か所' "${SKILL_DIR}/references/pr-token-budget.md" | grep -qF "$rule"
   grep -F 'develop 開始コメントは' "${PLUGIN_DIR}/references/develop-providers/claude.md" | grep -qF "$rule"
 }
