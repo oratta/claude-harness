@@ -524,9 +524,12 @@ PYFIX
   [ "$status" -eq 0 ]
   [ "$(j 'd["cap"]')" = 9000 ]
   [[ "$stderr" == *"pr-token-budget: unknown_model: claude-sonnet-5"* ]] || false
-  [[ "$stderr" == *"対象=pr_token_cap; 手順=${PLUGIN_DIR}/skills/develop/references/token-thresholds.md"* ]] || false
-  [ "$(printf '%s\n' "$stderr" | grep -c 'unknown_model')" -eq 1 ]
-  [ "$(printf '%s\n' "$stderr" | grep -c 'revalidation_required')" -eq 1 ]
+  # grep -c は行数なので、同じ行の中の二重出力も見えるよう出現回数で数える
+  [ "$(printf '%s\n' "$stderr" | grep -oF 'pr-token-budget: unknown_model:' | grep -c .)" -eq 1 ]
+  [ "$(printf '%s\n' "$stderr" | grep -oF 'pr-token-budget: revalidation_required:' | grep -c .)" -eq 1 ]
+  local reval_line
+  reval_line="$(printf '%s\n' "$stderr" | grep '^pr-token-budget: revalidation_required:')"
+  [[ "$reval_line" == *"対象=pr_token_cap; 手順=${PLUGIN_DIR}/skills/develop/references/token-thresholds.md"* ]] || false
   [ "$(python3 -c 'import json,sys; print(json.dumps(sorted(json.loads(sys.argv[1])), separators=(",", ":")))' "$output")" = "$KEYS" ]
 }
 
