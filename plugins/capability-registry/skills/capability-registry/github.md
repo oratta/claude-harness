@@ -5,7 +5,6 @@
 - **できること**: PR・issue・API（`gh api`）・Actions（`gh run`）・リリース・secrets 投入（`gh secret set`）
 
 ## ブラウザ必須の例外
-
 この一覧の購入・課金・本人確認・OAuth アプリの承認は禁止事項（money・権限の付与）に当たる。ログインのあとも、押す前に主の承認を得る。
 
 - OAuth アプリの初回承認（`gh auth login` のデバイスフロー確認）
