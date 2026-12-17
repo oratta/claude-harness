@@ -1695,7 +1695,7 @@ launch_ignores_idle_compact() {
   [ "$output" = "max parallel 2 (EPIC_DISPATCH_MAX_PARALLEL); in use 2: #11 #12; free 0" ]
   EPIC_DISPATCH_MAX_PARALLEL=3 run dispatch in-use
   [ "$status" -eq 0 ]
-  [[ "$output" = *"free 1" ]]
+  [ "${output%free 1}" != "$output" ]
   run dispatch in-use extra
   [ "$status" -eq 1 ]
 }
