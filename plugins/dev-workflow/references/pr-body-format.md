@@ -66,6 +66,14 @@ Closes #<番号>
 </details>
 ```
 
+## 区切りの PR の本文（同じ issue を複数の PR に分けるとき）
+
+develop が膨らんだ作業を同じ issue のまま区切って先に出す PR（区切りの PR。いつ区切るかは `skills/develop/references/epic-granularity.md`「計画の記録と増分」）は、上の型を次のように書き分ける。
+
+- 最初に現れる issue 参照を `Refs #<番号>` にし、`Closes`・`Fixes` を書かない（issue を閉じない）
+- `## この PR で満たす受け入れ条件` の節を置き、記録先の受け入れ条件のうちこの PR で満たすものを原文のまま写す（言い換えない。ゲートは原文に無い文を写した PR を落とす）
+- 最後の PR だけが今までどおり `Closes #<番号>` で issue を閉じる
+
 ## 翻訳の良い例 / 悪い例
 
 機構名ではなく発生する事象を書く。3 組とも「悪い方は嘘ではないが、承認判断の役に立たない」例である。
@@ -107,7 +115,7 @@ issue は既存 4 節（概要 / 触るファイル・関数 / 受け入れ条�
 ```
 
 生成ロジックの正本は `plugins/dev-workflow/skills/issueify/SKILL.md`。各リポにインストールされる
-issue テンプレート（`.github/ISSUE_TEMPLATE/agent-task.md` 等）は flatmate の `new-resident` が配り、この 6 節に従う。
+issue テンプレート（`.github/ISSUE_TEMPLATE/agent-task.md` 等）は各リポジトリが持ち、この 6 節に従う。
 
 ## 承認を求めるコメント
 

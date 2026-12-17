@@ -1,6 +1,6 @@
 ---
 name: issueify
-description: タスクメモ・バックログ md・TODO・受け入れ条件の無い issue を、測定可能な受け入れ条件付き GitHub issue に変換する。引数はテキスト・ファイルパス・なし（候補を自動発見）・`--existing`（既存 issue の補筆のみ）。「これをissueにして」「タスクをissue化」「バックログをissueに移行」で起動。`/develop` の issueify フォールバックからも Read で呼ばれる。
+description: タスクメモ・バックログ md・TODO・受け入れ条件の無い issue を、測定可能な受け入れ条件付き GitHub issue に変換する。「これをissueにして」「タスクをissue化」「バックログをissueに移行」で起動。引数はテキスト・ファイルパス・なし・`--existing`。
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 ---
 
@@ -33,19 +33,21 @@ PR マージ率を大きく上げる）。受け入れ条件は「実行コマ�
 
 ### Step 1: 原子化
 
-入力を **1 issue = 1 論理タスク**に分解する。複数の変更がバンドルされた項目は分割し、
-1 サイクル（実装〜Draft PR まで）に収まらない規模のものは `size:large` 候補として分割案も添える。
+入力を **1 issue = 1 論理タスク**に分解する。複数の変更がバンドルされた項目は、
+`skills/develop/references/epic-granularity.md`「分割と合流の基準」で分ける。1 サイクル（実装〜Draft PR まで）に
+収まらない規模は分ける理由にせず、`size:large` の候補にする。
 
 ### Step 2: 各タスクのドラフト生成
 
-リポジトリに issue テンプレート（`.github/ISSUE_TEMPLATE/` 配下。flatmate の `new-resident` が配る `agent-task.md` 等）が
+リポジトリに issue テンプレート（`.github/ISSUE_TEMPLATE/` 配下。`agent-task.md` 等）が
 あればその構造に合わせ、無ければ次の 6 節でドラフトを作る（先頭 2 節は人間の承認・優先度判断用。
 翻訳の規律＝機構名ではなく発生する事象を書く、は `plugins/dev-workflow/references/pr-body-format.md` を参照）:
 
 - **これで何が変わるか** — 最大 3 行・技術用語禁止。機構名ではなく発生する事象を書く
 - **やらないとどうなるか / 今のコスト** — 着手優先度の判断材料。最大 3 行
 - **概要** — 1〜3 行。何を・なぜ
-- **触るファイル・関数** — codebase を Grep / Glob して当たりを付け、実在するパスを書く（推定なら推定と明記）
+- **触るファイル・関数** — codebase を Grep / Glob して当たりを付け、実在するパスを書く（推定なら推定と明記）。
+  見出しは `## 触るファイル・関数` とし、repo 相対の実パスで書く。エピックの子では、テンプレートの有無によらず省かない
 - **受け入れ条件（測定可能な形で）** — **実行コマンド + 期待値**に変換する。型は次の 4 つ:
   - テスト: `<テストコマンド>` が exit 0（新規テストを書くべき場合はテスト名まで指定）
   - API: `curl` 等での呼び出しとステータス・レスポンスの期待値

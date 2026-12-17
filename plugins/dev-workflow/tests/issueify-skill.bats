@@ -11,7 +11,8 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SKILL="${PLUGIN_DIR}/skills/issueify/SKILL.md"
   MANIFEST="${PLUGIN_DIR}/.claude-plugin/plugin.json"
-  CMD="${PLUGIN_DIR}/commands/develop.md"
+  CMD="${PLUGIN_DIR}/skills/develop/references/entry.md"
+  PROVIDER="${PLUGIN_DIR}/references/develop-providers/claude.md"
 }
 
 frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$SKILL"; }
@@ -90,10 +91,10 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$SKILL";
 # --- Requirement: 解散プラグインへの依存を持たない ---
 
 @test "skill: no references to retired loops plugin parts" {
-  ! grep -q 'loops' "$SKILL"
-  ! grep -q 'goalify' "$SKILL"
-  ! grep -q 'agent-loop-template' "$SKILL"
-  ! grep -q 'recipes/' "$SKILL"
+  ! grep -q 'loops' "$SKILL" || return 1
+  ! grep -q 'goalify' "$SKILL" || return 1
+  ! grep -q 'agent-loop-template' "$SKILL" || return 1
+  ! grep -q 'recipes/' "$SKILL" || return 1
 }
 
 @test "skill: translation discipline points at the shared pr-body-format" {
@@ -105,7 +106,12 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$SKILL";
 
 @test "develop.md resolves issueify inside dev-workflow and never via loops" {
   grep -q 'skills/issueify/SKILL.md' "$CMD"
-  grep -q 'CLAUDE_PLUGIN_ROOT' "$CMD"
-  ! grep -q 'plugins/loops' "$CMD"
-  ! grep -q 'loops-issueify' "$CMD"
+  grep -q 'op:plugin-root' "$CMD"
+  grep -q 'CLAUDE_PLUGIN_ROOT' "$PROVIDER"
+  ! grep -q 'plugins/loops' "$CMD" "$PROVIDER" || return 1
+  ! grep -q 'loops-issueify' "$CMD" "$PROVIDER" || return 1
+}
+
+@test "the touched-files section has a fixed heading and is mandatory for epic children (#1877)" {
+  grep -F '見出しは `## 触るファイル・関数`' "$SKILL" | grep -F 'エピックの子では' | grep -qF '省かない'
 }
