@@ -744,7 +744,7 @@ detect_active_procs_under() {
 # slug の候補を広く取る理由が 2 つある。どちらも**取りこぼし＝作業中 worktree の誤削除**に
 # 直結するため、候補は多すぎるくらいでちょうどよい（誤検出の最悪は Pass 2 で 1 問増えるだけ）。
 #   1. projects ディレクトリの slug 規則は Claude Code のバージョンで揺れる
-#      （`.` を `-` に置換する版としない版が混在する）
+#      （`.` を `-` に置換する版としない版が混在する。現行版は `_` も `-` に置換する）
 #   2. **symlink 経由のパスと物理パスで slug が変わる**。abs_path は物理パスを返すが、
 #      Claude Code 側の projects ディレクトリはセッションが見ていた論理パスで作られている
 #      ことがある（macOS の /var → /private/var、Dropbox 配下の symlink 等）。
@@ -763,14 +763,17 @@ detect_recent_session_log() {
   esac
 
   # 各ベースパスについて 候補A: `/` と空白のみ `-` に置換（旧形式・`.` を残す）
-  #                   候補B: 候補A に加えて `.` も `-` に置換（新形式）
-  local base slug_a slug_b slugs=""
+  #                   候補B: 候補A に加えて `.` も `-` に置換
+  #                   候補C: 候補B に加えて `_` も `-` に置換（現行版）
+  local base slug_a slug_b slug_c slugs=""
   for base in "$abs" "$logical"; do
     [ -n "$base" ] || continue
     slug_a=$(printf '%s' "$base" | sed 's/[/ ]/-/g')
     slug_b=$(printf '%s' "$slug_a" | sed 's/\./-/g')
+    slug_c=$(printf '%s' "$slug_b" | sed 's/_/-/g')
     slugs="$slugs$slug_a
 $slug_b
+$slug_c
 "
   done
 

@@ -314,3 +314,34 @@ wt_load_detect_helpers() {
   out=$(HOME="${BATS_TEST_TMPDIR}/empty-home" bash -c ". '$snippet'; detect_recent_session_log '$dir'")
   [ -z "$out" ]
 }
+
+# Claude Code は slug を作るとき `_` も `-` に置き換える（#1835）。
+# $1: detect に渡すパス / $2: ログの置き場の slug の元にするパス
+wt_assert_underscore_slug_detected() {
+  local target="$1" base="$2" snippet fake_home slug sh out
+  snippet="$(wt_load_detect_helpers)"
+  fake_home="${BATS_TEST_TMPDIR}/home-underscore"
+  slug=$(printf '%s' "$base" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects/$slug"
+  echo '{}' >"$fake_home/.claude/projects/$slug/underscore.jsonl"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$target'") || return 1
+    [[ "$out" == *"underscore.jsonl"* ]] || { echo "$sh: not detected: [$out]"; return 1; }
+  done
+}
+
+@test "detect_recent_session_log: finds the log of a physical path containing _ under bash and zsh" {
+  mkdir -p "${BATS_TEST_TMPDIR}/00_IndieDev/repo/.claude/worktrees/issue-123"
+  local dir
+  dir="$(cd "${BATS_TEST_TMPDIR}/00_IndieDev/repo/.claude/worktrees/issue-123" && pwd -P)"
+  wt_assert_underscore_slug_detected "$dir" "$dir"
+}
+
+@test "detect_recent_session_log: finds the log of a logical (symlinked) path containing _ under bash and zsh" {
+  mkdir -p "${BATS_TEST_TMPDIR}/physical/wt"
+  ln -s "${BATS_TEST_TMPDIR}/physical" "${BATS_TEST_TMPDIR}/link_name"
+  local link="${BATS_TEST_TMPDIR}/link_name/wt"
+  wt_assert_underscore_slug_detected "$link" "$link"
+}
