@@ -14,7 +14,7 @@ root が空または字面のままで未置換なら、対応ファイルを読
 ```bash
 plugin_root="${CLAUDE_PLUGIN_ROOT}"
 case "$plugin_root" in /*) ;; *) plugin_root= ;; esac
-DW_NG=; if [ -n "${ZSH_VERSION:-}" ] && [[ ! -o nullglob ]]; then setopt nullglob; DW_NG=1; fi
+DW_NG=; if [ -n "${ZSH_VERSION:-}" ] && command -v setopt >/dev/null 2>&1 && [[ ! -o nullglob ]]; then setopt nullglob; DW_NG=1; fi
 for dir in \
   "${plugin_root:+$plugin_root/skills/develop}" \
   ~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflow/skills/develop \
