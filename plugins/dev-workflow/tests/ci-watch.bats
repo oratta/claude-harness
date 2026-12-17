@@ -749,3 +749,30 @@ put_same_workflow_runs() {
     [ "$(jq -r .obs.state <<<"$output")" = wait ]
   done
 }
+
+@test "next: a run list failure with the same check in two runs does not rerun the old run" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5 --unrelated test
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ ! -e "$(state_file)" ]
+}
+
+@test "wait: a run list failure with the same check in two runs does not settle as ci-fail" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"result":"error","obs":null}' ]
+}
+
+@test "wait: a newer run that appears between the two run lists does not settle" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1}]' > "${WORK}/runs/1.json"
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1},{"status":"queued","databaseId":12,"workflowDatabaseId":1}]' > "${WORK}/runs/2.json"
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=3 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}

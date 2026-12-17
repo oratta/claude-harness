@@ -87,6 +87,14 @@ observe_with_runs() {
   return "$rc"
 }
 
+# view $1 に、同じ名前のチェックが複数の run にあるか。あるときは run の一覧なしでは新旧を決められない
+has_multi_run_checks() {
+  jq -e '[.statusCheckRollup[]?
+          | {n: (.name // .context), r: ((.detailsUrl // "") | (capture("/actions/runs/(?<id>[0-9]+)") | .id) // null)}
+          | select(.r != null)]
+         | group_by(.n) | any(map(.r) | unique | length > 1)' <<<"$1" >/dev/null 2>&1
+}
+
 cmd_target() {
   local arg pr='' merge=false repo n view
   for arg in "$@"; do
@@ -156,14 +164,26 @@ cmd_wait() {
             have_obs=0
             obs='{"state":"wait"}'
           fi
+        elif [ "$(jq -r .state <<<"$obs")" = ci-fail ]; then
+          # 落ちたチェックは、新しい run に置き換えられた古い run の行かを見る。一覧を取れず、
+          # 同名のチェックが複数の run にある回は決着させない。1 つの run だけなら落ちたまま
+          local fresh
+          if fresh="$(observe_with_runs "$view" plain)"; then
+            obs="$fresh"
+            run_fails=0
+          elif has_multi_run_checks "$view"; then
+            run_fails=$((run_fails + 1))
+            echo "ci-watch.sh: warning: cannot check workflow runs (${run_fails}/${FAIL_LIMIT}) for ${REPO}#${pr}" >&2
+            if [ "$run_fails" -ge "$FAIL_LIMIT" ]; then
+              emit error null
+              return 0
+            fi
+            have_obs=0
+            obs='{"state":"wait"}'
+          fi
         else
           # run を照会しない正常な観測の回は、run 一覧の連続失敗を数え直す
           run_fails=0
-          # 落ちたチェックは、新しい run に置き換えられた古い run の行かを見る。一覧を取れなければ落ちたまま
-          if [ "$(jq -r .state <<<"$obs")" = ci-fail ]; then
-            local fresh
-            fresh="$(observe_with_runs "$view" plain)" && obs="$fresh"
-          fi
         fi
         [ "$have_obs" -eq 0 ] || last="$obs"
         # --until-merged は ready だけを待ち続け、ci-fail・conflict は決着として返す
@@ -173,11 +193,18 @@ cmd_wait() {
           # ready は run つきで観測済みで、落ちたチェックも無い
           case "$(jq -r .state <<<"$obs")" in
             ready) ;;
-            ci-fail) obs="$(observe_with_runs "$view" hints || observe_with_hints "$view")" || obs="$last" ;;
+            ci-fail)
+              if ! obs="$(observe_with_runs "$view" hints)"; then
+                if has_multi_run_checks "$view"; then obs='{"state":"wait"}'
+                else obs="$(observe_with_hints "$view")" || obs="$last"; fi
+              fi ;;
             *) obs="$(observe_with_hints "$view")" || obs="$last" ;;
           esac
-          emit settled "$obs"
-          return 0
+          # 一覧と annotation を取り直した最後の観測が決着していなければ、待ちに戻る
+          case "$(jq -r '.state // ""' <<<"$obs"):${until_merged}" in
+            wait:*|ready:1) last="$obs" ;;
+            *) emit settled "$obs"; return 0 ;;
+          esac
         fi
       fi
     else
@@ -229,7 +256,11 @@ cmd_next() {
     obs="$(observe_with_runs "$view" plain)" || die "cannot check workflow runs for ${REPO}#${pr}"
   elif [ "$(jq -r .state <<<"$obs")" = ci-fail ]; then
     local fresh
-    fresh="$(observe_with_runs "$view" hints ${unrelated[@]+"${unrelated[@]}"})" && obs="$fresh"
+    if fresh="$(observe_with_runs "$view" hints ${unrelated[@]+"${unrelated[@]}"})"; then
+      obs="$fresh"
+    elif has_multi_run_checks "$view"; then
+      die "cannot check workflow runs for ${REPO}#${pr}"
+    fi
   fi
   out="$(printf '%s' "$obs" | "$PR_STATE" decide "$prev")" || die "pr-state.sh decide failed"
   tmp="$(mktemp "${dir}/.ci-watch.XXXXXX")" || die "cannot create a temporary file in $dir"
