@@ -1640,6 +1640,13 @@ deliver_reply() {
     stopped|stopped-seen) ;;
     *) if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi ;;
   esac
+  # 死亡印を付けた子（#2167）が再び動いていれば、送る直前に確かめ直し、起動し直さず今の端末へ送る。
+  # 送れたら（生きていることと送信の成功で再開を確かめたとして）排他の中で死亡印と対応する止まった印を外し、枠と重なりの集計に戻す
+  local revived=0
+  if es_read "$rec" 2>/dev/null | jq -e '.dead != null' >/dev/null 2>&1; then
+    dead_child_check "$(es_read "$rec")" "$rec"
+    if [ "$dc_state" = alive ]; then revived=1; relaunch=0; closed_notify=1; fi
+  fi
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
   # stop_turn の無い旧記録と --as owner は今までどおり。
   if [ -z "$expected" ] && [ "$as" = parent ]; then
@@ -1726,7 +1733,12 @@ deliver_reply() {
     res="$(launcher deliver "$path" "$relaunch" "$msg" "$agent_cmd" "$prompt")"
   fi
   case "$res" in
-    sent) echo "sent $n"; return 0 ;;
+    sent)
+      if [ "$revived" = 1 ]; then
+        es_modify "$rec" 'if .dead != null and (.stop == "stopped" or .stop == "stopped-seen") then del(.dead) | .stop = "" else empty end' >/dev/null \
+          || echo "could not clear the dead mark of $(child_label "$n"): $rec" >&2
+      fi
+      echo "sent $n"; return 0 ;;
     "relaunched "*)
       # 起動し直した子のセッションの端末を記録に残す（見張りの判定には使わない。書けなくても送信は成功）
       [ "$child_cli" = codex ] || es_modify "$rec" '.session = $s' --arg s "${res#relaunched }" >/dev/null || echo "could not write the session to the state record: $rec" >&2

@@ -13837,3 +13837,29 @@ put_log() {
   [ "${output#deferred 12}" != "$output" ]
   grep -q 'could not read the files of the open PR of 11' "$BATS_TEST_TMPDIR/stderr"
 }
+
+@test "reply dead child: a child marked dead that is running again gets the reply in its terminal and the dead mark is cleared" {
+  reply_ready term-a-11
+  dead_stubs
+  local f; f="$(rec_of 1122 11)"
+  jq '.status = "running" | .stop = "stopped" | .dead = {at: "2026-12-01T00:00:00Z", reason: "no process, no PR"}' "$f" > "$f.new"
+  mv "$f.new" "$f"
+  printf 'p1\nfcwd\nn%s\n' "$BATS_TEST_TMPDIR/work/issue-11" > "$STUB_CFG/lsof_out"
+  run dispatch reply --as owner 400 11 'A で進めて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = "sent 11" ]
+  [ "$(rec_get 11 stop)" = "" ]
+  [ "$(rec_get 11 dead)" = null ]
+}
+
+@test "reply dead child: a child still dead keeps its dead mark after the reply" {
+  reply_ready term-a-11
+  dead_stubs
+  local f; f="$(rec_of 1122 11)"
+  jq '.status = "running" | .stop = "stopped" | .dead = {at: "2026-12-01T00:00:00Z", reason: "no process, no PR"}' "$f" > "$f.new"
+  mv "$f.new" "$f"
+  put_log 11 99999
+  run dispatch reply --as owner 400 11 'A で進めて'
+  [ "$(rec_get 11 stop)" = stopped ]
+  [ "$(rec_get 11 dead.reason)" = "no process, no PR" ]
+}
