@@ -46,7 +46,7 @@ NUMBERS = ("start_line", "end_line", "idle_threshold")
 def metadata(path):
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raise CollectionError("unreadable-metadata") from None
     if not isinstance(raw, dict):
         raise CollectionError("invalid-metadata")
@@ -128,7 +128,7 @@ def measure(transcript, meta, dest):
                     return None, None, ["incomplete-transcript"]
                 try:
                     record = json.loads(line)
-                except (ValueError, UnicodeError):
+                except (ValueError, UnicodeError, RecursionError):
                     return None, None, ["invalid-transcript"]
                 if not isinstance(record, dict):
                     return None, None, ["invalid-transcript"]
@@ -168,11 +168,16 @@ def classify(meta, transcript, dest):
     else:
         tokens, count, errors = measure(transcript, meta, dest)
         result.update(context_tokens=tokens, boundary_count=count)
+        # Only idle judges the start context; for normal-compact it is auxiliary.
+        if meta["kind"] != "idle":
+            errors = [e for e in errors if e != "context-unavailable"]
         reasons.extend(errors)
         start, end = instant(meta["start_time"]), instant(meta["end_time"])
         if start is None or end is None or end < start:
             reasons.append("invalid-observation-times")
         if meta["kind"] == "idle":
+            if meta["start_line"] is not None and meta["start_line"] == meta["end_line"]:
+                reasons.append("empty-interval")
             last = instant(meta["last_request_time"])
             if last is None or start is None or end is None or last > start or end < start:
                 reasons.append("invalid-request-time")

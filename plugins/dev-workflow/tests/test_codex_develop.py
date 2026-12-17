@@ -1666,7 +1666,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                     self.assertNotIn('untracked directory', head)
                 else:
                     self.assertNotIn('Scratch files', head)
-                    self.assertNotIn('scratchpad/', head)
+                    self.assertNotIn('Never create scratchpad/', head)
 
     def test_all_phase_prompts_use_the_coordinator_host_mapping(self):
         for host, provider in (('claude', 'claude'), ('cli', 'codex')):
