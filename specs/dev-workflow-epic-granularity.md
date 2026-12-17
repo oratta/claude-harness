@@ -15,6 +15,7 @@
 - 出力の子は `device_check_after`・`merged_from`・`shared_files` を必ず持ち、`boundaries` の末尾は `device_check_wait`。テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_exit_code_and_output_contract」 テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_historical_fixtures」 テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_split_by_capacity_fixture」
 - 基準の表に「段」と「まとめ」の行があり、上限は分ける理由にならないと書く。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「unit criteria: one table, four documents point to it」
 - 子の本文に `体験:`・`実装の見積もり:`・段の確認待ちがあるときだけ `実機の確認待ち:` の行を書く。途中の合流は `体験:` に並べた体験のどれかと同じなら同じ体験で、見積もりの合計が同じ上限以下なら足す。行が無い子は今までどおり読む。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「stages, combining and child body lines have explicit instructions」 テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「merge fixtures: exactly six cases with fixed destinations」
+- 見込みの差分が 600 行を超える依頼は、独立にマージできる単位（単独で取り消せて残りが壊れないユーザー体験の変更）があるかを分割判定で確かめて記録し、体験が 1 つなら大きさを理由に子に分けない。テスト: plugins/dev-workflow/tests/spec-decision-and-review.bats「split (#1700): step C checks for independently mergeable units over 600 estimated lines」 テスト: plugins/dev-workflow/tests/spec-decision-and-review.bats「split (#1700): one experience is not split by size and falls back to PR cuts」
 
 ## 守らないもの
 

@@ -470,7 +470,7 @@ printf 'SELECTED=%s\n' \"\$DEC\""
 @test "ci handover entry: unrelated completion renews permission before next without push" {
   section="$(ci_handover | LC_ALL=C awk '/^### /{exit} {print}')"
   printf '%s\n' "$section" | grep '修正後の待ちへ戻る前' | grep '今回の W' | grep '無関係' | grep 'push せず工程完了' | grep -qF 'next --unrelated'
-  printf '%s\n' "$section" | grep 'next --unrelated' | grep '前' | grep '今回の工程完了' | grep -qF '新しい手渡し可'
+  printf '%s\n' "$section" | grep 'next --unrelated' | grep -qF 'next の前に今回の工程完了を根拠とする新しい手渡し可'
 }
 
 @test "loop: a change outside the 3 criteria without a record gets a Draft PR from main and never resumes a missing W" {
