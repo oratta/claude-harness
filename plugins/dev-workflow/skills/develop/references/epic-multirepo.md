@@ -12,7 +12,7 @@
 | 子を `route`・`launch`・`wait`（位置引数と `--watch-done`）・`reap`・`pending-owner`・`notify-closed`・`reply`・`dismiss`・`adopt`・`child-log` に渡す | 別のリポジトリの子は `<owner>/<repo>#N` の形で渡す（同じリポジトリの子は番号だけ） |
 | エピックへのコメント `後で別に起動するエピック: #N`、その行で子を外す照合（手順 2・`closed` の確認） | 別のリポジトリの子は `後で別に起動するエピック: <owner>/<repo>#N`。照合も `<owner>/<repo>#N` の形の行で行う |
 | `子 #N マージ → 残り k 件`・`子 #N 見送り（<state_reason>）→ 残り k 件`・`子 #N のワークツリーを残した`・`親の判断: 子 #N 通した — ...` | 別のリポジトリの子は `子 <owner>/<repo>#N` の同じ形（`親の判断: 子 <owner>/<repo>#N 通した — ...`）。完了報告も同じ呼び方 |
-| エピックへのコメント `起動待ち（主の判断待ち）: #N`・`起動の承認: #N`・`親の判断: 子 #N を起動した`・`合流: 新しい子 #N`、その行で足された子を照らす照合（`epic-loop.md` の「足された子の記録との照合」） | 別のリポジトリの子は `起動待ち（主の判断待ち）: <owner>/<repo>#N`・`起動の承認: <owner>/<repo>#N`・`親の判断: 子 <owner>/<repo>#N を起動した`・`合流: 新しい子 <owner>/<repo>#N`。照合も `<owner>/<repo>#N` の形の行で行う |
+| エピックへのコメント `起動待ち（主の判断待ち）: #N`・`起動の承認: #N`・`親の判断: 子 #N を起動した`・`合流: 新しい子 #N`、その行で足された子を照らす照合（`epic-loop.md` の「足された子の記録との照合」） | 別のリポジトリの子は `起動待ち（主の判断待ち）: <owner>/<repo>#N`・`起動の承認: <owner>/<repo>#N`・`親の判断: 子 <owner>/<repo>#N を起動した`・`合流: 新しい子 <owner>/<repo>#N`。照合も `<owner>/<repo>#N` の形の行で行う。ただし番号だけの `合流: 新しい子 #N` は、同じ番号の別のリポジトリの子にも当てる（ゲート役は番号だけで書く） |
 | 手順 3 (b) の起点ブランチ | その子の記録の `base`（子のリポジトリの既定ブランチか `--base` の値）。親のリポジトリの `main` ではない |
 | 手順 4 の `gh api repos/{owner}/{repo}/issues/<N> --jq .state_reason` | `gh api repos/<子の owner>/<子の repo>/issues/<N> --jq .state_reason`（親のリポジトリの同じ番号を読んで `completed` と `not_planned` を取り違えない） |
 | 手順 8・マージ待ちの子・実装の差分の上限の子の、子 issue の `子の停止: 主の返事待ち` と `親の判断:` のコメントの読み先（`author_association` を含む） | 子のリポジトリ（`repos/<子の owner>/<子の repo>/issues/<N>/comments`） |

@@ -42,5 +42,6 @@ has_all() {
   has_all "$row" '`起動の承認: #N`' \
     '`起動待ち（主の判断待ち）: <owner>/<repo>#N`' '`起動の承認: <owner>/<repo>#N`' \
     '`親の判断: 子 <owner>/<repo>#N を起動した`' '`合流: 新しい子 <owner>/<repo>#N`' \
-    '照合も `<owner>/<repo>#N` の形の行で行う' 'epic-loop.md'
+    '照合も `<owner>/<repo>#N` の形の行で行う' 'epic-loop.md' \
+    '番号だけの `合流: 新しい子 #N` は、同じ番号の別のリポジトリの子にも当てる'
 }
