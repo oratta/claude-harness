@@ -10905,6 +10905,17 @@ rejudge_ready() {
   done
 }
 
+@test "dependency wait docs: loop checks the parallel cap before relaunching a released child (#1727)" {
+  local doc="$PLUGIN_DIR/skills/develop/references/epic-loop.md" p
+  p="$(grep -F '手順 4 の closed 後と手順 7 の復元時に依存と保存した再開条件を読み直し' "$doc")"
+  for text in '空き（`scripts/epic-dispatch.sh max-parallel` − 動いている子の数' \
+    '未起動の子の `launch` のあと' 'の件数まで起こし' \
+    '残りは依存待ちのまま、手順 3・4 で枠が空いたときにやり直す' \
+    'ステータスが `未起動（主の判断待ち）` の子は `launch` に渡さない'; do
+    printf '%s\n' "$p" | grep -qF -- "$text" || { echo "missing loop instruction: $text"; return 1; }
+  done
+}
+
 @test "dependency wait: registered and saved child stays stopped through open dependency and relaunches from the same record" {
   make_stub orca
   make_judge
