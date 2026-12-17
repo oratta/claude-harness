@@ -12,7 +12,7 @@ setup() {
   git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   unset DEVELOP_ROLE
   bats_require_minimum_version 1.5.0
-  PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd -P)"
   SCRIPT="${PLUGIN_DIR}/scripts/pr-token-budget.sh"
   WORK="$(cd "$(mktemp -d)" && pwd -P)"
   PROJECTS="${WORK}/projects"
@@ -377,6 +377,10 @@ two_models() {
 
 @test "thresholds: registered models only use the table value without diagnostics" {
   two_models '"claude-opus-5-5"' '"claude-sonnet-5-5"'
+  # 紐付かない体（別番号・別リポジトリ・作業ディレクトリ消失）のモデルは集合に入らない
+  arec r3 m3 u3 1 0 0 0 '"claude-x"' | make_agent b3 '{"description":"W for #2880"}' "$REPO"
+  arec r4 m4 u4 1 0 0 0 '"claude-x"' | make_agent b4 '{"description":"W for #288"}' "$OTHER"
+  arec r5 m5 u5 1 0 0 0 '"claude-x"' | make_agent b5 '{"description":"W for #288"}' "$GONE"
   cd "$REPO"
   run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
   [ "$status" -eq 0 ]
@@ -446,12 +450,38 @@ synthetic_rec() {
   [[ "$stderr" != *"<synthetic>"* ]] || false
 }
 
+@test "thresholds: a registered model outside decided_models asks for revalidation without unknown_model" {
+  budget_plugin
+  python3 - "$TABLE" <<'PYFIX'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1]); d = json.loads(p.read_text())
+d['models']['claude-opus-5-5']['pr_token_cap']['decided_models'] = ['claude-sonnet-5-5']
+p.write_text(json.dumps(d))
+PYFIX
+  arec r1 m1 u1 100 0 0 0 '"claude-opus-5-5"' | make_agent b1 '{"description":"W for #288"}' "$REPO"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"revalidation_required: claude-opus-5-5"*"対象=pr_token_cap"* ]] || false
+  [[ "$stderr" != *unknown_model* ]] || false
+}
+
 @test "thresholds: no counted request uses the fallback value without diagnostics" {
+  # fallback を登録行と違う値にして、0 件のとき登録行を引く実装と区別する
+  budget_plugin
+  python3 - "$TABLE" <<'PYFIX'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1]); d = json.loads(p.read_text())
+d['fallback']['pr_token_cap']['value'] = 10000000
+p.write_text(json.dumps(d))
+PYFIX
   fixture_codex
   cd "$REPO"
   run --separate-stderr "$SCRIPT" 999 --projects "$PROJECTS" --codex-records "$RECORDS" --codex-home "$HOME1" --codex-home "$HOME2"
   [ "$status" -eq 0 ]
-  [ "$(j 'd["cap"]')" = 30000000 ]
+  [ "$(j 'd["cap"]')" = 10000000 ]
   [ "$(j 'd["codex_tokens"]')" = 1550 ]
   [ -z "$stderr" ]
 }
@@ -480,6 +510,11 @@ synthetic_rec() {
   DEV_WORKFLOW_PR_TOKEN_CAP=abc run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS" --cap 9000
   [ "$status" -eq 0 ]
   [ "$(j 'd["cap"]')" = 9000 ]
+  # 累計計測は文脈系の env を読まないので、それらが不正でも落ちない
+  DEV_WORKFLOW_CONTEXT_CAP=abc DEV_WORKFLOW_CONTEXT_HARD_CAP=abc run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [ "$(j 'd["cap"]')" = 30000000 ]
+  [[ "$stderr" != *invalid_override* ]] || false
 }
 
 @test "thresholds: --cap still prints the diagnostics and keeps the JSON keys" {
@@ -489,7 +524,12 @@ synthetic_rec() {
   [ "$status" -eq 0 ]
   [ "$(j 'd["cap"]')" = 9000 ]
   [[ "$stderr" == *"pr-token-budget: unknown_model: claude-sonnet-5"* ]] || false
-  [[ "$stderr" == *"対象=pr_token_cap"* ]] || false
+  # grep -c は行数なので、同じ行の中の二重出力も見えるよう出現回数で数える
+  [ "$(printf '%s\n' "$stderr" | grep -oF 'pr-token-budget: unknown_model:' | grep -c .)" -eq 1 ]
+  [ "$(printf '%s\n' "$stderr" | grep -oF 'pr-token-budget: revalidation_required:' | grep -c .)" -eq 1 ]
+  local reval_line
+  reval_line="$(printf '%s\n' "$stderr" | grep '^pr-token-budget: revalidation_required:')"
+  [[ "$reval_line" == *"対象=pr_token_cap; 手順=${PLUGIN_DIR}/skills/develop/references/token-thresholds.md"* ]] || false
   [ "$(python3 -c 'import json,sys; print(json.dumps(sorted(json.loads(sys.argv[1])), separators=(",", ":")))' "$output")" = "$KEYS" ]
 }
 
@@ -499,8 +539,8 @@ synthetic_rec() {
 import json, sys
 from pathlib import Path
 p = Path(sys.argv[1]); d = json.loads(p.read_text())
-d['models']['claude-opus-5-5']['pr_token_cap']['value'] = 40000000
-d['models']['claude-sonnet-5-5']['pr_token_cap']['value'] = 20000000
+d['models']['claude-opus-5-5']['pr_token_cap']['value'] = 20000000
+d['models']['claude-sonnet-5-5']['pr_token_cap']['value'] = 40000000
 d['fallback']['pr_token_cap']['value'] = 10000000
 p.write_text(json.dumps(d))
 PYFIX
