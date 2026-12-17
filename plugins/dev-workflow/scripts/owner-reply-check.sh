@@ -44,8 +44,8 @@
 #   既定:      一致した発言ごとに "MATCH: <timestamp> <空白をまとめた本文の全文>"、最後に "MATCHES=<件数>"
 #   --locate:  一致した発言ごとに "MATCH: <timestamp> <uuid> <空白をまとめた本文の全文>"（uuid の無い行は出さず数えない）、
 #              最後に "MATCHES=<件数>"
-# 子のセッション（issue #1848）: 会話ログに 9 の子を起動する指示の行（type:"user" の行か queued_command の行。Codex では
-#   入力が "/develop" か "$develop" に続けて "#<数字> （エピック #<数字> の子。" か "<owner>/<repo>#<数字> （エピック #<数字> の子。"
+# 子のセッション（issue #1848）: 会話ログに 9 の子を起動する指示の行（type:"user" の行か queued_command の行。<command-args>
+#   の形のほか、展開前の生の形として本文の先頭が "/develop"・"/dev-workflow:develop"・"$develop" に続けて "#<数字> （エピック #<数字> の子。" か "<owner>/<repo>#<数字> （エピック #<数字> の子。"
 #   で始まる行）が 1 行でもあれば、そのセッションの端末はエージェントが打ち込める子のセッションとみなし、[A] と、[B] のうち
 #   チャンネルの行でないもの（origin.kind が human か origin の無い行）を数えない（Codex では本人入力を数えない）。
 #   許可した送信者のチャンネルの行だけを数え、その一致が 0 件なら終了コード 2（stderr に理由。端末の行に一致があってもなくても）。
@@ -121,8 +121,13 @@ OUTPUT_PREFIXES = ("<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "
 # 9 つ目の条件（issue #1059）。出どころは冒頭の説明（epic-dispatch.sh の cmd_launch / deliver_reply の prompt=）
 RELAY_PREFIXES = ("主の返事（親エピック #", "親エピック #")
 DISPATCH_ARGS = re.compile(r"<command-args>\s*(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d+\s*（エピック #\d+ の子。")
-# 子のセッションの印（issue #1848）。Codex の rollout では起動の入力が $develop / /develop に続けて同じ形で始まる
-CODEX_DISPATCH = re.compile(r"\s*[/$]develop\s+(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d+\s*（エピック #\d+ の子。")
+# 子のセッションの印（issue #1848）。展開前の生の形（epic-dispatch.sh の prompt= の文字列そのまま。queued_command の prompt や
+# Codex の入力）は /develop・/dev-workflow:develop・$develop に続けて同じ形で始まる
+RAW_DISPATCH = re.compile(r"\s*(?:/(?:dev-workflow:)?develop|\$develop)\s+(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d+\s*（エピック #\d+ の子。")
+
+
+def dispatch_text(text):
+    return bool(DISPATCH_ARGS.search(text) or RAW_DISPATCH.match(text))
 # チャンネル経由の行（issue #1125）。開きタグは Claude Code がチャンネルプラグインの通知の meta から組み立てて本文の先頭に置く
 CHANNEL_OPEN = re.compile(r'<channel((?: [A-Za-z_][A-Za-z0-9_]*="[^"\n]*")*)>\n')
 CHANNEL_ATTR = re.compile(r' ([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"')
@@ -225,7 +230,7 @@ def is_dispatch(rec):
     if rec.get("type") == "attachment":
         att = rec.get("attachment")
         prompt = att.get("prompt") if isinstance(att, dict) else None
-        return isinstance(prompt, str) and bool(DISPATCH_ARGS.search(prompt))
+        return isinstance(prompt, str) and dispatch_text(prompt)
     if rec.get("type") != "user":
         return False
     message = rec.get("message")
@@ -236,12 +241,12 @@ def is_dispatch(rec):
         texts = [item.get("text") for item in content if isinstance(item, dict) and isinstance(item.get("text"), str)]
     else:
         return False
-    return any(DISPATCH_ARGS.search(text) for text in texts)
+    return any(dispatch_text(text) for text in texts)
 
 
 def codex_child(session):
     """Codex の rollout に子を起動する入力があれば True（issue #1848）。"""
-    return any(event["kind"] == "input" and isinstance(event.get("text"), str) and CODEX_DISPATCH.match(event["text"])
+    return any(event["kind"] == "input" and isinstance(event.get("text"), str) and dispatch_text(event["text"])
                for turn in session["turns"] for event in turn["events"])
 
 

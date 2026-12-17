@@ -327,6 +327,24 @@ TYPED='{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"1111
   [ "$status" -eq 2 ]
 }
 
+@test "owner-reply #1848: raw launch prompts (before expansion) also mark a child session" {
+  for launch in '/develop #1463 （エピック #1410 の子。親ワークツリー /p から tmux で起動）' \
+                '/dev-workflow:develop #1463 （エピック #1410 の子。返事を受けて起動し直し） 許容' \
+                '  /develop genetta-inc/flatmate#892 （エピック #1810 の子。エピックのリポジトリ oratta/claude-harness。親ワークツリー /p から tmux で起動）' \
+                '$develop #1463 （エピック #1410 の子。親ワークツリー /p から tmux で起動）'; do
+    : > "$LOG"
+    python3 -I -c 'import json,sys; print(json.dumps({"type":"attachment","isSidechain":False,"uuid":"11111111-1111-4111-8111-111111111196","timestamp":"2026-12-17T14:00:00.000Z","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":sys.argv[1]}},ensure_ascii=False))' "$launch" >> "$LOG"
+    add "$TYPED"
+    run_check "$SID" "許容の前提"
+    [ "$status" -eq 2 ] || { echo "queued launch=[$launch] status=$status"; return 1; }
+    : > "$LOG"
+    python3 -I -c 'import json,sys; print(json.dumps({"type":"user","isSidechain":False,"origin":{"kind":"human"},"uuid":"11111111-1111-4111-8111-111111111197","timestamp":"2026-12-17T14:00:00.000Z","message":{"role":"user","content":sys.argv[1]}},ensure_ascii=False))' "$launch" >> "$LOG"
+    add "$TYPED"
+    run_check "$SID" "許容の前提"
+    [ "$status" -eq 2 ] || { echo "user launch=[$launch] status=$status"; return 1; }
+  done
+}
+
 @test "owner-reply #1848: an allowed sender's channel message still counts in a child session" {
   export OWNER_REPLY_CHANNEL_SENDERS="plugin:discord:discord=531"
   add "$LAUNCH"

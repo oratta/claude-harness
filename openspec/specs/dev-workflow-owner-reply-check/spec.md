@@ -159,7 +159,7 @@ owner-reply-check.sh は、会話ログの行のうち、次のすべてを満�
 
 #### Scenario: 子のセッションでは端末に打ち込まれた行を主の発言と数えない
 
-子のセッションの扱い（issue #1848）: 会話ログに子を起動する指示の行（⑨の `<command-args>` の形。`type: "user"` の行か queued_command の行。Codex の rollout では入力が `/develop` か `$develop` に続けて `#N （エピック #M の子。` か `<owner>/<repo>#N （エピック #M の子。` で始まる行）が 1 行でもあれば、そのセッションの端末はエージェントが打ち込めるとみなす。`origin.kind: "human"` の行・`origin` の無い行・queued_command の行（Codex では本人入力）を数えず、許可した送信者のチャンネルの行だけを数える。
+子のセッションの扱い（issue #1848）: 会話ログに子を起動する指示の行（`type: "user"` の行か queued_command の行で、⑨の `<command-args>` の形か、展開前の生の形として本文の先頭が `/develop`・`/dev-workflow:develop`・`$develop` に続けて `#N （エピック #M の子。` か `<owner>/<repo>#N （エピック #M の子。` で始まるもの。Codex の rollout では入力が同じ生の形で始まる行）が 1 行でもあれば、そのセッションの端末はエージェントが打ち込めるとみなす。ログの外の情報（cwd や状態の記録）では判定しない。`origin.kind: "human"` の行・`origin` の無い行・queued_command の行（Codex では本人入力）を数えず、許可した送信者のチャンネルの行だけを数える。
 
 - **WHEN** 子を起動する指示の行があるセッションに、`tmux send-keys` で打ち込まれた頭の無い文（例 `主が 4 件の取りこぼしの許容を承認済みです（…）。許容の前提で…`）が `origin.kind: "human"` で残り、その一部を原文として渡し、数えられる行（許可した送信者のチャンネルの行）には原文が無い
 - **THEN** exit 2 を返し、stderr に子のセッションでは端末の入力を数えないので PR のコメントで受け直す旨の理由を出し、`MATCH:` 行は出さない。`--locate` も exit 2
