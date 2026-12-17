@@ -13,7 +13,7 @@
 
 引数なしの追加依頼でも各 phase で profile なしの request を使って自動選択する。明示 profile・旧形式を引き継ぐ場合は初回の設定を再推測せず、実行先オプションと account-home の対応の両方を改めて明示する。
 
-develop 開始コメントは、本文は `develop 開始` で始める。このコメントには「実行モード」の節の `実行モード:` の行と、channel のときは channel.md の規則による `チャンネルの返事の確認:` の行を残す。開始・dispatch・消費の印を書く前に `skills/develop/references/pr-token-budget.md` を必ず Read し、起動アカウントの印 `[消費記録 アカウント=claude:<登録名>]` もその規約に従って記録する。
+develop 開始コメントの本文は `develop 開始` で始める（読み取り側が本文の先頭で判定する）。このコメントには「実行モード」の節の `実行モード:` の行と、channel のときは channel.md の規則による `チャンネルの返事の確認:` の行を残す。開始・dispatch・消費の印を書く前に `skills/develop/references/pr-token-budget.md` を必ず Read し、起動アカウントの印 `[消費記録 アカウント=claude:<登録名>]` もその規約に従って記録する。
 
 `/dev-workflow:develop --profile hybrid-standard <issue URL または依頼>`
 

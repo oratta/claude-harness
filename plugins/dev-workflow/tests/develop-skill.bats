@@ -886,7 +886,7 @@ refute() {
 @test "consumption mark: the start comment body begins with the phrase the reader matches on (#1539)" {
   local rule='本文は `develop 開始` で始める'
   grep -F -- '- 置き場は 3 か所' "${SKILL_DIR}/references/pr-token-budget.md" | grep -qF "$rule"
-  grep -F 'develop 開始コメントは' "${PLUGIN_DIR}/references/develop-providers/claude.md" | grep -qF "$rule"
+  grep -F 'develop 開始コメントの本文は' "${PLUGIN_DIR}/references/develop-providers/claude.md" | grep -qF "$rule"
 }
 
 @test "token budget: a failed comment fetch skips the budget and is handled as exit 1" {
