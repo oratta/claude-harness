@@ -6,6 +6,6 @@ nested-delegated 96585
 parent-delegated 203173
 parent-merge-wait 195072
 parent-merge-delegated 216479
-parent-multirepo 82820
+parent-multirepo 83383
 parent-subagent 81746
 nested-workers 16727

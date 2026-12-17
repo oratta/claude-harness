@@ -35,3 +35,12 @@ has_all() {
 @test "epic-loop.md does not stop launched or initial children" {
   has_all "$CHECK" '起動済みの子と、回し始めに挙がっていた子は止めない'
 }
+
+@test "epic-multirepo.md qualifies the waiting and approval lines with the child repository" {
+  local row
+  row="$(grep -F '| エピックへのコメント `起動待ち（主の判断待ち）: #N`' "$REF/epic-multirepo.md")"
+  has_all "$row" '`起動の承認: #N`' \
+    '`起動待ち（主の判断待ち）: <owner>/<repo>#N`' '`起動の承認: <owner>/<repo>#N`' \
+    '`親の判断: 子 <owner>/<repo>#N を起動した`' '`合流: 新しい子 <owner>/<repo>#N`' \
+    '照合も `<owner>/<repo>#N` の形の行で行う' 'epic-loop.md'
+}
