@@ -30,12 +30,15 @@ source "${BASH_SOURCE[0]%/*}/epic-launch-codex.sh"
 
 # Claude Code が入力待ちのとき、ペインの画面の最下部に出ている文字列（grep -E の式）。Claude Code の版で変わりうるので
 # ここ 1 か所に置く。変わると start は failed ready になり、黙って誤送信しない
-# 実機で確かめた画面（Claude Code 2.1.305）: 既定の画面は「? for shortcuts」、状態行を持つ環境では「<モード> on (shift+tab to cycle)」
-READY_PATTERN='\? for shortcuts|\(shift\+tab to cycle\)|manual mode on'
+# 実機で確かめた画面（Claude Code 2.1.305）: 既定の画面は「? for shortcuts」、状態行を持つ環境では「<モード> on (shift+tab to cycle)」。
+# 2.1.332 の既定のモードの画面は「⏸ manual mode on」で、上の 2 つはどちらも出ない（#1829 の実機確認）。
+# bypass 付きの子は、状態行に shell や agents の表示が付くと「⏵⏵ bypass permissions on · 1 shell · ← 3 agents」のように
+# (shift+tab to cycle) が出ないので、行頭のこの印でも入力待ちと見る
+READY_PATTERN='\? for shortcuts|\(shift\+tab to cycle\)|manual mode on|^[[:space:]]*⏵⏵ bypass permissions on'
 # 許可・選択・信頼の確認画面が出ているときの文字列（grep -E の式）。最下部にこれが出ている間は何も送らない。
 # 実機で確かめた画面（2.1.305）: フォルダの信頼の確認は「Enter to confirm · Esc to cancel」と選択肢の行、許可の確認は
 # 「Do you want to ...?」と番号付きの選択肢の行。版で文言が変わると見逃すので、変わったら送らずに止まる側（READY_PATTERN が当たらない）に倒れる
-DIALOG_PATTERN='Enter to confirm|Esc to cancel|Do you want to |^[[:space:]]*(❯ )?[0-9]+\. (Yes|No)\b'
+DIALOG_PATTERN='Enter to confirm|Enter to select|Esc to cancel|Do you want to |^[[:space:]]*(❯ )?[0-9]+\. (Yes|No)\b'
 # 画面の最下部として読む行数（空行を除いた末尾の行数。入力欄と状態行が入る長さ）
 SCREEN_TAIL_LINES=12
 # ペインの前面がこれらのコマンドなら、Claude Code ではなくシェル（指示を送るとシェルコマンドとして実行される）
@@ -95,6 +98,8 @@ pane_ready() {
   fi
   tail="$(screen_tail "$1")"
   printf '%s\n' "$tail" | grep -Eq -- "$READY_PATTERN" || return 1
+  # bypass の状態行は作業中も出るので、作業中の印があれば入力待ちと見ない
+  ! printf '%s\n' "$tail" | grep -iq -- 'esc to interrupt' || return 1
   ! printf '%s\n' "$tail" | grep -Eq -- "$DIALOG_PATTERN"
 }
 
