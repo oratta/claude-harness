@@ -307,6 +307,22 @@ issue #1106（PR #1120）が `launch` に入れる同時に枠を使う子の上
 - **WHEN** `EPIC_DISPATCH_MAX_PARALLEL=1` で、記録の無い Orca のワークツリー（親が今のワークツリー・印なし）が 1 つある状態で `epic-dispatch.sh launch 1122 21` を実行する
 - **THEN** 使用中は 0 件で、stdout は `launched 21` である
 
+#### Scenario: 死んだ子の記録は launch の前に止まった印に直り、枠と重なりの相手から外れる（#2167）
+- **WHEN** `status` が `running`・`stop` が空・issue が open の記録の子について、worktree のディレクトリが有り、その下を cwd に持つプロセス（`lsof -a -d cwd`）も tmux のペインも無く、会話ログの最後の活動が `EPIC_DISPATCH_DONE_IDLE_SEC` 秒より前で、子のブランチに open の PR が無く、`origin/<base>...HEAD` の差分も空の状態で、その子と触るファイルが重なる候補を `epic-dispatch.sh launch` に渡す
+- **THEN** `es_modify` の排他の中で `status == "running"` かつ `stop` が空を確かめ直してから記録に `stop: stopped` と `dead: {at, reason}` が書かれ、stderr に `marked <N> stopped (dead child: <根拠>)` が出て、その子は使用中に数えられず、候補は起動する
+
+#### Scenario: 死んだ子でも open の PR か commit 済みの差分があれば重なりの相手に残る
+- **WHEN** 上の死んだ子のブランチに open の PR が有る、または PR は無いが commit 済みの差分が空でない
+- **THEN** 記録は `stop: stopped` に直り使用中に数えられないが、重なる候補は `deferred <N> overlap` のまま（commit 済みの差分で比べ、issue の計画のファイル一覧では比べない）
+
+#### Scenario: 生きている子・読めない情報がある子・done / waiting の子は書き換えない
+- **WHEN** worktree を cwd に持つプロセスか閾値内の会話ログの活動が有る、または lsof・`gh pr list`・会話ログのどれかを読めない、または記録が `done` / `waiting` である
+- **THEN** 記録は書き換わらず、今までどおりの数え方で使用中と重なりの相手に数えられる
+
+#### Scenario: in-use は死んだ子の記録を書き換えない
+- **WHEN** 死んだ子の記録が有る状態で `epic-dispatch.sh in-use` を実行する
+- **THEN** 記録は書き換わらず、一覧にその子が `#<N>(dead)` と出て、使用中には数えられない
+
 ### Requirement: launch は別のリポジトリの子のワークツリーを、子のリポジトリの clone に作る
 
 `launch` は、エピックと別のリポジトリの子（`<owner>/<repo>#<N>` で渡され、小文字にそろえた `<owner>/<repo>` がエピックのリポジトリと違う子）について、子のリポジトリのローカル clone を次の順に探し、見つけた clone にワークツリーを作らなければならない（MUST）。各段で、候補ごとに `git -C <候補> remote get-url origin` を読み、要件「エピックの状態は子ごと 1 ファイルのローカルの記録に置く」の 3 つの形で読んだ小文字の `<owner>/<repo>` が子のリポジトリと一致することを確かめ、一致しない候補は無かったことにして次へ進む（MUST）。
