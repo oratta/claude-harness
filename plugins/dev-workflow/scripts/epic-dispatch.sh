@@ -1206,14 +1206,16 @@ ${OV_DIFF[i]}")"
 # $1 = 親ワークツリー、$2 = 重なりの相手に足すエピックのリポジトリ（空なら足さない。in-use が読むだけのとき）
 # 死んだ子の判定（#2167。<記録の JSON>）。記録に pane / pid は無いので、worktree の下を cwd に持つプロセス（lsof）・
 # tmux のペイン・会話ログの最後の活動（EPIC_DISPATCH_DONE_IDLE_SEC 秒以内）のどれかが有れば生きているとみなす。
-# dc_state に alive / dead / unknown（読めない情報があった）、dead のとき dc_pr（open の PR 有り 1・無し 0）と dc_reason を入れる
+# dc_state に alive / dead / unknown（読めない情報があった）、dead のとき dc_pr（open の PR 有り 1・無し 0）と dc_reason を入れる。
+# lsof が非 0 で終われば出力が部分的でも unknown。会話ログの活動時刻は保存された子 CLI で読み分け（Codex は record_log_json、
+# Claude は last_activity）、時刻が取れなければ unknown。<記録の JSON> <記録のパス>
 dead_child_check() {
-  local rec="$1" wt branch repo out idle now act tdir prs
+  local rec="$1" rf="$2" wt branch repo out idle now act prs log
   dc_state=unknown dc_pr=0 dc_reason=""
   wt="$(printf '%s' "$rec" | jq -r '.worktree // empty')"
   [ -n "$wt" ] && [ -d "$wt" ] || return 0
   command -v lsof >/dev/null 2>&1 || return 0
-  out="$(lsof -a -d cwd -F n 2>/dev/null)"
+  out="$(lsof -a -d cwd -F n 2>/dev/null)" || return 0
   [ -n "$out" ] || return 0
   if printf '%s\n' "$out" | awk -v w="$wt" 'substr($0,1,1)=="n" { p=substr($0,2); if (p==w || index(p, w "/")==1) f=1 } END { exit f?0:1 }'; then
     dc_state=alive; return 0
@@ -1224,13 +1226,16 @@ dead_child_check() {
     fi
   fi
   idle="${EPIC_DISPATCH_DONE_IDLE_SEC:-1800}"; is_num "$idle" || idle=1800
-  tdir="$(transcript_dir "$wt")"
-  if act="$(last_activity "$tdir")"; then
-    now="$(date +%s)"
-    if [ $(( now - ${act%% *} )) -lt "$idle" ]; then dc_state=alive; return 0; fi
-  elif ls "$tdir"/*.jsonl >/dev/null 2>&1; then
-    return 0
+  if [ "$(es_child_cli "$rf")" = codex ]; then
+    log="$(record_log_json "$rf")" || return 0
+    act="$(jq -er '.last_activity_epoch | select(. != null) | floor' <<< "$log" 2>/dev/null)" || return 0
+  else
+    act="$(last_activity "$(transcript_dir "$wt")")" || return 0
+    act="${act%% *}"
   fi
+  is_num "$act" || return 0
+  now="$(date +%s)"
+  if [ $(( now - act )) -lt "$idle" ]; then dc_state=alive; return 0; fi
   branch="$(printf '%s' "$rec" | jq -r '.branch // empty')"; repo="$(printf '%s' "$rec" | jq -r '.repo // empty')"
   prs="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" || return 0
   dc_pr="$(printf '%s' "$prs" | jq -r --arg b "$branch" '[.[]? | select(.headRefName == $b)] | if length > 0 then 1 else 0 end' 2>/dev/null)" \
@@ -1264,10 +1269,12 @@ count_slots_in_use() {
     # 死んだ子（#2167）: launch は止まった印と dead を書き、枠に数えない。in-use は書かずに (dead) と出すだけ
     cdead=""
     if printf '%s' "$rec" | jq -e '.dead != null and (.stop == "stopped" or .stop == "stopped-seen")' >/dev/null 2>&1; then
-      dead_child_check "$rec"
+      dead_child_check "$rec" "$rf"
       if [ "$dc_state" = dead ]; then cdead="dead:$dc_pr"; else cdead="dead:1"; fi
-    elif [ "$cstopped" -eq 0 ] && printf '%s' "$rec" | jq -e '.status == "running" and ((.stop // "") == "")' >/dev/null 2>&1; then
-      dead_child_check "$rec"
+      in_use_list="$in_use_list $clabel(dead)"
+    elif [ "$cstopped" -eq 0 ] && [ "$cst" = open ] && printf '%s' "$rec" | jq -e '.status == "running" and ((.stop // "") == "")' >/dev/null 2>&1; then
+      # 新しく死亡と判定するのは state が open と読めた子だけ（読めない子は下で 1 枠に数える）
+      dead_child_check "$rec" "$rf"
       if [ "$dc_state" = dead ]; then
         if [ "$mode" = write ]; then
           new="$(es_modify "$rf" 'if .status == "running" and ((.stop // "") == "") then .stop = "stopped" | .dead = {at: $now, reason: $r} else empty end' --arg r "$dc_reason")"; rc=$?

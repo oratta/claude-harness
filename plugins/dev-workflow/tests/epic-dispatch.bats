@@ -13673,8 +13673,12 @@ dead_stubs() {
 # 子 <N> の worktree の会話ログに、<秒> 前の活動を 1 行置く
 put_log() {
   local d; d="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$BATS_TEST_TMPDIR/work/issue-$1" | sed 's/[^A-Za-z0-9]/-/g')"
+  local ts
   mkdir -p "$d"
-  printf '{"type":"assistant","timestamp":"%s"}\n' "$(date -u -r $(( $(date +%s) - $2 )) +%Y-%m-%dT%H:%M:%SZ)" > "$d/s.jsonl"
+  # date -u -r <epoch> は GNU date では時刻を作れないので Python で UTC 時刻を作り、失敗したら fixture 作成を失敗させる
+  ts="$(python3 -c 'import datetime,sys,time; print(datetime.datetime.fromtimestamp(time.time()-int(sys.argv[1]), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$2")" || return 1
+  [ -n "$ts" ] || return 1
+  printf '{"type":"assistant","timestamp":"%s"}\n' "$ts" > "$d/s.jsonl"
 }
 
 @test "launch dead child: a dead running record becomes stopped, uses no slot and is not an overlap peer" {
@@ -13752,7 +13756,8 @@ put_log() {
     [ "$(rec_get 11 stop)" = "" ]
     rm -f "$(rec_of 400 12)"
   done
-  ! grep -q 'dead child' "$BATS_TEST_TMPDIR/stderr"
+  run grep -q 'dead child' "$BATS_TEST_TMPDIR/stderr"
+  [ "$status" -eq 1 ]
 }
 
 @test "in-use dead child: the record is not rewritten and the child is shown as dead" {
@@ -13762,4 +13767,46 @@ put_log() {
   [ "$status" -eq 0 ]
   [ "$(rec_get 11 stop)" = "" ]
   case "$output" in *"in use 0: #11(dead)"*) ;; *) false ;; esac
+}
+
+@test "launch dead child: lsof that prints partial output and exits non-zero leaves the record running" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  echo 1 > "$STUB_CFG/lsof_exit"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+}
+
+@test "launch dead child: a child with no readable log activity time is not judged dead" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+  run grep -q 'dead child' "$BATS_TEST_TMPDIR/stderr"
+  [ "$status" -eq 1 ]
+}
+
+@test "launch dead child: a child whose issue state cannot be read is counted, not judged dead" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  gh_seq 11 FAIL
+  run dispatch launch 400 12
+  [ "$(rec_get 11 stop)" = "" ]
+  grep -q 'could not read the state of #11; counting it as in use' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "in-use dead child: a record already marked dead is shown as dead" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  run dispatch launch 400 12
+  [ "$(rec_get 11 stop)" = stopped ]
+  run dispatch in-use
+  [ "$status" -eq 0 ]
+  case "$output" in *"#11(dead)"*) ;; *) false ;; esac
 }
