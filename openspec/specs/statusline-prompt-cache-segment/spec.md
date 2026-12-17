@@ -34,7 +34,7 @@ TBD - created by archiving change statusline-prompt-cache-segment. Update Purpos
 
 #### Scenario: cost limit の線が出るときは、そのうしろに並ぶ
 
-- **WHEN** `context_window.remaining_percentage` が `20`、最後の assistant の入力側トークンの合計が `250000` の会話ログを指す `transcript_path`、`prompt_cache.hit_ratio` が `0.82` の JSON を渡す
+- **WHEN** `context_window.remaining_percentage` が `20`、最後の assistant の入力側トークンの合計が `250000` でその行に `timestamp` が無い会話ログを指す `transcript_path`、`prompt_cache.hit_ratio` が `0.82` の JSON を、`STATUSLINE_RESTART_BREAKEVEN`・`STATUSLINE_RESTART_LINE_TOKENS`・`STATUSLINE_RESTART_LINE_EXPIRED_TOKENS`・`STATUSLINE_PROMPT_CACHE` が未設定で、API 換算コストの区画（`STATUSLINE_API_PACE=0`）と `Session` 区画（`STATUSLINE_SESSION_COST=0`）が出ない条件で渡す
 - **THEN** ANSI エスケープを除いた 2 行目は `Context 20%（cost limit 36%）  │  Cache 82%` である
 
 #### Scenario: 会話ログがあっても Context が無ければ先頭に出る
