@@ -411,6 +411,41 @@ two_models() {
   [ "$(printf '%s\n' "$stderr" | grep -c 'unknown_model')" -eq 1 ]
 }
 
+# API エラーの合成レコード: $1=requestId $2=uuid $3=エラーの印のフィールド（末尾カンマ付き JSON）
+synthetic_rec() {
+  printf '{"type":"assistant",%s"requestId":"%s","uuid":"%s","message":{"model":"<synthetic>","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}\n' \
+    "$3" "$1" "$2"
+}
+
+@test "thresholds: API error records (isApiErrorMessage or error) add no model and no request" {
+  {
+    arec r1 m1 u1 100 0 0 0 '"claude-opus-5-5"'
+    synthetic_rec r2 u2 '"isApiErrorMessage":true,"error":"rate_limit",'
+    synthetic_rec r3 u3 '"isApiErrorMessage":true,'
+    synthetic_rec r4 u4 '"error":"rate_limit",'
+  } | make_agent b1 '{"description":"W for #288"}' "$REPO"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$(j 'd["claude_tokens"]')" = 100 ]
+  [ "$(j 'd["agents"][0]["requests"]')" = 1 ]
+}
+
+@test "thresholds: an API error record sharing a requestId keeps the real request's tokens and model" {
+  {
+    arec r1 m1 u1 100 10 1000 5 '"claude-sonnet-5"'
+    synthetic_rec r1 u2 '"isApiErrorMessage":true,"error":"rate_limit",'
+  } | make_agent b1 '{"description":"W for #288"}' "$REPO"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [ "$(j 'd["claude_tokens"]')" = 1115 ]
+  [ "$(j 'd["agents"][0]["requests"]')" = 1 ]
+  [[ "$stderr" == *"pr-token-budget: unknown_model: claude-sonnet-5"* ]] || false
+  [[ "$stderr" != *"<synthetic>"* ]] || false
+}
+
 @test "thresholds: no counted request uses the fallback value without diagnostics" {
   fixture_codex
   cd "$REPO"
