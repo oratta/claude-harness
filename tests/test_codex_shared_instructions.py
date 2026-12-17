@@ -404,14 +404,19 @@ class Shared(unittest.TestCase):
         (repo/'CLAUDE.md').write_bytes(b'f'*7)
         result = json.loads(self.cli('capacity', '--cwd', repo, '--home', home).stdout)
         self.assertEqual(result['files'], [str(repo/'CLAUDE.md')])
+        (self.root/'x.md').write_bytes(b'z')  # a real file the bad name points at
         (home/'config.toml').write_text('project_doc_fallback_filenames=["../x.md"]\n')
-        self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        result = self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        self.assertIn('simple filenames', result.stderr)
         # Missing real inputs are refused, not measured as zero.
         (home/'config.toml').write_text('')
         (repo/'CLAUDE.md').unlink()
-        self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        result = self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        self.assertIn('実物不在', result.stderr)
+        (repo/'AGENTS.md').write_bytes(b'y'*10)
         (home/'AGENTS.md').unlink()
-        self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        result = self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        self.assertIn('実物不在', result.stderr)
 
     def test_capacity_config_values_preserved_and_unsafe_rejected(self):
         edit = self.m.capacity_config
@@ -428,7 +433,8 @@ class Shared(unittest.TestCase):
             self.assertEqual(edit(same), same)
         for unsafe in (b'project_doc_max_bytes = "big"\n', b'project_doc_max_bytes = 1.5e5\n',
                        b'project_doc_max_bytes = true\n',
-                       b'profiles = {p = {project_doc_max_bytes = 4}}\n', b'not = toml = at all\n'):
+                       b'profiles = {p = {project_doc_max_bytes = 4}}\n', b'not = toml = at all\n',
+                       b's = """\nproject_doc_max_bytes = 5\n"""\n'):
             with self.subTest(unsafe=unsafe):
                 with self.assertRaises(ValueError):
                     edit(unsafe)
@@ -481,7 +487,7 @@ class Shared(unittest.TestCase):
         make('nomark', None)
         make('badlabel', 'Bad Label\n')
         make('emptymark', '')
-        make('slash', 'slash-label\n')
+        make('a/slash', 'slash-label\n')  # a real nested directory
         make('collide-link', 'link-label\n')
         make('collide-file', 'file-label\n')
         make('not-listed', 'unlisted\n')
