@@ -22,7 +22,7 @@
 #   ci-watch.sh next <owner/repo> <PR番号> [--unrelated <チェック名>]... [--after-fix]
 #       PR を取り直して pr-state.sh annotations → observe → decide に通し、decide の出力
 #       {act, next, obs} を 1 行で出し、状態ファイルを .next で置き換える。--after-fix は、fix を受けた
-#       実装者が関係ない失敗と判断して返したときだけ使い、前回の状態の state を wait に置き換えてから
+#       実装者が、cause が real の落ちたチェックのすべてを関係ない失敗だと判断して返したときだけ使い、前回の状態の state を wait に置き換えてから
 #       decide に渡す（同じ状態・同じ HEAD の none がやり直しより先に効くのを避ける）。
 #       gh・pr-state.sh の失敗と読めない状態ファイルでは、状態を書き換えずに非 0
 #
