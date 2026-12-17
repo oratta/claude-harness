@@ -68,6 +68,12 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   [ "$(areas)" = '- app — app/' ]
 }
 
+@test "spec-setup: source files under nested test or doc directories do not make an area (#2057)" {
+  track "$ROOT" notes/docs/examples/guide.py verification/tests/t.py src/a.py
+  "$SCRIPT" "$ROOT"
+  [ "$(areas)" = '- src — src/' ]
+}
+
 @test "spec-setup: existing files are left as they are and not pointed to" {
   track "$ROOT" openspec/specs/foo/spec.md specs/api.md docs/spec.md src/a.py
   ( cd "$ROOT" && shasum openspec/specs/foo/spec.md specs/api.md docs/spec.md src/a.py ) > "$BATS_TEST_TMPDIR/before"
