@@ -358,6 +358,146 @@ class Shared(unittest.TestCase):
             self.sync(option, value, '--codex')
             self.assertTrue((home/'AGENTS.md').read_bytes().startswith(self.m.BEGIN))
 
+    # --- regression guards added for #1889 (tests only; no behaviour change) ---
+
+    def test_fixed_capacity_breakdown_and_resident_inputs(self):
+        manifest = json.loads((ROOT/'tests/fixtures/codex-shared-instructions/manifest.json').read_text())
+        inputs = manifest['inputs']
+        self.assertEqual({(e['source'], e['path']) for e in inputs},
+                         {('personal-rules', 'rules/harness-dev.md'), ('personal-rules', 'rules/machines.md'),
+                          ('home', 'AGENTS.md'), ('flatmate', 'CLAUDE.md'),
+                          ('flatmate', 'workspace/ponta/CLAUDE.md')})
+        expected = len(self.m.generate(ROOT))
+        for e in inputs:
+            expected += e['bytes']
+            if e['source'] == 'personal-rules':
+                expected += len(f"## overlay/claude-harness-oratta/{e['path']}\n\n".encode()) + 2
+        p = self.cli('capacity', '--fixture')
+        result = json.loads(p.stdout)
+        self.assertEqual(result['bytes'], expected)
+        self.assertEqual(result['limit'], self.m.MINIMUM)
+        self.assertLessEqual(expected, self.m.MINIMUM)
+        self.cli('capacity', '--fixture', '--limit', expected)
+        self.cli('capacity', '--fixture', '--limit', expected-1, ok=False)
+
+    def local_capacity(self, config):
+        home, repo = self.capacity_home()
+        (home/'config.toml').write_text(config)
+        (repo/'AGENTS.md').write_bytes(b'y'*10)
+        return home, repo
+
+    def test_local_capacity_config_fallback_and_missing(self):
+        home, repo = self.local_capacity('project_doc_max_bytes=15\n')
+        result = json.loads(self.cli('capacity', '--cwd', repo, '--home', home).stdout)
+        self.assertEqual((result['bytes'], result['limit']), (15, 15))
+        self.assertIn('not session reading evidence', result['kind'])
+        self.assertEqual(result['files'], [str(repo/'AGENTS.md')])
+        (home/'config.toml').write_text('project_doc_max_bytes=14\n')
+        self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        self.cli('capacity', '--cwd', repo, '--home', home, '--limit', 15)
+        # With no limit in the config the Codex default (32768) applies.
+        (home/'config.toml').write_text('model="x"\n')
+        self.assertEqual(json.loads(self.cli('capacity', '--cwd', repo, '--home', home).stdout)['limit'], 32768)
+        # fallback filenames are honoured and must be simple names.
+        (home/'config.toml').write_text('project_doc_fallback_filenames=["CLAUDE.md"]\n')
+        (repo/'AGENTS.md').unlink()
+        (repo/'CLAUDE.md').write_bytes(b'f'*7)
+        result = json.loads(self.cli('capacity', '--cwd', repo, '--home', home).stdout)
+        self.assertEqual(result['files'], [str(repo/'CLAUDE.md')])
+        (home/'config.toml').write_text('project_doc_fallback_filenames=["../x.md"]\n')
+        self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        # Missing real inputs are refused, not measured as zero.
+        (home/'config.toml').write_text('')
+        (repo/'CLAUDE.md').unlink()
+        self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+        (home/'AGENTS.md').unlink()
+        self.cli('capacity', '--cwd', repo, '--home', home, ok=False)
+
+    def test_capacity_config_values_preserved_and_unsafe_rejected(self):
+        edit = self.m.capacity_config
+        minimum = self.m.MINIMUM
+        fresh = edit(b'').decode()
+        self.assertEqual(tomllib.loads(fresh)['project_doc_max_bytes'], minimum)
+        self.assertEqual(tomllib.loads(edit(b'model="x"\n').decode())['project_doc_max_bytes'], minimum)
+        small = edit(b'# keep\nproject_doc_max_bytes = 4096 # note\n[profiles.p]\nproject_doc_max_bytes=1\n').decode()
+        parsed = tomllib.loads(small)
+        self.assertEqual((parsed['project_doc_max_bytes'], parsed['profiles']['p']['project_doc_max_bytes']),
+                         (minimum, minimum))
+        self.assertIn('# keep', small)
+        for same in (b'project_doc_max_bytes=%d\n' % minimum, b'project_doc_max_bytes=262144\n'):
+            self.assertEqual(edit(same), same)
+        for unsafe in (b'project_doc_max_bytes = "big"\n', b'project_doc_max_bytes = 1.5e5\n',
+                       b'project_doc_max_bytes = true\n',
+                       b'profiles = {p = {project_doc_max_bytes = 4}}\n', b'not = toml = at all\n'):
+            with self.subTest(unsafe=unsafe):
+                with self.assertRaises(ValueError):
+                    edit(unsafe)
+
+    def test_home_refusal_names_target_and_leaves_other_homes_untouched(self):
+        good = self.root/'good'; good.mkdir()
+        bad = self.root/'bad'; bad.mkdir()
+        (bad/'AGENTS.override.md').write_text('override')
+        result = self.sync('--codex', '--account-home', f'a={good}', '--account-home', f'b={bad}', ok=False)
+        self.assertIn(str(bad.resolve()), result.stderr)
+        self.assertIn('override', result.stderr)
+        for home in (good, bad, self.root/'.codex', self.root/'current'):
+            self.assertFalse((home/'AGENTS.md').exists(), home)
+            self.assertFalse((home/'config.toml').exists(), home)
+
+    def test_distribution_dedups_real_homes_and_precheck_precedes_pull(self):
+        other = self.root/'registered'; other.mkdir()
+        alias = self.root/'alias'; alias.symlink_to(other, target_is_directory=True)
+        (self.root/'.codex').symlink_to(self.root/'current', target_is_directory=True)
+        (self.root/'current').mkdir()
+        for order in (('--codex', '--no-pull'), ('--no-pull', '--codex')):
+            result = subprocess.run(['sh', str(ROOT/'scripts/sync.sh'), *order,
+                                     '--account-home', f'a={other}', '--account-home', f'b={alias}'],
+                                    env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [l for l in result.stdout.splitlines() if l.startswith('[codex-sync]')]
+            self.assertEqual(sorted(lines), sorted({f'[codex-sync] {self.root/"current"}',
+                                                    f'[codex-sync] {other}'}))
+        # Without --no-pull, a failing pre-check must stop before git or codex is ever called.
+        calls = self.root/'calls'
+        for name in ('git', 'codex'):
+            stub = self.root/'bin'/name
+            stub.write_text('#!/bin/sh\necho called >> "'+str(calls)+'"\nexit 99\n'); stub.chmod(0o755)
+        result = subprocess.run(['sh', str(ROOT/'scripts/sync.sh'), '--codex', '--account-home', 'a=relative'],
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(calls.exists())
+
+    def test_overlay_marker_name_allowlist_and_destination_checks(self):
+        claude = self.root/'.claude'
+        def make(name, label, rule=True):
+            d = claude/'plugins/marketplaces'/name
+            (d/'rules').mkdir(parents=True)
+            if label is not None:
+                (d/'.harness-overlay').write_text(label)
+            if rule:
+                (d/'rules/r.md').write_text(name)
+        make('ok', 'ok-label\n')
+        make('dup', 'ok-label\n')          # names are sorted, so 'dup' wins and 'ok' (same label) is skipped
+        make('nomark', None)
+        make('badlabel', 'Bad Label\n')
+        make('emptymark', '')
+        make('slash', 'slash-label\n')
+        make('collide-link', 'link-label\n')
+        make('collide-file', 'file-label\n')
+        make('not-listed', 'unlisted\n')
+        make('.hidden', 'hidden\n')
+        (claude/'plugins/marketplaces/plain').mkdir()   # directory without a mark
+        dest = claude/'rules/claude-harness'; dest.mkdir(parents=True)
+        (dest/'link-label').symlink_to(self.root)
+        (dest/'file-label').write_text('file')
+        (claude/'harness-overlays').write_text('# comment\n\nok\ndup\nnomark\nbadlabel\nemptymark\n'
+                                               'a/slash\ncollide-link\ncollide-file\n.hidden\nplain\nabsent\n')
+        got = self.m.overlays(claude)
+        self.assertEqual([name for name, _ in got], ['overlay/dup/rules'])
+        self.assertEqual(got[0][1], claude/'plugins/marketplaces/dup/rules')
+        (claude/'harness-overlays').unlink()
+        self.assertEqual(self.m.overlays(claude), [])
+
 
 if __name__ == '__main__':
     unittest.main()
