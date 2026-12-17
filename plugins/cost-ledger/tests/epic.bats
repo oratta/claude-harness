@@ -273,6 +273,14 @@ PY
   [ -n "$a" ] && [ -n "$b" ] && [ "$b" -eq $((a + 1)) ] || { echo "$output"; return 1; }
 }
 
+@test "epic: the footnote does not call a child with its own children interval-only" {  # 子が子を持つと /cost <子の番号> は子 issue 込みになるので、脚注はその場合を外さない
+  grandchild
+  run --separate-stderr cost 10
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *'子を持たない issue では区間だけの額、子を持つ issue では子 issue 込みの額'* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *'（区間だけの額なので'* ]] || { echo "$output"; return 1; }
+}
+
 @test "epic: a cycle stops" {  # #10 の子が #11、#11 の子が #10 → issues は 2 件、GraphQL は 2 回
   logs
   export EPIC_SUBS="10=1 11=1"
