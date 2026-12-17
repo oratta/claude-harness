@@ -44,14 +44,20 @@
 #   既定:      一致した発言ごとに "MATCH: <timestamp> <空白をまとめた本文の全文>"、最後に "MATCHES=<件数>"
 #   --locate:  一致した発言ごとに "MATCH: <timestamp> <uuid> <空白をまとめた本文の全文>"（uuid の無い行は出さず数えない）、
 #              最後に "MATCHES=<件数>"
+# 子のセッション（issue #1848）: 会話ログに 9 の子を起動する指示の行（type:"user" の行か queued_command の行。<command-args>
+#   の形のほか、展開前の生の形として本文の先頭が "/develop"・"/dev-workflow:develop"・"$develop" に続けて "#<数字> （エピック #<数字> の子。" か "<owner>/<repo>#<数字> （エピック #<数字> の子。"
+#   で始まる行）が 1 行でもあれば、そのセッションの端末はエージェントが打ち込める子のセッションとみなし、[A] と、[B] のうち
+#   チャンネルの行でないもの（origin.kind が human か origin の無い行）を数えない（Codex では本人入力を数えない）。
+#   許可した送信者のチャンネルの行だけを数え、その一致が 0 件なら終了コード 2（stderr に理由。端末の行に一致があってもなくても）。
 # 終了コード: 0 = 一致 / 1 = 一致なし /
-#   2 = 引数の不備・不正なセッション ID・空の原文・会話ログなし・python3 なし・空白をまとめると空になる原文・会話ログを読めない・
+#   2 = 子のセッションで数えられる一致なし・引数の不備・不正なセッション ID・空の原文・会話ログなし・python3 なし・空白をまとめると空になる原文・会話ログを読めない・
 #       OWNER_REPLY_CHANNEL_SENDERS に <server>=<ID> の形でない項目がある（空の項目は数えない）
 #   （2 は「確かめられない」。呼び出し側は 1 と同じく通さない側に倒す）
 #
 # 許容の意思は見ない（部分一致なので「許容しない」の一部の「許容」も一致する）。呼び出し側（pr-review-gate 手順 5）が
-# MATCH 行の全文で読む。会話ログの改変と、別セッション方式の親セッションが決まった頭を付けずに子のターミナルに打ち込んだ文
-# （origin.kind が human で残る）は区別できない（spec の守備範囲を参照）。
+# MATCH 行の全文で読む。会話ログの改変と、子を起動する指示の行が無いセッション（主が自分で開いたセッション・常駐エージェント・
+# エピックの親など）に別のエージェントが tmux send-keys などで打ち込んだ文（origin.kind が human で残る）は区別できない
+# （spec の守備範囲を参照）。子を起動する指示の行があるセッションへの打ち込みは、上の子のセッションの扱いで数えない。
 set -euo pipefail
 
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -115,6 +121,13 @@ OUTPUT_PREFIXES = ("<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "
 # 9 つ目の条件（issue #1059）。出どころは冒頭の説明（epic-dispatch.sh の cmd_launch / deliver_reply の prompt=）
 RELAY_PREFIXES = ("主の返事（親エピック #", "親エピック #")
 DISPATCH_ARGS = re.compile(r"<command-args>\s*(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d+\s*（エピック #\d+ の子。")
+# 子のセッションの印（issue #1848）。展開前の生の形（epic-dispatch.sh の prompt= の文字列そのまま。queued_command の prompt や
+# Codex の入力）は /develop・/dev-workflow:develop・$develop に続けて同じ形で始まる
+RAW_DISPATCH = re.compile(r"\s*(?:/(?:dev-workflow:)?develop|\$develop)\s+(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d+\s*（エピック #\d+ の子。")
+
+
+def dispatch_text(text):
+    return bool(DISPATCH_ARGS.search(text) or RAW_DISPATCH.match(text))
 # チャンネル経由の行（issue #1125）。開きタグは Claude Code がチャンネルプラグインの通知の meta から組み立てて本文の先頭に置く
 CHANNEL_OPEN = re.compile(r'<channel((?: [A-Za-z_][A-Za-z0-9_]*="[^"\n]*")*)>\n')
 CHANNEL_ATTR = re.compile(r' ([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"')
@@ -210,10 +223,47 @@ def queued_text(rec):
     return body_ok(prompt)
 
 
+def is_dispatch(rec):
+    """エピックの子を起動する指示の行（type:"user" の行か queued_command の行）なら True（issue #1848）。"""
+    if not isinstance(rec, dict) or rec.get("isSidechain") is True:
+        return False
+    if rec.get("type") == "attachment":
+        att = rec.get("attachment")
+        if not isinstance(att, dict) or att.get("type") != "queued_command":
+            return False
+        prompt = att.get("prompt")
+        return isinstance(prompt, str) and dispatch_text(prompt)
+    if rec.get("type") != "user":
+        return False
+    message = rec.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        texts = [content]
+    elif isinstance(content, list):
+        texts = [item.get("text") for item in content if isinstance(item, dict) and isinstance(item.get("text"), str)]
+        texts.append("\n".join(texts))  # 要素をまたいで書かれた起動の指示も拾う
+    else:
+        return False
+    return any(dispatch_text(text) for text in texts)
+
+
+def codex_child(session):
+    """Codex の rollout に子を起動する入力があれば True（issue #1848）。"""
+    return any(event["kind"] == "input" and isinstance(event.get("text"), str) and bool(RAW_DISPATCH.match(event["text"]))
+               for turn in session["turns"] for event in turn["events"])
+
+
 def owner_text(rec):
-    """主の発言なら本文を、そうでなければ None を返す。"""
+    """主の発言なら (本文, チャンネルの行か) を、そうでなければ (None, False) を返す。"""
     if isinstance(rec, dict) and rec.get("type") == "attachment":
-        return queued_text(rec)
+        return queued_text(rec), False
+    text = owner_text_user(rec)
+    channel = isinstance(rec, dict) and isinstance(rec.get("origin"), dict) and rec["origin"].get("kind") == "channel"
+    return text, channel
+
+
+def owner_text_user(rec):
+    """type:"user" の行が主の発言なら本文を、そうでなければ None を返す。"""
     if not isinstance(rec, dict) or rec.get("type") != "user":
         return None
     if rec.get("isSidechain") is True:
@@ -289,11 +339,23 @@ excerpt = norm(raw_excerpt)
 if not excerpt:
     sys.stderr.write("owner-reply-check: excerpt is blank after normalizing whitespace\n")
     sys.exit(2)
+records = list(read_records(paths))
+# 子のセッション（エージェントが端末に打ち込める）では、端末の入力を主の発言と数えない（issue #1848）
+if codex is not None:
+    try:
+        child = codex_child(session)
+    except (KeyError, TypeError, AttributeError):
+        sys.stderr.write("owner-reply-check: unreadable Codex rollout\n")
+        sys.exit(2)
+else:
+    child = any(is_dispatch(rec) for rec in records)
 matches = 0
 found = []
-for rec in read_records(paths):
-    text = owner_text(rec)
+for rec in records:
+    text, channel = owner_text(rec)
     if text is None:
+        continue
+    if child and (codex is not None or not channel):
         continue
     body = norm(text)
     searchable = map(norm, codex.unquoted(text)) if codex is not None else (body,)
@@ -310,5 +372,10 @@ for rec in read_records(paths):
 for entry in found:
     print(entry)
 print("MATCHES=%d" % matches)
+if child and not matches:
+    sys.stderr.write("owner-reply-check: this is an epic child session (a launch instruction from the parent is in the log); "
+                     "terminal input is not counted as the owner's words because an agent can type into it. "
+                     "Get the owner's reply again as a PR comment.\n")
+    sys.exit(2)
 sys.exit(0 if matches else 1)
 PY
