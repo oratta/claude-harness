@@ -581,5 +581,84 @@ class PlannerTests(unittest.TestCase):
         data['items'].reverse()
         self.assertEqual(self.plan(data), r)
 
+    def test_shared_edit_alone_combines_independent_capabilities(self):
+        # A and B share nothing but the file: capability, experience, read_id and read_scope all differ,
+        # and there is no dependency or minor_of that could put them together.
+        def child(name, experience, access):
+            return item(name, experience=experience, capabilities=[name.lower()],
+                        files=[dict(path='shared.py', access=access, tokens=1000, read_id=name,
+                                    read_scope=f'rev:{name}', source='fixture')])
+        for a, b in [('edit', 'read'), ('read', 'edit'), ('read', 'read')]:
+            with self.subTest(a=a, b=b):
+                r = self.plan(payload(child('A', 'X', a), child('B', 'Y', b)))
+                self.assertEqual([(g['item_ids'], g['merged_from'], g['shared_files']) for g in r['groups']],
+                                 [(['A'], [], []), (['B'], [], [])])
+        g, = self.plan(payload(child('A', 'X', 'edit'), child('B', 'Y', 'edit')))['groups']
+        self.assertEqual(g['item_ids'], ['A', 'B'])
+        self.assertEqual(g['merged_from'], [dict(experience='X', item_ids=['A']),
+                                            dict(experience='Y', item_ids=['B'])])
+        self.assertEqual(g['shared_files'], ['shared.py'])
+
+    def test_read_key_is_scoped_by_repo(self):
+        for key, value in [('tokens', 2000), ('read_scope', 'rev:2-30')]:
+            with self.subTest(key=key):
+                a, b = item(), item('B', repo='other/repo')
+                b['files'] = copy.deepcopy(a['files'])
+                b['files'][0][key] = value
+                r = self.plan(payload(a, b))
+                self.assertEqual([(g['repo'], g['item_ids'], g['F']) for g in r['groups']],
+                                 [('owner/repo', ['A'], 1000),
+                                  ('other/repo', ['B'], 2000 if key == 'tokens' else 1000)])
+                b['repo'] = a['repo']
+                code, result, err = self.run_cli(payload(a, b))
+                self.assertEqual(code, 1)
+                self.assertEqual(result['status'], 'invalid')
+                self.assertIn("conflicting read ('owner/repo', 'A.py', 'planned')", err)
+        # The same output in another repo is not deduplicated against the first one.
+        a, b = item(), item('B', repo='other/repo')
+        b['files'] = copy.deepcopy(a['files'])
+        self.assertEqual([g['F'] for g in self.plan(payload(a, b))['groups']], [1000, 1000])
+
+    def test_source_issues_invalid_urls(self):
+        base = 'https://github.com/example/app/issues/'
+        for value in [[base], [base + '0'], [base + '01'], [base + 'x'], [base + '1/'], [base + '1#c'],
+                      ['http://github.com/example/app/issues/1'], ['https://example.com/example/app/issues/1'],
+                      ['https://github.com/example/app/pull/1'], ['https://github.com/app/issues/1'],
+                      [base + '1', 'bad'], [''], [1], base + '1']:
+            with self.subTest(value=value):
+                code, result, err = self.run_cli(payload(item(source_issues=value)))
+                self.assertEqual(code, 1)
+                self.assertEqual(result['status'], 'invalid')
+                self.assertIn('items[A].source_issues', err)
+
+    def test_source_issues_in_several_items(self):
+        one, two, three = [f'https://github.com/example/app/issues/{n}' for n in (1, 2, 3)]
+        # Within one group the URLs are a sorted union without duplicates.
+        g, = self.plan(payload(item(source_issues=[two, one, two]),
+                               item('B', source_issues=[three, one])))['groups']
+        self.assertEqual(g['source_issues'], [one, two, three])
+        # An issue spread over two groups is reported by each of them.
+        r = self.plan(payload(item(source_issues=[one]), item('B', experience='Y', source_issues=[one, two])))
+        self.assertEqual([(g['item_ids'], g['source_issues']) for g in r['groups']],
+                         [(['A'], [one]), (['B'], [one, two])])
+
+    def test_split_comparison_recounts_the_fixed_part_per_child(self):
+        items = [item(estimated_changed_lines=100), item('B', experience='Y', estimated_changed_lines=200),
+                 item('C', experience='Z', estimated_changed_lines=300)]
+        data = payload(*items)
+        for max_parallel, occupied, available in [(2, 0, 2), (3, 0, 3)]:
+            with self.subTest(available=available):
+                data['worker_slots'].update(max_parallel=max_parallel, occupied=occupied)
+                r = self.plan(data)
+                self.assertEqual(r['worker_slots']['available'], available)
+                self.assertEqual([g['E'] for g in r['groups']], [10065000, 11930000, 13795000])
+                self.assertEqual(r['split_comparison'],
+                                 dict(single_E=19390000, groups_E_total=35790000, difference=16400000))
+                self.assertNotIn('reason', r)
+                self.assertNotIn('reason', r['split_comparison'])
+        # The difference is the fixed part (record_intercept), paid again by each child after the first.
+        cfg = json.loads(CONFIG.read_text())
+        self.assertEqual(r['split_comparison']['difference'], 2 * cfg['record_intercept'])
+
 if __name__ == '__main__':
     unittest.main()
