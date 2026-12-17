@@ -2002,6 +2002,23 @@ plan_case() {
   plan_case yes references/roles/worker/common.md
 }
 
+@test "launch overlap: a placeholder in the running peer's field is read as the peer's own number (#2170)" {
+  make_stub orca
+  put_peer 11
+  local c=plugins/dev-workflow/changes ph
+  for ph in '<番号>' '<N>' '<issue 番号>' '<issue番号>'; do
+    set_files 11 "$c/$ph.md"
+    set_files 12 "$c/11.md"
+    rm -f "$(rec_of 400 12)"
+    run dispatch launch 400 12
+    [ "$output" = "deferred 12 overlap 11=$c/11.md" ] || { echo "$ph: $output"; return 1; }
+    set_files 12 "$c/12.md"
+    rm -f "$(rec_of 400 12)"
+    run dispatch launch 400 12
+    case "$output" in "deferred 12 overlap"*) echo "$ph: $output"; return 1 ;; esac
+  done
+}
+
 @test "launch overlap: a child without the field waits for the other children of its repository" {
   make_stub orca
   put_peer 11
