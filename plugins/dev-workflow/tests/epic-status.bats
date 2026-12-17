@@ -334,3 +334,13 @@ row() { grep -E "^#$1 " <<<"$output"; }
   printf '%s\n' "$line" | grep -qF '処理を終えたら' || return 1
   printf '%s\n' "$line" | grep -qF '全体の状況' || return 1
 }
+
+# #1952: macOS の /bin/bash（3.2）は連想配列を持たない。CI の bash 4 以降では stderr に出ないので宣言も見る
+@test "runs on /bin/bash without associative arrays and prints nothing on stderr" {
+  ! grep -qE '(declare|local|typeset) +-[a-zA-Z]*A' "$SCRIPT" || return 1
+  issue 7 open; issue 8 open; issue 9 open
+  run --separate-stderr /bin/bash "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$(grep -cE '^#(7|8|9) ' <<<"$output")" -eq 3 ]
+}

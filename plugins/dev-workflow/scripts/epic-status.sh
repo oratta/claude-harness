@@ -27,7 +27,8 @@ rc=0
 declare -a failed=()
 
 # --- 子の一覧 ---
-declare -A unreadable=()
+# 添字配列（キーは issue 番号で数字だけ）。macOS の bash 3.2 には連想配列が無い
+declare -a unreadable=()
 nums=""
 dir="$ES_ROOT/$(es_name "$repo" "$epic")"
 for f in "$dir"/*.json; do
