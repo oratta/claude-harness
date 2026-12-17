@@ -38,7 +38,7 @@ READY_PATTERN='\? for shortcuts|\(shift\+tab to cycle\)|manual mode on|^[[:space
 # 許可・選択・信頼の確認画面が出ているときの文字列（grep -E の式）。最下部にこれが出ている間は何も送らない。
 # 実機で確かめた画面（2.1.305）: フォルダの信頼の確認は「Enter to confirm · Esc to cancel」と選択肢の行、許可の確認は
 # 「Do you want to ...?」と番号付きの選択肢の行。版で文言が変わると見逃すので、変わったら送らずに止まる側（READY_PATTERN が当たらない）に倒れる
-DIALOG_PATTERN='Enter to confirm|Esc to cancel|Do you want to |^[[:space:]]*(❯ )?[0-9]+\. (Yes|No)\b'
+DIALOG_PATTERN='Enter to confirm|Enter to select|Esc to cancel|Do you want to |^[[:space:]]*(❯ )?[0-9]+\. (Yes|No)\b'
 # 画面の最下部として読む行数（空行を除いた末尾の行数。入力欄と状態行が入る長さ）
 SCREEN_TAIL_LINES=12
 # ペインの前面がこれらのコマンドなら、Claude Code ではなくシェル（指示を送るとシェルコマンドとして実行される）
@@ -98,6 +98,8 @@ pane_ready() {
   fi
   tail="$(screen_tail "$1")"
   printf '%s\n' "$tail" | grep -Eq -- "$READY_PATTERN" || return 1
+  # bypass の状態行は作業中も出るので、作業中の印があれば入力待ちと見ない
+  ! printf '%s\n' "$tail" | grep -iq -- 'esc to interrupt' || return 1
   ! printf '%s\n' "$tail" | grep -Eq -- "$DIALOG_PATTERN"
 }
 

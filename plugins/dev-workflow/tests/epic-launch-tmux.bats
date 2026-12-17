@@ -445,6 +445,23 @@ screen_default_mode_with_input() {
   [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
 }
 
+@test "start: nothing is typed or confirmed when a bypass footer comes with a selection screen" {
+  printf '%s\n' '  Which one?' '  ❯ first' '    second' '  Enter to select · ↑/↓ to navigate' '  ⏵⏵ bypass permissions on · 1 shell · ← 3 agents' > "$STUB_CFG/screen"
+  run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
+  [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 1 ]
+}
+
+@test "deliver: nothing is sent to a bypass pane that is still working" {
+  put_pane %8 node
+  printf '%s\n' '────────' '❯' '────────' '  ⏵⏵ bypass permissions on · 1 shell · Esc to interrupt' > "$STUB_CFG/screen"
+  run tm deliver "$WT" 0 '/develop #5 の指示' 'cld' '/develop #5'
+  [ "$status" -eq 1 ]
+  [ "$(calls 'tmux send-keys -t %8')" -eq 0 ]
+}
+
 @test "start: the bypass words in the middle of a line do not count as the input prompt" {
   printf '%s\n' '  状態行は ⏵⏵ bypass permissions on になる' > "$STUB_CFG/screen"
   run tm start "$WT" 'cld' '/develop #5' 5
