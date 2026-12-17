@@ -581,6 +581,41 @@ class ForegroundTest(unittest.TestCase):
                 self.assertEqual(result['status'], 'failed')
                 self.assertEqual(result['error_kind'], 'turn_failed: ' + ' '.join(message.splitlines())[:200])
 
+    def assert_failed_turn_kinds(self, cases):
+        for job, turn_error, notified, expected in cases:
+            with self.subTest(job=job):
+                self.config(job, completed_turn={'status': 'failed', 'error': turn_error},
+                            errors=[{'error': error} for error in notified])
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['status'], 'failed')
+                self.assertEqual(result['error_kind'], expected)
+
+    def test_failed_turn_tolerates_non_dict_error_values(self):
+        self.assert_failed_turn_kinds((
+            ('notification-string', None, ['boom'], 'turn_failed'),
+            ('notification-list', None, [['boom']], 'turn_failed'),
+            ('turn-error-string', 'boom', [], 'turn_failed'),
+            ('turn-error-list', ['boom'], [], 'turn_failed'),
+            ('turn-error-string-with-notification', 'boom', [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('later-notification-string', None, [{'message': 'earlier'}, 'boom'], 'turn_failed: earlier'),
+        ))
+
+    def test_failed_turn_keeps_notification_message_when_later_values_have_none(self):
+        self.assert_failed_turn_kinds((
+            ('turn-error-without-message', {'codexErrorInfo': 'other'}, [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('turn-error-non-string-message', {'message': 7}, [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('later-notification-without-message', None, [{'message': 'earlier'}, {}], 'turn_failed: earlier'),
+            ('later-notification-newline-only', None, [{'message': 'earlier'}, {'message': '\n\n'}], 'turn_failed: earlier'),
+        ))
+
+    def test_failed_turn_blank_message_leaves_no_trailing_space(self):
+        self.assert_failed_turn_kinds((
+            ('turn-error-newlines', {'message': '\n\n'}, [], 'turn_failed'),
+            ('notification-newlines', None, [{'message': '\r\n\n'}], 'turn_failed'),
+            ('message-trailing-newlines', {'message': 'boom\n\n'}, [], 'turn_failed: boom'),
+            ('message-space-at-bound', {'message': 'a' * 199 + ' b'}, [], 'turn_failed: ' + 'a' * 199),
+        ))
+
     def test_multiple_finals_are_not_review_evidence(self):
         self.config(items=[{'type':'agentMessage','phase':'final_answer','text':'仕様レビュー: APPROVE'},
                            {'type':'agentMessage','phase':'final_answer','text':'仕様レビュー: REQUEST_CHANGES'}])
