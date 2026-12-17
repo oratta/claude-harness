@@ -236,6 +236,8 @@ if [ "${#RESIDUAL_CLEANUP_GRACE}" -gt 6 ]; then
 fi
 RESIDUAL_CLEANUP_GRACE=$(printf '%s' "$RESIDUAL_CLEANUP_GRACE" | sed 's/^0*//')
 RESIDUAL_CLEANUP_GRACE=${RESIDUAL_CLEANUP_GRACE:-0}
+# 残留が見えないときに bats の終了コードを待ち直す上限（秒）
+RESIDUAL_STATUS_WAIT=5
 
 # bats 本体の実行ファイルがある libexec ディレクトリ（symlink を解決した実パス）。
 # bin/bats は自分の実パスの ../libexec/bats-core から bats・bats-exec-*・bats-format-* を
@@ -292,34 +294,52 @@ residual_pids() { # <pgid>
   done
 }
 
-# pid が、この実行の bats 本体の終了処理 `rm -rf <bats-run ディレクトリ>` か。
-# 親がこのガードの起こした bats 本体（perl から exec したので pid = pgid）であることまで見る。
-# テストが起動したものは、同じコマンド行でも、別の bats の掃除でも、親が違う。
-is_bats_cleanup_rm() { # <pid> <pgid>
-  # 末尾の空白は落とす（macOS の ps は、引数を書き換えたプロセスの行を空白で埋める）
-  rm_cmd=$(ps -ww -o command= -p "$1" 2>/dev/null | sed 's/ *$//')
-  case "$rm_cmd" in "rm -rf "*/bats-run-*) ;; *) return 1 ;; esac
-  case "${rm_cmd##*/bats-run-}" in ""|*[!A-Za-z0-9]*) return 1 ;; esac
-  [ "$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')" = "$2" ]
-}
-
-# 残留を 1 回の列挙で分類する: none（残留なし）/ cleanup（この実行の bats の掃除だけ）/ other。
+# 残留を分類する: none（残留なし）/ cleanup（この実行の bats の掃除だけ）/ other。
+# pid・親 pid・pgid・コマンドを 1 回の ps の一覧から取って分類する。プロセスごとに ps を
+# 呼び分けると、観測のあいだに終わったプロセスで分類が変わる（掃除が none に、本物の残留が
+# 掃除に化ける）ため。掃除は「親がこのガードの起こした bats 本体（perl から exec したので
+# pid = pgid）の `rm -rf <...>/bats-run-<英数字>`」だけ。テストが起動したものは親が違う。
 residual_state() { # <pgid>
+  snapshot=$(ps -ww -A -o pid=,ppid=,pgid=,command= 2>/dev/null)
   state=none
-  for q in $(residual_pids "$1"); do
-    if is_bats_cleanup_rm "$q" "$1"; then
-      state=cleanup
-      continue
+  while read -r _ pp g cmd; do
+    [ "$g" = "$1" ] || continue
+    is_bats_command "$cmd" && continue
+    if [ "$cmd" = cat ]; then
+      # bats-format-* の子 cat は bats 自身の一部（親のコマンドも同じ一覧から引く）
+      pcmd=$(printf '%s\n' "$snapshot" | while read -r a _ _ c; do
+        [ "$a" = "$pp" ] && { printf '%s\n' "$c"; break; }
+      done)
+      if is_bats_command "$pcmd"; then
+        case "$name" in bats-format-*) continue ;; esac
+      fi
     fi
-    # 判定のあいだに終わった掃除は「掃除を見た」に数える
-    if ! kill -0 "$q" 2>/dev/null; then
-      state=cleanup
-      continue
-    fi
+    case "$cmd" in
+      "rm -rf "*/bats-run-*)
+        case "${cmd##*/bats-run-}" in
+          ""|*[!A-Za-z0-9]*) ;;
+          *) if [ "$pp" = "$1" ]; then state=cleanup; continue; fi ;;
+        esac ;;
+    esac
     echo other
     return 0
-  done
+  done <<EOF
+$snapshot
+EOF
   echo "$state"
+}
+
+# 猶予を過ぎたあとの 1 回の判定を wait（掃除を待ち続ける）/ finished（bats が終了コードを書いた）/
+# hang（止まっている）で返す。残留が無ければ、掃除を見ていなくても（観測のあいだに終わった
+# かもしれない）終了コードを短い上限で待ってから決める。本物の残留を見たら待たずに hang。
+judge_after_grace() { # <pgid> <suite が終わってからの秒>
+  if [ "$2" -lt $((RESIDUAL_GRACE + RESIDUAL_CLEANUP_GRACE)) ]; then
+    case $(residual_state "$1") in
+      cleanup) echo wait; return 0 ;;
+      none) wait_status "$RESIDUAL_STATUS_WAIT" ;;
+    esac
+  fi
+  if [ -s "$status_file" ]; then echo finished; else echo hang; fi
 }
 
 # residual_pids を「pid ppid 経過時間 コマンド」で表示する。
@@ -387,7 +407,6 @@ run_bats_guarded() {
 
   hang=0
   suite_gone_since=""
-  cleanup_seen=0
   while [ ! -s "$status_file" ]; do
     sleep 1
     if [ -z "$pgid" ] || pgrep -g "$pgid" -f bats-exec-suite >/dev/null 2>&1; then
@@ -397,20 +416,10 @@ run_bats_guarded() {
     now=$(date +%s)
     [ -n "$suite_gone_since" ] || suite_gone_since=$now
     if [ $((now - suite_gone_since)) -ge "$RESIDUAL_GRACE" ]; then
-      # 残留が bats 自身の掃除だけなら上限まで待つ。掃除を一度も見ていないのに残留が無い場合は待たない
-      if [ $((now - suite_gone_since)) -lt $((RESIDUAL_GRACE + RESIDUAL_CLEANUP_GRACE)) ]; then
-        state=$(residual_state "$pgid")
-        if [ "$state" = cleanup ]; then
-          cleanup_seen=1
-          continue
-        fi
-        if [ "$state" = none ] && [ "$cleanup_seen" -eq 1 ]; then
-          # 掃除は終わった。bats が exit code を書くまで通常の猶予だけ待つ
-          wait_status "$RESIDUAL_GRACE"
-          [ -s "$status_file" ] && break
-        fi
-      fi
-      [ -s "$status_file" ] && break
+      case $(judge_after_grace "$pgid" $((now - suite_gone_since))) in
+        wait) continue ;;
+        finished) break ;;
+      esac
       hang=1
       break
     fi

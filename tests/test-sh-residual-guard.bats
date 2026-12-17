@@ -348,3 +348,59 @@ BATS
   [[ "$output" == *"握ったまま残っています"* ]] || return 1
   [[ "$output" == *"rm -rf "*"/bats-run-"* ]] || return 1
 }
+
+# 判定の関数だけを test.sh から抜き出し、ps をスタブして観測の順を固定する（PR #2201 のレビュー）。
+# スタブの ps は 1 回の一覧（pid ppid pgid command）を返す。プロセスが観測のあいだに
+# 終わった状態を、その一覧の中身で再現する。
+load_judge() {
+  sed -n '/^is_bats_command() {/,/^}/p; /^residual_state() {/,/^}/p; /^judge_after_grace() {/,/^}/p; /^wait_status() {/,/^}/p' \
+    "$ROOT/scripts/test.sh" >"$BATS_TEST_TMPDIR/judge.sh"
+  # shellcheck disable=SC1091
+  . "$BATS_TEST_TMPDIR/judge.sh"
+  RESIDUAL_BATS_LIBEXEC=/fake/libexec/bats-core
+  RESIDUAL_GRACE=1
+  RESIDUAL_CLEANUP_GRACE=60
+  RESIDUAL_STATUS_WAIT=5
+  status_file="$BATS_TEST_TMPDIR/status"
+}
+
+@test "a cleanup rm that ends before it is observed waits for the bats exit code instead of failing" {
+  load_judge
+  # bats 本体（pgid 4242）だけが残り、掃除の rm は ps の一覧を取る前に終わっている
+  ps() { echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"; }
+  ( sleep 1; echo 0 >"$status_file" ) &
+  run judge_after_grace 4242 1
+  wait
+  [ "$output" = finished ]
+}
+
+@test "a real leftover that ends while it is being judged is still a hang" {
+  load_judge
+  # 一覧に載った本物の残留（pid 999999 はもう居ない）は、判定のあいだに終わっても掃除にならない
+  ps() {
+    echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"
+    echo "999999 4300 4242 sleep 100"
+  }
+  run residual_state 4242
+  [ "$output" = other ]
+  run judge_after_grace 4242 1
+  [ "$output" = hang ]
+}
+
+@test "only the bats main process's rm of its run directory counts as the cleanup" {
+  load_judge
+  ps() {
+    echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"
+    echo "4300 4242 4242 rm -rf /tmp/x/bats-run-AbC123"
+    echo "4302 4242 4242 /fake/libexec/bats-core/bats-format-pretty"
+    echo "4301 4302 4242 cat"
+  }
+  run residual_state 4242
+  [ "$output" = cleanup ]
+  ps() {
+    echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"
+    echo "4300 4250 4242 rm -rf /tmp/x/bats-run-AbC123"
+  }
+  run residual_state 4242
+  [ "$output" = other ]
+}
