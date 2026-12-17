@@ -649,54 +649,68 @@ runs_file() {
 
 # ── 同名チェックが複数の run にあるとき、新しい run の結果で判定する（#1595）──────────
 
-# workflow 名つきの Actions のチェック: $1=名前 $2=conclusion（空なら実行中） $3=run $4=job [$5=workflow]
+# Actions のチェック（conclusion が空なら実行中）: $1=名前 $2=conclusion $3=run $4=job
 wf_check() {
-  jq -cn --arg n "$1" --arg c "$2" --arg u "https://github.com/o/r/actions/runs/$3/job/$4" --arg w "${5-CI}" \
-    '{name: $n, workflowName: $w, conclusion: $c, detailsUrl: $u,
+  jq -cn --arg n "$1" --arg c "$2" --arg u "https://github.com/o/r/actions/runs/$3/job/$4" \
+    '{name: $n, workflowName: "CI", conclusion: $c, detailsUrl: $u,
       status: (if $c == "" then "IN_PROGRESS" else "COMPLETED" end)}'
+}
+
+# view（MERGEABLE、チェックは $2）を、run と workflow の対応 $1（"run:workflow" の空白区切り）つきで observe する
+observe_runs_of() {
+  jq -cn --arg p "$1" '[$p | split(" ")[] | select(. != "") | split(":")
+    | {status: "completed", databaseId: (.[0] | tonumber), workflowDatabaseId: (.[1] | tonumber)}]' > "${WORK}/runs.json"
+  observe_of "$(view MERGEABLE "$2" h1)" --runs "${WORK}/runs.json"
 }
 
 @test "observe: an old cancelled or failed run is replaced by a newer successful run of the same check" {
   local c
   for c in CANCELLED FAILURE; do
-    out="$(observe_of "$(view MERGEABLE "[$(wf_check test "$c" 11 77),$(wf_check test SUCCESS 12 78)]" h1)")"
+    out="$(observe_runs_of '11:1 12:1' "[$(wf_check test "$c" 11 77),$(wf_check test SUCCESS 12 78)]")"
     [ "$(jq -r .state <<<"$out")" = ready ]
     [ "$(jq -c .failed <<<"$out")" = '[]' ]
   done
 }
 
 @test "observe: an old failure with a newer run of the same check still running is wait" {
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test CANCELLED 11 77),$(wf_check test '' 12 78)]" h1)")"
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test CANCELLED 11 77),$(wf_check test '' 12 78)]")"
   [ "$(jq -r .state <<<"$out")" = wait ]
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test '' 12 78)]" h1)")"
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test '' 12 78)]")"
   [ "$(jq -r .state <<<"$out")" = wait ]
 }
 
 @test "observe: newness is the run ID, not the order of the rows" {
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test SUCCESS 12 78),$(wf_check test FAILURE 11 77)]" h1)")"
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test SUCCESS 12 78),$(wf_check test FAILURE 11 77)]")"
   [ "$(jq -r .state <<<"$out")" = ready ]
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 100 77),$(wf_check test SUCCESS 99 78)]" h1)")"
+  out="$(observe_runs_of '99:1 100:1' "[$(wf_check test FAILURE 100 77),$(wf_check test SUCCESS 99 78)]")"
   [ "$(jq -c .runs <<<"$out")" = '["100"]' ]
 }
 
 @test "observe: a newer skipped check does not hide an older failure" {
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test SKIPPED 12 78)]" h1)")"
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SKIPPED 12 78)]")"
   [ "$(jq -r .state <<<"$out")" = ci-fail ]
 }
 
-@test "observe: a same-named check of another workflow or another name does not hide a failure" {
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78 Deploy)]" h1)")"
-  [ "$(jq -r .state <<<"$out")" = ci-fail ]
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check lint SUCCESS 12 78)]" h1)")"
+@test "observe: a same-named check of another workflow with the same display name does not hide a failure" {
+  out="$(observe_runs_of '11:1 12:2' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]")"
   [ "$(jq -r .state <<<"$out")" = ci-fail ]
 }
 
-@test "observe: without a workflow name same-named checks are not merged" {
-  out="$(observe_of "$(view MERGEABLE "[$(actions_check test FAILURE 11 77),$(actions_check test SUCCESS 12 78)]" h1)")"
+@test "observe: a check with another name, or one differing only in separators, does not hide a failure" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check lint SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check 'build,linux' FAILURE 11 77),$(wf_check 'build linux' SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: a run whose workflow is unknown is not replaced" {
+  out="$(observe_runs_of '12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]" h1)")"
   [ "$(jq -r .state <<<"$out")" = ci-fail ]
 }
 
 @test "observe: two same-named jobs in the same run are both counted" {
-  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 11 78)]" h1)")"
+  out="$(observe_runs_of '11:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 11 78)]")"
   [ "$(jq -r .state <<<"$out")" = ci-fail ]
 }

@@ -19,8 +19,9 @@
 #       unrelated（--unrelated の名前）→ real の順。retry は ci-fail で、
 #       落ちたチェックがすべて real でなく、すべてに run ID があるときだけ true
 #       同じ workflow の同名のチェックが複数の run にあるときは、run ID が新しい run の行だけを数える
-#       （打ち切られた古い run の行が statusCheckRollup に残るため。新しい run の行が SKIPPED / NEUTRAL
-#       なら置き換えず、workflowName か run ID の無い行は置き換えの対象にしない）。annotations も同じ
+#       （打ち切られた古い run の行が statusCheckRollup に残るため）。workflow は --runs の
+#       workflowDatabaseId で、名前は置き換え前の字で突き合わせる。--runs に無い run の行は置き換えず、
+#       新しい run の行が SKIPPED / NEUTRAL のときも置き換えない
 #   decide [<前回の状態の JSON>]
 #       observe の出力 → {act, next, obs}。act: none / ready / rerun / fix / escalate
 #       状態のキー: state / head / reran_head（やり直した HEAD）/
@@ -60,24 +61,29 @@ def verdict:
   | if IN("SUCCESS","NEUTRAL","SKIPPED") then "ok"
     elif IN("PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED","") then "pending"
     else "fail" end;
-def checks:
+def checks($runs):
+  ([$runs[] | select(.databaseId != null and .workflowDatabaseId != null)
+    | {key: (.databaseId | tostring), value: .workflowDatabaseId}] | from_entries) as $wfs
+  |
   [.statusCheckRollup[]?
    | ((.detailsUrl // .targetUrl // "") | tostring) as $u
-   | { name: ((.name // .context // "?") | tostring | gsub("[\t\n,]"; " ")),
+   | ((.name // .context // "?") | tostring) as $raw
+   | ($u | (capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id) // null) as $run
+   | { name: ($raw | gsub("[\t\n,]"; " ")), raw: $raw,
        v: verdict,
-       run: ($u | (capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id) // null),
+       run: $run,
        job: ($u | (capture("/actions/runs/[0-9]+/job/(?<id>[0-9]+)") | .id) // null),
-       wf: ((.workflowName // "") | tostring),
+       wf: (if $run == null then null else $wfs[$run] end),
        skip: ((.conclusion // "") | tostring | ascii_upcase | IN("NEUTRAL","SKIPPED")) }]
   | . as $all
   | map(select(. as $c
-      | $c.run == null or $c.wf == ""
+      | $c.wf == null
         or (any($all[];
-              .run != null and .wf == $c.wf and .name == $c.name and (.skip | not)
+              .wf == $c.wf and .raw == $c.raw and (.skip | not)
               and (.run | tonumber) > ($c.run | tonumber)) | not))
-    | del(.wf, .skip));
+    | del(.wf, .skip, .raw));
 def observe($hints; $runs; $unrelated):
-  checks as $cs
+  checks($runs) as $cs
   | ($cs | map(select(.v == "fail"))) as $f
   | ($f | map({name, run, job,
                cause: (.job as $j | .name as $n
@@ -163,7 +169,7 @@ cmd_annotations() {
   [ -n "$repo" ] || die "usage: pr-state.sh annotations <owner/repo>"
   view="$(jq -ce 'if type == "object" then . else error("not an object") end' 2>/dev/null)" \
     || die "cannot read gh pr view JSON from stdin"
-  jobs="$(jq -r "$PR_STATE_JQ"' [checks[] | select(.v == "fail" and .job != null) | .job] | unique[]' <<<"$view")"
+  jobs="$(jq -r "$PR_STATE_JQ"' [checks([])[] | select(.v == "fail" and .job != null) | .job] | unique[]' <<<"$view")"
   for job in $jobs; do
     if ! msgs="$(gh api "repos/${repo}/check-runs/${job}/annotations?per_page=100" 2>/dev/null \
                  | jq -ce '[.[] | .message // empty | tostring]' 2>/dev/null)"; then
@@ -180,7 +186,7 @@ cmd_runs() {
   [ -n "$repo" ] || die "usage: pr-state.sh runs <owner/repo>"
   head="$(jq -er 'if type == "object" then .headRefOid // empty else error("not an object") end' 2>/dev/null)" \
     && [ -n "$head" ] || die "cannot read headRefOid from stdin"
-  gh run list --repo "$repo" --commit "$head" --limit 100 --json status 2>/dev/null \
+  gh run list --repo "$repo" --commit "$head" --limit 100 --json status,databaseId,workflowDatabaseId 2>/dev/null \
     | jq -ce 'if type == "array" then . else error("not an array") end' 2>/dev/null \
     || die "cannot list workflow runs for ${head} in ${repo}"
 }
