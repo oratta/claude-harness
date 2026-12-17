@@ -44,7 +44,7 @@ collect() {
   run python3 "$SCRIPT" --transcript "$WORK/log.jsonl" --metadata "$WORK/meta.json"
 }
 assert_result() {
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || return 1
   [[ "$output" != *SECRET_FIXTURE* ]] || return 1
   python3 - "$LLM_LOG_DIR" "$1" "${2-}" <<'PY'
 import json, sys
@@ -55,14 +55,20 @@ r=json.loads(s); assert r['result']==sys.argv[2], r
 if sys.argv[3]: assert sys.argv[3] in r['reasons'], r
 PY
 }
+# A fresh destination per case, so a run that saves nothing cannot pass on an earlier result.
+collect_fresh() {
+  LLM_LOG_DIR="$(mktemp -d "$WORK/results.XXXXXX")"
+  export LLM_LOG_DIR
+  collect
+}
 # unverified with exactly these reason codes (comma separated, in emitted order).
 assert_unverified() {
   assert_result unverified || return 1
   python3 - "$LLM_LOG_DIR" "$1" <<'PY'
 import json, sys
 from pathlib import Path
-p=max(Path(sys.argv[1]).glob('*.json'), key=lambda p:p.stat().st_mtime_ns)
-r=json.loads(p.read_text()); assert r['reasons']==sys.argv[2].split(','), (sys.argv[2], r)
+files=list(Path(sys.argv[1]).glob('*.json')); assert len(files)==1, files
+r=json.loads(files[0].read_text()); assert r['reasons']==sys.argv[2].split(','), (sys.argv[2], r)
 PY
 }
 @test "storage: unset and empty LLM_LOG_DIR stop before creating anything" {
@@ -92,9 +98,10 @@ PY
   cd "$WORK"
   run git rev-parse --show-toplevel
   [ "$status" -ne 0 ]
-  export LLM_LOG_DIR="$ROOT/forbidden-observation"
+  # Under a regular file: even if the rejection regresses, nothing can be written into the repo.
+  export LLM_LOG_DIR="$SCRIPT/forbidden-observation"
   collect
-  [ "$status" -eq 1 ]; [ "$output" = repository-path-forbidden ]; [ ! -e "$LLM_LOG_DIR" ]
+  [ "$status" -eq 1 ]; [ "$output" = repository-path-forbidden ]
   export LLM_LOG_DIR="$WORK/results"
   run python3 "$SCRIPT" --transcript "$SCRIPT" --metadata "$WORK/meta.json"
   [ "$status" -eq 1 ]; [ "$output" = repository-path-forbidden ]
@@ -173,7 +180,7 @@ PY
 }
 @test "idle: 3599 seconds fails, 3600 seconds succeeds, counted from the last request" {
   mutate '{"start_time":"2026-11-20T00:10:00Z","end_time":"2026-11-20T00:59:59Z"}'
-  collect
+  collect_fresh
   assert_unverified idle-too-short
   mutate '{"end_time":"2026-11-20T01:00:00Z"}'
   collect
@@ -201,7 +208,7 @@ PY
     'idle-role-ineligible|{"role":"standalone"}'; do
     cp "$WORK/meta.json" "$WORK/saved"
     mutate "${row#*|}"
-    collect
+    collect_fresh
     assert_unverified "${row%%|*}"
     mv "$WORK/saved" "$WORK/meta.json"
   done
@@ -216,7 +223,7 @@ PY
     'invalid-observation-times,invalid-request-time|{"end_time":"2026-99-20T00:00:00Z"}'; do
     cp "$WORK/meta.json" "$WORK/saved"
     mutate "${row#*|}"
-    collect
+    collect_fresh
     assert_unverified "${row%%|*}"
     mv "$WORK/saved" "$WORK/meta.json"
   done
@@ -226,10 +233,10 @@ PY
   collect
   assert_result observed
   mutate '{"effective_idle":"unknown"}'
-  collect
+  collect_fresh
   assert_unverified effective-config-unconfirmed
   mutate '{"effective_idle":"off","config_method":"disk-only"}'
-  collect
+  collect_fresh
   assert_unverified effective-config-unconfirmed
 }
 @test "normal-compact: separate automatic boundary, notice and SKILL Read evidence" {
@@ -243,14 +250,14 @@ PY
     'automatic-compact-unconfirmed|{"compact_source":"unknown"}'; do
     cp "$WORK/meta.json" "$WORK/saved"
     mutate "${row#*|}"
-    collect
+    collect_fresh
     assert_unverified "${row%%|*}"
     mv "$WORK/saved" "$WORK/meta.json"
   done
 }
 @test "normal-compact: an interval without a boundary stays unverified" {
   mutate '{"kind":"normal-compact","end_line":4,"compact_kind":"automatic","compact_source":"session-observation","hook_notice":"yes","skill_read":"yes"}'
-  collect
+  collect_fresh
   assert_unverified automatic-compact-unconfirmed
 }
 @test "documentation: published metadata and JSONL example collect outside repo" {
