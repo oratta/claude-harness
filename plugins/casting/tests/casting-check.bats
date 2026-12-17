@@ -613,3 +613,46 @@ _pj_fixture() { # $1=出力先ディレクトリ $2=表の前に置く本文（p
   [[ "$output" == *"malformed-row"* ]] || return 1
   [[ "$output" == *'\|'* ]] || return 1
 }
+
+# --- 回帰: front_matter の判定が tail | grep -q の SIGPIPE で落ちない（#2112） ---
+
+@test "front_matter: catalog_version of a long ledger is read 200 times out of 200 under pipefail" {
+  # パイプのバッファ（最大 64KiB）を超える長さにして、書き手が途中で閉じられる条件を毎回作る
+  local file="${BATS_TEST_TMPDIR}/long-ledger.md"
+  { printf '%s\n' '---' 'catalog_version: 1' '---' '' '# 判例台帳' ''
+    awk 'BEGIN { for (i = 1; i <= 5000; i++) print "- 判例の本文の行 " i }'
+  } > "$file"
+  run bash -c '
+    set -euo pipefail
+    src="$(awk "/^front_matter\(\)/ { on = 1 } on { print } on && /^}/ { exit }" "$1")"
+    eval "$src"
+    missing=0
+    for _ in $(seq 200); do
+      [ "$(front_matter "$2")" = "catalog_version: 1" ] || missing=$((missing + 1))
+    done
+    echo "missing=$missing"
+  ' _ "$SCRIPT" "$file"
+  [ "$status" -eq 0 ]
+  [ "$output" = "missing=0" ]
+}
+
+# front_matter の定義だけを取り出して、ファイル $2 を $1（作業ディレクトリ）から読む
+_front_matter_in() {
+  ( cd "$1" || exit 1
+    eval "$(awk '/^front_matter\(\)/ { on = 1 } on { print } on && /^}/ { exit }' "$SCRIPT")"
+    front_matter "$2" < /dev/null )
+}
+
+@test "front_matter: a relative path that looks like an awk assignment is still read as a file" {
+  printf '%s\n' '---' 'catalog_version: 1' 'no closing line' > "${BATS_TEST_TMPDIR}/found=demo"
+  run _front_matter_in "$BATS_TEST_TMPDIR" 'found=demo'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "front_matter: a closing --- on line 2 ends the front matter instead of reading the body" {
+  printf '%s\n' '---' '---' 'catalog_version: 1' 'more' > "${BATS_TEST_TMPDIR}/empty-fm.md"
+  run _front_matter_in "$BATS_TEST_TMPDIR" 'empty-fm.md'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}

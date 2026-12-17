@@ -30,6 +30,7 @@ meta = dict(role='parent', kind='idle', version='2.1.0', plugin_commit='a'*40,
 PY
 }
 teardown() {
+  cd "$BATS_TEST_DIRNAME"
   rm -rf "$WORK"
 }
 mutate() {
@@ -43,7 +44,7 @@ collect() {
   run python3 "$SCRIPT" --transcript "$WORK/log.jsonl" --metadata "$WORK/meta.json"
 }
 assert_result() {
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || return 1
   [[ "$output" != *SECRET_FIXTURE* ]] || return 1
   python3 - "$LLM_LOG_DIR" "$1" "${2-}" <<'PY'
 import json, sys
@@ -52,6 +53,22 @@ p=max(Path(sys.argv[1]).glob('*.json'), key=lambda p:p.stat().st_mtime_ns)
 s=p.read_text(); assert 'SECRET_FIXTURE' not in s
 r=json.loads(s); assert r['result']==sys.argv[2], r
 if sys.argv[3]: assert sys.argv[3] in r['reasons'], r
+PY
+}
+# A fresh destination per case, so a run that saves nothing cannot pass on an earlier result.
+collect_fresh() {
+  LLM_LOG_DIR="$(mktemp -d "$WORK/results.XXXXXX")"
+  export LLM_LOG_DIR
+  collect
+}
+# unverified with exactly these reason codes (comma separated, in emitted order).
+assert_unverified() {
+  assert_result unverified || return 1
+  python3 - "$LLM_LOG_DIR" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+files=list(Path(sys.argv[1]).glob('*.json')); assert len(files)==1, files
+r=json.loads(files[0].read_text()); assert r['reasons']==sys.argv[2].split(','), (sys.argv[2], r)
 PY
 }
 @test "storage: unset and empty LLM_LOG_DIR stop before creating anything" {
@@ -75,6 +92,22 @@ PY
   export LLM_LOG_DIR="$WORK/other/output"
   collect
   [ "$status" -eq 1 ]; [ ! -e "$LLM_LOG_DIR" ]
+}
+@test "storage: from a cwd outside any repo, plugin repo destination and inputs are rejected" {
+  # The cwd check must not be able to produce the rejection: only the plugin repo check can.
+  cd "$WORK"
+  run git rev-parse --show-toplevel
+  [ "$status" -ne 0 ]
+  # Under a regular file: even if the rejection regresses, nothing can be written into the repo.
+  export LLM_LOG_DIR="$SCRIPT/forbidden-observation"
+  collect
+  [ "$status" -eq 1 ]; [ "$output" = repository-path-forbidden ]
+  export LLM_LOG_DIR="$WORK/results"
+  run python3 "$SCRIPT" --transcript "$SCRIPT" --metadata "$WORK/meta.json"
+  [ "$status" -eq 1 ]; [ "$output" = repository-path-forbidden ]
+  run python3 "$SCRIPT" --transcript "$WORK/log.jsonl" --metadata "$SCRIPT"
+  [ "$status" -eq 1 ]; [ "$output" = repository-path-forbidden ]
+  [ ! -e "$LLM_LOG_DIR" ]
 }
 @test "privacy: allowlist, fixed errors, original log unchanged, exclusive new results" {
   cp "$WORK/log.jsonl" "$WORK/original"
@@ -145,29 +178,53 @@ PY
   collect
   assert_result unverified unreadable-transcript
 }
-@test "idle: 3599 seconds fails, 3600 seconds succeeds" {
-  mutate '{"end_time":"2026-11-20T00:59:59Z"}'
-  collect
-  assert_result unverified idle-too-short
+@test "idle: 3599 seconds fails, 3600 seconds succeeds, counted from the last request" {
+  mutate '{"start_time":"2026-11-20T00:10:00Z","end_time":"2026-11-20T00:59:59Z"}'
+  collect_fresh
+  assert_unverified idle-too-short
   mutate '{"end_time":"2026-11-20T01:00:00Z"}'
   collect
   assert_result observed
 }
-@test "idle: every unknown or contrary condition stays unverified" {
-  for patch in '{"sleep":"yes"}' '{"sleep":"unknown"}' '{"extra_requests":"yes"}' '{"extra_requests":"unknown"}' '{"compact_kind":"manual"}' '{"compact_kind":"automatic"}' '{"compact_kind":"unknown"}' '{"effective_idle":"on"}' '{"effective_idle":"unknown"}' '{"config_method":"unknown"}' '{"threshold_source":"unknown"}' '{"idle_threshold":null}' '{"last_request_source":"unknown"}' '{"last_request_time":null}' '{"version":null}' '{"plugin_commit":null}' '{"role":"standalone"}'; do
+@test "idle: every unknown or contrary condition stays unverified for its own reason" {
+  for row in \
+    'sleep-unconfirmed|{"sleep":"yes"}' \
+    'sleep-unconfirmed|{"sleep":"unknown"}' \
+    'extra-requests-unconfirmed|{"extra_requests":"yes"}' \
+    'extra-requests-unconfirmed|{"extra_requests":"unknown"}' \
+    'compact-mixed-or-unknown|{"compact_kind":"manual"}' \
+    'compact-mixed-or-unknown|{"compact_kind":"automatic"}' \
+    'compact-mixed-or-unknown|{"compact_kind":"unknown"}' \
+    'effective-off-unconfirmed|{"effective_idle":"on"}' \
+    'effective-off-unconfirmed|{"effective_idle":"unknown"}' \
+    'effective-off-unconfirmed|{"config_method":"unknown"}' \
+    'effective-off-unconfirmed|{"config_method":"disk-only"}' \
+    'threshold-unconfirmed|{"threshold_source":"unknown"}' \
+    'threshold-unconfirmed|{"idle_threshold":null}' \
+    'request-source-unknown|{"last_request_source":"unknown"}' \
+    'invalid-request-time|{"last_request_time":null}' \
+    'missing-version|{"version":null}' \
+    'missing-plugin-commit|{"plugin_commit":null}' \
+    'idle-role-ineligible|{"role":"standalone"}'; do
     cp "$WORK/meta.json" "$WORK/saved"
-    mutate "$patch"
-    collect
-    assert_result unverified
+    mutate "${row#*|}"
+    collect_fresh
+    assert_unverified "${row%%|*}"
     mv "$WORK/saved" "$WORK/meta.json"
   done
 }
-@test "interval: inconsistent positions and times stay unverified" {
-  for patch in '{"start_line":5,"end_line":2}' '{"start_line":null}' '{"start_time":"2026-11-20T02:00:00Z"}' '{"last_request_time":"2026-11-20T00:00:01Z"}' '{"start_time":null}' '{"end_time":"2026-99-20T00:00:00Z"}'; do
+@test "interval: inconsistent positions and times stay unverified for their own reasons" {
+  for row in \
+    'invalid-line-range|{"start_line":5,"end_line":2}' \
+    'invalid-line-range|{"start_line":null}' \
+    'invalid-observation-times,invalid-request-time|{"start_time":"2026-11-20T02:00:00Z"}' \
+    'invalid-request-time|{"last_request_time":"2026-11-20T00:00:01Z"}' \
+    'invalid-observation-times,invalid-request-time|{"start_time":null}' \
+    'invalid-observation-times,invalid-request-time|{"end_time":"2026-99-20T00:00:00Z"}'; do
     cp "$WORK/meta.json" "$WORK/saved"
-    mutate "$patch"
-    collect
-    assert_result unverified
+    mutate "${row#*|}"
+    collect_fresh
+    assert_unverified "${row%%|*}"
     mv "$WORK/saved" "$WORK/meta.json"
   done
 }
@@ -176,20 +233,32 @@ PY
   collect
   assert_result observed
   mutate '{"effective_idle":"unknown"}'
-  collect
-  assert_result unverified
+  collect_fresh
+  assert_unverified effective-config-unconfirmed
+  mutate '{"effective_idle":"off","config_method":"disk-only"}'
+  collect_fresh
+  assert_unverified effective-config-unconfirmed
 }
 @test "normal-compact: separate automatic boundary, notice and SKILL Read evidence" {
   mutate '{"kind":"normal-compact","end_line":5,"compact_kind":"automatic","compact_source":"session-observation","hook_notice":"yes","skill_read":"yes"}'
   collect
   assert_result observed
-  for patch in '{"compact_kind":"manual"}' '{"hook_notice":"not-performed"}' '{"skill_read":"unknown"}' '{"compact_source":"unknown"}'; do
+  for row in \
+    'automatic-compact-unconfirmed|{"compact_kind":"manual"}' \
+    'hook-notice-unconfirmed|{"hook_notice":"not-performed"}' \
+    'skill-read-unconfirmed|{"skill_read":"unknown"}' \
+    'automatic-compact-unconfirmed|{"compact_source":"unknown"}'; do
     cp "$WORK/meta.json" "$WORK/saved"
-    mutate "$patch"
-    collect
-    assert_result unverified
+    mutate "${row#*|}"
+    collect_fresh
+    assert_unverified "${row%%|*}"
     mv "$WORK/saved" "$WORK/meta.json"
   done
+}
+@test "normal-compact: an interval without a boundary stays unverified" {
+  mutate '{"kind":"normal-compact","end_line":4,"compact_kind":"automatic","compact_source":"session-observation","hook_notice":"yes","skill_read":"yes"}'
+  collect_fresh
+  assert_unverified automatic-compact-unconfirmed
 }
 @test "documentation: published metadata and JSONL example collect outside repo" {
   python3 - "$ROOT/plugins/dev-workflow/skills/develop/references/idle-compaction-observation.md" "$WORK" <<'PY'
@@ -201,6 +270,48 @@ for lang, name in [('json','meta.json'), ('jsonl','log.jsonl')]:
 PY
   collect
   assert_result observed
+}
+@test "idle: an empty interval stays unverified" {
+  mutate '{"end_line":2}'
+  collect
+  assert_result unverified empty-interval
+}
+@test "normal-compact: start context is auxiliary and may be unmeasurable" {
+  mutate '{"kind":"normal-compact","start_line":0,"end_line":1,"compact_kind":"automatic","compact_source":"session-observation","hook_notice":"yes","skill_read":"yes"}'
+  collect
+  assert_result observed
+  python3 -c 'import json,sys,glob; r=json.load(open(glob.glob(sys.argv[1]+"/*.json")[0])); assert r["context_tokens"] is None and r["boundary_count"]==1 and r["reasons"]==[], r' "$LLM_LOG_DIR"
+}
+@test "auxiliary: child argument does not decide, effective value does" {
+  mutate '{"role":"child","child_idle_argument":"on"}'
+  collect
+  assert_result observed
+  mutate '{"child_idle_argument":"off","effective_idle":"unknown"}'
+  collect
+  assert_result unverified effective-off-unconfirmed
+}
+@test "auxiliary: missing parent declarations do not block a confirmed config" {
+  mutate '{"kind":"config","parent_before":"unknown","parent_after":"unknown","parent_application":"unknown"}'
+  collect
+  assert_result observed
+  mutate '{"parent_before":"on","parent_after":"off","parent_application":"live","effective_idle":"unknown"}'
+  collect
+  assert_result unverified effective-config-unconfirmed
+}
+@test "failures: deeply nested metadata JSON uses the fixed error" {
+  python3 -c 'import sys; open(sys.argv[1],"w").write("["*1000000+"]"*1000000)' "$WORK/meta.json"
+  collect
+  [ "$status" -eq 1 ]
+  [ "$output" = unreadable-metadata ]
+}
+@test "failures: deeply nested transcript JSON is an invalid transcript" {
+  head -n 2 "$WORK/log.jsonl" > "$WORK/deep.jsonl"
+  python3 -c 'print("["*1000000+"]"*1000000)' >> "$WORK/deep.jsonl"
+  mv "$WORK/deep.jsonl" "$WORK/log.jsonl"
+  mutate '{"end_line":3}'
+  collect
+  assert_result unverified invalid-transcript
+  [[ "$output" != *Traceback* ]] || return 1
 }
 @test "failures: missing metadata, bad arguments and unsavable destination use fixed errors" {
   run python3 "$SCRIPT" --transcript "$WORK/SECRET_FIXTURE" --metadata "$WORK/SECRET_FIXTURE"

@@ -17,6 +17,8 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-develop.py'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
+from git_isolate import setUpModule  # noqa: E402,F401
 spec = importlib.util.spec_from_file_location('develop', SCRIPT)
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -63,7 +65,7 @@ class RequestFixture:
         environ.start()
         self.addCleanup(environ.stop)
         for key in ('CLAUDE_ACCOUNTS_FILE', 'USAGE_SESSIONS_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR',
-                    'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
+                    'DEVELOP_SPARE_PACE_MULTIPLIER'):
             os.environ.pop(key, None)
 
     def write_profile(self, account):
@@ -86,21 +88,21 @@ class RequestFixture:
         with patch.object(sys, 'argv', args):
             return m.main()
 
-    def call_profile(self, profile, *, phase='implement', profile_file=None, out=None):
+    def call_profile(self, profile, *extra, phase='implement', profile_file=None, out=None):
         target = out or self.out
         args = [str(SCRIPT), 'request', '--phase', phase, '--input', str(self.input),
                 '--cwd', str(self.cwd), '--profile', profile,
                 '--account-home', 'current=' + str(self.home),
-                '--account-home', 'mapped=' + str(self.home), '--out', str(target)]
+                '--account-home', 'mapped=' + str(self.home), '--out', str(target), *extra]
         if profile_file:
             args.extend(['--profile-file', str(profile_file)])
         with patch.object(sys, 'argv', args):
             return m.main()
 
-    def call_automatic(self, *, phase='implement', accounts=('a', 'b'), out=None):
+    def call_automatic(self, *extra, phase='implement', accounts=('a', 'b'), out=None):
         target = out or self.out
         args = [str(SCRIPT), 'request', '--phase', phase, '--input', str(self.input),
-                '--cwd', str(self.cwd), '--out', str(target)]
+                '--cwd', str(self.cwd), '--out', str(target), *extra]
         for account in accounts:
             home = self.root / ('codex-' + account)
             home.mkdir(exist_ok=True)
@@ -163,6 +165,283 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 self.assertEqual(result['head'], subprocess.check_output(
                     ['git', '-C', str(self.cwd), 'rev-parse', 'HEAD'], text=True).strip())
                 self.assertFalse(self.out.exists())
+
+    # The caller classifies temporary writes; the resolver never inspects test bodies.
+    EXCEPTIONS = {'visual-check': 'implement',
+                  'carryover-judge': 'decider', 'no-point-check': 'decider'}
+
+    def test_temp_write_review_is_normal_review_even_without_claude(self):
+        for profile in ('codex-standard', 'codex-economy', 'custom', 'hybrid-standard'):
+            for extra in ((), ('--pre-class', 'contract')):
+                with self.subTest(profile=profile, extra=extra), patch('shutil.which', return_value=None):
+                    kwargs = dict(phase='review', profile_file=self.profile_file if profile == 'custom' else None)
+                    normal = self.call_profile(profile, '--coordinator', 'claude', *extra, **kwargs)
+                    self.out.unlink(missing_ok=True)
+                    compat = self.call_profile(profile, '--coordinator', 'claude', '--request-kind',
+                                               'temp-write-review', *extra, **kwargs)
+                    for key in ('status', 'role', 'executor', 'model', 'effort', 'account'):
+                        self.assertEqual(compat.get(key), normal.get(key), key)
+                    self.assertEqual(compat['status'], 'agent-required' if profile == 'hybrid-standard' else 'request-written')
+                    self.out.unlink(missing_ok=True)
+        for kind in ('normal', 'temp-write-review'):
+            args = [str(SCRIPT), 'request', '--phase', 'review', '--input', str(self.input),
+                    '--cwd', str(self.cwd), '--model', 'legacy-model', '--account', 'mapped',
+                    '--account-home', 'mapped='+str(self.home), '--request-kind', kind,
+                    '--out', str(self.out)]
+            with patch.object(sys, 'argv', args), patch('shutil.which', return_value=None):
+                result = m.main()
+            self.assertEqual(result['status'], 'request-written')
+            self.out.unlink()
+
+    # The judge lines replace a worker's: the judge reads only REQUEST and must always answer
+    # in one of the three first-line forms, never `blocked` or `不足:`.
+    JUDGE_LINES = (
+        'Judge only from the inputs given in REQUEST; do not read more files from the repository or the plugin.',
+        'If the inputs are not enough, do not return `blocked` or `不足:`; make the first line the `判断できない` form.',
+    )
+    JUDGE_RETURNS = {
+        'carryover-judge': 'The first line of the result must be exactly one of `引き継ぎ判定: (同じ|変わった|判断できない)`; write the reason from the second line on.',
+        'no-point-check': 'The first line of the result must be exactly one of `判定: (論点なし|論点あり|判断できない)`; write the reason from the second line on.',
+    }
+    REPLACED_LINES = (
+        'Read references/develop-operations.md and references/develop-providers/codex.md at that same root.',
+        'Read references/develop-operations.md and references/develop-providers/claude.md at that same root.',
+        'If required verification/permissions/tools are unavailable return blocked with evidence.',
+        'Return a concise result with phase, artifacts, test commands and exit codes, review verdict where',
+        'return needs-reviewer/needs-decider with the exact request; the coordinator dispatches a fresh thread.',
+        'Canonical operation names resolve through references/develop-operations.md and the host mapping.',
+        "References below retain quality criteria; Claude model names/escalation are not Codex model selection.",
+        'Phase labels select role instructions, not an alternate workflow or mandatory sequence.',
+    )
+
+    def assert_judge_prompt(self, prompt, kind):
+        sources = re.findall(r'^CANONICAL SOURCE (\S+) sha256=', prompt, re.M)
+        self.assertEqual(sources, [])
+        lines = prompt.splitlines()
+        for line in self.JUDGE_LINES + (self.JUDGE_RETURNS[kind],):
+            self.assertIn(line, lines)
+        for other, line in self.JUDGE_RETURNS.items():
+            if other != kind:
+                self.assertNotIn(line, lines)
+        for absent in self.REPLACED_LINES:
+            self.assertNotIn(absent, lines)
+        for absent in (m.WRITER_TRANSPORT, m.PR_REVIEW_TRANSPORT, m.SCREEN_CHECK_TRANSPORT,
+                       'agents/decider.md', 'return-declaration.md', 'develop-operations.md',
+                       'Scratch files'):
+            self.assertNotIn(absent, prompt)
+        self.assertIn(m.READER_TRANSPORT, prompt)
+
+    def test_all_codex_judges_write_a_codex_decider_request(self):
+        # #2123: a Claude-free configuration runs the two judges on its decider entry's Codex,
+        # read-only, at their own upper tier (the entry's cap is for writers).
+        upper = m.load_tier_map()['executors']['codex']['上位']
+        for profile in ('codex-standard', 'codex-economy', 'custom'):
+            for kind in ('carryover-judge', 'no-point-check'):
+                for coordinator, which in (('claude', '/fixture/claude'), ('cli', None)):
+                    with self.subTest(profile=profile, kind=kind, coordinator=coordinator), \
+                            patch('shutil.which', return_value=which):
+                        result = self.call_profile(profile, '--request-kind', kind,
+                                                   '--coordinator', coordinator, phase='decider',
+                                                   profile_file=(self.profile_file if profile == 'custom' else None))
+                        entry = result['execution_config']['roles']['decider']
+                        self.assertEqual((result['status'], result['role'], result['executor'],
+                                          result['account'], result['effort']),
+                                         ('request-written', 'decider', 'codex', entry['account'],
+                                          entry['effort']))
+                        self.assertEqual((result['requested_tier'], result['executed_tier'],
+                                          result['tier_cap'], result['model']),
+                                         ('上位', '上位', None, upper))
+                        self.assertEqual(result['selection']['reason'], 'explicit-profile')
+                        request = json.loads(self.out.read_text())
+                        self.assertEqual((request['role'], request['account'], request['model']),
+                                         ('decider', entry['account'], upper))
+                        self.assertNotIn('request_kind', request)
+                        self.assertEqual(worker_module.ROLES[request['role']], 'read-only')
+                        self.assert_judge_prompt(request['prompt'], kind)
+                        self.out.unlink()
+
+    def test_legacy_judges_run_on_codex_with_the_given_model(self):
+        for kind in ('carryover-judge', 'no-point-check'):
+            with self.subTest(kind=kind):
+                args = [str(SCRIPT), 'request', '--phase', 'decider', '--input', str(self.input),
+                        '--cwd', str(self.cwd), '--model', 'legacy-model', '--account', 'mapped',
+                        '--account-home', 'mapped=' + str(self.home), '--request-kind', kind,
+                        '--out', str(self.out)]
+                with patch.object(sys, 'argv', args), patch('shutil.which', return_value=None):
+                    result = m.main()
+                self.assertEqual((result['status'], result['role'], result['executor'],
+                                  result['account'], result['model']),
+                                 ('request-written', 'decider', 'codex', 'mapped', 'legacy-model'))
+                request = json.loads(self.out.read_text())
+                self.assertEqual(request['role'], 'decider')
+                self.assertNotIn('request_kind', request)
+                self.assert_judge_prompt(request['prompt'], kind)
+                self.out.unlink()
+
+    def test_automatic_codex_standard_judges_run_on_codex(self):
+        selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
+                     'reason': 'only-codex-likely-spare',
+                     'claude': {'account': None, 'margin': -5, 'fetched_at': None},
+                     'codex': {'account': 'a', 'margin': 30, 'fetched_at': 2_000_000}}
+        for kind in ('carryover-judge', 'no-point-check'):
+            with self.subTest(kind=kind), \
+                    patch.object(m, 'automatic_selection', return_value=('codex-standard', selection)):
+                result = self.call_automatic('--request-kind', kind, phase='decider', accounts=('a',))
+                self.assertEqual((result['status'], result['role'], result['executor'],
+                                  result['account']),
+                                 ('request-written', 'decider', 'codex', 'a'))
+                self.assertEqual(result['selection'], selection)
+                request = json.loads(self.out.read_text())
+                self.assertEqual(request['role'], 'decider')
+                self.assert_judge_prompt(request['prompt'], kind)
+                self.out.unlink()
+
+    def test_judges_in_a_claude_configuration_stay_claude_deciders(self):
+        # The decider entry of claude-write-codex-review is Codex, but the judges stay Claude.
+        for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
+            for kind in ('carryover-judge', 'no-point-check'):
+                with self.subTest(profile=profile, kind=kind):
+                    result = self.call_profile(profile, '--request-kind', kind, phase='decider')
+                    self.assertEqual((result['status'], result['role'], result['executor'],
+                                      result['account'], result['model']),
+                                     ('agent-required', 'decider', 'claude', 'current', 'opus'))
+                    self.assertFalse(self.out.exists())
+                with self.subTest(profile=profile, kind=kind, cli='missing'), \
+                        patch('shutil.which', return_value=None):
+                    result = self.call_profile(profile, '--request-kind', kind,
+                                               '--coordinator', 'cli', phase='decider')
+                    self.assertEqual(result['status'], 'blocked')
+                    self.assertIn('claude CLI is unavailable', result['error'])
+                    self.assertFalse(self.out.exists())
+
+    def assert_screen_checker_prompt(self, prompt):
+        sources = re.findall(r'^CANONICAL SOURCE (\S+) sha256=', prompt, re.M)
+        self.assertEqual(sources, ['skills/develop/references/roles/screen-checker.md',
+                                   'references/develop-operations.md'])
+        for absent in (m.WRITER_TRANSPORT, m.READER_TRANSPORT, m.PR_REVIEW_TRANSPORT,
+                       'return blocked', 'Return a concise result with phase', 'Scratch files'):
+            self.assertNotIn(absent, prompt)
+        self.assertIn(m.SCREEN_CHECK_TRANSPORT, prompt)
+        for value in ('画面確認結果: (合格|不合格|実行不能)', '画面確認結果: 実行不能',
+                      'outside the cwd', 'never write to GitHub, push, or commit'):
+            self.assertIn(value, prompt)
+
+    def test_all_codex_visual_check_writes_a_codex_screen_checker_request(self):
+        for profile in ('codex-standard', 'codex-economy', 'custom'):
+            for coordinator, which in (('claude', '/fixture/claude'), ('cli', None)):
+                with self.subTest(profile=profile, coordinator=coordinator), \
+                        patch('shutil.which', return_value=which):
+                    result = self.call_profile(profile, '--request-kind', 'visual-check',
+                                               '--coordinator', coordinator, phase='implement',
+                                               profile_file=(self.profile_file if profile == 'custom' else None))
+                    entry = result['execution_config']['roles']['implement']
+                    self.assertEqual((result['status'], result['role'], result['executor'],
+                                      result['account'], result['effort']),
+                                     ('request-written', 'implement', 'codex', entry['account'],
+                                      entry['effort']))
+                    self.assertEqual((result['requested_tier'], result['executed_tier'],
+                                      result['tier_cap'], result['model']),
+                                     ('中位', '中位', None, 'sol'))
+                    request = json.loads(self.out.read_text())
+                    self.assertEqual((request['role'], request['account'], request['model'],
+                                      request['request_kind']),
+                                     ('implement', entry['account'], 'sol', 'visual-check'))
+                    self.assert_screen_checker_prompt(request['prompt'])
+                    self.out.unlink()
+
+    def test_legacy_visual_check_runs_on_codex_with_the_given_model(self):
+        args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
+                '--cwd', str(self.cwd), '--model', 'legacy-model', '--account', 'mapped',
+                '--account-home', 'mapped=' + str(self.home), '--request-kind', 'visual-check',
+                '--out', str(self.out)]
+        with patch.object(sys, 'argv', args), patch('shutil.which', return_value=None):
+            result = m.main()
+        self.assertEqual((result['status'], result['executor'], result['account'], result['model']),
+                         ('request-written', 'codex', 'mapped', 'legacy-model'))
+        self.assertIsNone(result['tier'])
+        self.assertIsNone(result['tier_cap'])
+        request = json.loads(self.out.read_text())
+        self.assertEqual(request['request_kind'], 'visual-check')
+        self.assert_screen_checker_prompt(request['prompt'])
+
+    def test_automatic_codex_standard_visual_check_runs_on_codex(self):
+        selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
+                     'reason': 'only-codex-likely-spare',
+                     'claude': {'account': None, 'margin': -5, 'fetched_at': None},
+                     'codex': {'account': 'a', 'margin': 30, 'fetched_at': 2_000_000}}
+        with patch.object(m, 'automatic_selection', return_value=('codex-standard', selection)):
+            result = self.call_automatic('--request-kind', 'visual-check', accounts=('a',))
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('request-written', 'codex', 'a'))
+        request = json.loads(self.out.read_text())
+        self.assertEqual(request['request_kind'], 'visual-check')
+        self.assert_screen_checker_prompt(request['prompt'])
+
+    def test_visual_check_in_a_claude_configuration_needs_claude(self):
+        for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
+            with self.subTest(profile=profile), patch('shutil.which', return_value=None):
+                result = self.call_profile(profile, '--request-kind', 'visual-check',
+                                           '--coordinator', 'cli')
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIn('claude CLI is unavailable', result['error'])
+                self.assertFalse(self.out.exists())
+
+    def test_exceptions_keep_the_claude_route_when_the_configuration_allows_it(self):
+        for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
+            for kind, phase in self.EXCEPTIONS.items():
+                with self.subTest(profile=profile, kind=kind):
+                    result = self.call_profile(profile, '--request-kind', kind, phase=phase)
+                    self.assertEqual((result['status'], result['executor'], result['account']),
+                                     ('agent-required', 'claude', 'current'))
+                    self.assertEqual(result['request_kind'], kind)
+                    self.assertFalse(self.out.exists())
+
+    def test_exception_roles_and_models_preserve_launch_contract(self):
+        expected = {'visual-check': ('implement', '中位', 'sonnet'),
+                    'carryover-judge': ('decider', '上位', 'opus'),
+                    'no-point-check': ('decider', '上位', 'opus')}
+        for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
+            for kind, phase in self.EXCEPTIONS.items():
+                for classification in ((), ('--pre-class', 'sacred'),
+                                       ('--pre-class', 'contract'), ('--design-judgment',)):
+                    with self.subTest(profile=profile, kind=kind, classification=classification):
+                        result = self.call_profile(profile, '--request-kind', kind,
+                                                   *classification, phase=phase)
+                        role, tier, model = expected[kind]
+                        self.assertEqual((result['role'], result['requested_tier'],
+                                          result['executed_tier'], result['model']),
+                                         (role, tier, tier, model))
+                        self.assertFalse(self.out.exists())
+
+    def test_normal_read_only_review_continues_on_codex(self):
+        result = self.call_profile('codex-standard', phase='review')
+        self.assertEqual(result['status'], 'request-written')
+        request = json.loads(self.out.read_text())
+        self.assertEqual(request['role'], 'impl-review')
+        self.assertEqual(request['codex_home'], str(self.home))
+
+    def test_cli_missing_does_not_rewrite_explicit_profiles_or_probe_usage(self):
+        with patch.object(m, 'automatic_selection', side_effect=AssertionError('auto selection')), \
+                patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}):
+            # Stub PATH deterministically even if the host has installed claude in /usr/bin.
+            with patch('shutil.which', return_value=None):
+                result = self.call_profile('hybrid-standard', '--coordinator', 'cli', phase='review')
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIn('claude', result['error'])
+                self.assertEqual(result['execution_config']['profile'], 'hybrid-standard')
+                self.assertFalse(self.out.exists())
+                result = self.call_profile('codex-standard', '--coordinator', 'cli', phase='review')
+                self.assertEqual(result['status'], 'request-written')
+                self.assertEqual(result['selection']['reason'], 'explicit-profile')
+                self.out.unlink()
+                for kind, phase in self.EXCEPTIONS.items():
+                    result = self.call_profile('codex-standard', '--coordinator', 'cli',
+                                               '--request-kind', kind, phase=phase)
+                    # A Claude-free configuration runs the visual check (#2122) and the two
+                    # judges (#2123) on Codex.
+                    self.assertEqual(result['status'], 'request-written')
+                    self.assertTrue(self.out.exists())
+                    self.out.unlink()
 
     def test_every_phase_role_is_one_the_worker_accepts(self):
         self.assertLessEqual({role for role, _ in m.PHASES.values()}, set(worker_module.ROLES))
@@ -333,7 +612,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
     def test_automatic_claude_default_comes_from_the_same_profile(self):
         selection = {'selection_mode': 'automatic', 'configuration': 'claude-default',
-                     'reason': 'no-provider-has-headroom',
+                     'reason': 'codex-headroom-unavailable',
                      'claude': {'account': None, 'margin': -5, 'fetched_at': None},
                      'codex': {'account': None, 'margin': None, 'fetched_at': None}}
         with patch.object(m, 'automatic_selection', return_value=('claude-default', selection)):
@@ -378,9 +657,9 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             self.assertEqual(m.tier_model(executor, models[model])['model'], model)
 
 
-    def snapshot(self, margin, *, now=2_000_000, age=0, minutes=None):
-        reset = now + 302400
-        used = 50 - margin
+    def snapshot(self, margin, *, now=2_000_000, age=0, minutes=None, elapsed=50):
+        reset = now + (100 - elapsed) * 6048
+        used = elapsed - margin
         value = {'fetched_at': now - age, 'weekly_all_pct': used,
                  'weekly_resets_epoch': reset}
         if minutes is not None:
@@ -388,114 +667,226 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 {'minutes': minutes, 'used_percent': used, 'reset_at': reset}]}
         return value
 
-    def test_selection_table_and_zero_boundary(self):
-        cases = [
-            (20, 5, 'claude-write-codex-review'),
-            (20, -5, 'claude-default'),
-            (-5, 5, 'codex-standard'),
-            (-5, -5, 'claude-default'),
-            (0, 0, 'claude-write-codex-review'),
-        ]
-        for claude, codex, expected in cases:
-            with self.subTest(claude=claude, codex=codex):
-                selected, reason = m.select_configuration(claude, codex)
-                self.assertEqual(selected, expected)
-                self.assertIsInstance(reason, str)
+    def test_cli_missing_selects_only_codex_at_zero_and_above(self):
+        for claude in (20, -5, None):
+            for codex in (0, 5, 10, 20):
+                with self.subTest(claude=claude, codex=codex), \
+                        patch.object(m, '_run_usage_probe'), \
+                        patch.object(m, 'claude_usage_evidence', return_value={
+                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000,
+                            'weekly_reset_at': 2_302_400, 'used_pct': 50 - claude if claude is not None else None}), \
+                        patch.object(m.time, 'time', return_value=2_000_000), \
+                        patch.object(m, 'read_codex_usages', return_value={
+                            'a': self.snapshot(-10, minutes=10080),
+                            'b': self.snapshot(codex, minutes=10080)}), \
+                        patch('shutil.which', return_value=None):
+                    result = self.call_automatic('--coordinator', 'cli', phase='gate')
+                    self.assertEqual(result['executor'], 'codex')
+                    self.assertEqual(result['selection']['configuration'], 'codex-standard')
+                    self.assertEqual(result['selection']['reason'], 'claude-cli-unavailable')
+                    self.assertEqual(result['account'], 'b')
+                    self.assertTrue(all(entry['executor'] == 'codex' and entry['account'] == 'b'
+                                        for entry in result['execution_config']['roles'].values()))
+                    self.out.unlink()
 
-    def test_selection_table_with_the_threshold(self):
-        # issue #1677: Codex at or above the threshold (default 10) wins whatever Claude has.
-        new = ('codex-standard', 'codex-headroom-meets-threshold')
-        cases = [
-            ((6.9, 65.3), new),
-            ((-5, 65.3), new),
-            ((None, 65.3), new),
-            ((6.9, 10), new),
-            ((6.9, 9.99), ('claude-write-codex-review', 'both-providers-have-headroom')),
-            ((6.9, 5), ('claude-write-codex-review', 'both-providers-have-headroom')),
-            ((-5, 5), ('codex-standard', 'only-codex-has-headroom')),
-            ((6.9, -1), ('claude-default', 'only-claude-has-headroom')),
-            ((6.9, None), ('claude-default', 'only-claude-has-headroom')),
-            ((-5, None), ('claude-default', 'no-provider-has-headroom')),
-        ]
-        for (claude, codex), expected in cases:
-            with self.subTest(claude=claude, codex=codex):
-                self.assertEqual(m.select_configuration(claude, codex), expected)
-        self.assertNotEqual(m.select_configuration(6.9, 65.3)[1], 'both-providers-have-headroom')
-        for claude, codex in ((6.9, 65.3), (-5, 5), (6.9, 5), (None, None)):
-            with self.subTest(off=(claude, codex)):
-                self.assertEqual(m.select_configuration(claude, codex, codex_enabled=False),
-                                 ('claude-default', 'codex-off'))
+    def test_cli_missing_and_unusable_codex_stops_before_writing_or_launching(self):
+        for case in ('negative', 'missing', 'unregistered', 'off'):
+            self.write_registry({'enabled': case != 'off'})
+            self.table.write_text('{}')
+            usages = {'a': self.snapshot(-1, minutes=10080)} if case == 'negative' else {}
+            with self.subTest(case=case), patch.object(m, '_run_usage_probe'), \
+                    patch.object(m, 'claude_usage_evidence', return_value={
+                        'account': 'default', 'margin': 20, 'fetched_at': 2_000_000}), \
+                    patch.object(m.time, 'time', return_value=2_000_000), \
+                    patch.object(m, 'read_codex_usages', return_value=usages) as read, \
+                    patch('shutil.which', return_value=None), \
+                    patch.object(m, 'write') as write, patch.object(m, 'prompt') as prompt:
+                with self.assertRaisesRegex(RuntimeError, 'claude.*' + {
+                        'negative': 'negative', 'missing': 'missing',
+                        'unregistered': 'registered', 'off': 'off'}[case]):
+                    extra = ('--account-home-file', str(self.table)) if case == 'unregistered' else ()
+                    self.call_automatic('--coordinator', 'cli', *extra, accounts=(
+                        () if case == 'unregistered' else ('a',)))
+                if case in ('unregistered', 'off'):
+                    read.assert_not_called()
+                write.assert_not_called()
+                prompt.assert_not_called()
+                self.assertFalse(self.out.exists())
 
-    def test_threshold_argument_moves_the_boundary(self):
-        self.assertEqual(m.select_configuration(6.9, 20, threshold=30),
-                         ('claude-write-codex-review', 'both-providers-have-headroom'))
-        self.assertEqual(m.select_configuration(6.9, 30, threshold=30),
-                         ('codex-standard', 'codex-headroom-meets-threshold'))
-        self.assertEqual(m.select_configuration(6.9, 0, threshold=0),
-                         ('codex-standard', 'codex-headroom-meets-threshold'))
+    def test_claude_agent_and_available_cli_use_the_weekly_selection_table(self):
+        for coordinator, executable in (('claude', None), ('cli', '/fixture/claude')):
+            for claude, codex, configuration, reason in (
+                    (10, 5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (20, -5, 'claude-default', 'only-claude-likely-spare'),
+                    (-5, 20, 'codex-standard', 'only-codex-likely-spare'),
+                    (-5, 5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (5, -5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (-5, -5, 'claude-write-codex-review', 'providers-have-same-spare-outlook'),
+                    (None, -5, 'codex-standard', 'claude-headroom-unavailable'),
+                    (None, None, 'claude-default', 'codex-headroom-unavailable')):
+                with self.subTest(coordinator=coordinator, claude=claude, codex=codex), \
+                        patch.object(m, '_run_usage_probe'), \
+                        patch.object(m, 'claude_usage_evidence', return_value={
+                            'account': 'default', 'margin': claude, 'fetched_at': 2_000_000,
+                            'weekly_reset_at': 2_302_400, 'used_pct': 50 - claude if claude is not None else None}), \
+                        patch.object(m.time, 'time', return_value=2_000_000), \
+                        patch.object(m, 'read_codex_usages', return_value=(
+                            {} if codex is None else {'a': self.snapshot(codex, minutes=10080)})), \
+                        patch('shutil.which', return_value=executable):
+                    result = self.call_automatic('--coordinator', coordinator, accounts=('a',))
+                    self.assertEqual((result['selection']['configuration'], result['selection']['reason']),
+                                     (configuration, reason))
+                    self.out.unlink(missing_ok=True)
 
-    def test_threshold_setting_is_read_from_the_environment(self):
-        for raw, expected in ((None, 10), ('', 10), ('  ', 10), ('30', 30), ('0', 0),
-                              ('100', 100), ('12.5', 12.5)):
-            with self.subTest(raw=raw), patch.dict(os.environ, {}, clear=False):
-                os.environ.pop('DEVELOP_ALL_CODEX_MIN_MARGIN_PCT', None)
-                if raw is not None:
-                    os.environ['DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'] = raw
-                self.assertEqual(m.all_codex_threshold(), expected)
-        for raw in ('abc', '-1', '-0.5', '101', 'nan', 'inf'):
-            with self.subTest(raw=raw), \
-                    patch.dict(os.environ, {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': raw}, clear=False):
-                with self.assertRaisesRegex(RuntimeError, 'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
-                    m.all_codex_threshold()
+    def test_cli_unavailable_and_exception_blocks_have_json_and_exit_2(self):
+        # Real subprocesses exercise PATH/executable detection and the public exit contract.
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir()
+        (bin_dir / 'git').symlink_to(subprocess.check_output(
+            ['/usr/bin/which', 'git'], text=True).strip())
+        fake = bin_dir / 'claude'
+        fake.write_text('#!/bin/sh\nexit 99\n')  # deliberately not executable
+        self.write_registry({'enabled': False})
+        with patch.dict(os.environ, {'PATH': str(bin_dir)}):
+            result = self.run_script('--coordinator', 'cli',
+                                     '--account-home', 'current=' + str(self.home))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual(document['status'], 'blocked')
+        self.assertIn('claude', document['error'])
+        self.assertIn('off', document['error'])
+        self.assertFalse(self.out.exists())
 
-    def test_threshold_setting_changes_the_automatic_selection(self):
+    def test_multiplier_changes_the_weekly_boundary(self):
         now = 2_000_000
-        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(6.9, now=now)})
-        usages = {'a': self.snapshot(20, now=now, minutes=10080)}
-        for raw, expected in ((None, ('codex-standard', 'codex-headroom-meets-threshold')),
-                              ('30', ('claude-write-codex-review', 'both-providers-have-headroom'))):
-            env = {'USAGE_SNAPSHOT': str(snapshot_path)}
-            if raw is not None:
-                env['DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'] = raw
-            with self.subTest(raw=raw), patch.dict(os.environ, env, clear=False), \
+        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(15, now=now)})
+        usages = {'a': self.snapshot(5, now=now, minutes=10080)}
+        cases = (
+            (None, ('claude-default', 'only-claude-likely-spare')),
+            ('', ('claude-default', 'only-claude-likely-spare')),
+            ('  ', ('claude-default', 'only-claude-likely-spare')),
+            ('1.4', ('claude-write-codex-review', 'providers-have-same-spare-outlook')),
+            ('1', ('claude-write-codex-review', 'providers-have-same-spare-outlook')),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw), patch.dict(os.environ, {
+                    'USAGE_SNAPSHOT': str(snapshot_path),
+                    'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': 'invalid'}, clear=False), \
                     patch.object(m, '_run_usage_probe'), \
                     patch.object(m, 'read_codex_usages', return_value=usages):
+                if raw is not None:
+                    os.environ['DEVELOP_SPARE_PACE_MULTIPLIER'] = raw
                 selected, evidence = m.automatic_selection({'a': '/a'}, now)
-            self.assertEqual((selected, evidence['reason']), expected)
+                self.assertEqual((selected, evidence['reason']), expected)
 
-    def test_invalid_threshold_setting_blocks_automatic_selection(self):
+    def test_exact_weekly_boundary_selects_codex(self):
+        now = 2_000_000
+        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(5, now=now)})
+        usages = {'a': {'fetched_at': now, 'windows': [
+            {'minutes': 10080, 'used_percent': 69, 'reset_at': now + 20_832},
+        ]}}
+        with patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': '9',
+                                     'USAGE_SNAPSHOT': str(snapshot_path)}), \
+                patch.object(m, '_run_usage_probe'), \
+                patch.object(m.time, 'time', return_value=now), \
+                patch.object(m, 'read_codex_usages', return_value=usages):
+            result = self.call_automatic(accounts=('a',))
+        self.assertEqual(result['selection']['configuration'], 'codex-standard')
+        self.assertEqual(result['selection']['reason'], 'only-codex-likely-spare')
+        self.assertEqual(result['executor'], 'codex')
+        self.assertTrue(self.out.exists())
+
+    def review_at_unit_pace(self, claude, codex, *, claude_available=True):
+        now = 2_000_000
+        claude_seconds, claude_used = claude
+        codex_seconds, codex_used = codex
+        self.write_registry({'enabled': True})
+        snapshot_path = self.write_claude_snapshot({'default': {
+            'fetched_at': now, 'weekly_all_pct': claude_used,
+            'weekly_resets_epoch': now + claude_seconds,
+        }})
+        usages = {'a': {'fetched_at': now, 'windows': [
+            {'minutes': 10080, 'used_percent': codex_used, 'reset_at': now + codex_seconds},
+        ]}}
+        with patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': '1',
+                                     'USAGE_SNAPSHOT': str(snapshot_path)}), \
+                patch.object(m, '_run_usage_probe'), \
+                patch.object(m.time, 'time', return_value=now), \
+                patch.object(m, 'read_codex_usages', return_value=usages), \
+                patch('shutil.which', return_value='/fixture/claude' if claude_available else None):
+            return self.call_automatic('--coordinator', 'cli', phase='review', accounts=('a',))
+
+    def test_unit_pace_includes_zero_codex_margin(self):
+        result = self.review_at_unit_pace((302_400, 45), (562_464, 7))
+        self.assertEqual(result['selection']['configuration'], 'claude-write-codex-review')
+        self.assertEqual(result['selection']['reason'], 'providers-have-same-spare-outlook')
+        self.assertEqual(result['executor'], 'codex')
+
+    def test_unit_pace_includes_zero_claude_margin(self):
+        result = self.review_at_unit_pace((562_464, 7), (302_400, 45))
+        self.assertEqual(result['selection']['configuration'], 'claude-write-codex-review')
+        self.assertEqual(result['selection']['reason'], 'providers-have-same-spare-outlook')
+        self.assertEqual(result['executor'], 'codex')
+
+    def test_unit_pace_includes_zero_codex_margin_when_claude_cli_is_missing(self):
+        result = self.review_at_unit_pace((302_400, 45), (562_464, 7), claude_available=False)
+        self.assertEqual(result['selection']['configuration'], 'codex-standard')
+        self.assertEqual(result['selection']['reason'], 'claude-cli-unavailable')
+        self.assertEqual(result['executor'], 'codex')
+
+    def test_unit_pace_excludes_negative_codex_margin(self):
+        result = self.review_at_unit_pace((302_400, 45), (562_465, 7))
+        self.assertLess(result['selection']['codex']['margin'], 0)
+        self.assertEqual(result['selection']['configuration'], 'claude-default')
+        self.assertEqual(result['selection']['reason'], 'only-claude-likely-spare')
+        self.assertEqual(result['executor'], 'claude')
+
+    def test_invalid_multiplier_setting_blocks_automatic_selection(self):
         now = 2_000_000
         snapshot_path = self.write_claude_snapshot({'default': self.snapshot(6.9, now=now)})
         usages = {'a': self.snapshot(45, now=now, minutes=10080)}
-        for raw in ('abc', '-1', '101', 'nan'):
+        for raw in ('abc', '-1', '0.99', 'nan', 'inf'):
             with self.subTest(raw=raw), \
-                    patch.dict(os.environ, {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': raw,
+                    patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': raw,
                                             'USAGE_SNAPSHOT': str(snapshot_path)}, clear=False), \
                     patch.object(m, '_run_usage_probe'), \
                     patch.object(m, 'read_codex_usages', return_value=usages):
-                with self.assertRaisesRegex(RuntimeError, 'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'):
+                with self.assertRaisesRegex(RuntimeError, 'DEVELOP_SPARE_PACE_MULTIPLIER'):
                     self.call_automatic(accounts=('a',))
                 self.assertFalse(self.out.exists())
 
-    def test_invalid_threshold_setting_exits_2_with_blocked(self):
-        env = dict(os.environ) | {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': 'abc',
-                                  'USAGE_SNAPSHOT': str(self.root / 'absent-snapshot.json')}
+    def test_invalid_multiplier_setting_exits_2_with_blocked(self):
         home = self.root / 'codex-a'
         home.mkdir(exist_ok=True)
-        done = subprocess.run([sys.executable, str(SCRIPT), 'request', '--phase', 'implement',
-                               '--input', str(self.input), '--cwd', str(self.cwd),
-                               '--account-home', 'a=' + str(home), '--out', str(self.out)],
-                              env=env, capture_output=True, text=True, timeout=120)
-        self.assertEqual(done.returncode, 2, done.stderr)
-        result = json.loads(done.stdout)
-        self.assertEqual(result['status'], 'blocked')
-        self.assertIn('DEVELOP_ALL_CODEX_MIN_MARGIN_PCT', result['error'])
-        self.assertFalse(self.out.exists())
+        for raw in ('abc', '0.99999999999999999'):
+            with self.subTest(raw=raw):
+                env = dict(os.environ) | {
+                    'DEVELOP_SPARE_PACE_MULTIPLIER': raw,
+                    'USAGE_SNAPSHOT': str(self.root / 'absent-snapshot.json'),
+                }
+                done = subprocess.run([sys.executable, str(SCRIPT), 'request', '--phase', 'implement',
+                                       '--input', str(self.input), '--cwd', str(self.cwd),
+                                       '--account-home', 'a=' + str(home), '--out', str(self.out)],
+                                      env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                result = json.loads(done.stdout)
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIn('DEVELOP_SPARE_PACE_MULTIPLIER', result['error'])
+                self.assertFalse(self.out.exists())
 
-    def test_explicit_profile_ignores_an_invalid_threshold_setting(self):
-        with patch.dict(os.environ, {'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT': 'abc'}, clear=False):
-            result = self.call_profile('codex-standard')
-        self.assertEqual(result['status'], 'request-written')
+    def test_explicit_gate_ignores_an_invalid_multiplier(self):
+        self.write_profile('mapped')
+        with patch.dict(os.environ, {'DEVELOP_SPARE_PACE_MULTIPLIER': 'abc'}), \
+                patch.object(m, 'automatic_selection', side_effect=AssertionError('read')):
+            builtin = self.call_profile('codex-standard', phase='gate')
+            custom = self.call_profile('custom', phase='gate', profile_file=self.profile_file)
+            legacy = self.run_script('--phase', 'gate', '--account', 'current', '--model', 'sol',
+                                     '--account-home', 'current=' + str(self.home))
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        for result, account in ((builtin, 'current'), (custom, 'mapped'),
+                                (json.loads(legacy.stdout), 'current')):
+            self.assertEqual((result['status'], result['executor'], result['account']),
+                             ('request-written', 'codex', account))
 
     def write_claude_snapshot(self, accounts, active='default'):
         path = self.root / 'claude-snapshot.json'
@@ -634,11 +1025,13 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
         def claude_rows(at, path=None):
             self.assertEqual((at, Path(path)), (now, snapshot_path))
-            return [{'account': 'default', 'status': 'ok', 'margin': 12.345, 'observed_at': now - 7}]
+            return [{'account': 'default', 'status': 'ok', 'margin': 12.345, 'used_pct': 37.655,
+                     'weekly_reset_at': now + 302400, 'observed_at': now - 7}]
 
         def codex_row(account, cache, at):
             self.assertEqual(account, 'a')
-            return {'account': account, 'status': 'ok', 'margin': 6.789,
+            return {'account': account, 'status': 'ok', 'margin': 6.789, 'used_pct': 43.211,
+                    'weekly_reset_at': now + 302400,
                     'observed_at': cache['fetched_at']}
 
         with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot_path)}, clear=False), \
@@ -709,14 +1102,15 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
                 '--cwd', str(self.cwd), '--out', str(target)]
         selection = {'selection_mode': 'automatic', 'configuration': 'claude-default',
-                     'reason': 'only-claude-has-headroom',
+                     'reason': 'codex-headroom-unavailable',
                      'claude': {'account': 'active', 'margin': 10, 'fetched_at': 2_000_000},
                      'codex': {'account': None, 'margin': None, 'fetched_at': None}}
         with patch.dict(os.environ, {'CODEX_HOME': str(self.home)}, clear=False), \
                 patch.object(m, 'automatic_selection', return_value=('claude-default', selection)) as automatic, \
                 patch.object(sys, 'argv', args):
             m.main()
-        automatic.assert_called_once_with({'current': str(self.home)})
+        automatic.assert_called_once_with(
+            {'current': str(self.home)}, claude_available=True)
 
     def test_automatic_request_without_table_leaves_codex_missing_when_default_home_absent(self):
         absent_home = self.root / 'home-without-codex'
@@ -725,7 +1119,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
                 '--cwd', str(self.cwd), '--out', str(target)]
         selection = {'selection_mode': 'automatic', 'configuration': 'claude-default',
-                     'reason': 'no-provider-has-headroom',
+                     'reason': 'codex-headroom-unavailable',
                      'claude': {'account': None, 'margin': None, 'fetched_at': None},
                      'codex': {'account': None, 'margin': None, 'fetched_at': None}}
         with patch.dict(os.environ, {}, clear=True), \
@@ -733,7 +1127,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 patch.object(m, 'automatic_selection', return_value=('claude-default', selection)) as automatic, \
                 patch.object(sys, 'argv', args):
             result = m.main()
-        automatic.assert_called_once_with({})
+        automatic.assert_called_once_with({}, claude_available=True)
         self.assertIsNone(result['selection']['codex']['margin'])
 
     def test_explicit_profile_without_table_does_not_use_default_codex_home(self):
@@ -773,6 +1167,16 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 preserved = m.read_codex_usages(homes, str(config), now + 200)
             self.assertEqual(preserved['a']['fetched_at'], now)
             self.assertEqual(preserved['b']['fetched_at'], now)
+            # Even an old cache fetched in the same second cannot prove this attempt succeeded.
+            for failure in (RuntimeError('offline'), TimeoutError('timeout'),
+                            RuntimeError('Codex server identity mismatch')):
+                with patch.object(m, 'probe_codex_account', side_effect=failure):
+                    strict = m.read_codex_usages(homes, str(config), now, require_fresh=True)
+                self.assertEqual(strict, {'a': None, 'b': None})
+            with patch.object(m, 'probe_codex_account', return_value=result):
+                strict = m.read_codex_usages(homes, str(config), now + 300, require_fresh=True)
+            self.assertEqual(strict['a']['fetched_at'], now + 300)
+
 
     def _reset_credit_cache(self, limits_extra):
         # One home whose app-server answers account/read and account/rateLimits/read; the
@@ -871,13 +1275,13 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
 
     def test_automatic_profile_is_validated_after_representative_account_binding(self):
         selection = {'selection_mode': 'automatic', 'configuration': 'codex-standard',
-                     'reason': 'only-codex-has-headroom',
+                     'reason': 'only-codex-likely-spare',
                      'claude': {'account': None, 'margin': -5, 'fetched_at': None},
                      'codex': {'account': 'a', 'margin': 30, 'fetched_at': 2_000_000}}
         with patch.object(m, 'automatic_selection', return_value=('codex-standard', selection)):
             result = self.call_automatic(accounts=('a',))
         self.assertEqual((result['status'], result['account'], result['selection']['reason']),
-                         ('request-written', 'a', 'only-codex-has-headroom'))
+                         ('request-written', 'a', 'only-codex-likely-spare'))
         self.assertTrue(all(entry['account'] == 'a'
                             for entry in result['execution_config']['roles'].values()))
 
@@ -893,7 +1297,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             selected, evidence = m.automatic_selection({}, now)
         probe.assert_called_once_with(snapshot_path)
         self.assertEqual(selected, 'claude-default')
-        self.assertEqual(evidence['reason'], 'only-claude-has-headroom')
+        self.assertEqual(evidence['reason'], 'codex-headroom-unavailable')
 
     def test_usage_probe_timeout_covers_a_slow_codex_fetch(self):
         # headroom's --refresh-codex inside the probe: 3 requests of RPC_TIMEOUT each, 2 to stop
@@ -987,37 +1391,49 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         now = 2_000_000
         snapshot_path = self.root / 'acceptance-snapshot.json'
         cases = [
-            ('both-headroom', 20, 5, 0, 'claude-write-codex-review',
-             'both-providers-have-headroom', 'claude', 'current'),
-            ('codex-meets-threshold', 6.9, 45, 0, 'codex-standard',
-             'codex-headroom-meets-threshold', 'codex', 'a'),
-            ('codex-meets-threshold-claude-blocked', -5, 45, 0, 'codex-standard',
-             'codex-headroom-meets-threshold', 'codex', 'a'),
-            ('codex-blocked', 20, -5, 0, 'claude-default',
-             'only-claude-has-headroom', 'claude', 'current'),
-            ('claude-blocked', -5, 5, 0, 'codex-standard',
-             'only-codex-has-headroom', 'codex', 'a'),
-            ('both-blocked', -5, -5, 0, 'claude-default',
-             'no-provider-has-headroom', 'claude', 'current'),
-            ('age-300', -5, 5, 300, 'codex-standard',
-             'only-codex-has-headroom', 'codex', 'a'),
-            ('age-301', -5, 5, 301, 'codex-standard',
-             'only-codex-has-headroom', 'codex', 'a'),
-            ('age-one-day', 20, -5, 86400, 'claude-default',
-             'only-claude-has-headroom', 'claude', 'current'),
-            ('missing', None, None, 0, 'claude-default',
-             'no-provider-has-headroom', 'claude', 'current'),
+            ('both-spare', (65, 15), (88, 62), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('codex-spare', (50, 43), (80, 15), 0, 'codex-standard', 'only-codex-likely-spare'),
+            ('near-reset', (50, 45), (98, 93), 0, 'codex-standard', 'only-codex-likely-spare'),
+            ('claude-spare', (65, 15), (50, 45), 0, 'claude-default', 'only-claude-likely-spare'),
+            ('neither-spare', (50, 45), (50, 45), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('claude-negative', (50, 55), (50, 45), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('codex-slightly-negative', (50, 45), (50, 55), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('boundary', (50, 35), (50, 45), 0, 'claude-default', 'only-claude-likely-spare'),
+            ('codex-negative', (50, 30), (50, 55), 0, 'claude-default',
+             'only-claude-likely-spare'),
+            ('claude-negative-codex-spare', (50, 55), (50, 30), 0, 'codex-standard',
+             'only-codex-likely-spare'),
+            ('both-negative', (50, 55), (50, 55), 0, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('age-300', (50, 55), (50, 45), 300, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('age-301', (50, 55), (50, 45), 301, 'claude-write-codex-review',
+             'providers-have-same-spare-outlook'),
+            ('age-one-day', (50, 30), (50, 55), 86400, 'claude-default',
+             'only-claude-likely-spare'),
+            ('claude-missing', None, (50, 50), 0, 'codex-standard', 'claude-headroom-unavailable'),
+            ('claude-missing-codex-negative', None, (50, 55), 0, 'codex-standard',
+             'claude-headroom-unavailable'),
+            ('both-missing', None, None, 0, 'claude-default', 'codex-headroom-unavailable'),
         ]
-        for label, claude_margin, codex_margin, age, configuration, reason, executor, account in cases:
+        for label, claude, codex, age, configuration, reason in cases:
             with self.subTest(case=label):
-                if claude_margin is None:
-                    snapshot = {'schema': 2, 'accounts': {}}
-                    usages = {'a': None, 'b': None}
-                else:
-                    snapshot = {'schema': 2, 'active': 'default', 'accounts': {
-                        'default': self.snapshot(claude_margin, now=now, age=age)}}
-                    usages = {'a': self.snapshot(codex_margin, now=now, age=age,
-                                                  minutes=10080), 'b': None}
+                snapshot = {'schema': 2, 'active': 'default', 'accounts': {}}
+                if claude is not None:
+                    elapsed, used = claude
+                    snapshot['accounts']['default'] = self.snapshot(
+                        elapsed - used, now=now, age=age, elapsed=elapsed)
+                usages = {}
+                if codex is not None:
+                    elapsed, used = codex
+                    usages['a'] = self.snapshot(
+                        elapsed - used, now=now, age=age, elapsed=elapsed, minutes=10080)
+                executor, account = ('codex', 'a') if configuration == 'codex-standard' else (
+                    'claude', 'current')
                 snapshot_path.write_text(json.dumps(snapshot))
                 target = self.root / ('acceptance-' + label + '.json')
                 with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(self.root),
@@ -1026,6 +1442,14 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                         patch.object(m.time, 'time', return_value=now), \
                         patch.object(m, 'read_codex_usages', return_value=usages):
                     result = self.call_automatic(out=target)
+                    gate_target = self.root / ('gate-' + label + '.json')
+                    gate = self.call_automatic(phase='gate', out=gate_target)
+                self.assertEqual(gate['selection'], result['selection'])
+                # #2123: the gate follows the selected configuration's implement entry.
+                self.assertEqual((gate['status'], gate['executor'], gate['account']),
+                                 ('request-written', 'codex', 'a') if configuration == 'codex-standard'
+                                 else ('agent-required', 'claude', 'current'))
+                self.assertEqual(gate_target.exists(), configuration == 'codex-standard')
                 self.assertEqual(result['selection']['configuration'], configuration)
                 self.assertEqual(result['selection']['reason'], reason)
                 self.assertEqual(result['executor'], executor)
@@ -1036,7 +1460,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         now = 2_000_000
         values = {
             'a': self.snapshot(30, now=now, minutes=10080),
-            'b': self.snapshot(10, now=now, minutes=10080),
+            'b': self.snapshot(10, now=now, minutes=10080, elapsed=95),
         }
         with tempfile.TemporaryDirectory() as td, \
                 patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': td}, clear=False), \
@@ -1050,6 +1474,24 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 patch.object(m, 'read_codex_usages', return_value=values):
             _, evidence = m.automatic_selection({'a': '/a', 'b': '/b'}, now)
         self.assertEqual(evidence['codex']['account'], 'a')
+
+    def test_representative_pace_uses_its_weekly_reset_instead_of_ticket_expiry(self):
+        now = 2_000_000
+        snapshot_path = self.write_claude_snapshot({'default': self.snapshot(5, now=now)})
+        representative = self.snapshot(10, now=now, minutes=10080)
+        faster = self.snapshot(5, now=now, minutes=10080, elapsed=98)
+        with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot_path)}), \
+                patch.object(m, '_run_usage_probe'):
+            for resets in (None, {'available_count': 1, 'expires_at': [now + 3600]}):
+                with self.subTest(resets=resets), patch.object(
+                        m, 'read_codex_usages',
+                        return_value={'a': dict(representative, resets=resets), 'b': faster}):
+                    selected, evidence = m.automatic_selection({'a': '/a', 'b': '/b'}, now)
+                row = m.headroom.codex_row('a', dict(representative, resets=resets), now)
+                self.assertEqual(row['deadline_reason'], 'weekly_reset' if resets is None else 'ticket_expiry')
+                self.assertEqual(evidence['codex']['account'], 'a')
+                self.assertEqual((selected, evidence['reason']),
+                                 ('claude-write-codex-review', 'providers-have-same-spare-outlook'))
 
     def test_mixed_profile_resolves_every_role_and_builtin_hybrid_is_exact(self):
         config = m.load_profile('hybrid-standard', None, {'current'})
@@ -1138,6 +1580,10 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 self.assertIn('never write to GitHub, push, or commit', text)
                 self.assertIn('the coordinator posts it on your behalf', text)
                 self.assertNotIn('commit yourself here', text)
+                if phase == 'review':
+                    self.assertIn('Never edit the target code, specs, or Git state', text)
+                    self.assertIn('Re-run related tests and lint yourself', text)
+                    self.assertIn('parent environment', text)
                 self.assertNotIn('no network access', text)
                 self.assertIn('needs-reviewer/needs-decider', text)
                 self.assertIn('Never merge or enable auto-merge', text)
@@ -1181,7 +1627,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 target = self.root / 'stage-contract.json'
                 self.call_profile('codex-standard', phase='gate', out=target)
                 text = json.loads(target.read_text())['prompt']
-                expected = common + ['skills/pr-review-gate/' + doc for doc in docs]
+                expected = common + ['skills/pr-review-gate/' + doc for doc in docs] + ['references/develop-operations.md']
                 sources = re.findall(r'^CANONICAL SOURCE (\S+) sha256=([a-f0-9]{64})\n', text, re.M)
                 self.assertEqual([name for name, _ in sources], expected)
                 for name, digest in sources:
@@ -1220,7 +1666,19 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                     self.assertNotIn('untracked directory', head)
                 else:
                     self.assertNotIn('Scratch files', head)
-                    self.assertNotIn('scratchpad/', head)
+                    self.assertNotIn('Never create scratchpad/', head)
+
+    def test_all_phase_prompts_use_the_coordinator_host_mapping(self):
+        for host, provider in (('claude', 'claude'), ('cli', 'codex')):
+            for phase in m.PHASES:
+                with self.subTest(host=host, phase=phase):
+                    text = m.prompt(phase, '固定 HEAD の担当工程だけを実行する。',
+                                    {'cwd': '<worktree>'}, plugin_root='<plugin>', coordinator=host)
+                    self.assertIn('Read references/develop-operations.md and references/develop-providers/' + provider + '.md', text)
+                    self.assertIn('CANONICAL SOURCE references/develop-operations.md sha256=', text)
+                    self.assertIn('The coordinator host and role executor are separate', text)
+                    self.assertNotIn('The Claude coordinator', text)
+                    self.assertIn('Never merge or enable auto-merge', text)
 
     def test_gate_launch_ignores_a_quoted_stage(self):
         self.input.write_text('レビュー経路: adapter\n段: 前提確認と重さ判定\n'
@@ -1231,7 +1689,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(re.findall(r'^CANONICAL SOURCE (\S+) sha256=', text, re.M), [
             'skills/develop/references/roles/gate-runner.md',
             'skills/develop/references/return-declaration.md',
-            'skills/pr-review-gate/stages/prepare.md'])
+            'skills/pr-review-gate/stages/prepare.md', 'references/develop-operations.md'])
 
     def test_gate_legacy_and_missing_route_keep_the_bulk_sources(self):
         for instructions in ('段: 合格処理\n', 'レビュー経路: 従来\n段: 一括（従来経路）\n'):
@@ -1240,7 +1698,7 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             self.call_profile('codex-standard', phase='gate', out=target)
             text = json.loads(target.read_text())['prompt']
             names = re.findall(r'^CANONICAL SOURCE (\S+) sha256=', text, re.M)
-            self.assertEqual(len(names), 10)
+            self.assertEqual(len(names), 11)
             self.assertIn('skills/pr-review-gate/SKILL.md', names)
 
     def test_request_file_mode_is_0600(self):
@@ -1284,10 +1742,9 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
     def test_select_configuration_returns_claude_default_when_codex_is_off(self):
         for claude, codex in ((20, 30), (0, 0), (-5, 30), (-5, -5), (None, None), (20, None)):
             with self.subTest(claude=claude, codex=codex):
-                self.assertEqual(m.select_configuration(claude, codex, codex_enabled=False),
-                                 ('claude-default', 'codex-off'))
-                self.assertEqual(m.select_configuration(claude, codex, codex_enabled=True),
-                                 m.select_configuration(claude, codex))
+                self.assertEqual(m.select_configuration(
+                    {'margin': claude}, {'margin': codex}, now=2_000_000, codex_enabled=False,
+                    multiplier=m.SPARE_PACE_DEFAULT, claude_available=True), ('claude-default', 'codex-off'))
 
     def test_codex_off_selects_claude_only_even_when_codex_has_more_headroom(self):
         self.write_registry({'enabled': False})
@@ -1383,14 +1840,237 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
             else:
                 self.write_registry(codex)
             self.out.unlink(missing_ok=True)
-            result, read, _ = self.automatic_off_case(20, {'return_value': usages})
+            result, read, _ = self.automatic_off_case(10, {'return_value': usages})
             read.assert_called_once()
             outcomes.append(result['selection'])
         self.assertEqual(outcomes[0], outcomes[1])
         self.assertEqual(outcomes[0], outcomes[2])
         self.assertEqual((outcomes[0]['configuration'], outcomes[0]['reason']),
-                         ('claude-write-codex-review', 'both-providers-have-headroom'))
+                         ('claude-write-codex-review', 'providers-have-same-spare-outlook'))
         self.assertEqual(set(outcomes[0]['codex']), {'account', 'margin', 'fetched_at'})
+
+
+class LimitStop(RequestFixture, unittest.TestCase):
+    # #2092: a role the automatic selection sent somewhere that stopped at a usage limit is
+    # requested again with --stopped/--stop-reason and moves to an account that passes the
+    # pre-launch check, instead of waiting for the window to come back.
+    NOW = 2_000_000
+
+    def claude_snapshot(self, *, weekly=40, five=20, margin=36.7):
+        elapsed = margin + weekly
+        path = self.root / 'limit-stop-snapshot.json'
+        path.write_text(json.dumps({'schema': 2, 'active': 'default', 'accounts': {'default': {
+            'fetched_at': self.NOW, 'weekly_all_pct': weekly,
+            'weekly_resets_epoch': self.NOW + round((100 - elapsed) * 6048),
+            'five_hour_pct': five, 'five_hour_resets_epoch': self.NOW + 3600}}}))
+        return path
+
+    def codex_usage(self, weekly, *, elapsed=99.9, five=10, reset=None):
+        reset = self.NOW + round((100 - elapsed) * 6048) if reset is None else reset
+        return {'fetched_at': self.NOW, 'windows': [
+            {'minutes': 300, 'used_percent': five, 'reset_at': self.NOW + 3600},
+            {'minutes': 10080, 'used_percent': weekly, 'reset_at': reset}]}
+
+    def request(self, usages, *extra, phase='review', snapshot=None, out=None):
+        snapshot = snapshot or self.claude_snapshot()
+        with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot)}), \
+                patch.object(m, '_run_usage_probe'), \
+                patch.object(m.time, 'time', return_value=self.NOW), \
+                patch.object(m, 'read_codex_usages', return_value=usages):
+            return self.call_automatic(*extra, phase=phase, accounts=tuple(usages),
+                                       out=out or self.out)
+
+    def test_reproduction_2026_12_10_moves_the_review_to_claude_without_waiting(self):
+        usages = {'a': self.codex_usage(96)}
+        first = self.request(usages, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['selection']['reason']),
+                         ('claude-write-codex-review', 'providers-have-same-spare-outlook'))
+        self.assertEqual((first['executor'], first['account']), ('codex', 'a'))
+        # The worker refuses this account before any thread with its default margin of 5.
+        windows = usages['a']['windows']
+        self.assertEqual(worker_module.quota_check(windows, 5, 1, self.NOW),
+                         'quota_headroom_insufficient')
+        result = self.request(usages, '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_headroom_insufficient')
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('agent-required', 'claude', 'current'))
+        self.assertEqual(result['selection'], {
+            'selection_mode': 'limit-stop', 'configuration': 'claude-write-codex-review',
+            'reason': 'limit-stop:quota_headroom_insufficient', 'stopped': ['codex:a'],
+            'switched_to': 'claude:default'})
+        self.assertEqual(result['model'], m.tier_model('claude', result['tier'])['model'])
+        self.assertFalse(self.out.exists())
+
+    def test_another_codex_account_comes_before_claude(self):
+        # b has a lower margin than Claude but is the same provider as the stopped role.
+        usages = {'a': self.codex_usage(96), 'b': self.codex_usage(50, elapsed=40)}
+        result = self.request(usages, '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_exhausted')
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('request-written', 'codex', 'b'))
+        self.assertEqual(result['codex_home'], str((self.root / 'codex-b').resolve()))
+        self.assertEqual(result['selection']['switched_to'], 'codex:b')
+        self.assertEqual(result['model'], m.tier_model('codex', result['tier'])['model'])
+        self.assertEqual(json.loads(self.out.read_text())['account'], 'b')
+
+    def test_the_codex_check_uses_the_request_margin(self):
+        usages = {'a': self.codex_usage(96), 'b': self.codex_usage(96, elapsed=40)}
+        for margin, expected in ((None, 'claude:default'), ('5', 'claude:default'),
+                                 ('3', 'codex:b')):
+            extra = () if margin is None else ('--quota-margin-pct', margin)
+            with self.subTest(margin=margin):
+                self.out.unlink(missing_ok=True)
+                result = self.request(usages, '--stopped', 'codex:a',
+                                      '--stop-reason', 'quota_headroom_insufficient', *extra)
+                self.assertEqual(result['selection']['switched_to'], expected)
+
+    def test_a_codex_window_past_its_reset_counts_as_zero(self):
+        usages = {'a': self.codex_usage(96),
+                  'b': self.codex_usage(100, reset=self.NOW - 10)}
+        result = self.request(usages, '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_exhausted_during_run')
+        self.assertEqual(result['selection']['switched_to'], 'codex:b')
+
+    def test_a_stopped_claude_role_moves_to_codex(self):
+        usages = {'a': self.codex_usage(30, elapsed=60)}
+        first = self.request(usages, phase='implement', out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['executor']),
+                         ('claude-write-codex-review', 'claude'))
+        for stopped in ('claude:default', 'claude:current'):
+            with self.subTest(stopped=stopped):
+                self.out.unlink(missing_ok=True)
+                result = self.request(usages, '--stopped', stopped,
+                                      '--stop-reason', 'claude_usage_limit', phase='implement')
+                self.assertEqual((result['status'], result['executor'], result['account']),
+                                 ('request-written', 'codex', 'a'))
+                self.assertEqual(result['selection']['switched_to'], 'codex:a')
+
+    def test_a_stopped_codex_screen_checker_moves_to_claude_at_its_own_tier(self):
+        # #2122: the automatic codex-standard runs the visual check on Codex; when that stops at
+        # a limit and the only other account is Claude, the request is the Claude V (sonnet).
+        usages = {'a': self.codex_usage(10, elapsed=60)}
+        snapshot = self.claude_snapshot(margin=-0.5)
+        first = self.request(usages, '--request-kind', 'visual-check', phase='implement',
+                             snapshot=snapshot, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['status'], first['executor']),
+                         ('codex-standard', 'request-written', 'codex'))
+        result = self.request(usages, '--request-kind', 'visual-check', '--stopped', 'codex:a',
+                              '--stop-reason', 'quota_exhausted', phase='implement',
+                              snapshot=snapshot)
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('agent-required', 'claude', 'current'))
+        self.assertEqual((result['tier'], result['tier_cap'], result['model']),
+                         ('中位', None, 'sonnet'))
+        self.assertEqual(result['selection']['switched_to'], 'claude:default')
+        self.assertFalse(self.out.exists())
+
+    def test_a_stopped_codex_judge_moves_to_claude_or_another_codex_account(self):
+        # #2123: the automatic codex-standard runs the judges on Codex; a judge stopped at a
+        # limit moves like any other role, to the Claude decider (opus) or another account.
+        snapshot = self.claude_snapshot(margin=-0.5)
+        for kind in ('carryover-judge', 'no-point-check'):
+            with self.subTest(kind=kind, to='claude'):
+                usages = {'a': self.codex_usage(10, elapsed=60)}
+                first = self.request(usages, '--request-kind', kind, phase='decider',
+                                     snapshot=snapshot, out=self.root / 'first.json')
+                self.assertEqual((first['selection']['configuration'], first['status'],
+                                  first['executor']), ('codex-standard', 'request-written', 'codex'))
+                result = self.request(usages, '--request-kind', kind, '--stopped', 'codex:a',
+                                      '--stop-reason', 'quota_exhausted', phase='decider',
+                                      snapshot=snapshot)
+                self.assertEqual((result['status'], result['role'], result['executor'],
+                                  result['account'], result['model']),
+                                 ('agent-required', 'decider', 'claude', 'current', 'opus'))
+                self.assertEqual(result['selection']['switched_to'], 'claude:default')
+                self.assertFalse(self.out.exists())
+            with self.subTest(kind=kind, to='codex'):
+                usages = {'a': self.codex_usage(10, elapsed=60), 'b': self.codex_usage(20, elapsed=60)}
+                first = self.request(usages, '--request-kind', kind, phase='decider',
+                                     snapshot=snapshot, out=self.root / 'first.json')
+                stopped = first['account']
+                other = ({'a', 'b'} - {stopped}).pop()
+                result = self.request(usages, '--request-kind', kind, '--stopped',
+                                      'codex:' + stopped, '--stop-reason', 'quota_exhausted',
+                                      phase='decider', snapshot=snapshot)
+                self.assertEqual((result['status'], result['executor'], result['account']),
+                                 ('request-written', 'codex', other))
+                request = json.loads(self.out.read_text())
+                self.assertEqual((request['role'], request['account']), ('decider', other))
+                self.assertNotIn('request_kind', request)
+                self.out.unlink()
+
+    def test_a_stopped_codex_screen_checker_keeps_its_kind_on_another_codex_account(self):
+        # #2122: the worker copies the browser tools from the home the request names, so the
+        # moved request carries the kind and the other account's home.
+        usages = {'a': self.codex_usage(10, elapsed=60), 'b': self.codex_usage(20, elapsed=60)}
+        snapshot = self.claude_snapshot(margin=-0.5)
+        first = self.request(usages, '--request-kind', 'visual-check', phase='implement',
+                             snapshot=snapshot, out=self.root / 'first.json')
+        self.assertEqual((first['selection']['configuration'], first['status']),
+                         ('codex-standard', 'request-written'))
+        stopped = first['account']
+        other = ({'a', 'b'} - {stopped}).pop()
+        result = self.request(usages, '--request-kind', 'visual-check', '--stopped',
+                              'codex:' + stopped, '--stop-reason', 'quota_exhausted',
+                              phase='implement', snapshot=snapshot)
+        self.assertEqual((result['status'], result['executor'], result['account']),
+                         ('request-written', 'codex', other))
+        self.assertEqual(result['selection']['switched_to'], 'codex:' + other)
+        request = json.loads(self.out.read_text())
+        self.assertEqual((request['request_kind'], request['account'], request['codex_home']),
+                         ('visual-check', other, str((self.root / ('codex-' + other)).resolve())))
+
+    def test_claude_passes_only_below_the_limit_in_both_windows(self):
+        usages = {'a': self.codex_usage(96)}
+        for weekly, five in ((99, 20), (40, 99), (100, 20), (40, 100), (40, None)):
+            with self.subTest(weekly=weekly, five=five):
+                snapshot = self.claude_snapshot(weekly=weekly, five=five, margin=-0.5)
+                result = self.request(usages, '--stopped', 'codex:a',
+                                      '--stop-reason', 'quota_exhausted', snapshot=snapshot)
+                passes = weekly < 100 and five is not None and five < 100
+                self.assertEqual(result['status'], 'agent-required' if passes else 'blocked')
+
+    def test_no_candidate_is_blocked_without_writing(self):
+        usages = {'a': self.codex_usage(96)}
+        result = self.request(usages, '--stopped', 'codex:a', '--stopped', 'claude:default',
+                              '--stop-reason', 'quota_headroom_insufficient')
+        self.assertEqual(result['status'], 'blocked')
+        self.assertEqual(result['selection']['stopped'], ['codex:a', 'claude:default'])
+        self.assertFalse(self.out.exists())
+
+    def test_reasons_other_than_a_usage_limit_are_refused(self):
+        usages = {'a': self.codex_usage(96)}
+        for extra in (('--stopped', 'codex:a'),
+                      ('--stopped', 'codex:a', '--stop-reason', 'turn_failed'),
+                      ('--stopped', 'codex:a', '--stop-reason', 'quota_unknown'),
+                      ('--stopped', 'codex:a', '--stop-reason', 'auth_failed'),
+                      ('--stop-reason', 'quota_exhausted'),
+                      ('--stopped', 'a', '--stop-reason', 'quota_exhausted')):
+            with self.subTest(extra=extra), self.assertRaises(RuntimeError):
+                self.request(usages, *extra)
+        self.assertFalse(self.out.exists())
+
+    def test_explicit_profile_and_legacy_are_not_moved(self):
+        stop = ('--stopped', 'codex:mapped', '--stop-reason', 'quota_exhausted')
+        with self.assertRaisesRegex(RuntimeError, 'stopped'):
+            self.call('--account-home', 'mapped=' + str(self.home), *stop)
+        with self.assertRaisesRegex(RuntimeError, 'stopped'):
+            self.call_profile('claude-default', *stop)
+        args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
+                '--cwd', str(self.cwd), '--account', 'mapped', '--model', 'sol',
+                '--account-home', 'mapped=' + str(self.home), '--out', str(self.out), *stop]
+        with patch.object(sys, 'argv', args), self.assertRaisesRegex(RuntimeError, 'stopped'):
+            m.main()
+        self.assertFalse(self.out.exists())
+
+    def test_refusal_exits_2_from_the_script(self):
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPT), 'request', '--phase', 'review',
+             '--input', str(self.input), '--cwd', str(self.cwd), '--out', str(self.out),
+             '--stopped', 'codex:a', '--stop-reason', 'turn_failed'],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(json.loads(completed.stdout)['status'], 'blocked')
 
 
 class TierMap(RequestFixture, unittest.TestCase):
@@ -1834,6 +2514,23 @@ class TierOutput(BudgetFixture, unittest.TestCase):
         request.pop('codex_home')
         self.assertEqual(worker_module.validate_request(request)['model'], 'sol')
 
+    def test_the_visual_check_request_file_adds_only_its_kind_and_the_worker_accepts_it(self):
+        linked = self.root / 'linked'
+        subprocess.run(['git', '-C', str(self.cwd), 'worktree', 'add', '-q', '-b', 'feature',
+                        str(linked)], check=True)
+        args = [str(SCRIPT), 'request', '--phase', 'implement', '--input', str(self.input),
+                '--cwd', str(linked), '--profile', 'codex-standard', '--request-kind', 'visual-check',
+                '--account-home', 'current=' + str(self.home), '--out', str(self.out)]
+        with patch.object(sys, 'argv', args):
+            result = m.main()
+        self.assertEqual(result['status'], 'request-written')
+        request = json.loads(self.out.read_text())
+        self.assertEqual(set(request), {'request_id', 'origin', 'account', 'cwd', 'model', 'role',
+                                        'prompt', 'effort', 'codex_home', 'request_kind'})
+        self.assertEqual((request['role'], request['request_kind']), ('implement', 'visual-check'))
+        request.pop('codex_home')
+        self.assertEqual(worker_module.validate_request(request)['request_kind'], 'visual-check')
+
 
 class LegacyForm(RequestFixture, unittest.TestCase):
     def legacy(self, model, *extra, phase='implement'):
@@ -1883,6 +2580,7 @@ class DocumentationContracts(unittest.TestCase):
     def setUp(self):
         self.root = SCRIPT.parents[1]
         self.adapter = (self.root / 'references/codex-develop.md').read_text()
+        self.claude = (self.root / 'references/develop-providers/claude.md').read_text()
         self.skill = (self.root / 'skills/develop/SKILL.md').read_text()
 
     def test_removed_transport_vocabulary_is_absent(self):
@@ -1908,13 +2606,114 @@ class DocumentationContracts(unittest.TestCase):
         documents = (self.adapter, self.skill,
                      (self.root / 'docs/codex-develop.md').read_text())
         # Positive content belongs to the resolver; negative scope stays unchanged.
-        for text in (self.adapter, documents[2]):
+        for text in (self.claude, documents[2]):
             self.assertIn('claude-write-codex-review', text)
             self.assertIn('margin', text)
         for text in documents:
             self.assertNotIn('age 300', text)
             self.assertNotIn('<=300', text)
         self.assertIn('references/codex-develop.md', self.skill)
+
+    def test_exception_callers_obey_request_and_record_nonlaunch(self):
+        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
+        for text, kinds in ((self.skill, ('visual-check',)),
+                            (gate, ('carryover-judge', 'no-point-check')),
+                            ((self.root / 'references/codex-develop-exceptions.md').read_text(), ('temp-write-review',))):
+            for kind in kinds:
+                with self.subTest(kind=kind):
+                    self.assertIn('--request-kind ' + kind, text)
+            for value in ('request', '起動不可', '起こさず', 'dispatch', '理由'):
+                self.assertIn(value, text)
+        for stale in ('`request` を通らない', '`request` を通らず'):
+            self.assertNotIn(stale, self.skill)
+        self.assertIn('実行不能', self.skill)
+        for value in ('引き継ぎ判定: 判断できない', '論点なしの確認: 判断できない',
+                      'SHARED_BUDGET_MODE=depleted'):
+            self.assertIn(value, gate)
+
+    def test_exception_reference_is_required_at_each_call_site(self):
+        reference = 'references/codex-develop-exceptions.md'
+        for text in (self.claude, self.skill):
+            self.assertRegex(text, r'[^\n]*' + re.escape(reference) + r'[^\n]*必ず Read')
+        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
+        for status in ('needs-carryover-judge', 'needs-no-point-check'):
+            section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
+            self.assertIn(reference, section)
+            self.assertIn('必ず Read', section)
+            self.assertIn('起動不可', section)
+            self.assertIn('理由', section)
+            self.assertIn('URL', section)
+
+    def test_exception_paths_reasons_and_hold_ownership(self):
+        reference = 'plugins/dev-workflow/references/codex-develop-exceptions.md'
+        for path in ('skills/develop/references/gate-result.md',
+                     'skills/pr-review-gate/stages/hold-resume.md',
+                     'skills/pr-review-gate/stages/reviewer-brief.md'):
+            text = (self.root / path).read_text()
+            self.assertIn('`' + reference + '`', text)
+            self.assertTrue((self.root.parent.parent / reference).is_file())
+        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
+        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
+        nonlaunch = shared.split('## 判定役の非起動\n', 1)[1].split('\n## ', 1)[0]
+        for status, field, verdict in (
+                ('needs-carryover-judge', '理由:', '引き継ぎ判定: 判断できない'),
+                ('needs-no-point-check', '根拠:', '論点なしの確認: 判断できない')):
+            section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
+            for value in (reference, '必ず Read', '--request-kind ' + status[6:],
+                          '起動不可は共有契約で理由を記録し、URL を渡して復帰',
+                          'request の返す値'):
+                self.assertIn(value, section)
+            self.assertLess(section.index('必ず Read'), section.index('--request-kind'))
+            self.assertIn(f'`{verdict}` と `{field}` に error を', nonlaunch)
+        for value in ('本体', 'error', 'dispatch', 'PR に代理投稿', '記録 URL',
+                      'fresh G（合格処理）', 'carryover-judge.md` 3-c',
+                      'no-point-check.md` 6-0'):
+            self.assertIn(value, nonlaunch)
+        visual = self.skill.split('--request-kind visual-check', 1)[1].split('(3) を', 1)[0]
+        for value in ('起動不可も実行不能', '理由を (3b) の W に渡す', '画面証拠は書かず'):
+            self.assertIn(value, visual)
+        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
+        for value in ('待ちの所有者は本体', 'G は役を起こさず',
+                      '`needs-approval` を外す',
+                      '`needs-approval` を維持', '別の保留理由', '本体が以下を実行'):
+            self.assertIn(value, shared)
+        handover = (self.root / 'skills/develop/references/handover.md').read_text()
+        row = next(line for line in handover.splitlines() if line.startswith('| 待ち理由 |'))
+        self.assertIn('一時書き込みレビュー待ち', row)
+        self.assertIn('復帰手順を本体が実行する', handover)
+        resume = (self.root / 'skills/pr-review-gate/stages/hold-resume.md').read_text()
+        self.assertIn('一時書き込みレビュー待ちは本体へ返し', resume)
+
+    def test_cli_absence_is_separate_from_claude_coordinator_selection(self):
+        for value in ('--coordinator claude', '--coordinator cli', 'PATH',
+                      'margin が 0 以上', '負・欠測・未登録・オフ',
+                      '起動前に blocked・exit 2', '明示 profile',
+                      'claude-write-codex-review', 'codex-off',
+                      'DEVELOP_SPARE_PACE_MULTIPLIER'):
+            self.assertIn(value, self.claude)
+
+    def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):
+        heading = '通常レビューへの復帰'
+        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
+        contract = shared.split('## ' + heading, 1)[1]
+        for value in ('同じ固定 HEAD', '主の再実行は求めない', 'W と別 thread',
+                      'コード/三表レビュー', '自己再実行', '独立レビュー完了結果',
+                      'fresh G', '手順 5 に直行しない', 'CI/W の結果では代用しない',
+                      'review_integrity.valid=true', 'error_kind=null', 'exit 0', 'completed'):
+            with self.subTest(value=value):
+                self.assertIn(value, contract)
+        for path in ('skills/pr-review-gate/stages/reviewer-brief.md',
+                     'skills/pr-review-gate/stages/hold-resume.md'):
+            text = (self.root / path).read_text()
+            with self.subTest(path=path):
+                self.assertIn('references/codex-develop-exceptions.md', text)
+                self.assertIn('必ず適用', text)
+                self.assertIn(heading, text)
+        for value in ('一時書き込みレビュー待ち', '独立レビュー完了結果', 'fresh G',
+                      '--request-kind temp-write-review',
+                      '同じ固定 HEAD'):
+            with self.subTest(value=value):
+                self.assertIn(value, shared)
 
     def test_margin_formula_is_not_counted_here(self):
         # 週の秒数が残っていれば margin を自分で数えている（数えるのは headroom.py だけ）
@@ -1926,7 +2725,8 @@ class DocumentationContracts(unittest.TestCase):
 
     def test_executor_branch_is_documented_on_exactly_one_line(self):
         # #424: `--failure executor`（失敗の段の値）は分岐ではないので数えない
-        executor_lines = [line for line in self.adapter.splitlines()
+        start = self.claude.split('## op:role-start\n', 1)[1].split('## op:role-resume\n', 1)[0]
+        executor_lines = [line for line in start.splitlines()
                           if 'executor' in line.replace('--failure executor', '')
                           .replace('first|executor|judgment', '')]
         self.assertEqual(len(executor_lines), 1)  # 分岐を書く行は 1 行だけ
@@ -1940,27 +2740,27 @@ class DocumentationContracts(unittest.TestCase):
         for value in ('SendMessage', '上限', 'fresh thread', 'requested tuple',
                       '工程完了', '停止確認', 'FABLE_BUDGET_MODE',
                       'SHARED_BUDGET_MODE'):
-            self.assertIn(value, self.adapter)
+            self.assertIn(value, self.claude)
         self.assertIn('references/codex-develop.md', self.skill)
         self.assertIn('必ず Read', self.skill)
-        self.assertIn('exhausted', self.adapter)
-        self.assertIn('depleted', self.adapter)
-        self.assertIn('requested model / applied model / reason', self.adapter)
+        self.assertIn('exhausted', self.claude)
+        self.assertIn('depleted', self.claude)
+        self.assertIn('requested model / applied model / reason', self.claude)
 
     def test_claude_roles_use_what_request_returned_and_resume_compares_tiers(self):
         for field in ('requested_model', 'tier_reason', 'executed_tier', 'tier_cap'):
-            self.assertIn(f'`{field}`', self.adapter)
-        self.assertIn('本体は上限を計算し直さない', self.adapter)
-        self.assertNotIn('再計算', self.adapter)
+            self.assertIn(f'`{field}`', self.claude)
+        self.assertIn('本体は上限を計算し直さない', self.claude)
+        self.assertNotIn('再計算', self.claude)
         # The removed example is covered by the existing canonical cap rule.
         decision = (self.root / 'skills/develop/references/decision-criteria.md').read_text()
         self.assertIn('`haiku` の役割（explore と summarize）', decision)
         self.assertIn('上限なので最安を上げない', decision)
-        self.assertNotIn('applied=sonnet に固定', self.adapter)
-        self.assertIn('その段の `--failure` の値を含む。実行先オプションも同じ）で `request` を呼び直し', self.adapter)
-        self.assertIn('呼び直しで書かれた依頼ファイルは使わず捨てる', self.adapter)
+        self.assertNotIn('applied=sonnet に固定', self.claude)
+        self.assertIn('その段の `--failure` の値を含む。実行先オプションも同じ）で `request` を呼び直し', self.claude)
+        self.assertIn('呼び直しで書かれた依頼ファイルは使わず捨てる', self.claude)
         for flag in ('--pre-class', '--design-judgment', '--failure', '--unmanned'):
-            self.assertIn(flag, self.adapter)
+            self.assertIn(flag, self.claude)
             self.assertIn(flag, (self.root / 'docs/codex-develop.md').read_text())
 
 

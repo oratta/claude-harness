@@ -3,7 +3,10 @@
 # agent-model-guard.sh: PreToolUse（Agent）で model 未指定の spawn を拒否する。
 # 規範: rules/subagent-model-selection.md（model は必ず明示。fork は最上位ティアの仕事だけ）
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/agent-model-guard.sh"
   WORK="$(mktemp -d)"

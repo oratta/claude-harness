@@ -16,9 +16,11 @@ from pathlib import Path
 
 PLUGIN = Path('plugins/dev-workflow')
 GATE = 'skills/pr-review-gate/'
-EXTERNAL = ['skills/develop/references/epic-delegation.md']
+# Paths outside the gate, relative to the plugin root. A path into another plugin starts with '../'.
+EXTERNAL = ['skills/develop/references/epic-delegation.md', '../casting/catalog/prohibitions.md']
 COMMON = ['skills/develop/references/roles/gate-runner.md',
-          'skills/develop/references/return-declaration.md']
+          'skills/develop/references/return-declaration.md',
+          'references/develop-operations.md']
 BASE = {
     'prepare': ['stages/prepare.md'],
     'review': ['stages/review-run.md', 'stages/reviewer-brief.md'],
@@ -29,7 +31,7 @@ BASE = {
 # Each condition is a union: multiple references to the same file count once.
 CONDITIONS = {
     'prepare': {
-        'light': ['prepare-light'], 'partitions': ['prepare-partitions'],
+        'light': ['prepare-light'], 'scenario': ['prepare-scenario'], 'partitions': ['prepare-partitions'],
         'reviewer': ['prepare-reviewer'], 'rereview': ['triage-convergence'],
         'approval-wait': ['hold', 'hold-categories'],
     },
@@ -54,9 +56,8 @@ CONDITIONS = {
         'no-point': ['hold', 'no-point-check'],
         'risk-link': ['hold', 'authenticity'],
         'risk-conversation': ['hold', 'authenticity', 'authenticity-conversation'],
-        'risk-relayed': ['hold', 'authenticity', 'authenticity-relayed'],
-        'risk-delegated': ['hold', 'authenticity', 'authenticity-relayed', 'authenticity-delegated', *EXTERNAL],
-        'wording': ['pass-wording'],
+        # The denylist form (an epic child's pr-risk check) reads the shared develop source and the item meanings in prohibitions.md.
+        'risk-denylist': ['hold', *EXTERNAL],
     },
     'hold': {
         'carryover': ['carryover', 'authenticity'],
@@ -72,8 +73,6 @@ for stage in ['pass', 'hold']:
     for route in ['carryover', 'judge']:
         for form, details in {
             'conversation': ['authenticity-conversation'],
-            'relayed': ['authenticity-relayed'],
-            'delegated': ['authenticity-relayed', 'authenticity-delegated', *EXTERNAL],
         }.items():
             CONDITIONS[stage][route + '-' + form] = CONDITIONS[stage][route] + details
 
@@ -139,7 +138,11 @@ def validate_inventory(root, plan):
     detail = covered - {GATE + p for p in LEGACY}
     for path in detail:
         reference = path.removeprefix(GATE)
-        assert '`' + reference + '`' in refs, ('unreferenced detail', path)
+        if reference.startswith('../'):
+            # Another plugin's file is referenced by its marketplace path, which ends in plugins/<name>/...
+            assert 'plugins/' + reference.removeprefix('../') + '`' in refs, ('unreferenced detail', path)
+        else:
+            assert '`' + reference + '`' in refs, ('unreferenced detail', path)
     gate = (root / PLUGIN / COMMON[0]).read_text()
     for stage in STAGES:
         # Split the row into columns first: the stage-name column has its own parentheses.
@@ -241,6 +244,8 @@ def fixtures(root):
         fixture = Path(tmp)
         shutil.copytree(root / PLUGIN / 'skills', fixture / PLUGIN / 'skills')
         shutil.copytree(root / PLUGIN / 'agents', fixture / PLUGIN / 'agents')
+        shutil.copytree(root / PLUGIN / 'references', fixture / PLUGIN / 'references')
+        shutil.copytree(root / 'plugins/casting/catalog', fixture / 'plugins/casting/catalog')
         # Reuse the real adapter code but read canonical sources in the fixture.
         adapter = load_adapter(root)
         adapter.ROOT = fixture / PLUGIN
@@ -255,7 +260,6 @@ def fixtures(root):
         runner_text = runner.read_text()
         row = next(line for line in runner_text.splitlines() if line.startswith('| ' + STAGES['pass']))
         for changed in [
-            row.replace('`stages/pass.md`', '`stages/pass.md` と `stages/pass-wording.md`', 1),
             row.replace('`declarations.md` と `stages/pass.md`（', '`declarations.md`（`stages/pass.md`、', 1),
             row.replace('`stages/carryover.md`', '`stages/carryover.md`・`stages/unknown-detail.md`', 1),
         ]:
@@ -276,8 +280,6 @@ def fixtures(root):
         # Carryover/judge recheck the original answer in its own format.
         formats = {
             'conversation': ['authenticity-conversation'],
-            'relayed': ['authenticity-relayed'],
-            'delegated': ['authenticity-relayed', 'authenticity-delegated', *EXTERNAL],
         }
         for stage in ['pass', 'hold']:
             for route in ['carryover', 'judge']:
@@ -291,8 +293,7 @@ def fixtures(root):
                 for details in formats.values():
                     assert not set(plan[base]) & {condition_path(n) for n in details}, base
         initial_formats = measure(fixture, adapter)
-        for detail in ['authenticity-conversation', 'authenticity-relayed',
-                       'authenticity-delegated', *EXTERNAL]:
+        for detail in ['authenticity-conversation', *EXTERNAL]:
             path = condition_path(detail)
             target = fixture / PLUGIN / path
             body = target.read_bytes()
@@ -308,13 +309,10 @@ def fixtures(root):
                         limit = len(initial_formats[key].encode())
                         must_fail(lambda: check({key: grown_formats[key]}, {key: limit}))
             target.write_bytes(body)
-        # Delegation reads a shared develop source, once per conditional union.
+        # The denylist form reads a shared develop source, once per conditional union.
         delegation = 'skills/develop/references/epic-delegation.md'
-        affected = {'pass-risk-delegated', 'pass-max',
-                    'legacy-pass-risk-delegated', 'hold-max', 'legacy-all-max'}
-        affected |= {prefix + stage + '-' + route + '-delegated'
-                     for prefix in ['', 'legacy-'] for stage in ['pass', 'hold']
-                     for route in ['carryover', 'judge']}
+        affected = {'pass-risk-denylist', 'pass-max',
+                    'legacy-pass-risk-denylist', 'legacy-all-max'}
         assert {key for key, paths in plan.items() if delegation in paths} == affected
         for key in affected:
             assert plan[key].count(delegation) == 1, key
@@ -332,7 +330,7 @@ def fixtures(root):
         delegated.unlink()
         must_fail(lambda: validate_inventory(fixture, plan))
         delegated.write_bytes(delegated_body)
-        detail = fixture / PLUGIN / GATE / 'stages/authenticity-delegated.md'
+        detail = fixture / PLUGIN / GATE / 'stages/pass.md'
         detail_body = detail.read_text()
         assert '`' + delegation + '`' in detail_body
         detail.write_text(detail_body.replace('`' + delegation + '`', '`missing.md`'))

@@ -66,6 +66,7 @@
 | `output-styles/readable.md` | 公開版 | 住人の書き方に効く Output Style（下書きの「配る」） |
 | `scripts/lint.sh` | 公開版 | このリポジトリの lint で、公開版の CI が使う |
 | `scripts/sync.sh` | 公開版 | marketplace の clone を最新にして rules の symlink を張る道具で、誰の環境でも意味がある |
+| `scripts/codex-shared-instructions.py` | 公開版 | 公開 rules の生成と明示された Codex ホームへの配布・容量検査を担う。個人本文は配布時だけローカルへ生成する |
 | `scripts/test.sh` | 公開版 | このリポジトリのテストの入口で、公開版の CI が使う |
 | `scripts/test-auto-merge-workflow.sh` | 公開版 | auto-merge の workflow の攻撃再現テストで、公開版の CI が使う |
 | `scripts/poc/` | 公開版 | Codex の app-server の試作で、オーナーの環境に依存しない |
@@ -95,6 +96,7 @@
 | `cost-ledger` | 公開版 | 会話ログからコストを集計して記録する道具で、誰の環境でも意味がある。下書きの「出さない」から変えた（書き込み先のリポジトリは利用者が設定する） |
 | `statusline` | 公開版 | ステータスラインと枠の残量の表示で、誰の環境でも意味がある（共有先の環境変数は中立の名前を主にし、flatmate と共有する旧名は互換として読む） |
 | `product-handover` | 公開版 | プロダクトを引き渡すときの法務ドラフト・窓口・教訓ログの雛形で、営業で見せる動きに使う |
+| `tool-defer` | 公開版 | 起動時に読み込むツールの説明文を減らす mod で、誰の環境でも意味がある |
 
 ## 個人版に移した部品
 

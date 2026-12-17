@@ -31,7 +31,7 @@ setup() {
   HANDOVER="${PLUGIN_DIR}/skills/develop/references/handover.md"
   # channel だけで使う 3 小節（聞き方・リスク許容・主への発言）は SKILL.md から references/ へ移した（#1221）
   CHANNEL="${PLUGIN_DIR}/skills/develop/references/channel.md"
-  CMD="${PLUGIN_DIR}/commands/develop.md"
+  CMD="${PLUGIN_DIR}/skills/develop/references/entry.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   gate_test_docs
 }
@@ -65,13 +65,15 @@ refute() {
   local row; row="$(printf '%s\n' "$s" | grep -F '| **channel**')"
   [ -n "$row" ]
   printf '%s\n' "$row" | grep -qF '(0)〜(4)'
-  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く（AskUserQuestion は使わない）'
+  # #2077: 表の行は「チャンネルで聞く」に縮め、質問画面を呼ばないことは channel.md（hook unattended-ask-guard.sh も拒否する）が持つ
+  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く'
+  printf '%s\n' "$s" | grep -qF 'の interactive 用の質問画面を呼ばない'
 }
 
 @test "mode decision: script inputs, result table, failure and retained instructions" {
   local s word; s="$(subsection 'モードの決め方')"
   [ -n "$s" ]
-  for word in 'scripts/develop-mode.sh' '--unmanned（develop の引数にあるとき）' '--channel-request（依頼本文が <channel source= で始まるとき）' '新規開始時に 1 回' '実行モード: interactive（既定）' '実行モード: channel（印）' '実行モード: channel（チャンネルの依頼）' '実行モード: unmanned（引数）' 'exit 0' 'exit 0 以外、または上のどの行にも当たらない出力' 'stderr' '推測で進めない' '実行モード: <モード>（<理由>）' '途中でモードを変えない' '引き継ぎの `実行モード` の値を使' '決め直さず' 'references/channel.md'; do
+  for word in 'scripts/develop-mode.sh' '--unmanned（develop の引数にあるとき）' '--channel-request（依頼本文が <channel source= で始まるとき）' '新規開始時に 1 回' '実行モード: interactive（既定）' '実行モード: channel（印）' '実行モード: channel（チャンネルの依頼）' '実行モード: unmanned（引数）' 'exit 0' 'exit 0 以外、または上のどの行にも当たらない出力' 'stderr' '推測で進めない' '実行モード: <モード>（<理由>）' '途中で変えない' '引き継ぎの `実行モード` の値を使' 'references/channel.md'; do
     printf '%s\n' "$s" | grep -qF -- "$word"
   done
   printf '%s\n' "$s" | grep -qF '| 出力／終了 | 本体の扱い |'
@@ -101,7 +103,7 @@ refute() {
 @test "reading rule: every file mentioning AskUserQuestion is listed by its plugin-relative path" {
   local s; s="$(section 'channel の聞き方' "$CHANNEL")"
   local files f rel n=0
-  files="$(cd "$PLUGIN_DIR" && grep -rl --exclude-dir=tests --exclude-dir=changes 'AskUserQuestion' . | sed 's|^\./||' | sort)"
+  files="$(cd "$PLUGIN_DIR" && grep -rlE --exclude-dir=tests --exclude-dir=changes 'AskUserQuestion|op:owner-ask' . | sed 's|^\./||' | sort)"
   [ -n "$files" ]
   while IFS= read -r rel; do
     [ "$rel" = "skills/develop/SKILL.md" ] && continue
@@ -109,6 +111,12 @@ refute() {
     # 手順として読まれない hook の登録と本体（#1153）。hooks/ ごとは除かない
     [ "$rel" = "hooks/hooks.json" ] && continue
     [ "$rel" = "scripts/unattended-ask-guard.sh" ] && continue
+    # Codex の拒否出力変換であり、channel の質問手順ではない（#1862）
+    [ "$rel" = "hooks/codex/pretool-guard.py" ] && continue
+    # Definitions and the vocabulary checker are not question call sites.
+    case "$rel" in
+      references/develop-operations.md|references/develop-providers/*.md|scripts/check-develop-operations.py) continue ;;
+    esac
     n=$((n + 1))
     if ! printf '%s\n' "$s" | grep -qF "\`$rel\`"; then
       echo "読み替えの列挙に無い: $rel" >&2
@@ -126,7 +134,7 @@ refute() {
   listed="$(printf '%s\n' "$s" | grep -oE '^- `[^`]+`$' | sed -E 's/^- `(.*)`$/\1/')"
   [ "$(printf '%s\n' "$listed" | grep -c .)" -eq "$n" ]
   while IFS= read -r f; do
-    grep -qF 'AskUserQuestion' "$PLUGIN_DIR/$f" || { echo "AskUserQuestion に触れない: $f" >&2; return 1; }
+    grep -qE 'AskUserQuestion|op:owner-ask' "$PLUGIN_DIR/$f" || { echo "AskUserQuestion に触れない: $f" >&2; return 1; }
   done <<< "$listed"
 }
 
@@ -137,20 +145,20 @@ refute() {
   # 各行が interactive の文脈か、channel を明示して除いているか、Orca 経路の子の節の行であること
   local child; child="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
   while IFS= read -r line; do
-    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
+    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)|op:owner-ask[^ ]* の interactive 用の質問画面(は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
     if printf '%s\n' "$child" | grep -qF -- "$line"; then continue; fi
     echo "interactive の文脈と読めない行: $line" >&2
     return 1
-  done < <(grep -F 'AskUserQuestion' "$SKILL")
+  done < <(grep -E 'AskUserQuestion|op:owner-ask' "$SKILL")
 }
 
 @test "AskUserQuestion lines in commands/develop.md (except allowed-tools) are interactive-only or say it is not called" {
   local line
   while IFS= read -r line; do
-    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
+    if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)|op:owner-ask[^ ]* の interactive 用の質問画面(は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
     echo "interactive の文脈と読めない行: $line" >&2
     return 1
-  done < <(grep -F 'AskUserQuestion' "$CMD" | grep -v '^allowed-tools:')
+  done < <(grep -E 'AskUserQuestion|op:owner-ask' "$CMD" | grep -v '^allowed-tools:')
 }
 
 # --- リスク許容と主への発言 ---
@@ -217,7 +225,7 @@ refute() {
 @test "epic: channel does not call route and does not start another session" {
   local s; s="$(cat "$EPIC")"
   printf '%s\n' "$s" | grep -qF '`回し方: サブエージェント（channel モード）`'
-  printf '%s\n' "$s" | grep -qF '別の Claude Code セッション'
+  printf '%s\n' "$s" | grep -qF '別の CLI セッション'
   printf '%s\n' "$s" | grep -qF 'channel も `route` を呼ばず'
 }
 
@@ -238,7 +246,7 @@ refute() {
 # --- commands/develop.md ---
 
 @test "command: mode follows SKILL.md, channel asks branches 2 and 5 and issueify approval in the channel" {
-  grep -qF 'SKILL.md「実行モード」の決め方' "$CMD"
+  grep -qF 'モードは SKILL.md「実行モード」で一度決める' "$CMD"
   local m
   for m in '**② 数字のみだが issue が存在しない**' '**⑤ 引数なし**' '**承認ゲート（両経路共通）**'; do
     grep -F -- "$m" "$CMD" | grep -qF 'channel ではチャンネルに送ってターンを終え'

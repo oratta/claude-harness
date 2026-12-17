@@ -273,9 +273,14 @@ pipe_count() {
 # front_matter <file> — front matter 本体（--- と --- の間）を出力する。
 # 1行目が --- でない・閉じの --- が無いファイルは front matter 無しとして何も出力しない
 front_matter() {
-  head -1 "$1" | LC_ALL=C grep -qx -- '---' || return 0
-  tail -n +2 "$1" | LC_ALL=C grep -qx -- '---' || return 0
-  sed -n '2,/^---$/p' "$1" | sed '$d'
+  # パイプにしない: 読み手が先に終わると書き手が SIGPIPE を受け、pipefail 下で失敗になる。
+  # ファイルはリダイレクトで渡す（引数で渡すと a=b の形のパスを awk が代入として読む）
+  LC_ALL=C awk '
+    NR == 1 { if ($0 != "---") exit; next }
+    $0 == "---" { closed = 1; exit }
+    { body = body $0 "\n" }
+    END { if (closed) printf "%s", body }
+  ' < "$1" || return 0
 }
 
 # field_value <label> <front-matter-text> — "label: value" 行から value を取り出す。

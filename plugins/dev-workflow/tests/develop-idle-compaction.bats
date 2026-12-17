@@ -1,11 +1,15 @@
 #!/usr/bin/env bats
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   SCRIPT="$BATS_TEST_DIRNAME/../scripts/develop-idle-compaction.py"
   FIXTURE="$(mktemp -d)"
   TEST_HOME="$FIXTURE/home"
   mkdir -p "$TEST_HOME/.claude" "$FIXTURE/repo"
   git -C "$FIXTURE/repo" init -q
+  git -C "$FIXTURE/repo" config core.excludesFile /dev/null # 実行者のグローバルの ignore を持ち込まない（#147）
   WORKTREE="$FIXTURE/repo"
   SETTINGS="$WORKTREE/.claude/settings.local.json"
 }
@@ -149,7 +153,7 @@ from pathlib import Path
 import sys
 plugin = Path(sys.argv[1]).resolve()
 repo = plugin.parent.parent
-paths = [plugin / 'skills/develop/references/reply-after-idle.md',
+paths = [plugin / 'references/develop-providers/claude.md',
          plugin / 'changes/1385.md',
          repo / 'openspec/specs/dev-workflow-develop/spec.md',
          repo / 'openspec/changes/archive/2026-10-26-disable-develop-idle-compaction/specs/dev-workflow-develop/spec.md',
@@ -158,7 +162,9 @@ for path in paths:
     text = path.read_text()
     for term in ['起動引数', 'disk', 'live', '初回の実機検証', '機械確認', 'unmanned', '主に聞かず進む']:
         assert term in text, (path, term)
-text = paths[0].read_text().split('## 開始時の設定')[1].split('## アイドル時')[0]
+shared = (plugin / 'skills/develop/references/reply-after-idle.md').read_text()
+assert 'op:idle-config' in shared
+text = paths[0].read_text().split('## op:idle-config')[1].split('## op:launch-account')[0]
 for term in ['新規 worktree', '既存 local false', '--settings', '起動前', '再起動', '矛盾', '追加確認を求めない']:
     assert term in text, term
 assert '主が `/config` の Idle compaction が off であることを確認する。' not in text
@@ -171,8 +177,10 @@ PY
 from pathlib import Path
 import sys
 plugin = Path(sys.argv[1]).resolve()
-text = (plugin / 'skills/develop/references/reply-after-idle.md').read_text()
-text = text.split('## 開始時の設定')[1].split('## アイドル時')[0]
+shared = (plugin / 'skills/develop/references/reply-after-idle.md').read_text()
+assert 'op:idle-config' in shared
+text = (plugin / 'references/develop-providers/claude.md').read_text()
+text = text.split('## op:idle-config')[1].split('## op:launch-account')[0]
 # (a) unconfirmed: checked against the sentence that carries 「未確認」, not the whole section
 unconfirmed = next(l for l in text.splitlines() if '「未確認」' in l)
 for term in ['interactive / unmanned とも', '再起動を求めず', '主にも聞かず', '止まらずに進', 'develop 開始コメント',

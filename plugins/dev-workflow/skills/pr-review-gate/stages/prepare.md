@@ -36,13 +36,16 @@
    ISSUE=$(gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | grep -oE '[0-9]+')
    if [ -n "$ISSUE" ]; then gh api repos/$R/issues/$ISSUE --jq '.body'; else gh api repos/$R/pulls/$N --jq '.body'; fi
    ```
+   **区切りの PR**（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR。develop が同じ issue を複数の PR に分けるときの先の PR）は、節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する。節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする。写していない条件の未達では落とさない（最後の PR が全部で判定する）。最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する。
 4. `git fetch origin` → `origin/main` をブランチへマージ（rebase + force-push は禁止）。コンフリクトが実装判断を要する規模なら `agent-review:failed` にして終了。
 5. **対象 HEAD を固定する**（main 追従の push を済ませた**後**に取る。マージすると HEAD が動くため）:
    ```bash
    HEAD_SHA=$(gh api repos/$R/pulls/$N --jq '.head.sha')
    ```
 
-6. HEAD 固定後、最新の仕様化判断に `通し方: 軽い` の行があるときだけ、`stages/prepare-light.md` の確認を行う。行が無ければ確認も投稿もせず手順 2-0 へ進む。
+6. HEAD 固定後、最新の仕様化判断に `通し方: 軽い` の行があるときだけ、`stages/prepare-light.md` の確認を行う。行が無ければ確認も投稿もせず手順 1 の 7 へ進む。
+
+7. 手順 1 の 6 のあと、最新の仕様化判断が `仕様化判断: する` の PR だけ（シナリオの流れ。合格処理の `stages/pass.md` の `SCN` と同じ条件）、`stages/prepare-scenario.md` の変えるテストの確認を行う。`仕様化判断: しない`（軽い通し方を含む）なら確認も投稿もせず手順 2-0 へ進む。
 
 ### 2. レビュー（実装と別コンテキスト）
 
@@ -71,12 +74,12 @@ gh pr diff $N | grep -c '^[+-][^+-]'            # 変更行数（追加＋削除
 
 **light で変わるのはレビュー実行者だけで、免除される工程は無い** — 実装と別コンテキストであること・手順3のリスク宣言・手順4-1の動作確認証拠・手順4-2のドキュメント文字列の整合確認・手順5の HEAD SHA 照合と合格前の API 実測・収束ルール（stages/triage-convergence.md）はすべてそのまま適用する。
 
-**区画の判定（一周目のレビューだけ）**: 説明の整合の取り直しは周回 1 でも区画の判定をせず `区画: なし` とする。light / full の行数判定とは別に、600 行以下でも次のコマンドを走らせる。`${CLAUDE_PLUGIN_ROOT}` が未設定のときは、この段のファイル（stages/prepare.md）の位置から `../../../scripts/review-partitions.sh` を絶対パスに解決して使う。入力は 2 段で作る（1 本のパイプにしない。パイプだと `gh api` が失敗しても空の入力が渡り、「合計 0 行」と区別できない）。
+**区画の判定（一周目のレビューだけ）**: 説明の整合の取り直しは周回 1 でも区画の判定をせず `区画: なし` とする。light / full の行数判定とは別に、600 行以下でも次のコマンドを走らせる。`<plugin>` が未設定のときは、この段のファイル（stages/prepare.md）の位置から `../../../scripts/review-partitions.sh` を絶対パスに解決して使う。入力は 2 段で作る（1 本のパイプにしない。パイプだと `gh api` が失敗しても空の入力が渡り、「合計 0 行」と区別できない）。
 
 ```bash
 f="$(mktemp)"
 gh api repos/$R/pulls/$N/files --paginate --jq '.[] | "\(.additions + .deletions)\t\(.filename)"' > "$f" || { echo "gh api 失敗: 区画を推測せず止める"; exit 1; }
-${CLAUDE_PLUGIN_ROOT}/scripts/review-partitions.sh < "$f"
+<plugin>/scripts/review-partitions.sh < "$f"
 ```
 
 (a) `gh api` が失敗したら止め、区画を推測しない（取得失敗を「合計 0 行」として扱わない。exit 2 で止めるのと同じ扱い）。(b) `review-partitions.sh < "$f"` の `合計:` を `gh api repos/$R/pulls/$N --jq '.additions+.deletions'` と比べ、一致しなければ止める。exit 2 に限らず 0 以外ならすべて止め（exit 127 = スクリプトが見つからない場合を含む）、区画を推測しない。区画に分けるのは Claude のレビュアーだけで、Codex には差分全体を渡す。二周目以降の差分限定レビューと方式書き換え後の全体レビューには区画を使わない。従来経路で Task サブエージェントを起こす側も同じスクリプトを使う。
@@ -99,12 +102,14 @@ gh api -X POST repos/$R/issues/$N/comments \
 
 軽い通し方の条件外の failed は `stages/prepare-light.md` を読む。
 
+この段が返しうる Status には、軽い通し方の条件外の failed に加えて failed（変えるテストの記録漏れ）がある（`原因: 変えるテストの記録漏れ`）。返し方は `stages/prepare-scenario.md` を読む。
+
 adapter 経路・Codex 不可・オフ・light の needs-reviewer の出口では `stages/prepare-reviewer.md` を読む。
 
 ### この段で起こされたときの入力
 
 - **ゲートの開始・CI の見張りのあとの取り直し**: 起動指示の `段: 前提確認と重さ判定` と `レビュー経路:` の行だけで手順 1 から始める。`周回:` は取り直しなら前の Gate Result の値を引き継ぎ、ゲートの開始なら 1 とする
-- **W の修正後の再レビュー**（前の Gate Result が Status failed で `次の段: 前提確認と重さ判定`。`原因: 軽い通し方の条件外` を除く。前の `段:` は問わない。保留の解除の G が代替案への作り直しで返した failed もここに入る）: `stages/triage-convergence.md` の収束ルールの節（手順 2-1 の周回の規則）と、同じファイルの「この段で起こされたときの入力」の「W の修正後の再レビュー」を読む（規則はそちらが正本で、ここには写さない）。前の周の指摘は PR の仕分けコメントから読み、前の G の会話は持たない前提で動く。差分限定か全体レビューかは自分で判定し、全体レビューにしたときは修正差分の行数と前周の指摘の対象行数の 2 つを PR コメントに記録する。`周回:` は前の Gate Result の値に 1 を足す。ただし前の Gate Result に行 `取り直し: 説明の整合（周に数えない）` があれば足さず、前の値のまま引き継ぎ、その行も Gate Result に引き継ぐ
+- **W の修正後の再レビュー**（前の Gate Result が Status failed で `次の段: 前提確認と重さ判定`。`原因: 軽い通し方の条件外` と `原因: 変えるテストの記録漏れ` を除く。前の `段:` は問わない。保留の解除の G が代替案への作り直しで返した failed もここに入る）: `stages/triage-convergence.md` の収束ルールの節（手順 2-1 の周回の規則）と、同じファイルの「この段で起こされたときの入力」の「W の修正後の再レビュー」を読む（規則はそちらが正本で、ここには写さない）。前の周の指摘は PR の仕分けコメントから読み、前の G の会話は持たない前提で動く。差分限定か全体レビューかは自分で判定し、全体レビューにしたときは修正差分の行数と前周の指摘の対象行数の 2 つを PR コメントに記録する。`周回:` は前の Gate Result の値に 1 を足す。ただし前の Gate Result に行 `取り直し: 説明の整合（周に数えない）` があれば足さず、前の値のまま引き継ぎ、その行も Gate Result に引き継ぐ
 - **保留の解除のあと**（前の Gate Result が `段: 保留の解除` で Status `次の段へ`・`次の段: 前提確認と重さ判定`。W の修正が要らないときだけ。failed の場合は上の再レビューの入口に入る）: 手順 1 から始め、`周回:` は前の Gate Result の値を引き継ぐ（足さない）
 
 ## 出口
@@ -112,3 +117,5 @@ adapter 経路・Codex 不可・オフ・light の needs-reviewer の出口で�
 - 手順 1 で主の許容待ちが残っていて `needs-approval` を付けたままにしたら、`stages/hold.md`（手順 6）を続ける。
 - 2-0 まで済んだらレビューを起こす。レビューを起動する側（develop 以外の本体、従来経路の G）は `stages/review-run.md` を読む。レビュアーに渡す指示は `stages/reviewer-brief.md` にある。develop の G（adapter 経路）は`stages/prepare-reviewer.md` の「G として動くとき（develop）」節の needs-reviewer を return する。
 - レビュー結果を受け取ったら、指摘が残っていれば `stages/triage.md`、残っていなければ `declarations.md`（手順 3・3-b）へ進む。
+
+`<plugin>` は [op:plugin-root](../../../references/develop-operations.md#op-plugin-root) で解決した同じ実読込root。

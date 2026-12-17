@@ -20,6 +20,7 @@ develop_docs() {
   cat "$p/skills/develop/SKILL.md"
   find "$p/skills/develop/references" -type f -name '*.md' | LC_ALL=C sort | while IFS= read -r f; do cat "$f"; done
   cat "$p"/references/*.md
+  cat "$p"/references/develop-providers/*.md
   cat "$p/templates/escalation-tripwires.md"
 }
 
@@ -33,6 +34,7 @@ develop_procedures() {
 codex_procedures() {
   develop_procedures "${1:-$_DEVELOP_DOCS_PLUGIN_DIR}"
   cat "${1:-$_DEVELOP_DOCS_PLUGIN_DIR}/references/codex-develop.md"
+  cat "${1:-$_DEVELOP_DOCS_PLUGIN_DIR}/references/develop-providers/claude.md"
 }
 
 develop_status() {

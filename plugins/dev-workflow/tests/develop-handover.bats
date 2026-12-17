@@ -16,7 +16,7 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SKILL="${PLUGIN_DIR}/skills/develop/SKILL.md"
   HANDOVER="${PLUGIN_DIR}/skills/develop/references/handover.md"
-  COMMAND="${PLUGIN_DIR}/commands/develop.md"
+  COMMAND="${PLUGIN_DIR}/skills/develop/references/entry.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   gate_test_docs
 }
@@ -40,20 +40,23 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   handover_section | grep -qF 'W の名前は書かない'
 }
 
-@test "handover: one format for the four hold scenes" {
+@test "handover: one format for the five hold scenes" {
   s="$(handover_section)"
-  for k in 'pr-review-gate の保留' 'exit 2' '2 周キャップ超え' '仕様レビューの条件の問い'; do
+  for k in 'pr-review-gate の保留' 'exit 2' '2 周キャップ超え' '仕様レビューの条件の問い' '区切りの PR のマージ'; do
     printf '%s' "$s" | grep -qF "$k"
   done
   printf '%s' "$s" | grep -qF '場面ごとに別の書式を作らない'
   printf '%s' "$s" | grep -qF '`条件の問い`'
-  printf '%s' "$s" | grep -qF 'の 4 つで'
+  printf '%s' "$s" | grep -qF 'の 5 つで'
   # 条件の問いの引き継ぎはモードによらない（#1121）
   printf '%s' "$s" | grep -qF '仕様レビューの条件の問い（`条件の問い:` を主に聞くとき）'
-  # 読むときの文（冒頭）と SKILL.md の案内も同じ 4 場面を数える（#1121）
-  head -3 "$HANDOVER" | grep -qF '引き継ぎを書く 4 つの場面'
+  # 読むときの文（冒頭）と SKILL.md の案内も同じ 5 場面を数える（#1121, #1958）
+  head -3 "$HANDOVER" | grep -qF '引き継ぎを書く 5 つの場面'
   head -3 "$HANDOVER" | grep -qF '仕様レビューの条件の問い'
-  grep -F '引き継ぎを書く 4 つの場面' "$SKILL" | grep -qF '仕様レビューの条件の問い'
+  head -3 "$HANDOVER" | grep -qF '区切りの PR のマージ'
+  # #2077: SKILL.md は場面ごとに読む参照文書の表で handover.md を指す。5 場面の列挙は handover.md の冒頭が持つ
+  grep -F '`references/handover.md`' "$SKILL" | grep -qF '主の返事を待って止まる前'
+  ! grep -qF '引き継ぎを書く 4 つの場面' "$SKILL" "$HANDOVER" || return 1
 }
 
 @test "handover (#1121): the condition question is posted by the main agent before the handover" {
@@ -112,7 +115,7 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   printf '%s' "$s" | grep -qF 'develop 開始コメント'
   printf '%s' "$s" | grep -qF 'dispatch 記録'
   printf '%s' "$s" | grep -qF '最新の `PR トークン上限:`'
-  printf '%s' "$s" | grep -qF 'SendMessage しない'
+  printf '%s' "$s" | grep -qF '[op:role-resume](../../../references/develop-operations.md#op-role-resume) しない'
 }
 
 @test "resume: scope paragraph has the four elements" {
@@ -124,11 +127,11 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   printf '%s' "$s" | grep -qF '完了条件にしない'
 }
 
-@test "loop: the hold row and the token-cap exit 2 point to the handover section" {
+@test "loop: the hold row and the implementation-diff cap stop point to the handover section" {
   body="$(develop_procedures)"
   grep -n '保留 → needs-approval' <<<"$body" | grep -qF 'references/handover.md'
   body="$(develop_procedures)"
-  awk '/\*\*exit 2（上限超）\*\*/{print}' <<<"$body" | grep -qF 'references/handover.md'
+  awk '/\*\*exit 2（上限超）\*\*/{f=1} /^決めたあとの動き:/{f=0} f' <<<"$body" | grep -F '`triggers` に `impl_lines` があり' | grep -qF 'references/handover.md'
 }
 
 @test "command: an existing handover comment routes to the resume steps regardless of the label" {
@@ -144,9 +147,11 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   ! grep -qF 'ラベルの付け先' "$HOLD" || return 1
 }
 
-@test "loop: the token-cap exit 2 puts the label where the handover's label target says (PR if any, else the record)" {
+@test "loop: the implementation-diff cap stop puts the label where the handover's label target says (PR if any, else the record), and a criteria-failing child closes without the label" {
   body="$(develop_procedures)"
-  awk '/\*\*exit 2（上限超）\*\*/{print}' <<<"$body" | grep -qF 'PR があれば PR、無ければ記録先に `needs-approval` を付け'
+  sec="$(awk '/\*\*exit 2（上限超）\*\*/{f=1} /^決めたあとの動き:/{f=0} f' <<<"$body")"
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF 'PR があれば PR、無ければ記録先に `needs-approval` を付け'
+  grep -F '満たさない（範囲外として閉じる）' <<<"$body" | grep -qF '親か主の返事を待たない'
 }
 
 @test "handover (#721): guidance accepts a conversation reply or /develop args without a PR comment" {
@@ -187,4 +192,46 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
 @test "resend: the gate hold line in the loop points at the resend rule" {
   body="$(develop_procedures)"
   grep -F '保留 → needs-approval のまま' <<<"$body" | grep -qF '依頼の出し直し'
+}
+
+# #1958: 区切りの PR のマージを待つ引き継ぎと、PR の state で分ける再開
+@test "handover (#1958): split PR merge is a wait reason with no label" {
+  s="$(handover_section)"
+  printf '%s' "$s" | grep -F '| 待ち理由 |' | grep -qF '`区切りの PR のマージ`'
+  printf '%s' "$s" | grep -F '| ラベルの付け先 |' | grep -qF '待ち理由が `区切りの PR のマージ` なら `なし`'
+  printf '%s' "$s" | grep -F '投稿の順序' | grep -qF '`なし（親のマージ判断待ち）` と区切りの PR の URL'
+  l="$(printf '%s' "$s" | grep -F '主への案内')"
+  printf '%s' "$l" | grep -qF 'アクションの行を「マージしたら、このタブで『続けて』と打つ」にする'
+  printf '%s' "$l" | grep -qF 'エピックの子は、止まる前に `scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>` を呼び、アクションの行を「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」にする'
+}
+
+@test "handover (#1958): resume from a new session goes on to the rest after merge" {
+  grep -F '1. 記録先の最新の引き継ぎのコメントを読む。' "$HANDOVER" | grep -qF '待ち理由が `区切りの PR のマージ` なら手順 2・3 を飛ばし'
+  b="$(awk '/^\*\*区切りの PR のマージの分岐\*\*/{f=1} /^\*\*守備範囲\*\*/{f=0} f' "$HANDOVER")"
+  [ -n "$b" ]
+  printf '%s' "$b" | grep -qF 'gh pr view <P> --json state,mergeCommit'
+  printf '%s' "$b" | grep -qF '同じセッションで主が「続けて」と打ったときもこの分岐を通す'
+  printf '%s' "$b" | grep -F -e '- MERGED:' | grep -qF 'git merge origin/main'
+  printf '%s' "$b" | grep -F -e '- MERGED:' | grep -qF '`段: implement` で残りの項目へ起こし'
+  printf '%s' "$b" | grep -F -e '- CLOSED:' | grep -qF '経緯'
+}
+
+@test "handover (#1958): not merged yet shows the request again and does not wake W" {
+  b="$(awk '/^\*\*区切りの PR のマージの分岐\*\*/{f=1} /^\*\*守備範囲\*\*/{f=0} f' "$HANDOVER")"
+  l="$(printf '%s' "$b" | grep -F -e '- OPEN:')"
+  printf '%s' "$l" | grep -qF 'W を起こさず'
+  printf '%s' "$l" | grep -qF '「主への依頼」を主に見せ直す'
+  printf '%s' "$l" | grep -qF '`なし（親のマージ判断待ち）` なら、区切りの PR の URL と、親の判断か主のマージを待っていることを主に報告する'
+}
+
+@test "handover (#1958): merge commit already in HEAD does not resume twice" {
+  b="$(awk '/^\*\*区切りの PR のマージの分岐\*\*/{f=1} /^\*\*守備範囲\*\*/{f=0} f' "$HANDOVER")"
+  l="$(printf '%s' "$b" | grep -F -e '- MERGED:')"
+  printf '%s' "$l" | grep -qF 'git merge-base --is-ancestor'
+  printf '%s' "$l" | grep -qF 'W を起こさず、記録先のコメントから今の状態を組み立て直して主に報告する'
+  g="$(grep -F '**守備範囲**: 読む入力は記録先のコメント' "$HANDOVER")"
+  for k in 'state,mergeCommit' 'ローカルの作業ブランチの HEAD' '区切りの PR が開いているのに W を残りの項目へ再開すること' \
+    '古い引き継ぎから二重に再開すること' '主の返事と、HEAD が引き継ぎと同じかを確かめないことを通してよい' 'この分岐の穴をすべて塞ぐことを完了条件にしない'; do
+    printf '%s' "$g" | grep -qF "$k" || { echo "missing: $k"; return 1; }
+  done
 }

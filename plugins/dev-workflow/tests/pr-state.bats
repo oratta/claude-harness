@@ -7,7 +7,7 @@
 # flatmate の scripts/test-pending-pr-merge-wait.sh の (K)(N) から移したケースは、
 # テスト名の先頭に元のケース名を書く（移し方は tasks.md 2.1）。
 #
-# spec: openspec/changes/pr-state-classifier（dev-workflow-pr-state）
+# spec: openspec/specs/dev-workflow-pr-state/spec.md（dev-workflow-pr-state）
 
 LOST='The self-hosted runner lost communication with the server.'
 # ジョブが上限時間（timeout-minutes）で打ち切られたときに GitHub が付ける annotation
@@ -607,4 +607,110 @@ no_gh_called() {
   printf '%s' "$v" | "$SCRIPT" annotations o/r > "${WORK}/hints.json"
   run observe_of "$v" --hints "${WORK}/hints.json"
   [ "$(jq -c '[.checks[0].cause, .retry]' <<<"$output")" = '["runner-lost",true]' ]
+}
+
+# ── observe --runs: 同じ HEAD の run が終わるまで ready にしない（#1580）────────
+
+runs_file() {
+  jq -cn '[$ARGS.positional[] | {status: .}]' --args "$@" > "${WORK}/runs.json"
+  printf '%s' "${WORK}/runs.json"
+}
+
+@test "observe --runs: skipped checks with one queued run is wait" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file completed queued)"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .state <<<"$output")" = wait ]
+}
+
+@test "observe --runs: skipped checks with an in_progress run is wait" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file in_progress)"
+  [ "$(jq -r .state <<<"$output")" = wait ]
+}
+
+@test "observe --runs: all runs completed or no runs is ready" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file completed completed)"
+  [ "$(jq -r .state <<<"$output")" = ready ]
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file)"
+  [ "$(jq -r .state <<<"$output")" = ready ]
+}
+
+@test "observe --runs: ci-fail and conflict do not wait for a queued run" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"FAILURE"}]' h)" --runs "$(runs_file queued)"
+  [ "$(jq -r .state <<<"$output")" = ci-fail ]
+  run observe_of "$(view CONFLICTING '[]' h)" --runs "$(runs_file queued)"
+  [ "$(jq -r .state <<<"$output")" = conflict ]
+}
+
+@test "observe --runs: an unreadable runs file exits non-zero" {
+  echo 'nope' > "${WORK}/runs.json"
+  run observe_of "$(view MERGEABLE '[]' h)" --runs "${WORK}/runs.json"
+  [ "$status" -ne 0 ]
+}
+
+# ── 同名チェックが複数の run にあるとき、新しい run の結果で判定する（#1595）──────────
+
+# Actions のチェック（conclusion が空なら実行中）: $1=名前 $2=conclusion $3=run $4=job
+wf_check() {
+  jq -cn --arg n "$1" --arg c "$2" --arg u "https://github.com/o/r/actions/runs/$3/job/$4" \
+    '{name: $n, workflowName: "CI", conclusion: $c, detailsUrl: $u,
+      status: (if $c == "" then "IN_PROGRESS" else "COMPLETED" end)}'
+}
+
+# view（MERGEABLE、チェックは $2）を、run と workflow の対応 $1（"run:workflow" の空白区切り）つきで observe する
+observe_runs_of() {
+  jq -cn --arg p "$1" '[$p | split(" ")[] | select(. != "") | split(":")
+    | {status: "completed", databaseId: (.[0] | tonumber), workflowDatabaseId: (.[1] | tonumber)}]' > "${WORK}/runs.json"
+  observe_of "$(view MERGEABLE "$2" h1)" --runs "${WORK}/runs.json"
+}
+
+@test "observe: an old cancelled or failed run is replaced by a newer successful run of the same check" {
+  local c
+  for c in CANCELLED FAILURE; do
+    out="$(observe_runs_of '11:1 12:1' "[$(wf_check test "$c" 11 77),$(wf_check test SUCCESS 12 78)]")"
+    [ "$(jq -r .state <<<"$out")" = ready ]
+    [ "$(jq -c .failed <<<"$out")" = '[]' ]
+  done
+}
+
+@test "observe: an old failure with a newer run of the same check still running is wait" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test CANCELLED 11 77),$(wf_check test '' 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = wait ]
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test '' 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = wait ]
+}
+
+@test "observe: newness is the run ID, not the order of the rows" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test SUCCESS 12 78),$(wf_check test FAILURE 11 77)]")"
+  [ "$(jq -r .state <<<"$out")" = ready ]
+  out="$(observe_runs_of '99:1 100:1' "[$(wf_check test FAILURE 100 77),$(wf_check test SUCCESS 99 78)]")"
+  [ "$(jq -c .runs <<<"$out")" = '["100"]' ]
+}
+
+@test "observe: a newer skipped check does not hide an older failure" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SKIPPED 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: a same-named check of another workflow with the same display name does not hide a failure" {
+  out="$(observe_runs_of '11:1 12:2' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: a check with another name, or one differing only in separators, does not hide a failure" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check lint SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check 'build,linux' FAILURE 11 77),$(wf_check 'build linux' SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: a run whose workflow is unknown is not replaced" {
+  out="$(observe_runs_of '12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]" h1)")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: two same-named jobs in the same run are both counted" {
+  out="$(observe_runs_of '11:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 11 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
 }

@@ -39,7 +39,8 @@ SH
 }
 
 @test "nested body reads the reference before starting or extending a long wait" {
-  grep -qE 'nested.*本体.*agent.*CI.*Monitor.*Codex.*待ち.*前.*references/child-background-wait.md.*Read' "$SKILL"
+  # #2077: 場面ごとに読む参照文書の表の行にした（表の行は「場面 | 読む」の形で、Read の語を持たない）
+  grep -qE 'nested.*本体.*agent.*CI.*op:role-wait.*Codex.*待ち.*前.*references/child-background-wait.md' "$SKILL"
   grep -q '開始前または延長前' "$REF"
   grep -q 'worker は本体用タイマーを起動せず' "$REF"
   # 入口と正本のローカル Markdown リンクが実在する。
@@ -49,7 +50,11 @@ import re, sys
 p = Path(sys.argv[1])
 for target in re.findall(r'\]\(([^)]+)\)', p.read_text()):
     if '://' not in target:
-        assert (p.parent / target).is_file(), target
+        file, _, anchor = target.partition('#')
+        destination = p.parent / file
+        assert destination.is_file(), target
+        if anchor:
+            assert f'<a id="{anchor}"></a>' in destination.read_text(), target
 PY
 }
 
@@ -66,7 +71,7 @@ PY
   for term in '現行 CLI 会話だけ' 'ephemeral_1h_input_tokens' 'ephemeral_5m_input_tokens' \
     '他セッション・親・サブエージェント・SDK の usage を使わない' \
     '書込時刻とは別' '開始時刻' '3600 秒未満' '45 分以内' \
-    '追加タイマーを重ねない' 'run_in_background: true' '最大一つ' \
+    '追加タイマーを重ねない' '[op:role-wait](../../../references/develop-operations.md#op-role-wait) の背景起動' '最大一つ' \
     '前景で 60 分以上本体へ戻らない' 'TTL 5m / unknown には維持用タイマーを置かず' \
     '五分ごとの声かけ、TTL の強制変更はしない' '既に期限切れでも実行中作業は捨てない'; do
     grep -qF "$term" "$REF" || { echo "missing: $term"; return 1; }
@@ -77,7 +82,7 @@ PY
   local term
   for term in 'タイマー ID と成功した終了の両方' '別 ID の通知や引用は自己通知とみなさず' \
     '元作業の途中出力を調べ直さず' '元作業の通知や主・親からの入力を自己通知より優先' \
-    '元作業の結果を先に回収' 'タイマー ID を TaskStop に渡し、自分のタイマーだけを取り消す' \
+    '元作業の結果を先に回収' 'タイマー ID を [op:role-stop](../../../references/develop-operations.md#op-role-stop) に渡し、自分のタイマーだけを取り消す' \
     '取消後・待ち終了後の遅延通知は無視し、そこから再設置しない' \
     '起動・sleep・通知・取消の失敗は維持成功や元作業完了と報告しない' \
     '本体がターンを終えて背景通知を待つことと、依存待ちで子セッションを終了することは別' \
@@ -121,7 +126,7 @@ PY
   local term
   for term in 'epic-child-stop.md' 'epic-keepalive.md' 'child-cache-keepalive.json' \
     '予約文を自己送信しない' '150k' '3000 秒' '../../../references/ci-watch.md' \
-    '二重監視しない' '新しい loop・Cron・Monitor を作らない' 'ScheduleWakeup' \
+    '二重監視しない' '新しい loop・Cron・[op:role-wait](../../../references/develop-operations.md#op-role-wait) の期限通知 を作らない' 'ScheduleWakeup' \
     '../../../references/codex-develop.md' 'account・model・effort' \
     '実機の維持成功を示さない'; do
     grep -qF "$term" "$REF" || { echo "missing: $term"; return 1; }
@@ -274,4 +279,13 @@ PY
     'tmux の初回タイマーの基点も変えない' '委譲 worker は本体用タイマーを起動せず'; do
     grep -qF "$term" "$ext" || { echo "missing: $term"; return 1; }
   done
+}
+
+@test "spec excludes the background keepalive phrase from owner priority and names both canonical targets" {
+  local spec
+  spec="$(cd "$(dirname "$BATS_TEST_FILENAME")/../../.." && pwd)/openspec/specs/dev-workflow-child-background-wait/spec.md"
+  grep -qF '主・親からの入力（作業待ち向け予約文と完全一致する入力を除く）を自己通知より優先し' "$spec"
+  grep -qF '停止済み・作業待ちの子の声かけの共有正本（受信の拡張は dev-workflow-develop に従う）、Codex の起動契約を変更してはならない（MUST NOT）' "$spec"
+  run grep -qF '停止済み子の声かけの共有正本、' "$spec"
+  [ "$status" -eq 1 ] || return 1
 }

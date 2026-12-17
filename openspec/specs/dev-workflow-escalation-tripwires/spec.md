@@ -8,7 +8,7 @@ TBD - created by archiving change dev-workflow-execution-strategy. Update Purpos
 ### Requirement: 昇格トリップワイヤー3本の定義
 dev-workflow プラグインは、作業役（develop スキルの W、または hook 注入を読む本体自身）が手を止める条件を定義する常駐ルールテンプレートを配布しなければならない（SHALL）。テンプレートは以下のトリップワイヤーを、行為ベースの数えられる条件として定義する:
 
-1. **規模超過 → 再計算して容量超過なら return**: 編集ファイルや作業項目が増えたら粒度計算の入力を更新し、文脈または累計の計画用上限超過／配置不能なら手を止める（SHALL）。編集ファイル 5 個超や作業項目の増加 2 回を、それだけで停止・分割する理由にしてはならない（MUST NOT）。W は本体に return し、本体は `references/epic-granularity.md` に従って再計画する。W 以外も同じ参照先に従う。結果が容量内なら作業を続け、組み方を変える場合は理由を記録する（SHALL）。計算に必要な量が欠けている場合は容量内とみなさず、量を補うまで手を止める（SHALL）。
+1. **規模超過 → 別の単位の作業が増えたら return**: 増えた作業が、別のユーザー体験の変更（例外に当たるものを除く）・別リポジトリ・承認待ちのどれかに当たるときに手を止める（SHALL）。文脈や累計の計画用上限の超過、量が不明なこと、編集ファイルの数、作業項目の増加回数を、それだけで停止・分割する理由にしてはならない（MUST NOT）。W は増えた作業・当たる条件・成果を本体に return し、本体は `references/epic-granularity.md` の基準に従って再計画する。W 以外も同じ参照先に従う。当たらないときは同じ issue の中で続け、文脈が作業の邪魔になったら実装役の手渡しで続ける（SHALL）。同じ issue の中で PR を区切るのは、作業役が項目の区切りで測ったきっかけに当たって本体に返し、本体が区切りの PR を出すと決めたときだけとする（SHALL。きっかけと手順の正本は `dev-workflow-pr-split`）。作業役が自分の判断で PR を分けてはならない（MUST NOT）。見込み回数の再計算は任意とする。実行中の既存の上限（文脈の手渡しと PR トークン上限）で止まる仕組みは変えない（MUST NOT 変える）。区切りの PR を出して PR トークン上限の計測の基準を移すこと（`dev-workflow-pr-split`）は、この仕組みを変えることに数えない。
 2. **失敗ループ → 決める役 / 実行役の分離ラダー**: 同じテストが2連続で落ちた、または同じ箇所を2回書き直した。実行役を1段ずつ上げるのではなく、失敗の原因が「決めた内容が間違っていた（判断側）」か「決めたとおりに実行できなかった（実行側）」かで、上げる相手を**一方だけ**決める（両方同時に上げない）。決める役は数ターンで終わるので先に上げ、実行役を上げるのは実行側が原因と分かったときだけとする（SHALL）。ラダーは格（最安・中位・上位・最上位。語の正本は `model-tier-resolution`）と、`codex-develop.py request` に渡す `--failure` の値で書かなければならない（MUST）。モデル名は `plugins/dev-workflow/references/model-tier-map.json` で引いた値とし、Claude での値は括弧書きの例に留めなければならない（MUST。Claude・Codex の片方の名前だけで段を書いてはならない）。表の格は `request` の要求の格（`requested_tier`。残量モードと構成の上限を適用する前の値）であり、テンプレートはそのことを表の直前か直後に明記しなければならない（MUST）。ラダーは次のとおり:
 
    | 段階 | `--failure` | 決める役の要求の格（phase `decider`） | 実行役の要求の格（W の phase） |
@@ -19,7 +19,7 @@ dev-workflow プラグインは、作業役（develop スキルの W、または
    | 2 回目の失敗・指示を解釈できなかった / 指示自体が外れていた（判断側） | `judgment` | 最上位（Claude では `fable`） | 格を変えない |
    | 昇格のあとの失敗（どちらの経路でも） | — | 人間へ（interactive は AskUserQuestion、unmanned は `needs-approval`） | — |
 
-   各段の決める役と実行役のモデルは、その段の `--failure` の値を渡した `request` が返した `model` を使い、表から計算し直してはならない（MUST NOT。残量モードと構成の上限は `request` が適用済み）。決める役を起こすときは、どの段階でも `subagent_type` を `dev-workflow:decider` に固定しなければならない（MUST。`general-purpose` に読み替えない）。実行役の格の上限は上位であり、実行役を最上位で起こしてはならない（MUST NOT。Claude の強制層は `plugins/dev-workflow/scripts/agent-model-guard.sh`）。`FABLE_BUDGET_MODE=reserve` の自動実行、および `exhausted`（全経路）では決める役も上位止まりとする（種別は `dev-workflow:decider` のまま）。共有枠モード `SHARED_BUDGET_MODE` の下限が先に効く（`depleted` は昇格なし、`throttled` は上位が上限）。上限を適用したあとの格とモデルは `request` の返り値で決まり、表の格と違ってよい（例: `SHARED_BUDGET_MODE=depleted` では決める役も中位の model が返る）
+   各段の決める役と実行役のモデルは、その段の `--failure` の値を渡した `request` が返した `model` を使い、表から計算し直してはならない（MUST NOT。残量モードと構成の上限は `request` が適用済み）。決める役を起こすときは、`request` が返した投げ先が claude ならどの段階でも `subagent_type` を `dev-workflow:decider` に固定し（MUST。`general-purpose` に読み替えない）、codex なら Codex role の手順（`plugins/dev-workflow/references/codex-develop.md`）で起こさなければならない（MUST。Claude の決める役に起こし直さない）。この要件の以降の文と Scenario が決める役の種別として `dev-workflow:decider` を挙げるのは、投げ先が claude の場合である。実行役の格の上限は上位であり、実行役を最上位で起こしてはならない（MUST NOT。Claude の強制層は `plugins/dev-workflow/scripts/agent-model-guard.sh`）。`FABLE_BUDGET_MODE=reserve` の自動実行、および `exhausted`（全経路）では決める役も上位止まりとする（種別は `dev-workflow:decider` のまま）。共有枠モード `SHARED_BUDGET_MODE` の下限が先に効く（`depleted` は昇格なし、`throttled` は上位が上限）。上限を適用したあとの格とモデルは `request` の返り値で決まり、表の格と違ってよい（例: `SHARED_BUDGET_MODE=depleted` では決める役も中位の model が返る）
 3. **仕様の発明検知 → 壁打ち/質問**: ユーザーの指示に書かれていない仕様上の決定を自分で埋めた回数が2回に達した。局所的なら AskUserQuestion、構造に及ぶなら `/opsx:explore` で壁打ちに戻す
 4. **rate-limit 実エラー → reactive 降格**: Fable 実行が rate-limit / weekly-limit の実エラーを返したら、その場で Opus に降格して作業を継続し、usage snapshot を更新する
 
@@ -27,23 +27,27 @@ dev-workflow プラグインは、作業役（develop スキルの W、または
 
 **守備範囲（失敗ループの原因の分類）**: ①入力の出どころは、W の return にある「指示のどこまでやって、どこで何が起きたか」と失敗したテストの出力、および決める役が出した指示の文面だけである。②拾いたい誤りは、決める役と実行役を両方同時に上げること、原因が判断側なのに実行役を上げること（同じ指示のまま強いモデルで繰り返して消費だけが増える）、実行役を最上位にすること、段に合わない `--failure` の値を `request` に渡すことである。③通してよい入力の例: 原因が判断側にも実行側にも見える return で、本体が理由を書いてどちらか一方を選んで進めることは許す（外れていれば次の失敗で人間へ上がる段に進む）。1 回目の失敗では分類せず `first` を渡すことも許す。④本体の分類がいつも正しいことや、W の return の書き漏れをすべて見つけることは、この要件の完了条件にしない（再開か fresh thread かの判定の守備範囲は `manual-codex-develop` の要件「委譲は前景実行の 3 手順で行う」に従う）。
 
-**守備範囲（規模超過の再計算と停止判定）**: 入力の出どころは、作業役が増えたファイル・作業項目とその量を反映した JSON、および粒度計算器の exit code と容量・配置結果である。拾う誤りは、必要な量が欠けたまま容量内とみなすこと、再計算の容量超過／配置不能を無視して続けること、ファイル数や増加回数だけで止めること、上限を自動で広げることである。たとえば形式が正しいが申告 tokens が実物より小さい入力で、再計算が容量内を返した場合は作業を続けてよい。この判定自体は申告量を実物と再照合せず、実行中の既存の実測トリップワイヤーは維持する。増分の申告漏れや見積もりのずれをすべて検知し、停止判定をすり抜ける穴を塞ぎ切ることは、この規模超過の要件の完了条件にしない。
+**守備範囲（規模超過の停止判定）**: 入力の出どころは、作業役が記録先と照らして見分けた増えた作業と、その基準への当てはめである。拾う誤りは、別の体験・別リポジトリ・承認待ちの作業を同じ PR に足して続けること、容量・量の不明・ファイル数・増加回数だけで止めること、上限を自動で広げることである。たとえば作業役が、増えた作業を同じ体験の一部と読んで続け、レビューで別の体験と分かった場合は通ってよい。体験の読み違えや増分の申告漏れをすべて検知し、停止判定をすり抜ける穴を塞ぎ切ることは、この規模超過の要件の完了条件にしない。
 
 #### Scenario: 規模超過での乗り換え
-- **WHEN** 作業中の増分を入力に反映した結果、文脈または累計の計画用上限を超える、または配置不能になる
-- **THEN** 手を止め、W は更新入力・出力・成果を本体に return し、本体は再計画する。W 以外も粒度計算の参照先へ戻り、上限を自動で広げない
+- **WHEN** 作業中に増えた作業が、例外に当たらない別のユーザー体験の変更・別リポジトリ・承認待ちのどれかに当たる
+- **THEN** 手を止め、W は増えた作業・当たる条件・成果を本体に return し、本体は基準に従って再計画する。W 以外も同じ参照先へ戻る
 
 #### Scenario: 六ファイル目だけでは止めない
-- **WHEN** 編集対象が 6 ファイルになったが、増分を反映した計算が文脈・累計とも容量内になる
-- **THEN** ファイル数だけを理由に分割せず、作業を続ける
+- **WHEN** 編集対象が 6 ファイルになったが、増えた作業は同じユーザー体験の変更に属する
+- **THEN** ファイル数や容量の超過を理由に止めず、分割せず、作業を続ける
 
 #### Scenario: 作業項目の増加回数だけでは止めない
-- **WHEN** 作業項目が着手前の見積もりから 2 回増え、増分の量を反映した計算は容量内である
-- **THEN** 増加回数だけを理由に強制分割せず、更新した入力と結果で作業を続ける
+- **WHEN** 作業項目が着手前の見積もりから 2 回増え、どれも同じユーザー体験の変更に属する
+- **THEN** 増加回数だけを理由に止めず、強制分割せず、作業を続ける
 
-#### Scenario: 再計算の量が不足している
-- **WHEN** 新たに触るファイルの量が不明で、更新後の容量を計算できない
-- **THEN** 容量内と推測せず量を補うまで止まり、W なら不足を本体に return する
+#### Scenario: 量が不明でも止めない
+- **WHEN** 新たに触るファイルの量が不明で、更新後の見込み回数を計算できないが、増えた作業は同じユーザー体験の変更に属する
+- **THEN** 量が不明なことでは止めず、作業を続ける
+
+#### Scenario: 区切りのきっかけに当たったら本体に返す
+- **WHEN** 増えた作業は同じユーザー体験の変更に属するが、項目の区切りで測った区切りのきっかけに当たった
+- **THEN** 作業役は次の項目に進まず、`区切り:` と `区切りのきっかけ:` の行を書いて本体に返し、PR を自分で分けない
 
 #### Scenario: 1 回目の失敗では誰も上げない
 - **WHEN** 同じテストが2連続で落ちて 1 回目の失敗として扱う
@@ -111,15 +115,26 @@ dev-workflow プラグインは、作業役（develop スキルの W、または
 - **THEN** ここまでの編集内容と判明した事実を引き継ぎ情報として渡し、作業をやり直さない
 
 ### Requirement: SessionStart hook がトリップワイヤーを常駐注入する
-dev-workflow プラグインは `hooks/hooks.json` を配布し、SessionStart イベント（matcher: `startup|clear|compact`）で注入スクリプトを起動しなければならない（SHALL）。コマンドパスは `${CLAUDE_PLUGIN_ROOT}` を使用する。スクリプトは `templates/escalation-tripwires.md` の「## 昇格トリップワイヤー」節を抽出し、`{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<節の本文>"}}` の JSON を stdout に出力する（single source of truth: 本文の複製を hook 側に持たない）。`additionalContext` をトップレベルに置いてはならない（MUST NOT。Claude Code はトップレベルの `additionalContext` を SessionStart の文脈に足さない）。`TRIPWIRES_SCOPE` が未設定のとき、テンプレートが見つからない・節が抽出できない場合は無出力・exit 0 で終了しなければならない（MUST NOT block session start）。`TRIPWIRES_SCOPE=subagent-budget` のときの出力は要件「SubagentStart hook が dev-workflow の役に運用情報を注入する」が定める。
+
+dev-workflow プラグインは `hooks/hooks.json` を配布し、SessionStart イベント（matcher: `startup|clear|compact`）で注入スクリプトを起動しなければならない（SHALL）。コマンドパスは `${CLAUDE_PLUGIN_ROOT}` を使用する。
+
+スクリプトの出力は次の優先順位で選ぶ（SHALL）。明示的な `TRIPWIRES_SCOPE=subagent-budget` は、`DEVELOP_ROLE` によらず要件「SubagentStart hook が dev-workflow の役に運用情報を注入する」で定める本文テキストを返す。それ以外で環境の `DEVELOP_ROLE` が空でなければ、要件「マーカー付き役の SessionStart は役向け本文を配送する」に従い、昇格節を含めず、親向けテンプレートの有無によらず役向け本文を SessionStart JSON で返す。以下の昇格節の抽出・欠損時の規則と対応する Scenario は、このどちらでもない通常セッション（`DEVELOP_ROLE` が未設定か空、かつ scope が未設定または `subagent-budget` 以外）に限る（SHALL）。
+
+通常セッションでは、スクリプトは `templates/escalation-tripwires.md` の「## 昇格トリップワイヤー」節を抽出し、`{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<節の本文>"}}` の JSON を stdout に出力する（SHALL。single source of truth: 本文の複製を hook 側に持たない）。JSON の `additionalContext` をトップレベルに置いてはならない（MUST NOT。Claude Code はトップレベルの `additionalContext` を SessionStart の文脈に足さない）。通常セッションでテンプレートが見つからない・節が抽出できない場合は無出力・exit 0 で終了しなければならない（MUST。セッション開始を止めない）。
+
+**守備範囲（開始注入の経路選択）**: 入力元は hook の起動環境の `TRIPWIRES_SCOPE` / `DEVELOP_ROLE` と、配布された親向けテンプレートである。拾う誤りは、明示 scope の本文を JSON で包むこと、役へ親向け昇格節を送ること、テンプレート欠損を理由に役向け本文まで欠落させることである。通してよい例は、未知の scope 値（未設定と同じ経路選択）、未知の空でない役名（役向け経路）、印のない通常セッションでのテンプレート欠損（無出力・exit 0）、主の起動環境へ空でない `DEVELOP_ROLE` が誤継承された場合（その主にも役向け本文を配送する）である。起動環境の真正性を認証せず、印の誤継承・欠落を含む穴の完全封鎖を完了条件にしない。
 
 #### Scenario: 注入 JSON が節を含む
-- **WHEN** `CLAUDE_PLUGIN_ROOT` をプラグインルートに設定してスクリプトを実行する
+- **WHEN** `DEVELOP_ROLE` が未設定か空で、scope が未設定または `subagent-budget` 以外の通常セッションで、`CLAUDE_PLUGIN_ROOT` をプラグインルートに設定してスクリプトを実行する
 - **THEN** stdout は valid JSON で、`hookSpecificOutput.hookEventName` が `SessionStart`、`hookSpecificOutput.additionalContext` に「昇格トリップワイヤー」「規模超過」「失敗ループ」「仕様の発明」を含み、トップレベルに `additionalContext` を持たない
 
 #### Scenario: テンプレート欠損時は fail-soft
-- **WHEN** `TRIPWIRES_SCOPE` 未設定で、`CLAUDE_PLUGIN_ROOT` をテンプレートの無いディレクトリに設定してスクリプトを実行する
+- **WHEN** 印のない通常セッションで、`CLAUDE_PLUGIN_ROOT` をテンプレートの無いディレクトリに設定してスクリプトを実行する
 - **THEN** exit code 0 で出力は空である
+
+#### Scenario: マーカー付き役と明示 scope はテンプレート欠損でも本文を返す
+- **WHEN** 親向けテンプレートが無い状態で同じ snapshot・残量モードの明示 env を使い、空でない `DEVELOP_ROLE` の通常 SessionStart と、印の有無によらない明示 `TRIPWIRES_SCOPE=subagent-budget` をそれぞれ実行する
+- **THEN** どちらも exit 0 で同じ残量・共有枠モードの本文を返し、前者だけが SessionStart JSON に包む。両方とも昇格節を含まない
 
 #### Scenario: hooks.json の構造
 - **WHEN** `plugins/dev-workflow/hooks/hooks.json` をパースする
@@ -167,9 +182,11 @@ snapshot は **schema 2** であり、次の構造でなければならない（
 - `schema`: `2`
 - `active`: 現在アクティブなスロットの id。判定規則は `usage-account-registry` capability の「active スロットの判定規則」に従う
 - `accounts`: スロット id をキーとするオブジェクト。各スロットの値フィールドのキー名は上記に固定する（`label` / `securestorage` / `fetched_at` / `five_hour_pct` / `five_hour_resets_at` / `five_hour_resets_epoch` / `weekly_all_pct` / `weekly_resets_at` / `weekly_resets_epoch` / `fable_weekly_pct` / `fable_active`）。値が得られないフィールドは `null` とする。ただし任意の欄 `reset_grants` はこの限りでなく、得られないときは `null` にせずキーごと出さない
+- `storage_binding` / `account_id`（任意）: そのスロットの値がどの認証ストアのどのアカウントのものかの印。既定の認証ストア（`CLAUDE_SECURESTORAGE_CONFIG_DIR` が未設定または空文字）で取り直した既定スロット（`securestorage` が無いスロット）にだけ、`storage_binding: "storage-v1:default"` と、`$HOME/.claude.json` の `oauthAccount.accountUuid` から作る `account_id` を書く（SHALL）。得られないときは `null` にせずキーごと出さない。前回値を引き継いだスロットは前回の印も一緒に引き継ぐ。判定の規則と守備範囲の正本は `specs/dev-workflow-usage-probe.md`。層間契約であり、読み手は flatmate の burn と rate-guard（`scripts/burn_snapshot.py` の `select_usage`）
 - `reset_grants`（任意）: そのスロットのリセット権。応答の `cedar_ember.grants` の各束から `resets_left`・`ends_at`・`paused` の 3 つだけを、値を変えずに写した配列でなければならない（SHALL）。`ends_at` は epoch に直さず、ISO 8601 の文字列か `null` のまま渡す。束は選り分けない（`paused` が true の束や `resets_left` が 0 の束も写す。数え方は読み手が持つ）。元の束に無い欄は省いても `null` にしてもよい。`cedar_ember` が無い・`null`、`eligible` が true でない、`grants` が配列でない、のいずれかのときは欄を出さない（SHALL）。`grants` が元から空の配列なら `[]` を出す。`grants` が空でないのに、すべての要素が束（オブジェクト）でなく写せる束が 1 つも無いときは、確定した 0 回と区別するため欄を出さない（一部だけ不正なときは、写せる束だけを出す）。層間契約であり、読み手はダッシュボード（genetta-inc/flatmate#1654）と statusline
 - スロットの `fetched_at`: **そのスロットの値を実際に取得できた時刻**（epoch 秒）。fail-open で前回値を引き継いだスロットは、前回の `fetched_at` をそのまま保たなければならない（SHALL）。probe の実行時刻を書いてはならない（MUST NOT）
 - トップレベルの `fetched_at` / `fable_weekly_pct` / `fable_active` / `weekly_all_pct` / `weekly_resets_at` / `weekly_resets_epoch` / `five_hour_pct` / `five_hour_resets_at` / `five_hour_resets_epoch`: **active スロットの同名フィールドをミラーしたもの**でなければならない（SHALL）。既存の読み手（statusline の Fable 表示と 6 時間鮮度ゲート、および外部の読み手）を無改修で動かすための後方互換であり、独立に計算してはならない（MUST NOT）。特にトップレベル `fetched_at` は probe の実行時刻ではなく active スロットの取得時刻である（statusline の鮮度ゲートがこの値を読むため、実行時刻を書くと古い数字が新鮮な顔で表示される）
+- トップレベルの `storage_binding` / `account_id`: active スロットにその欄があるときだけ、同じ値を写す（SHALL）。無ければトップレベルにもキーを出さない
 
 **実行条件**: probe はスロットごとに、次のすべてを満たすときだけ API をフェッチしなければならない（SHALL）。満たさないスロットはフェッチせず、スロット単位 fail-open と同じく前回値を保つ。snapshot の mtime による TTL で判定してはならない（MUST NOT）（全スロットが失敗すると mtime が進まず、呼ばれるたびに叩き直すため）。`USAGE_PROBE_TTL` は読まない。
 
@@ -347,6 +364,8 @@ probe は `refresh_token` を用いたアクセストークンの更新を行っ
 - 未知の穴を塞ぎ切ることをこの要件の完了条件にしない。非公開の呼び方で予告なく形が変わりうるので、想定外の形は「欄を出さない」に倒し、使用率の取得を止めない
 
 ### Requirement: SessionStart で残量モードを自動導出注入
+以下の既存規則と Scenario は `DEVELOP_ROLE` が未設定か空で、明示的な `TRIPWIRES_SCOPE=subagent-budget` でもない通常セッションに適用する。マーカー付き役には要件「マーカー付き役の SessionStart は役向け本文を配送する」を適用する（SHALL）。
+
 `scripts/session-tripwires.sh` は SessionStart 時に usage-probe を best-effort 実行し、active スロットの実効値（`usage-session-records` capability の「記録と snapshot から実効値を求める」。active スロットは `usage-account-registry` の active スロットの判定規則で起動環境から求める）から導出した残量モードと Fable 残量% を additionalContext に含めなければならない（SHALL）。snapshot のトップレベルのミラーを導出に使ってはならない（MUST NOT）。導出の式と優先順位（明示 env > データ無し > 90% 超 > 週経過との比較）は変えず、式は `scripts/usage_view.py` の 1 か所にだけ置く（SHALL）。`session-tripwires.sh` は閾値の比較も明示 env の優先も自分で行わず、モード・出どころ（明示 env / 既定（usage データなし）/ 自動導出）・表示する値を `usage_view.py` から得なければならない（MUST）。`usage_view.py` は `CLAUDE_PLUGIN_ROOT` ではなく `session-tripwires.sh` 自身のディレクトリから読み込む。各モードの効果の文は `skills/develop/references/decision-criteria.md` の残量モードと共有枠モードの優先順位の表と `model-tier-resolution` の要件「残量モードを格に適用する」に一致させる（SHALL）。導出モードのブロックはトリップワイヤー節と併せて注入する。明示 env `FABLE_BUDGET_MODE` / `SHARED_BUDGET_MODE` があるときはそれを優先し、導出値ではなく明示値を提示する（未知の値もその値のまま提示し、効果の文は安全側の扱いを示す）。例外として、`usage_view.py` を読み込めないとき（ファイルが無い・壊れている）は明示 env も読まず、`conserve` / `ok` を出どころ `既定（usage_view.py を読めない）` として提示し、hook を止めない（SHALL）。明示 env の優先の判定も式の一部で、`session-tripwires.sh` に写しを残さないためである。probe やパースが失敗しても、トリップワイヤー注入自体は従来どおり行われなければならない（SHALL）(probe 失敗が hook 全体を壊さない)。
 
 **守備範囲（残量モードの導出）**: ①入力の出どころは、明示 env（`FABLE_BUDGET_MODE` / `SHARED_BUDGET_MODE`）と、`usage_view.py` が求める active スロットの実効値（`usage-session-records` の規則でセッション記録と snapshot から求めた値）だけである。snapshot やセッション記録を直接読む経路を足さない。②拾いたい誤りは、式が 2 か所にあって注入されるモードと `codex-develop.py request` が格に当てるモードがずれること、別スロットや snapshot のトップレベルのミラーの値でモードを決めること、欠測を 0% と読んで `abundant` / `ok` に倒すことである。③通してよい入力: 未知の明示値（提示はその値のまま、正規化後のモードは `conserve` / `throttled`）、空白だけの明示値（未設定と同じ）、Fable の欠測（明示 env が無く、active スロットの実効値の `fable_weekly_pct` が求まらなければ `conserve`。値があっても週経過が求まらなければ `abundant` にしない）、共有枠の欠測（明示 env が無く、セッション記録と snapshot の双方から週次の実効値が求まらなければ `ok`）、`usage_view.py` を読み込めない場合（明示 env も読まず `conserve` / `ok`）。値の妥当性（数値か・0..100 か・リセットを跨いだか）の検査は `usage-session-records` の規則に任せ、ここで重ねない。④この導出で入力の穴が見つかるたびに塞ぎ切ることを、この要件の完了条件にしない。
@@ -430,7 +449,7 @@ dev-workflow プラグインは `hooks/hooks.json` に SubagentStart のエン�
 - worker と gate-runner: Fable 残量モードと共有枠モード（現在値・出どころ・効果）、途中計測の閾値の現在値
 - reviewer: 途中計測の閾値の現在値だけ（Fable 残量モードと共有枠モードを含めてはならない（MUST NOT））
 
-残量モードの導出は `scripts/session-tripwires.sh` を通して `scripts/usage_view.py` の 1 か所の式で行い、式を別の場所に複製してはならない（MUST NOT）。導出の守備範囲は要件「SessionStart で残量モードを自動導出注入」の段落に従う。`session-tripwires.sh` は環境変数 `TRIPWIRES_SCOPE=subagent-budget` のとき残量モードのブロックだけを本文のテキストで出し、その範囲では usage-probe を実行しない（SHALL）。`subagent-budget` のときの出力範囲は、`## Fable 残量モード（自動導出）` の見出しから共有枠モードの効果の行までで、親向けの「W を SendMessage で再開する前に `subagent-context.sh` で測る」行・メモリ索引の検知行・昇格トリップワイヤー節を含めてはならない（MUST NOT）。この範囲はテンプレートが無くても出す（SHALL）。`TRIPWIRES_SCOPE` が未設定、または `subagent-budget` 以外の値のときの `session-tripwires.sh` の出力の JSON の形は要件「SessionStart hook がトリップワイヤーを常駐注入する」に従い（`hookSpecificOutput.hookEventName` が `SessionStart`、本文は `hookSpecificOutput.additionalContext`）、本文の中身は従来と変えない（SHALL）。`subagent-budget` のときの本文テキストの出力も変えない（SHALL）。
+残量モードの導出は `scripts/session-tripwires.sh` を通して `scripts/usage_view.py` の 1 か所の式で行い、式を別の場所に複製してはならない（MUST NOT）。導出の守備範囲は要件「SessionStart で残量モードを自動導出注入」の段落に従う。`session-tripwires.sh` は環境変数 `TRIPWIRES_SCOPE=subagent-budget` のとき残量モードのブロックだけを本文のテキストで出し、その範囲では usage-probe を実行しない（SHALL）。`subagent-budget` のときの出力範囲は、`## Fable 残量モード（自動導出）` の見出しから共有枠モードの効果の行までで、親向けの「W を SendMessage で再開する前に `subagent-context.sh` で測る」行・メモリ索引の検知行・昇格トリップワイヤー節を含めてはならない（MUST NOT）。この範囲はテンプレートが無くても出す（SHALL）。`TRIPWIRES_SCOPE` が未設定、または `subagent-budget` 以外の値のときの `session-tripwires.sh` は、環境の `DEVELOP_ROLE` が空でなければ要件「マーカー付き役の SessionStart は役向け本文を配送する」に従う。`DEVELOP_ROLE` が未設定か空の通常セッションの出力の JSON の形は要件「SessionStart hook がトリップワイヤーを常駐注入する」に従い（`hookSpecificOutput.hookEventName` が `SessionStart`、本文は `hookSpecificOutput.additionalContext`）、本文の中身は従来と変えない（SHALL）。`subagent-budget` のときの本文テキストの出力も変えない（SHALL）。
 
 途中計測の行は、hook 実行時の `DEV_WORKFLOW_CONTEXT_CAP` / `DEV_WORKFLOW_CONTEXT_HARD_CAP` の実効値（未設定なら `scripts/context-tripwire.sh` と同じ既定値）と、`DEV_WORKFLOW_CONTEXT_TRIPWIRE=off` で全解除されているかを示し、扱いの規則は `skills/develop/references/return-declaration.md` を読むよう案内する（SHALL）。規則の言い換えを本文に書いてはならない（MUST NOT）。
 
@@ -471,9 +490,37 @@ python3 が無い・入力が JSON でない・`agent_type` が無い・残量�
 - **THEN** stdout は `## Fable 残量モード` で始まる本文テキストで、`subagent-context.sh` を含まず、usage-probe の実行痕（probe の状態ファイル・snapshot の書き込み）が残らない
 
 #### Scenario: SessionStart の出力は変わらない
-- **WHEN** `TRIPWIRES_SCOPE` を設定せずに、または `subagent-budget` 以外の値（例: `something-else`）にして `session-tripwires.sh` を実行する
+- **WHEN** `DEVELOP_ROLE` が未設定か空の通常セッションで、`TRIPWIRES_SCOPE` を設定せずに、または `subagent-budget` 以外の値（例: `something-else`）にして `session-tripwires.sh` を実行する
 - **THEN** 出力は JSON で、`hookSpecificOutput.hookEventName` が `SessionStart`、`hookSpecificOutput.additionalContext` に昇格トリップワイヤー節と残量モードのブロックを含み、トップレベルに `additionalContext` を持たない
 
 #### Scenario: hooks.json の SubagentStart エントリ
 - **WHEN** `plugins/dev-workflow/hooks/hooks.json` をパースする
 - **THEN** SubagentStart エントリが存在し、matcher が `^dev-workflow:(worker|reviewer|gate-runner)$`、command が `${CLAUDE_PLUGIN_ROOT}` 経由で `scripts/subagent-start-context.sh` を指している
+
+### Requirement: マーカー付き役の SessionStart は役向け本文を配送する
+
+SessionStart の `session-tripwires.sh` は、環境の `DEVELOP_ROLE` が空でないとき、既存の `TRIPWIRES_SCOPE=subagent-budget` と同じ残量モード・共有枠モードの本文だけを `hookSpecificOutput.hookEventName: SessionStart` と `additionalContext` の JSON に包んで返さなければならない（MUST）。本文の式・出どころ・欠測時の既定を複製しない（MUST NOT）。明示的な `TRIPWIRES_SCOPE=subagent-budget` 呼び出しは、印の有無によらず従来どおり本文テキストを返す（MUST）。
+
+**守備範囲**: 経路選択は要件「SessionStart hook がトリップワイヤーを常駐注入する」の「守備範囲（開始注入の経路選択）」に従う。payload や command の同名文字列は印として読まない。残量モードの入力元・拾う誤り・許容する欠測等は要件「SessionStart で残量モードを自動導出注入」の「守備範囲（残量モードの導出）」を共通に適用する。主に実際の印が誤継承されていても役向け本文を返すことを許容し、印の認証や穴の完全封鎖を完了条件にしない。
+
+#### Scenario: 役向け本文が単一の SessionStart JSON で届く
+- **WHEN** 同じ snapshot と明示 env で、`DEVELOP_ROLE=worker` の通常 SessionStart 経路と、`TRIPWIRES_SCOPE=subagent-budget` の本文経路をそれぞれ実行する
+- **THEN** 前者は exit 0 の単一 JSON で、`hookSpecificOutput.additionalContext` が後者の本文と一致し、`hookEventName` は `SessionStart` である。トップレベルの additionalContext や素の本文だけを返さない
+- **AND** 印が別の空でない役名でも同じ形式である
+
+#### Scenario: 役に親向けの副作用と指示を入れない
+- **WHEN** マーカー付き役の SessionStart 経路を、usage-probe と memory-tripwire の起動を記録する fixture で実行する
+- **THEN** 両スクリプトは起動せず、本文は残量モードと共有枠モードだけで、メモリ通知・親向け昇格節・W を再開前に測る行を含まない
+- **AND** 親向けテンプレートが欠落していても、明示 env または既定モードの役向け JSON を出す
+
+#### Scenario: 既存の本文呼び出しを保つ
+- **WHEN** `TRIPWIRES_SCOPE=subagent-budget` を明示し、`DEVELOP_ROLE` ありとなしで実行する
+- **THEN** 両方とも同じ本文テキスト・exit 0 であり、JSON で二重に包まない。既存 SubagentStart の配送形式は変わらない
+
+#### Scenario: 印のない主の開始注入を保つ
+- **WHEN** `DEVELOP_ROLE` が未設定、空の各場合で通常 SessionStart 経路を実行する
+- **THEN** 既存の probe・メモリ通知・昇格節・親向け案内と JSON 形式を維持する
+
+#### Scenario: 主の起動環境へ誤継承された印も役として扱う
+- **WHEN** 主として起動したセッションの hook 環境に空でない `DEVELOP_ROLE=worker` が入り、明示 scope はない
+- **THEN** 役向け本文の SessionStart JSON を返し、probe・memory・親向け昇格節を使わない。payload や本文だけに印がある対照は通常セッションのままである

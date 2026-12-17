@@ -42,6 +42,7 @@
 # リフレッシュしたときに無効化され、そのアカウントがログアウトしうる。使用量表示のために
 # 認証を壊すのは割に合わないので、非 active アカウントは前回値＋取得時刻の併記で扱う。
 #
+# USAGE_PROBE_SKIP_CODEX_REFRESH=1: snapshot 後の headroom write は保ち、付随 Codex 更新だけ省く。
 # テスト用オーバーライド（本番は未設定）:
 #   - USAGE_PROBE_RESPONSE_FILE:      全スロット共通で生 API JSON をこのファイルから読む
 #   - USAGE_PROBE_RESPONSE_FILE_<ID>: スロット別（id を大文字化し `-` を `_` に変換）。優先
@@ -467,7 +468,7 @@ PY
 # ---- パースして snapshot を組み立てる（fail-open） ----
 out="$(SLOTS_TSV="$slots_tsv" RAW_DIR="$raw_dir" PREV_SNAPSHOT="$SNAPSHOT" USAGE_NOW="$NOW" \
        ACTIVE_SECURE="${CLAUDE_SECURESTORAGE_CONFIG_DIR-}" python3 -I <<'PY' 2>/dev/null || true
-import hashlib, json, os, unicodedata
+import hashlib, json, os, re, unicodedata
 
 now = int(os.environ.get("USAGE_NOW") or 0)
 raw_dir = os.environ["RAW_DIR"]
@@ -476,6 +477,26 @@ FIELDS = ("fetched_at",
           "five_hour_pct", "five_hour_resets_at", "five_hour_resets_epoch",
           "weekly_all_pct", "weekly_resets_at", "weekly_resets_epoch",
           "fable_weekly_pct", "fable_active")
+# どのアカウントの値かの印（#1932）。値と一緒に引き継ぎ、得られないときはキーごと出さない
+BINDING_FIELDS = ("storage_binding", "account_id")
+DEFAULT_BINDING = "storage-v1:default"
+
+def default_account_id():
+    """$HOME/.claude.json の oauthAccount.accountUuid だけを読む（statusline と同じ規則）。
+    前後の空白を除いて 1〜256 文字・CR/LF なしの文字列でなければ None。UUID の形は確かめない。"""
+    try:
+        with open(os.path.join(os.environ.get("HOME", ""), ".claude.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return None
+    oauth = data.get("oauthAccount") if isinstance(data, dict) else None
+    value = oauth.get("accountUuid") if isinstance(oauth, dict) else None
+    if not isinstance(value, str):
+        return None
+    value = re.sub(r"^\s+|\s+$", "", value)
+    if not value or len(value) > 256 or "\r" in value or "\n" in value:
+        return None
+    return value
 
 def service(sec):
     if not sec:
@@ -599,8 +620,15 @@ for sid, label, sec, _svc in slots:
             values = None
     attempted = os.path.exists(os.path.join(raw_dir, sid + ".status"))
     carried_grants = None
+    binding = {}
     if values is not None:
         fresh.add(sid)
+        # 既定の認証ストアで動いているときの既定スロットだけに印を付ける（statusline と同じ条件）
+        if not sec and not os.environ.get("ACTIVE_SECURE", ""):
+            binding["storage_binding"] = DEFAULT_BINDING
+            acct = default_account_id()
+            if acct is not None:
+                binding["account_id"] = acct
     else:
         if not attempted:
             cand = (prev_accounts.get(sid) or {}).get("reset_grants") if isinstance(prev_accounts.get(sid), dict) else None
@@ -609,10 +637,14 @@ for sid, label, sec, _svc in slots:
         old = prev_accounts.get(sid)
         if isinstance(old, dict):
             values = {k: old.get(k) for k in FIELDS}
+            # 前回値と一緒に前回の印も引き継ぐ（値と印の組を崩さない）
+            binding = {k: old[k] for k in BINDING_FIELDS
+                       if isinstance(old.get(k), str)}
         else:
             values = {k: None for k in FIELDS}
     entry = {"label": label, "securestorage": sec or None}
     entry.update(values)
+    entry.update(binding)
     if carried_grants is not None:
         entry["reset_grants"] = carried_grants
     accounts[sid] = entry
@@ -655,6 +687,9 @@ snap = {"schema": 2, "active": active}
 mirror = accounts.get(active, {})
 for key in FIELDS:
     snap[key] = mirror.get(key)
+for key in BINDING_FIELDS:
+    if key in mirror:
+        snap[key] = mirror[key]
 snap["accounts"] = accounts
 
 print(json.dumps(snap, ensure_ascii=False))
@@ -675,7 +710,11 @@ if printf '%s\n' "$out" > "$tmp" 2>/dev/null; then
     # headroom の出力と終了コードは probe の結果に伝えない。テスト経路では、テストが
     # USAGE_PROBE_HEADROOM で明示したときだけ呼ぶ（本番の .headroom.json と ~/.codex の cache に触れないため）
     if [ "$test_mode" -eq 0 ] || [ -n "${USAGE_PROBE_HEADROOM:-}" ]; then
-      USAGE_SNAPSHOT="$SNAPSHOT" python3 -I "$(dirname "$0")/headroom.py" write --refresh-codex \
+      refresh_args=()
+      if [ "${USAGE_PROBE_SKIP_CODEX_REFRESH:-}" != 1 ]; then
+        refresh_args=(--refresh-codex)
+      fi
+      USAGE_SNAPSHOT="$SNAPSHOT" python3 -I "$(dirname "$0")/headroom.py" write ${refresh_args[@]+"${refresh_args[@]}"} \
         --now "$NOW" >/dev/null 2>&1 || true
     fi
   else

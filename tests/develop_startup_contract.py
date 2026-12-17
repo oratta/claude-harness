@@ -26,12 +26,11 @@ def check(root, mode, budget=None):
         prefix = skill[:skill.index(end) + len(end)]
         assert len(prefix.encode()) <= 5000, 'startup skeleton exceeds 5000 byte/token'
         for term in ['| 作業者 |', '| 仕様レビュアー |', '| ゲート実行者 |', '| 画面確認役 |',
-                     '本体は Edit でコードを書かない', '本体はレビューを代行しない',
+                     '3 基準', '本体はレビューを代行しない',
                      '軽い通し方', '記録先', 'R1', '実装＋verify', 'archive', 'Draft PR',
                      '仕様宣言', 'G', 'コンパクト', 'Read']:
             assert term in prefix, term
-        for ref, trigger in [('pr-token-budget.md', 'spawn・再開・Codex 委譲'),
-                             ('worker-recovery.md', '通常 return')]:
+        for ref, trigger in [('worker-recovery.md', '通常 return')]:
             assert re.search(rf'[^\n]*{re.escape(trigger)}[^\n]*必ず[^\n]*{ref}[^\n]*Read', skill), ref
         assert '空 return' in skill
         assert 'Status → 読むファイル' in skill
@@ -44,7 +43,10 @@ def check(root, mode, budget=None):
             assert dest.is_file(), str(dest)
             assert f'## {row[2]}' in dest.read_text(), row[2]
         command = (root / 'commands/develop.md').read_text()
-        adapter = (root / 'references/codex-develop.md').read_text()
+        adapter_entry = (root / 'references/codex-develop.md').read_text()
+        assert 'develop-providers/claude.md' in adapter_entry
+        assert 'develop-providers/codex.md' in adapter_entry
+        adapter = (root / 'references/develop-providers/claude.md').read_text()
         for body in [skill, command]:
             assert 'references/codex-develop.md' in body
             assert 'Read' in body

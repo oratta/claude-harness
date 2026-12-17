@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # owner-reply-check.sh — 主が会話で返した許容の発言が、そのセッションの会話ログに主の発言として実在するかを確かめる。
 #
-# 使い方（4 つ）:
+# 使い方（2 つ。どちらも前に --codex <Codex のホーム> <cwd> を置ける）:
 #   owner-reply-check.sh <セッション ID> <原文>                 既定の使い方（引数がちょうど 2 個でなければ exit 2）
 #   owner-reply-check.sh --locate <セッション ID> <原文>        主の発言の場所（uuid）を引く（エピックの親が使う。issue #1059）
-#   owner-reply-check.sh --relayed <セッション ID> <uuid> <停止の記録の作成日時> <停止の記録の URL>
-#                                                              親経由の返事を親の会話ログの場所で確かめる（エピックの子と G が使う）
-#   owner-reply-check.sh --delegated <セッション ID> <uuid> <委任の記録の作成日時> <委任の記録の URL> <停止の記録の作成日時>
-#                                                              主の委任の確認を親の会話ログの場所で確かめる（エピックの子と G が使う。issue #1293）
-#   --locate・--relayed・--delegated の引数の数は各自のもの（2 個 / 4 個 / 5 個）で、違えば exit 2。
+#   ほかの -- で始まる最初の引数は使い方の誤りで exit 2（エピックの照合の使い方は禁止の一覧に置き換えてなくした）。
 #   読むのは ${OWNER_REPLY_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}/*/<セッション ID>.jsonl だけ
 #   （<セッション ID>/subagents/ の下は読まない）。OWNER_REPLY_PROJECTS_DIR はテスト用の差し替え口。
 # 比べ方: 原文と各発言の本文の連続する空白（改行を含む）を 1 個の空白にまとめ、前後の空白を落として部分一致。
-# 主の発言として数える行（すべて満たすもの。4 つの使い方で同じ）:
+# 主の発言として数える行（次の 2 つの形のどちらか。2 つの使い方で同じ）:
+#   [A] 親のターンの途中に届いた主の発言（issue #1955）: type が "attachment"、isSidechain と isMeta が true でない、
+#       attachment.type が "queued_command"、attachment.commandMode が "prompt"、attachment.origin が {"kind": "human"}、
+#       attachment.prompt が文字列。本文は attachment.prompt で、下の 6・7・9 を当てる。uuid と timestamp は行の最上位の値。
+#       queue-operation の行は数えない（uuid が無く、本体の行が別にある）。
+#   [B] 次のすべてを満たす type:"user" の行:
 #   1. type が "user"            2. isSidechain が true でない
 #   3. isMeta が true でない（4 のチャンネルの行は除かない。実物は isMeta: true で残る）
 #   4. origin のキーがあるなら（null を含む）origin.kind が "human"、または "channel" で次のすべてを満たす（issue #1125）:
@@ -43,22 +44,8 @@
 #   既定:      一致した発言ごとに "MATCH: <timestamp> <空白をまとめた本文の全文>"、最後に "MATCHES=<件数>"
 #   --locate:  一致した発言ごとに "MATCH: <timestamp> <uuid> <空白をまとめた本文の全文>"（uuid の無い行は出さず数えない）、
 #              最後に "MATCHES=<件数>"
-#   --relayed: 通れば "MATCH: <timestamp> <空白をまとめた本文の全文>" と "MATCHES=1"。落ちたら "REASON=<理由>" と "MATCHES=0"
-#              理由は次の順に確かめる: not-found（その uuid の行が無い）→ not-owner（主の発言の 9 条件を満たさない）
-#              → not-after（その行の timestamp が停止の記録の作成日時より後でない）→ not-asked（作成日時より後でその行より前の
-#              親の発言（type:"assistant"・isSidechain が true でない）の text の本文に停止の記録の URL が無い）
-#              → not-direct（URL を書いた最後の親の発言とその行のあいだに、別の主の発言がある）
-#   --delegated: 出力は --relayed と同じ形。理由は次の順に確かめる: not-found → not-owner（--relayed と同じ）
-#              → not-after（その行の timestamp が委任の記録の作成日時より後でない）→ not-asked（委任の記録の作成日時より後で
-#              その行より前の親の発言の text の本文に委任の記録の URL が無い。URL の境界の判定は --relayed と同じ）
-#              → not-before（その行の timestamp が停止の記録の作成日時より前でない）
-#              not-direct は確かめない（URL を書いた親の発言とその行のあいだに別の主の発言が挟まっても並び順では落とさない。
-#              issue #1653。挟まった発言を確認として拾わないことは、呼び出し側が全文から任せる意思を読んで担う）
-#              GitHub は読まない。委任の意思（MATCH 行の全文）・委任の記録の書式・投稿者・最新か・編集の有無・エピックが開いているか・
-#              子の所属・停止の記録の推奨は呼び出し側（エピックの子と pr-review-gate 手順 5）が確かめる。
-# 終了コード: 0 = 一致（--relayed / --delegated は通った）/ 1 = 一致なし（--relayed / --delegated は REASON の付く落ち）/
-#   2 = 引数の不備・UUID でない ID・空の原文・日時を読めない・https で始まらない URL・会話ログなし・python3 なし・
-#       空白をまとめると空になる原文・会話ログを読めない・--relayed / --delegated で指した行の timestamp を読めない・
+# 終了コード: 0 = 一致 / 1 = 一致なし /
+#   2 = 引数の不備・不正なセッション ID・空の原文・会話ログなし・python3 なし・空白をまとめると空になる原文・会話ログを読めない・
 #       OWNER_REPLY_CHANNEL_SENDERS に <server>=<ID> の形でない項目がある（空の項目は数えない）
 #   （2 は「確かめられない」。呼び出し側は 1 と同じく通さない側に倒す）
 #
@@ -68,60 +55,31 @@
 set -euo pipefail
 
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+# Explicit Codex input uses the same matching rules on the selected rollout.
+codex_home=""; codex_cwd=""; provider="claude"
+if [ "${1:-}" = --codex ]; then
+  [ "$#" -ge 3 ] || exit 2
+  provider=codex; codex_home="$2"; codex_cwd="$3"
+  shift 3
+fi
 mode="default"
 case "${1:-}" in
   --locate) mode="locate"; shift ;;
-  --relayed) mode="relayed"; shift ;;
-  --delegated) mode="delegated"; shift ;;
+  --*) echo "usage: $0 [--codex <codex-home> <cwd>] [--locate] <session-id> <excerpt>" >&2; exit 2 ;;
 esac
 
-excerpt=""; target_uuid=""; stop_at=""; stop_url=""; deleg_at=""; deleg_url=""
-case "$mode" in
-  default|locate)
-    if [ "$#" -ne 2 ]; then
-      echo "usage: $0 [--locate] <session-id> <excerpt>" >&2
-      exit 2
-    fi
-    session_id="$1"; excerpt="$2"
-    ;;
-  relayed)
-    if [ "$#" -ne 4 ]; then
-      echo "usage: $0 --relayed <session-id> <uuid> <stop-record-created-at> <stop-record-url>" >&2
-      exit 2
-    fi
-    session_id="$1"; target_uuid="$2"; stop_at="$3"; stop_url="$4"
-    ;;
-  delegated)
-    if [ "$#" -ne 5 ]; then
-      echo "usage: $0 --delegated <session-id> <uuid> <delegation-record-created-at> <delegation-record-url> <stop-record-created-at>" >&2
-      exit 2
-    fi
-    session_id="$1"; target_uuid="$2"; deleg_at="$3"; deleg_url="$4"; stop_at="$5"
-    ;;
-esac
+if [ "$#" -ne 2 ]; then
+  echo "usage: $0 [--codex <codex-home> <cwd>] [--locate] <session-id> <excerpt>" >&2
+  exit 2
+fi
+session_id="$1"; excerpt="$2"
 
 if ! [[ "$session_id" =~ $UUID_RE ]]; then
   echo "owner-reply-check: session id is not a UUID: $session_id" >&2
   exit 2
 fi
 
-if [ "$mode" = "relayed" ] || [ "$mode" = "delegated" ]; then
-  if ! [[ "$target_uuid" =~ $UUID_RE ]]; then
-    echo "owner-reply-check: uuid is not a UUID: $target_uuid" >&2
-    exit 2
-  fi
-  if [ "$mode" = "relayed" ]; then
-    case "$stop_url" in
-      https://?*) ;;
-      *) echo "owner-reply-check: stop record URL does not start with https://: $stop_url" >&2; exit 2 ;;
-    esac
-  else
-    case "$deleg_url" in
-      https://?*) ;;
-      *) echo "owner-reply-check: delegation record URL does not start with https://: $deleg_url" >&2; exit 2 ;;
-    esac
-  fi
-elif [ -z "${excerpt//[[:space:]]/}" ]; then
+if [ -z "${excerpt//[[:space:]]/}" ]; then
   echo "owner-reply-check: excerpt is blank" >&2
   exit 2
 fi
@@ -134,16 +92,19 @@ fi
 projects_dir="${OWNER_REPLY_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"
 
 logs=()
-for f in "$projects_dir"/*/"$session_id".jsonl; do
-  [ -f "$f" ] && logs+=("$f")
-done
-if [ "${#logs[@]}" -eq 0 ]; then
-  echo "owner-reply-check: no conversation log for session $session_id under $projects_dir" >&2
-  exit 2
+if [ "$provider" = claude ]; then
+  for f in "$projects_dir"/*/"$session_id".jsonl; do
+    [ -f "$f" ] && logs+=("$f")
+  done
+  if [ "${#logs[@]}" -eq 0 ]; then
+    echo "owner-reply-check: no conversation log for session $session_id under $projects_dir" >&2
+    exit 2
+  fi
 fi
 
-PYTHONDONTWRITEBYTECODE=1 python3 -I - "$mode" "$excerpt" "$target_uuid" "$stop_at" "$stop_url" "$deleg_at" "$deleg_url" "${logs[@]}" <<'PY'
-import datetime
+# Bash 3.2 treats an empty array as unset under nounset.
+PYTHONDONTWRITEBYTECODE=1 python3 -I - "$provider" "$(dirname "$0")/codex-session-read.py" "$codex_home" "$codex_cwd" "$session_id" "$mode" "$excerpt" ${logs[@]+"${logs[@]}"} <<'PY'
+import importlib.util
 import json
 import os
 import re
@@ -219,8 +180,40 @@ def norm(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def body_ok(text):
+    """本文の 6・7・9 の条件。通れば本文を、落ちれば None を返す。"""
+    stripped = text.lstrip()
+    if stripped.startswith(FORWARD_PREFIX) or "<teammate-message" in text:
+        return None
+    if stripped.startswith(OUTPUT_PREFIXES):
+        return None
+    if stripped.startswith(RELAY_PREFIXES) or DISPATCH_ARGS.search(text):
+        return None
+    return text
+
+
+def queued_text(rec):
+    """親のターンの途中に届いた主の発言（type:"attachment" の queued_command の行）なら本文を、そうでなければ None を返す（issue #1955）。"""
+    if rec.get("isSidechain") is True or rec.get("isMeta") is True:
+        return None
+    att = rec.get("attachment")
+    if not isinstance(att, dict) or att.get("type") != "queued_command":
+        return None
+    if att.get("commandMode") != "prompt":
+        return None
+    origin = att.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "human":
+        return None
+    prompt = att.get("prompt")
+    if not isinstance(prompt, str):
+        return None
+    return body_ok(prompt)
+
+
 def owner_text(rec):
     """主の発言なら本文を、そうでなければ None を返す。"""
+    if isinstance(rec, dict) and rec.get("type") == "attachment":
+        return queued_text(rec)
     if not isinstance(rec, dict) or rec.get("type") != "user":
         return None
     if rec.get("isSidechain") is True:
@@ -258,33 +251,13 @@ def owner_text(rec):
         text = channel_inside(channel, text, part_count)
         if text is None:
             return None
-    stripped = text.lstrip()
-    if stripped.startswith(FORWARD_PREFIX) or "<teammate-message" in text:
-        return None
-    if stripped.startswith(OUTPUT_PREFIXES):
-        return None
-    if stripped.startswith(RELAY_PREFIXES) or DISPATCH_ARGS.search(text):
-        return None
-    return text
-
-
-def parse_time(value):
-    """ISO 8601 の日時を UTC の aware な datetime にする。読めなければ None（タイムゾーンの無い値も読めない扱い）。"""
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if text.endswith(("Z", "z")):
-        text = text[:-1] + "+00:00"
-    try:
-        when = datetime.datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if when.tzinfo is None:
-        return None
-    return when.astimezone(datetime.timezone.utc)
+    return body_ok(text)
 
 
 def read_records(paths):
+    if codex is not None:
+        yield from codex.owner_records(session)
+        return
     for path in paths:
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
@@ -298,114 +271,20 @@ def read_records(paths):
             sys.exit(2)
 
 
-def assistant_texts(rec):
-    message = rec.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str):
-        return [content]
-    texts = []
-    if isinstance(content, list):
-        for item in content:
-            if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
-                texts.append(item["text"])
-    return texts
-
-
-def fail(reason):
-    print("REASON=%s" % reason)
-    print("MATCHES=0")
-    sys.exit(1)
-
-
-def read_time_arg(value, what):
-    when = parse_time(value)
-    if when is None:
-        sys.stderr.write("owner-reply-check: cannot read the %s time: %s\n" % (what, value))
-        sys.exit(2)
-    return when
-
-
-def pointed_owner_line(records, target_uuid):
-    """指した uuid の行が主の発言なら (行, 本文, timestamp) を返す。無ければ not-found、主の発言でなければ not-owner で落とす。"""
-    target = next((rec for rec in records if rec.get("uuid") == target_uuid), None)
-    if target is None:
-        fail("not-found")
-    text = owner_text(target)
-    if text is None:
-        fail("not-owner")
-    said_at = parse_time(target.get("timestamp"))
-    if said_at is None:
-        sys.stderr.write("owner-reply-check: cannot read the timestamp of %s\n" % target_uuid)
-        sys.exit(2)
-    return target, text, said_at
-
-
-def check_asked_directly(records, url, since, said_at, direct=True):
-    """since より後で said_at より前の親の発言に url があることを確かめ、無ければ not-asked で落とす。
-    direct が真（--relayed）なら、URL を書いた最後の親の発言から said_at までに別の主の発言が無いことも確かめ、挟まっていれば
-    not-direct で落とす。--delegated は direct を偽で呼び、挟まった主の発言では落とさない（issue #1653）。"""
-    # URL は完全一致で探す。前後が URL を続ける文字のときは別の URL の一部なので数えない
-    # （…#issuecomment-123 が …#issuecomment-1234 に部分一致しないように）。文末の . や括弧・句読点は URL を続けない文字として扱う
-    url_re = re.compile(r"(?<![A-Za-z0-9_\-.~/:%%?#&=+@])%s(?![A-Za-z0-9_\-~/%%?#&=+@])" % re.escape(url))
-    # 結び付けは URL を書いた最後の親の発言の時刻で取り、そこから主の発言までに別の主の発言があれば落とす
-    # （親が報告したあとに主が別の件へ返した名指しの無い答えを、この止まりへの返事として通さないため）
-    asked_at = None
-    for rec in records:
-        if rec.get("type") != "assistant" or rec.get("isSidechain") is True:
-            continue
-        when = parse_time(rec.get("timestamp"))
-        if when is None or not (since < when < said_at):
-            continue
-        if any(url_re.search(part) for part in assistant_texts(rec)):
-            asked_at = when if asked_at is None else max(asked_at, when)
-    if asked_at is None:
-        fail("not-asked")
-    if not direct:
-        return
-    for rec in records:
-        when = parse_time(rec.get("timestamp"))
-        if when is not None and asked_at < when < said_at and owner_text(rec) is not None:
-            fail("not-direct")
-
-
-def passed(target, text):
-    print("MATCH: %s %s" % (target.get("timestamp", ""), norm(text)))
-    print("MATCHES=1")
-    sys.exit(0)
-
-
-def relayed(target_uuid, stop_at_text, stop_url, paths):
-    stop_at = read_time_arg(stop_at_text, "stop record")
-    records = [rec for rec in read_records(paths) if isinstance(rec, dict)]
-    target, text, said_at = pointed_owner_line(records, target_uuid)
-    if not said_at > stop_at:
-        fail("not-after")
-    check_asked_directly(records, stop_url, stop_at, said_at)
-    passed(target, text)
-
-
-def delegated(target_uuid, deleg_at_text, deleg_url, stop_at_text, paths):
-    """主の委任の確認（issue #1293）。委任の記録を示した親の問いより後の主の発言で、停止の記録より前であることを確かめる。
-    問いと確認のあいだに挟まった主の発言では落とさない（issue #1653）。"""
-    deleg_at = read_time_arg(deleg_at_text, "delegation record")
-    stop_at = read_time_arg(stop_at_text, "stop record")
-    records = [rec for rec in read_records(paths) if isinstance(rec, dict)]
-    target, text, said_at = pointed_owner_line(records, target_uuid)
-    if not said_at > deleg_at:
-        fail("not-after")
-    check_asked_directly(records, deleg_url, deleg_at, said_at, direct=False)
-    if not said_at < stop_at:
-        fail("not-before")
-    passed(target, text)
-
-
-mode, raw_excerpt, target_uuid, stop_at_text, stop_url, deleg_at_text, deleg_url = sys.argv[1:8]
+provider, source, home, cwd, thread = sys.argv[1:6]
+mode, raw_excerpt = sys.argv[6:8]
 paths = sys.argv[8:]
-if mode == "relayed":
-    relayed(target_uuid, stop_at_text, stop_url, paths)
-if mode == "delegated":
-    delegated(target_uuid, deleg_at_text, deleg_url, stop_at_text, paths)
-
+codex = None
+if provider == "codex":
+    spec = importlib.util.spec_from_file_location("codex_session_read", source)
+    codex = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(codex)
+        session = codex.read_session(home, cwd, thread)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        sys.stderr.write("owner-reply-check: unreadable Codex rollout\n")
+        sys.exit(2)
 excerpt = norm(raw_excerpt)
 if not excerpt:
     sys.stderr.write("owner-reply-check: excerpt is blank after normalizing whitespace\n")
@@ -417,7 +296,8 @@ for rec in read_records(paths):
     if text is None:
         continue
     body = norm(text)
-    if excerpt not in body:
+    searchable = map(norm, codex.unquoted(text)) if codex is not None else (body,)
+    if not any(excerpt in part for part in searchable):
         continue
     if mode == "locate":
         uuid = rec.get("uuid")

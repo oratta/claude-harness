@@ -26,7 +26,9 @@
 #   モデルのコマンドが非 0、モデルの出力が 1〜3 行目の形で読めない、
 #   JSON が無い・今回の停止の記録がある・未回答の問いがある・止まった印があるのに `判断: 問いではない` を出した、
 #   未回答の停止の記録（最新の `子の停止:` と、本文に Closes/Fixes/Refs #<子> を持ち needs-approval が付いた open の PR）が
-#   残る止まりを `問いではない` として通そうとした（完了見出しの自動判定も同じ）・その PR の一覧を `gh` が返せない。
+#   残る止まりを `問いではない` として通そうとした（完了見出しの自動判定も同じ）・その PR の一覧を `gh` が返せない、
+#   今回の停止の記録の最初の `止まった理由:` の行が `止まった理由: PR のリスク許容: ` で始まるのに `判断: 通す` か
+#   `判断: 親が動く` を出した（委任の記録は読まず、委任の有無によらない。#2009。起こされた親が手順 8 で委任を確かめる）。
 #
 # 正本は openspec の dev-workflow-develop spec「epic-dispatch.sh の wait は止まった子を判断し、
 # 通すものには返事を送って待ちを続ける」。
@@ -273,5 +275,15 @@ case "$l3" in
   *) bad "line 3: $l3" ;;
 esac
 [ "$l3" = "返事:" ] && l3="返事: "
+
+# PR のリスク許容の止まりは、モデルが基準を外して通しても通さない（#2009。基準 parent-pass-criteria.md の
+# 「PR のリスク許容の止まり」）。委任の記録は読まず、親を起こして手順 8 の委任の確かめに回す
+case "$l1" in
+  "判断: 通す"|"判断: 親が動く")
+    stop_reason="$(printf '%s\n' "$stop_body" | tr -d '\r' | grep -m1 '^止まった理由: ' || true)"
+    case "$stop_reason" in
+      "止まった理由: PR のリスク許容: "*) bad "line 1: $l1 for a stop whose reason starts with PR のリスク許容: (risk-tolerance stops are not passed by the judge)" ;;
+    esac ;;
+esac
 
 printf '%s\n%s\n%s\n記録: %s\n' "$l1" "$l2" "$l3" "${stop_url:-なし}"

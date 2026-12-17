@@ -16,6 +16,7 @@ setup() {
 
 @test "epic-child-stop.md does not allow waiting inside the question tool" {
   if grep -qF '質問ツール（AskUserQuestion）の中で待つ' "$CHILD"; then return 1; fi
+  if grep -qE '質問ツール（.*op:owner-ask.*）の中で待つ' "$CHILD"; then return 1; fi
   if grep -qE '質問ツールの中で待つ(とき|ことを認める)' "$CHILD"; then return 1; fi
 }
 
@@ -29,17 +30,17 @@ setup() {
   n="$(grep -cF 'エピックの子ではこの聞き方に読む' "$CHILD")"
   [ "$n" -eq 1 ]
   grep -F 'エピックの子ではこの聞き方に読む' "$CHILD" | grep -qF 'nested'
-  grep -F 'エピックの子ではこの聞き方に読む' "$CHILD" | grep -qF 'interactive は AskUserQuestion で聞く'
+  grep -F 'エピックの子ではこの聞き方に読む' "$CHILD" | grep -qF 'interactive は [op:owner-ask](../../../references/develop-operations.md#op-owner-ask) で聞く'
 }
 
 @test "no develop document tells an epic child to ask with the question tool" {
   local line f bad=0
   while IFS= read -r f; do
     while IFS= read -r line; do
-      if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|\*\*interactive モード\*\*|interactive モードでは|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
+      if printf '%s\n' "$line" | grep -qE 'interactive は|\*\*interactive\*\*|\*\*interactive モード\*\*|interactive モードでは|AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)|op:owner-ask.*interactive 用の質問画面.*(は使わない|を呼ばない|を呼ばず|を使わず)'; then continue; fi
       echo "条件なしの指示と読める行: $f: ${line:0:120}" >&2
       bad=1
-    done < <(grep -F 'AskUserQuestion' "$f")
+    done < <(grep -E 'AskUserQuestion|op:owner-ask' "$f")
   done < <(find "${DEV}/SKILL.md" "${DEV}/references" -name '*.md' | sort)
   [ "$bad" -eq 0 ]
 }
@@ -47,9 +48,9 @@ setup() {
 @test "epic-child-stop.md lines with AskUserQuestion are in the negative form" {
   local line
   while IFS= read -r line; do
-    if ! printf '%s\n' "$line" | grep -qE 'AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)|interactive は AskUserQuestion で聞く'; then
+    if ! printf '%s\n' "$line" | grep -qE 'AskUserQuestion (は使わない|を呼ばない|を呼ばず|を使わず)|op:owner-ask.*interactive 用の質問画面.*(は使わない|を呼ばない|を呼ばず|を使わず)|interactive は .*op:owner-ask.*で聞く'; then
       echo "否定の形でない行: ${line:0:120}" >&2
       return 1
     fi
-  done < <(grep -F 'AskUserQuestion' "$CHILD")
+  done < <(grep -E 'AskUserQuestion|op:owner-ask' "$CHILD")
 }

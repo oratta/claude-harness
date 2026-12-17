@@ -8,7 +8,8 @@
 # ブロック（「## Fable 残量モード（自動導出）」から共有枠モードの効果の行まで）だけを JSON でなく
 # 本文テキストで出す。この範囲では usage-probe・メモリ索引の検知・トリップワイヤー節の抽出を
 # 行わず、親向けの「W を再開する前に測る」行も出さない。テンプレートが無くても出す。
-# 未設定・それ以外の値のときは {"hookSpecificOutput": {"hookEventName": "SessionStart",
+# DEVELOP_ROLE が空でない通常呼び出しも同じ本文だけを SessionStart JSON に包む。
+# それ以外の通常呼び出しは {"hookSpecificOutput": {"hookEventName": "SessionStart",
 # "additionalContext": <本文>}} の JSON を出す（トップレベルに additionalContext を置かない。#1673）。
 #
 # 残量モードの式（明示 env の優先・閾値の比較）は usage_view.py の budget_mode_details の 1 か所に
@@ -22,7 +23,14 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || SELF_DIR
 ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 TEMPLATE="${ROOT:+${ROOT}/templates/escalation-tripwires.md}"
 SCOPE="${TRIPWIRES_SCOPE:-}"
-[ "$SCOPE" = "subagent-budget" ] || SCOPE="session"
+FORMAT="json"
+if [ "$SCOPE" = "subagent-budget" ]; then
+  FORMAT="text"
+elif [ -n "${DEVELOP_ROLE:-}" ]; then
+  SCOPE="subagent-budget"
+else
+  SCOPE="session"
+fi
 
 SNAPSHOT="${USAGE_SNAPSHOT:-$HOME/.claude/.usage-snapshot}"
 MEMORY_NOTICE=""
@@ -44,7 +52,7 @@ fi
 
 # 導出は active スロットの実効値（セッション記録と snapshot を突き合わせた値）から行う。
 # 実効値の規則（正本: openspec/specs/usage-session-records）も残量モードの式も usage_view.py にある。
-TEMPLATE="$TEMPLATE" SNAPSHOT="$SNAPSHOT" MEMORY_NOTICE="$MEMORY_NOTICE" SCOPE="$SCOPE" \
+TEMPLATE="$TEMPLATE" SNAPSHOT="$SNAPSHOT" MEMORY_NOTICE="$MEMORY_NOTICE" SCOPE="$SCOPE" FORMAT="$FORMAT" \
   USAGE_VIEW_DIR="$SELF_DIR" python3 -I <<'PY'
 import json, os, re, sys, time
 
@@ -110,8 +118,8 @@ shared, shared_source = modes["shared"]["shown"], modes["shared"]["source"]
 # 効果の文は decision-criteria.md の残量モードと共有枠モードの優先順位の表と、model-tier-resolution の
 # 「残量モードを格に適用する」の格の語（最安・中位・上位・最上位）に合わせ、Claude のモデル名を添える。
 EFFECT = {
-    "abundant": "どの役割の既定も上げない（Fable が使われる経路は決める役 subagent_type: dev-workflow:decider だけ）。余った Fable 枠は人間の対話と verify に回す。",
-    "conserve": "役割表の既定どおり（W=sonnet、R1=opus、G=sonnet）。Fable は決める役（subagent_type: dev-workflow:decider）だけで、事前分類（マージ権限・層間契約・課金/法務）に当たる読んで判断する役（R1 / G が要求するレビュアー）に使う。実行役 W はどの事前分類でも opus 止まり。",
+    "abundant": "どの役割の既定も上げない（Fable が使われる経路は決める役 担当種別: dev-workflow:decider だけ）。余った Fable 枠は人間の対話と verify に回す。",
+    "conserve": "役割表の既定どおり（W=sonnet、R1=opus、G=sonnet）。Fable は決める役（担当種別: dev-workflow:decider）だけで、事前分類（マージ権限・層間契約・課金/法務）に当たる読んで判断する役（R1 / G が要求するレビュアー）に使う。実行役 W はどの事前分類でも opus 止まり。",
     "reserve":  "conserve に加え、自動実行（unmanned/cron/loop）では Fable をどの役でも使わず、上限は上位（opus）。interactive は conserve と同一。",
     "exhausted":"Fable 週次枠を実質使い切った。interactive/unmanned を問わず Fable を一切使わず、上限は上位（opus）。rate-limit 実エラーは reactive に opus へ降格。",
 }
@@ -139,14 +147,19 @@ if all_pct is not None:
 lines.append(f"- {shared} の効果: {shared_effect}")
 if SCOPE == "subagent-budget":
     # サブエージェント向け: 残量ブロックだけを本文テキストで出す（包む JSON は呼び出し側が作る）
-    print("\n".join(lines))
+    body = "\n".join(lines)
+    if os.environ["FORMAT"] == "text":
+        print(body)
+    else:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                 "additionalContext": body}}, ensure_ascii=False))
     raise SystemExit(0)
-lines.append("- サブエージェントのコンテキスト上限: W を SendMessage で再開する前に "
-             "`${CLAUDE_PLUGIN_ROOT}/scripts/subagent-context.sh <name>` で測る"
+lines.append("- サブエージェントのコンテキスト上限: W を op:role-resume で再開する前に "
+             "op:context-refresh の本体別対応で測る（欠測時は再開しない）"
              f"（上限 {os.environ.get('DEV_WORKFLOW_CONTEXT_CAP', '150000')} tokens。exit 2 が上限超）。"
-             "上限超のあとの扱い（送ってよい／送ってはならない SendMessage・手渡しを行ってよい条件・"
+             "上限超のあとの扱い（送ってよい／送ってはならない op:role-resume・手渡しを行ってよい条件・"
              "return の 1 行目の宣言・前任が動作中のまま交代させる手順）の正本は "
-             "`${CLAUDE_PLUGIN_ROOT}/skills/develop/references/decision-criteria.md`"
+             "`<plugin>/skills/develop/references/decision-criteria.md`"
              "「コンテキスト上限（サブエージェントの手渡し）」。"
              "**正本を読むまで手渡さない**（条件をここに再掲しないのは、同じ規則の言い換えが"
              "複数の面に散らばっていたことが書き換え漏れの原因だったため）")

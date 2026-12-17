@@ -10,8 +10,10 @@
 bats_require_minimum_version 1.5.0
 
 load lib/gate-docs
+load ../../../tests/lib/git-isolate
 
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   export LC_ALL=C.UTF-8
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   TRIAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
@@ -100,9 +102,10 @@ write_unsplit() {
 # 奇数番目の本文は末尾に改行なし、偶数番目は改行ありにして、取得の 2 通りを混ぜる。
 split_body() {
   mkdir -p "$WORK/parts"
-  python3 - "$WORK/body.md" "$WORK/parts" "$SHA" "$@" <<'PY'
+  python3 - "$WORK/body.md" "$WORK/parts" "$SHA" \
+    "${PART_TITLE:-一覧（順 3）の部分}" "${PART_SHA_LABEL:-修正前 SHA}" "$@" <<'PY'
 import sys
-body_path, parts_dir, sha, *cuts = sys.argv[1:]
+body_path, parts_dir, sha, title, sha_label, *cuts = sys.argv[1:]
 limit = 65536
 with open(body_path, encoding="utf-8") as src:
     lines = src.read().splitlines()
@@ -133,7 +136,7 @@ else:
 
 total = len(chunks)
 for k, chunk in enumerate(chunks, 1):
-    text = f"一覧（順 3）の部分 {k}/{total}\n修正前 SHA: {sha}\n\n" + "\n".join(chunk)
+    text = f"{title} {k}/{total}\n{sha_label}: {sha}\n\n" + "\n".join(chunk)
     if k % 2 == 0:
         text += "\n"
     with open(f"{parts_dir}/part-{k}.md", "w", encoding="utf-8") as out:
@@ -142,19 +145,26 @@ PY
   PART_COUNT="$(find "$WORK/parts" -name 'part-*.md' | wc -l | tr -d ' ')"
 }
 
-# stages/triage.md の復元の 2 行のとおりに表ファイルを作る。cat が gh api の代わり。
+# 復元の 2 行のとおりに、部分の本文をファイルへ足す。cat が gh api の代わり。
+# 2 つ目の引数は tail の開始行。規則どおりなら 4、tail を外したときと同じ連結は 1。
+append_parts() {
+  local table="$1" from="$2" k body
+  for k in $(seq 1 "$PART_COUNT"); do
+    body="$(cat "$WORK/parts/part-${k}.md")"
+    printf '%s\n' "$body" | tail -n "+${from}" >> "$table"
+  done
+}
+
+# 順 3 の一覧の親の見出しと部分から表ファイルを作る。引数は append_parts の開始行。
 restore_table() {
-  local table="$WORK/restored.md" k body
+  local table="$WORK/restored.md"
   {
     printf '## 一覧（順 3）\n'
     printf '修正前 SHA: %s\n' "$SHA"
     printf '検索コマンド: git grep -n needle <rev> -- .\n'
     printf '\n'
   } > "$table"
-  for k in $(seq 1 "$PART_COUNT"); do
-    body="$(cat "$WORK/parts/part-${k}.md")"
-    printf '%s\n' "$body" | tail -n +4 >> "$table"
-  done
+  append_parts "$table" "${1:-4}"
 }
 
 check_table() {
@@ -245,6 +255,21 @@ check_table() {
   echo "$s" | grep -qF '`部分 k/n:` の行を入れない'
 }
 
+@test "long comment (#1573): the reader takes only the two parent first lines as parents" {
+  s="$(section)"
+  echo "$s" | grep -qF '1 行目が `レビュー三表:` または `## 一覧（順 3）` のコメントだけを親として扱う'
+}
+
+@test "long comment (#1573): a parent without part lines is read as its own body" {
+  s="$(section)"
+  echo "$s" | grep -qF '親に `部分 k/n:` の行が無ければ、これまでどおり親の本文を読む'
+}
+
+@test "long comment (#1573): the reader compares the k/n and the SHA line of each part with the parent" {
+  s="$(section)"
+  echo "$s" | grep -qF '部分の 1 行目の k/n が親の行と一致すること、部分の 2 行目が親の SHA の行（三表は `固定 HEAD:`、順 3 は `修正前 SHA:`）と一致すること'
+}
+
 @test "long comment (#1249): unreadable parts stop the existing way" {
   s="$(section)"
   echo "$s" | grep -qF '`review-incomplete`'
@@ -294,7 +319,7 @@ check_table() {
   cmp "$WORK/restored.md" "$WORK/unsplit.md"
 }
 
-@test "long comment (#1249): the restored table gets the same result as the unsplit table" {
+@test "long comment (#1249): the unsplit and the restored table both pass the script with exit 0 and no output" {
   make_repo
   write_body
   write_unsplit
@@ -302,13 +327,15 @@ check_table() {
   restore_table
   run --separate-stderr check_table "$WORK/unsplit.md"
   [ "$status" -eq 0 ]
-  unsplit_output="$output"
+  [ -z "$output" ]
+  [ -z "$stderr" ]
   run --separate-stderr check_table "$WORK/restored.md"
   [ "$status" -eq 0 ]
-  [ "$output" = "$unsplit_output" ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
 }
 
-@test "long comment (#1249): a boundary inside the rewritten-rows table gives the same result" {
+@test "long comment (#1249): a boundary inside the rewritten-rows table restores exactly and passes the script" {
   make_repo
   write_body
   write_unsplit
@@ -342,10 +369,34 @@ check_table() {
   write_body
   write_unsplit
   split_body
-  { cat "$WORK/unsplit.md"; sed -n 2p "$WORK/parts/part-1.md"; } > "$WORK/with-sha-line.md"
-  run --separate-stderr check_table "$WORK/with-sha-line.md"
+  [ "$PART_COUNT" -ge 2 ]
+  restore_table 1
+  [ "$(grep -c '^一覧（順 3）の部分 ' "$WORK/restored.md")" -eq "$PART_COUNT" ]
+  run --separate-stderr check_table "$WORK/restored.md"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"contract: 修正前 SHA: must appear exactly once"* ]] || return 1
+}
+
+@test "long comment (#1573): review tables split under their own part header restore exactly" {
+  SHA=0123456789abcdef0123456789abcdef01234567
+  {
+    printf '### 指摘\n\n| ID | 重さ | 内容 |\n|---|---|---|\n| F1 | should | 例の指摘 |\n'
+    printf '\n### 確かめた点\n\n| 点 | 結果 |\n|---|---|\n| 例の点 | ok |\n'
+    printf '\n### 残差\n\n| 項目 | 理由 |\n|---|---|\n| 例の項目 | 例の理由 |\n'
+  } > "$WORK/body.md"
+  {
+    printf 'レビュー三表:\n固定 HEAD: %s\n一周目の区画: なし\n補足済み回数: 0\n\n' "$SHA"
+  } > "$WORK/restored.md"
+  { cat "$WORK/restored.md" "$WORK/body.md"; } > "$WORK/unsplit.md"
+  # 2 つ目と 3 つ目の表の前の空行（本文の 6 行目と 12 行目）で切る。部分を空行で終えず、次の部分の先頭に送る
+  PART_TITLE='レビュー三表の部分' PART_SHA_LABEL='固定 HEAD' split_body 6 12
+  [ "$PART_COUNT" -eq 3 ]
+  for k in 1 2 3; do
+    [ "$(sed -n 1p "$WORK/parts/part-${k}.md")" = "レビュー三表の部分 ${k}/3" ]
+    [ "$(sed -n 2p "$WORK/parts/part-${k}.md")" = "固定 HEAD: ${SHA}" ]
+  done
+  append_parts "$WORK/restored.md" 4
+  cmp "$WORK/restored.md" "$WORK/unsplit.md"
 }
 
 @test "long comment (#1249): a main-table row missing from the restored table exits one with missing:" {

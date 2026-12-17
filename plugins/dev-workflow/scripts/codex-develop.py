@@ -3,17 +3,21 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, InvalidOperation
 import fcntl
+from fractions import Fraction
 import hashlib
 import json
-import math
+from math import ceil
 import os
 import re
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import sys
 import time
+import types
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +40,12 @@ PHASES = {
     'explore': ('explore', 'worker/common.md'),
     'summarize': ('summarize', 'worker/common.md'),
 }
+# Exceptions retain the canonical phase/role settings, but need Claude's existing
+# verification route. Callers classify them before requesting a role. A Claude-free
+# configuration runs them on Codex instead: the visual check on the implement entry (#2122),
+# the two judges on the decider entry as a read-only judge (#2123).
+EXCEPTION_KINDS = ('visual-check', 'carryover-judge', 'no-point-check')
+JUDGE_KINDS = ('carryover-judge', 'no-point-check')
 # The writers run with no OS sandbox and inherit the parent environment, exactly like the
 # Claude subagent each one mirrors, so they finish their own GitHub work. Every other role
 # is readOnly and cannot write anywhere, so the coordinator posts its verdict for it.
@@ -44,6 +54,12 @@ WRITER_TRANSPORT = '''This worker has network access and the parent environment:
 comments, push, PR creation and commit yourself here, and do not return needs-coordinator for
 them. The coordinator performs only operations already recorded as ones it could not align.'''
 READER_TRANSPORT = '''This worker is read-only: never write to GitHub, push, or commit. Return the review verdict and
+its evidence; the coordinator posts it on your behalf, then starts a fresh phase with it.'''
+PR_REVIEW_TRANSPORT = '''This PR reviewer runs without an OS sandbox and inherits the parent environment,
+including TMPDIR/TMPPREFIX for temporary test writes. Never edit the target code, specs, or Git state;
+never write to GitHub, push, or commit. Re-run related tests and lint yourself against the fixed HEAD.
+Use temporary files outside the cwd under the parent's temporary directory or mktemp -d.
+If self-verification is unavailable, return incomplete with evidence. Return the review verdict and
 its evidence; the coordinator posts it on your behalf, then starts a fresh phase with it.'''
 # The tiers from lowest to highest. Tier names are the only thing that crosses from the rule to
 # the executors; model-tier-map.json alone turns a tier into a model name.
@@ -55,6 +71,30 @@ BASE_TIERS = {'spec': '中位', 'implement': '中位', 'finish': '中位', 'gate
               'explore': '最安', 'summarize': '最安'}
 WRITER_PHASES = frozenset({'spec', 'implement', 'finish'})
 REVIEW_PHASES = frozenset({'spec-review', 'review'})
+# The screen checker reads the screen-checker instructions instead of the writer's, and never
+# writes: it needs only the implement entry's no-sandbox, network-on run for the browser tools.
+SCREEN_CHECK_DOCS = ('skills/develop/references/roles/screen-checker.md',
+                     'references/develop-operations.md')
+SCREEN_CHECK_TRANSPORT = '''This is the screen checker (V), run on the implement entry only for its browser access:
+never edit files in the cwd, never write to GitHub, push, or commit, and do not post to the record.
+Put screenshots and any other temporary files outside the cwd (under $TMPDIR or a `mktemp -d` directory).
+Use the browser / chrome / computer-use tools to open the page; if no tool can operate a browser,
+return `画面確認結果: 実行不能` with the reason.'''
+SCREEN_CHECK_RETURN = '''The first line of the result must be exactly one of `画面確認結果: (合格|不合格|実行不能)`,
+followed by the URL opened, the elements looked at and the observed values (or why it could not observe).'''
+# A Codex judge reads no canonical source: agents/decider.md's input contract and the operation
+# references would send it to `不足:` or to reading the repository, and every answer would then
+# be 判断できない. It gets the coordinator's REQUEST and the first-line forms only.
+JUDGE_INPUT_LINE = ('Judge only from the inputs given in REQUEST; do not read more files from the '
+                    'repository or the plugin.')
+JUDGE_UNDECIDABLE_LINE = ('If the inputs are not enough, do not return `blocked` or `不足:`; '
+                          'make the first line the `判断できない` form.')
+JUDGE_RETURNS = {
+    'carryover-judge': ('The first line of the result must be exactly one of '
+                        '`引き継ぎ判定: (同じ|変わった|判断できない)`; write the reason from the second line on.'),
+    'no-point-check': ('The first line of the result must be exactly one of '
+                       '`判定: (論点なし|論点あり|判断できない)`; write the reason from the second line on.'),
+}
 PRE_CLASSES = ('sacred', 'merge', 'contract', 'billing')
 # A sacred path alone does not raise a reader: in repositories whose product is agent settings
 # nearly every change touches one, and raising them would spend most of the top tier.
@@ -66,19 +106,18 @@ def _setting_error(exc):
     return RuntimeError(f'automatic selection cannot count headroom: {exc}')
 
 
-def usage_margin(snapshot, now, account='codex'):
-    """Return the unrounded weekly margin of a Codex snapshot, or None for missing/unsafe input.
-
-    The margin is the one of headroom's row for this cache (headroom.codex_row, given the account
-    name of the mapping; the name does not change the margin): the age of the fetch is not
-    checked, past the weekly reset the window reads as 0%, a fetch more than 60 seconds in the
-    future is stale. Only an `ok` row gives a margin.
-    """
+def codex_usage_row(snapshot, now, account):
     try:
         row = headroom.codex_row(account, snapshot, now)
     except headroom.ConfigError as exc:
         raise _setting_error(exc) from None
-    return row['margin'] if row['status'] == 'ok' else None
+    return row if row['status'] == 'ok' else None
+
+
+def usage_margin(snapshot, now, account='codex'):
+    """Return the headroom row's unrounded weekly margin, or None for an unusable row."""
+    row = codex_usage_row(snapshot, now, account)
+    return row['margin'] if row is not None else None
 
 
 def claude_usage_evidence(snapshot_path, now):
@@ -100,7 +139,10 @@ def claude_usage_evidence(snapshot_path, now):
     if row is None:
         slot = view['accounts'].get(active) or {}
         return {'account': active, 'margin': None, 'fetched_at': slot.get('observed_at')}
-    return {'account': active, 'margin': row['margin'] if row['status'] == 'ok' else None,
+    usable = row['status'] == 'ok'
+    return {'account': active, 'margin': row['margin'] if usable else None,
+            'used_pct': row['used_pct'], 'five_hour_pct': row.get('five_hour_pct'),
+            'weekly_reset_at': row['weekly_reset_at'],
             'fetched_at': row['observed_at']}
 
 
@@ -120,44 +162,69 @@ def read_budget_modes(now=None):
     return usage_view.budget_modes(slot, now)
 
 
-# Codex at or above this margin takes every role whatever Claude has (issue #1677). The
-# default matches flatmate's ACCOUNT_ALLOC_MIN_SURPLUS_PCT.
-ALL_CODEX_THRESHOLD_SETTING = 'DEVELOP_ALL_CODEX_MIN_MARGIN_PCT'
-ALL_CODEX_THRESHOLD_DEFAULT = 10
+SPARE_PACE_SETTING = 'DEVELOP_SPARE_PACE_MULTIPLIER'
+SPARE_PACE_DEFAULT = Decimal('1.3')
 
 
-def all_codex_threshold():
-    """The all-Codex threshold; an invalid value stops the selection instead of using 10."""
-    name = ALL_CODEX_THRESHOLD_SETTING
-    raw = os.environ.get(name)
-    if raw is None or raw.strip() == '':
-        return ALL_CODEX_THRESHOLD_DEFAULT
+def spare_pace_multiplier():
+    raw = os.environ.get(SPARE_PACE_SETTING, '').strip()
+    if not raw:
+        return SPARE_PACE_DEFAULT
     try:
-        value = float(raw)
-    except ValueError:
-        raise RuntimeError(f'automatic selection cannot read {name}: must be a number') from None
-    if not math.isfinite(value) or not 0 <= value <= 100:
-        raise RuntimeError(f'automatic selection cannot read {name}: must be between 0 and 100')
-    return int(value) if value.is_integer() else value
+        value = Decimal(raw)
+    except InvalidOperation:
+        value = Decimal('NaN')
+    if not value.is_finite() or value < 1:
+        raise RuntimeError(f'automatic selection cannot read {SPARE_PACE_SETTING}: '
+                           'must be a finite number at least 1')
+    return value
 
 
-def select_configuration(claude_margin, codex_margin, codex_enabled=True,
-                         threshold=ALL_CODEX_THRESHOLD_DEFAULT):
+def likely_spare(row, now, multiplier):
+    # The margin inequality is equivalent to remaining quota >= multiplier * remaining time.
+    # Use the weekly reset and effective usage before rounding either side of the comparison.
+    elapsed = headroom.weekly_elapsed_pct(Fraction(str(row['weekly_reset_at'])), now)
+    remaining_time = 100 - elapsed
+    if remaining_time <= 0:
+        return True
+    remaining_quota = 100 - Fraction(str(row['used_pct']))
+    max_multiplier = remaining_quota / remaining_time
+    # Reject exponents above the bound before expanding the Decimal into an integer ratio.
+    return multiplier <= ceil(max_multiplier) and Fraction(multiplier) <= max_multiplier
+
+
+def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claude_available):
+    claude_margin = claude['margin']
+    codex_margin = codex['margin'] if codex is not None else None
+    headroom_multiplier = Decimal('1')
+    if not claude_available:
+        if not codex_enabled:
+            reason = 'Codex is off'
+        elif codex_margin is None:
+            reason = 'Codex margin is missing (or no registered account)'
+        elif not likely_spare(codex, now, headroom_multiplier):
+            reason = 'Codex margin is negative'
+        else:
+            return 'codex-standard', 'claude-cli-unavailable'
+        raise RuntimeError('claude CLI is unavailable on PATH: ' + reason)
     # Codex off (accounts.json "codex"."enabled": false) is the user's setting, not a
     # headroom result, so it has its own reason whatever the margins are.
     if not codex_enabled:
         return 'claude-default', 'codex-off'
-    if codex_margin is not None and codex_margin >= threshold:
-        return 'codex-standard', 'codex-headroom-meets-threshold'
-    claude_ok, codex_ok = (claude_margin is not None and claude_margin >= 0,
-                           codex_margin is not None and codex_margin >= 0)
-    if claude_ok and codex_ok:
-        return 'claude-write-codex-review', 'both-providers-have-headroom'
-    if not claude_ok and codex_ok:
-        return 'codex-standard', 'only-codex-has-headroom'
-    if claude_ok:
-        return 'claude-default', 'only-claude-has-headroom'
-    return 'claude-default', 'no-provider-has-headroom'
+    # Only a margin that cannot be read leaves the table (#2122). A negative margin is
+    # "not likely spare" in the table itself; the pre-launch quota check and the limit-stop
+    # retry are what keep an exhausted side from running.
+    if codex_margin is None:
+        return 'claude-default', 'codex-headroom-unavailable'
+    if claude_margin is None:
+        return 'codex-standard', 'claude-headroom-unavailable'
+    claude_spare = likely_spare(claude, now, multiplier)
+    codex_spare = likely_spare(codex, now, multiplier)
+    if claude_spare == codex_spare:
+        return 'claude-write-codex-review', 'providers-have-same-spare-outlook'
+    if claude_spare:
+        return 'claude-default', 'only-claude-likely-spare'
+    return 'codex-standard', 'only-codex-likely-spare'
 
 
 def _auth_identity(home):
@@ -294,7 +361,7 @@ def _cache_path(config_dir, home):
     return Path(config_dir) / 'codex-usage' / (digest + '.json')
 
 
-def _update_codex_cache(name, home, config_dir, now):
+def _update_codex_cache(name, home, config_dir, now, require_fresh=False):
     path = _cache_path(config_dir, home)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
@@ -323,14 +390,14 @@ def _update_codex_cache(name, home, config_dir, now):
                 value['resets'] = result['resets']
             write(path, value)
         except Exception:
-            value = previous
+            value = None if require_fresh else previous
         return name, value
 
 
-def read_codex_usages(mapping, config_dir, now):
+def read_codex_usages(mapping, config_dir, now, require_fresh=False):
     def update(name, home):
         try:
-            return _update_codex_cache(name, home, config_dir, now)
+            return _update_codex_cache(name, home, config_dir, now, require_fresh=require_fresh)
         except Exception:
             return name, None
 
@@ -359,9 +426,16 @@ def _run_usage_probe(snapshot_path):
         pass
 
 
-def automatic_selection(mapping, now=None):
+def automatic_selection(mapping, now=None, *, claude_available=True):
+    selected, selection, _ = automatic_selection_inputs(
+        mapping, now, claude_available=claude_available)
+    return selected, selection
+
+
+def automatic_selection_inputs(mapping, now=None, *, claude_available=True):
+    """automatic_selection plus the usage it read, for the limit-stop route to reuse."""
     config_dir, snapshot_path = usage_paths()
-    threshold = all_codex_threshold()
+    multiplier = spare_pace_multiplier()
     _run_usage_probe(snapshot_path)
     now = int(time.time()) if now is None else now
     claude = claude_usage_evidence(snapshot_path, now)
@@ -370,21 +444,99 @@ def automatic_selection(mapping, now=None):
     usages = read_codex_usages(mapping, str(config_dir), now) if mapping and codex_enabled else {}
     candidates = []
     for order, (name, value) in enumerate(usages.items()):
-        margin = usage_margin(value, now, name)
-        if margin is not None:
-            candidates.append((margin, -order, name, value))
+        row = codex_usage_row(value, now, name)
+        if row is not None:
+            candidates.append((row['margin'], -order, name, row))
     best = max(candidates) if candidates else None
     codex = {'account': best[2] if best else None, 'margin': best[0] if best else None,
-             'fetched_at': best[3].get('fetched_at') if best else None}
+             'fetched_at': best[3]['observed_at'] if best else None}
     if not codex_enabled:
         codex['enabled'] = False
-    selected, reason = select_configuration(claude['margin'], codex['margin'], codex_enabled,
-                                           threshold)
+    selected, reason = select_configuration(
+        claude, best[3] if best else None, now=now, codex_enabled=codex_enabled, multiplier=multiplier,
+        claude_available=claude_available)
     return selected, {'selection_mode': 'automatic', 'configuration': selected,
         'reason': reason,
         'claude': {'account': claude['account'], 'margin': claude['margin'],
                    'fetched_at': claude['fetched_at']},
-        'codex': codex}
+        'codex': codex}, {'now': now, 'claude': claude, 'codex_enabled': codex_enabled,
+                          'usages': usages}
+
+
+# #2092: a role stopped at a usage limit moves to another account instead of waiting. Only these
+# reasons move a role; every other failure is still reported as the stop reason.
+STOP_REASONS = ('quota_headroom_insufficient', 'quota_exhausted', 'quota_exhausted_during_run',
+                'claude_usage_limit')
+DEFAULT_QUOTA_MARGIN = 5
+
+
+def check_stop_args(args, legacy, profile):
+    if not args.stopped and args.stop_reason is None:
+        return
+    if legacy or profile:
+        raise RuntimeError('stopped cannot move an explicit profile or account/model request')
+    if not args.stopped:
+        raise RuntimeError('stop-reason requires stopped')
+    if args.stop_reason not in STOP_REASONS:
+        raise RuntimeError('stopped requires stop-reason, one of ' + ', '.join(STOP_REASONS))
+    for item in args.stopped:
+        provider, separator, account = item.partition(':')
+        if not separator or provider not in ('claude', 'codex') or not account:
+            raise RuntimeError('stopped must be claude:ACCOUNT or codex:ACCOUNT')
+
+
+def worker_quota_check():
+    """codex-worker.py's quota_check, loaded without reading or writing bytecode."""
+    path = ROOT / 'scripts/codex-worker.py'
+    module = types.ModuleType('codex_worker_quota')
+    module.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), 'exec'), module.__dict__)
+    return module.quota_check
+
+
+def _rolled_windows(windows, now):
+    # A window past its reset is 0% until the next reset, which moves on by whole windows.
+    rolled = []
+    for window in windows:
+        window = dict(window) if isinstance(window, dict) else {}
+        mins, reset = window.get('minutes'), window.get('reset_at')
+        if type(mins) is int and mins > 0 and type(reset) is int and reset <= now:
+            span = mins * 60
+            window.update(used_percent=0, reset_at=reset + ((now - reset) // span + 1) * span)
+        rolled.append(window)
+    return rolled
+
+
+def limit_stop_target(stopped, stopped_provider, inputs, mapping, *, margin, claude_available):
+    """The provider:account to move a stopped role to, or None when no account passes.
+
+    Same provider as the stopped role first (keeps the writer/reviewer split), then the larger
+    margin, then declaration order.
+    """
+    now, claude = inputs['now'], inputs['claude']
+    candidates = []
+    if inputs['codex_enabled']:
+        quota_check = worker_quota_check()
+        for order, name in enumerate(mapping):
+            value = inputs['usages'].get(name)
+            if 'codex:' + name in stopped or not isinstance(value, dict):
+                continue
+            row = codex_usage_row(value, now, name)
+            windows = value.get('windows')
+            if row is None or not isinstance(windows, list):
+                continue
+            if quota_check(_rolled_windows(windows, now), margin, 1, now) is None:
+                candidates.append(('codex', row['margin'], order, 'codex:' + name))
+    active = claude['account']
+    weekly, five = claude.get('used_pct'), claude.get('five_hour_pct')
+    if (claude_available and active is not None and claude['margin'] is not None
+            and not stopped & {'claude:' + active, 'claude:current'}
+            and all(usage_view.finite_number(v) and v < 100 for v in (weekly, five))):
+        candidates.append(('claude', claude['margin'], len(mapping), 'claude:' + active))
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda c: (c[0] != stopped_provider, -c[1], c[2]))
+    return best[3]
 
 
 def bind_codex_account(config, account, accounts):
@@ -444,9 +596,11 @@ def switches_to_decider(phase, pre_class):
     return phase in REVIEW_PHASES and bool(DECIDER_PRE_CLASSES.intersection(pre_class))
 
 
-def requested_tier(phase, pre_class, design_judgment, failure):
+def requested_tier(phase, pre_class, design_judgment, failure, request_kind='normal'):
     # Configuration, executor and automatic selection are deliberately not parameters: a route
     # that could read them would need the rule copied for it. An input not named here is inert.
+    if request_kind in EXCEPTION_KINDS:
+        return '中位' if request_kind == 'visual-check' else '上位'
     if switches_to_decider(phase, pre_class):
         return '最上位'
     if phase in WRITER_PHASES and (pre_class or design_judgment or failure == 'executor'):
@@ -480,7 +634,8 @@ def tier_fields(args, execution, switched, tier_map):
     # The stdout fields of a resolved request. The cap comes last, so `tier` is the same for
     # every configuration; `model` is the only value that depends on who executes.
     modes = read_budget_modes()
-    requested = requested_tier(args.phase, args.pre_class, args.design_judgment, args.failure)
+    requested = requested_tier(args.phase, args.pre_class, args.design_judgment, args.failure,
+                               args.request_kind)
     tier, reason = apply_budget(requested, args.phase, switched, modes, args.unmanned)
     cap = execution.get('tier_cap')
     executed = cap_tier(tier, cap)
@@ -646,10 +801,13 @@ def write(path, value):
     tmp.replace(path)
 
 
-def prompt(phase, instructions, state, *, plugin_root=None):
+def prompt(phase, instructions, state, *, plugin_root=None, coordinator="claude",
+           request_kind='normal'):
     # plugin_root is only the displayed root (the budget measurement passes a fixed value so the
     # prompt length does not depend on the install location). Sources are always read from ROOT.
     role, source = PHASES[phase]
+    if request_kind in JUDGE_KINDS:
+        return judge_prompt(request_kind, instructions)
     # return の 1 行目の宣言は return-declaration.md、仕様化判断と分割判定は spec-decision.md が正本（#1683）。
     # decision-criteria.md は本体（coordinator）向けの規則なので phase には付けない。
     docs = [('agents/decider.md' if phase == 'decider' else 'skills/develop/references/roles/' + ('gate-runner.md' if phase == 'review' else source)), 'skills/develop/references/return-declaration.md']
@@ -678,39 +836,62 @@ def prompt(phase, instructions, state, *, plugin_root=None):
                 f'skills/pr-review-gate/stages/{s}.md' for s in ('prepare', 'review-run', 'reviewer-brief', 'triage', 'pass', 'hold')]
     elif phase == 'review':
         docs.append('skills/pr-review-gate/stages/reviewer-brief.md')
-    root_note = ''
+    docs.append('references/develop-operations.md')
+    screen_check = request_kind == 'visual-check'
+    if screen_check:
+        # The screen checker's own instructions replace the phase's: a W instruction would
+        # tell it to edit, commit and push.
+        docs = list(SCREEN_CHECK_DOCS)
+    provider = 'claude' if coordinator == 'claude' else 'codex'
+    root_note = f'''Loaded plugin root: {plugin_root or ROOT}
+Read references/develop-operations.md and references/develop-providers/{provider}.md at that same root.
+The coordinator host and role executor are separate. Use the named operation contracts;
+do not assume another host's tools or hooks ran.
+'''
     if phase in ('gate', 'review'):
-        root_note = f'''Plugin root: {plugin_root or ROOT}
-Work and changes stay in the cwd above. Plugin root is read-only: it is only where the canonical
-sources and the check scripts they name are read. Read only the details an entry conditionally points to,
+        root_note += f'''Plugin root: {plugin_root or ROOT}
+Work and changes stay in the cwd above. Plugin root is read-only: read canonical sources and their check scripts there. Read only the details an entry conditionally points to,
 resolving them at that moment: `stages/foo.md` resolves to <Plugin root>/skills/pr-review-gate/stages/foo.md
 and `skills/...` resolves to <Plugin root>/skills/... . Do not read details ahead of their condition.
 '''
     scratch_note = ''
-    if role in WRITER_ROLES:
+    if role in WRITER_ROLES and not screen_check:
         # #1608: a writer that is told only "work in the cwd" put scratchpad/ inside the worktree.
         scratch_note = '''Scratch files (notes, fetched data, drafts, logs, throwaway scripts) go outside the cwd: under $TMPDIR, or
 a directory made with `mktemp -d`. Never create scratchpad/ or any other directory for scratch files in the cwd;
 real work files stay in the cwd as usual.
 '''
-    text = f'''Codex delegated develop phase: {phase}. Role: {role}.
-The Claude coordinator follows the canonical develop workflow; execute ONLY the requested assignment.
-Phase labels select role instructions, not an alternate workflow or mandatory sequence.
+    if screen_check:
+        blocked_line = ('If the page cannot be observed (no browser tool, the page does not open), '
+                        'return `画面確認結果: 実行不能` with evidence.')
+        return_line = SCREEN_CHECK_RETURN
+    else:
+        blocked_line = 'If required verification/permissions/tools are unavailable return blocked with evidence.'
+        return_line = (
+            'Return a concise result with phase, artifacts, test commands and exit codes, review verdict where\n'
+            "applicable, and blockers. Reviewer: review the coordinator's fixed HEAD/artifacts only; do not edit them.")
+    if screen_check:
+        label_lines = ('Request kind: visual-check. Follow the screen-checker instructions below, not a worker phase:\n'
+                       'open the page, look at the requested points and report what is observed.')
+    else:
+        label_lines = '''Phase labels select role instructions, not an alternate workflow or mandatory sequence.
 The spec label includes the canonical decision whether specification is needed: it does not require
-creating a specification. Follow the same decision criteria and return contract as a Claude worker.
+creating a specification. Follow the same decision criteria and return contract as a canonical worker.'''
+    text = f'''Codex delegated develop phase: {phase}. Role: {role}.
+The coordinator follows the canonical develop workflow; execute ONLY the requested assignment.
+{label_lines}
 The coordinator alone applies workflow prerequisites, reviews, checks and transitions.
 Account is fixed by the worker. Work only in {state['cwd']}.
 {root_note}{scratch_note}Do not spawn agents, invoke Claude, codex exec, or codex-companion. If an independent role is needed,
 return needs-reviewer/needs-decider with the exact request; the coordinator dispatches a fresh thread.
-Claude Agent/SendMessage/Skill/opsx operations in canonical references are provider-specific:
-use repository CLI equivalents for openspec only where available; do not pretend a Claude hook ran.
-If required verification/permissions/tools are unavailable return blocked with evidence.
-{WRITER_TRANSPORT if role in WRITER_ROLES else READER_TRANSPORT}
+Canonical operation names resolve through references/develop-operations.md and the host mapping.
+Use repository CLI equivalents for openspec only where available; do not pretend a hook ran.
+{blocked_line}
+{SCREEN_CHECK_TRANSPORT if screen_check else WRITER_TRANSPORT if role in WRITER_ROLES else PR_REVIEW_TRANSPORT if role in ('review', 'impl-review') else READER_TRANSPORT}
 Never merge or enable auto-merge. Do not claim quality success from transport completion.
 Fresh context: do not apply Claude transcript counters or assume usage=0 means empty context.
 References below retain quality criteria; Claude model names/escalation are not Codex model selection.
-Return a concise result with phase, artifacts, test commands and exit codes, review verdict where
-applicable, and blockers. Reviewer: read-only, review the coordinator's fixed HEAD/artifacts only.
+{return_line}
 
 REQUEST:
 {instructions}
@@ -719,6 +900,24 @@ REQUEST:
         content = (ROOT / name).read_text()
         text += '\n\nCANONICAL SOURCE ' + name + ' sha256=' + hashlib.sha256(content.encode()).hexdigest() + '\n' + content
     return text
+
+
+def judge_prompt(request_kind, instructions):
+    # The judge's own lines replace the worker's: no canonical source, no phase labels, no
+    # operation names and no blocked/needs-* return. The decider role keeps the worker read-only.
+    return f'''Codex delegated develop judge: {request_kind}. Role: decider (read-only).
+The coordinator asks one judgment only; answer it and nothing else. Account is fixed by the worker.
+{JUDGE_INPUT_LINE}
+Do not spawn agents, invoke Claude, codex exec, or codex-companion.
+{JUDGE_UNDECIDABLE_LINE}
+{READER_TRANSPORT}
+Never merge or enable auto-merge.
+Fresh context: do not apply Claude transcript counters or assume usage=0 means empty context.
+{JUDGE_RETURNS[request_kind]}
+
+REQUEST:
+{instructions}
+'''
 
 
 def refuse_explicit_codex_when_off(args, legacy):
@@ -745,6 +944,7 @@ def build_request(args):
         raise RuntimeError('profile cannot be combined with account/model; profile-file requires profile')
     if legacy and not (args.account and args.model):
         raise RuntimeError('legacy request requires both account and model')
+    check_stop_args(args, legacy, profile)
     # The legacy pair goes around the tiers, so only the other forms need the table, except
     # that a writer role is checked against its cap (whether to read it is decided by name).
     phase_role = PHASES[args.phase][0]
@@ -763,6 +963,7 @@ def build_request(args):
     check = subprocess.run(['git', '-C', str(cwd), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, env=clean_env())
     if check.returncode or Path(check.stdout.strip()).resolve() != cwd:
         raise RuntimeError('cwd must be the repository/worktree root')
+    claude_available = args.coordinator == 'claude' or shutil.which('claude') is not None
     selection = None
     if args.profile:
         config = load_profile(args.profile, args.profile_file, set(mapping))
@@ -779,7 +980,11 @@ def build_request(args):
         selection = {'selection_mode': 'explicit', 'configuration': 'legacy',
                      'reason': 'explicit-account-model'}
     else:
-        selected, selection = automatic_selection(mapping)
+        if args.stopped:
+            selected, selection, inputs = automatic_selection_inputs(
+                mapping, claude_available=claude_available)
+        else:
+            selected, selection = automatic_selection(mapping, claude_available=claude_available)
         config = load_profile(selected, None, None)
         config = bind_codex_account(config, selection['codex']['account'], set(mapping))
         state = {'cwd': str(cwd), 'execution_config': config,
@@ -787,8 +992,65 @@ def build_request(args):
     role = PHASES[args.phase][0]
     # A switched review runs on the decider entry but keeps the phase role in the request file:
     # the worker chooses the sandbox from that role, and the phase instructions use gh.
-    switched = not legacy and switches_to_decider(args.phase, args.pre_class)
+    switched = (not legacy and args.request_kind not in EXCEPTION_KINDS
+                and switches_to_decider(args.phase, args.pre_class))
+    # The gate runs on the selected configuration's implement entry like any other phase (#2123).
     execution = resolve_execution(state, 'decider' if switched else role)
+    if args.stopped:
+        # Only the stopped phase's executor and account change; the configuration stays the
+        # evidence for later phases, which select again without --stopped.
+        stopped = list(args.stopped)
+        target = limit_stop_target(
+            set(stopped), execution['executor'], inputs, mapping,
+            margin=DEFAULT_QUOTA_MARGIN if args.quota_margin_pct is None else args.quota_margin_pct,
+            claude_available=claude_available)
+        selection = {'selection_mode': 'limit-stop', 'configuration': selected,
+                     'reason': 'limit-stop:' + args.stop_reason, 'stopped': stopped,
+                     'switched_to': target}
+        if target is None:
+            return {'status': 'blocked', 'launchable': False, 'phase': args.phase,
+                    'request_kind': args.request_kind, 'role': execution['role'],
+                    'error': 'limit-stop: no account passes the pre-launch check',
+                    'selection': selection}
+        provider, _, account = target.partition(':')
+        execution = dict(execution, executor=provider,
+                         account='current' if provider == 'claude' else account)
+    # Decide before constructing a prompt or writing an executable request. An all-Codex
+    # configuration (including the legacy pair) cannot silently launch a Claude exception.
+    exception = args.request_kind in EXCEPTION_KINDS
+    config = state.get('execution_config')
+    uses_claude = config is not None and any(
+        entry['executor'] == 'claude' for entry in config['roles'].values())
+    # A Claude-free configuration runs the visual check on Codex with the implement entry
+    # (no sandbox, network on, for the browser tools); a configuration that uses Claude keeps
+    # the existing Claude route.
+    codex_visual_check = args.request_kind == 'visual-check' and not uses_claude
+    # The two judges in a Claude-free configuration run on the decider entry's Codex (the
+    # legacy pair on its account and model), read-only; a configuration that uses Claude keeps
+    # the Claude decider even when its decider entry is Codex.
+    codex_judge = args.request_kind in JUDGE_KINDS and not uses_claude
+    if codex_visual_check or codex_judge:
+        exception = False
+    error = None
+    if (exception or execution['executor'] == 'claude') and not claude_available:
+        error = args.request_kind + ': claude CLI is unavailable on PATH'
+    if error:
+        result = {'status': 'blocked', 'launchable': False, 'phase': args.phase,
+                  'request_kind': args.request_kind, 'role': execution['role'],
+                  'error': error, 'selection': selection}
+        if config is not None:
+            result.update(execution_config=config,
+                          execution_config_hash=state['execution_config_hash'])
+        return result
+    if exception:
+        # The four existing exception routes use Claude even when the phase's ordinary
+        # reviewer/decider is Codex. Keep the selected configuration intact for later roles.
+        execution = dict(execution, executor='claude', account='current', tier_cap=None)
+    elif codex_visual_check or codex_judge:
+        # Like the Claude V and judges, these run at their own tier: the entry's cap is for writers.
+        # The executor stays as resolved: the implement entry's Codex, or the account a
+        # --stopped request moved it to (Claude included, which then returns agent-required).
+        execution = dict(execution, tier_cap=None)
     # The legacy pair is the one way to pin a version, so no rule, mode or table touches it.
     tiers = (dict.fromkeys(('requested_tier', 'tier', 'tier_reason', 'tier_cap', 'executed_tier',
                             'budget_modes'))
@@ -800,7 +1062,8 @@ def build_request(args):
     if execution['executor'] == 'claude':
         result = {'status': 'agent-required', 'phase': args.phase, 'role': execution['role'],
                 'executor': execution['executor'], 'account': execution['account'],
-                'effort': execution.get('effort'), 'head': head, 'selection': selection} | tiers
+                'effort': execution.get('effort'), 'head': head, 'selection': selection,
+                'request_kind': args.request_kind} | tiers
         if 'execution_config' in state:
             result.update(execution_config=state['execution_config'],
                           execution_config_hash=state['execution_config_hash'])
@@ -808,9 +1071,14 @@ def build_request(args):
     request = dict(request_id='develop-' + uuid.uuid4().hex, origin='manual',
                    account=execution['account'], model=tiers['model'], cwd=str(cwd), role=role,
                    codex_home=mapping[execution['account']],
-                   prompt=prompt(args.phase, 'Dispatch HEAD: ' + head + '\n' + Path(args.input).read_text(), state))
+                   prompt=prompt(args.phase, 'Dispatch HEAD: ' + head + '\n' + Path(args.input).read_text(), state,
+                                 coordinator=args.coordinator, request_kind=args.request_kind))
     if 'effort' in execution:
         request['effort'] = execution['effort']
+    if codex_visual_check:
+        # Only the screen checker's request names its kind: the worker copies the browser tools
+        # from this request's codex_home (the account a --stopped request moved to included).
+        request['request_kind'] = 'visual-check'
     if args.quota_margin_pct is not None:
         request['quota_margin_pct'] = args.quota_margin_pct
     out = Path(args.out).expanduser().resolve()
@@ -836,6 +1104,10 @@ def main():
     request.add_argument('--cwd', required=True)
     request.add_argument('--account')
     request.add_argument('--model')
+    request.add_argument('--request-kind', choices=('normal', 'temp-write-review') + EXCEPTION_KINDS,
+                         default='normal', help='caller classification of the requested check')
+    request.add_argument('--coordinator', choices=('claude', 'cli'), default='claude',
+                         help='Claude Agent coordinator (default), or a coordinator requiring CLI')
     request.add_argument('--profile')
     request.add_argument('--profile-file')
     request.add_argument('--account-home', action='append', default=[], metavar='NAME=PATH',
@@ -843,6 +1115,10 @@ def main():
     request.add_argument('--account-home-file',
                          help='flat JSON object of account name to CODEX_HOME')
     request.add_argument('--quota-margin-pct', type=float)
+    request.add_argument('--stopped', action='append', default=[], metavar='PROVIDER:ACCOUNT',
+                         help='account a role stopped on at a usage limit; repeatable')
+    request.add_argument('--stop-reason',
+                         help='why it stopped: ' + ', '.join(STOP_REASONS))
     request.add_argument('--pre-class', action='append', default=[], choices=PRE_CLASSES,
                          help='pre-classification of the work; repeatable')
     request.add_argument('--design-judgment', action='store_true')
@@ -863,7 +1139,10 @@ def main():
 
 if __name__ == '__main__':
     try:
-        print(json.dumps(main(), ensure_ascii=False))
+        result = main()
+        print(json.dumps(result, ensure_ascii=False))
+        if result.get('status') == 'blocked':
+            sys.exit(2)
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
         print(json.dumps({'status': 'blocked', 'error': str(exc)}, ensure_ascii=False))
         sys.exit(2)

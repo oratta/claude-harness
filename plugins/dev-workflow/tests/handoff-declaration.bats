@@ -48,8 +48,8 @@ role_sec() { section "$SKILL" '本体の役割'; }
 @test "criteria(1): exit-2 non-resume is unconditional and scoped to continuation SendMessage only" {
   cap_sec | grep -qF '再開の禁止は無条件'
   # 述語まで含めて固定する。話題語だけを見ると「送らない」→「送ってよい」の反転が素通りする
-  cap_sec | grep -qF '作業の継続を指示する SendMessage（＝再開）を送らない'
-  cap_sec | grep -qF '停止を指示する SendMessage は禁止の対象外'
+  cap_sec | grep -qF '作業の継続を指示する [op:role-resume](../../../references/develop-operations.md#op-role-resume)（＝再開）を送らない'
+  cap_sec | grep -qF '停止を指示する [op:role-stop](../../../references/develop-operations.md#op-role-stop) は禁止の対象外'
 }
 
 # ②手渡しを行ってよい条件
@@ -154,10 +154,14 @@ role_sec() { section "$SKILL" '本体の役割'; }
 }
 
 # ⑤停止確認が返らないときの終端（#266）。帰結は「手渡さず止めて人間に報告」で、第 3 の経路を作らない
-@test "criteria(5): terminal needs both elapsed-since-stop and transcript-idle, measured by subagent-context.sh" {
+@test "criteria(5): terminal needs both elapsed-since-stop and transcript-idle, measured through op:context-refresh" {
   cap_sec | grep -qF '停止確認が返らないときの終端'
   cap_sec | grep -qF '停止指示からの経過時間が `DEV_WORKFLOW_STOP_CONFIRM_TIMEOUT` 以上、かつ前任のトランスクリプトの無更新時間が `DEV_WORKFLOW_STOP_CONFIRM_STALL` 以上'
-  cap_sec | grep -qF 'subagent-context.sh <agent-name> --stop-since'
+  cap_sec | grep -qF 'op:context-refresh'
+  grep -qF 'subagent-context.sh <名前>' "$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -qF '同じ名前に `--stop-since <停止を指示した epoch 秒>`' "$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -qF 'subagent-context.sh --file <同じ transcript_path>' "$PLUGIN_DIR/references/develop-providers/codex.md"
+  grep -qF '同じ transcript_path への `--file` 計測に `--stop-since <停止を指示した epoch 秒>`' "$PLUGIN_DIR/references/develop-providers/codex.md"
 }
 
 @test "criteria(5): reaching the terminal stops work and reports to the human, never spawns the successor" {

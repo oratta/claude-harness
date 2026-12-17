@@ -8,10 +8,16 @@ import os
 from pathlib import Path
 import subprocess
 import shlex
+import shutil
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
+from git_isolate import setUpModule  # noqa: E402,F401
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-worker.py'
 DEVELOP = SCRIPT.parent / 'codex-develop.py'
@@ -36,6 +42,16 @@ def later(check,message):
   while not check():time.sleep(.05)
   os.write(1,(json.dumps(message)+'\n').encode())
  threading.Thread(target=run,daemon=True).start()
+def placed(root):
+ # Where the visual check's tools go; a link is recorded as such, never followed.
+ out={}
+ for base in ('.tmp/bundled-marketplaces','plugins'):
+  top=root/base
+  if not (top.exists() or top.is_symlink()):continue
+  for p in [top,*sorted(top.rglob('*'))]:
+   out[str(p.relative_to(root))]=('link' if p.is_symlink() else 'dir' if p.is_dir()
+    else p.read_bytes().decode('utf-8','replace'))
+ return out
 info={'path':tmp,'prefix':os.environ.get('TMPPREFIX'),
  'env':{k:os.environ.get(k) for k in watched},
  'child':subprocess.check_output([sys.executable,'-c','import os;print(os.environ.get("TMPDIR", ""))'],text=True).strip()}
@@ -43,9 +59,22 @@ for line in sys.stdin:
  m=json.loads(line); method=m.get('method'); rid=m.get('id')
  m['fixtureTmp']=info
  m['runtimeConfig']=(runtime/'config.toml').read_text()
+ m['runtimeAgents']=(runtime/'AGENTS.md').read_text()
+ m['runtimeMode']=runtime.stat().st_mode & 0o777
+ m['runtimePlacements']=placed(runtime)
+ m['runtimePath']=str(runtime)
+ m['runtimeHooks']=json.loads((runtime/'hooks.json').read_text()) if (runtime/'hooks.json').exists() else None
+ m['serverArgs']=sys.argv[1:]
+ m['guardEnv']={k:v for k,v in os.environ.items() if k.startswith(('DEV_WORKFLOW_', 'CAPABILITY_REGISTRY_'))}
  for name in ('calls.jsonl','calls-'+job+'.jsonl'):
   with (home/name).open('a') as f:f.write(json.dumps(m)+'\n')
  if rid is None:continue
+ if method=='turn/start':(home/('turned-'+job)).touch()
+ if method=='thread/start' and 'thread_delay' in config:
+  time.sleep(config['thread_delay'])
+ if method==config.get('no_response'):
+  (home/'server-pid').write_text(str(os.getpid()))
+  while True:time.sleep(60)
  if method==config.get('change_auth_at'):
   (home/'auth.json').write_text(config['change_auth_text'])
  if method==config.get('reject'):
@@ -54,6 +83,8 @@ for line in sys.stdin:
   reads+=1;emails=config.get('emails',[])
   if reads==config.get('exit_at_read'):os._exit(0)
   r={'account':{'type':'chatgpt','email':emails[reads-1] if reads<=len(emails) else config.get('email','worker@example.invalid')}}
+ elif method=='account/rateLimits/read' and 'pct_after_turn' in config and (home/('turned-'+job)).exists():
+  r={'rateLimitsByLimitId':{'codex':{'primary':{'usedPercent':config['pct_after_turn'],'windowDurationMins':300,'resetsAt':int(time.time())+1000}}}}
  elif method=='account/rateLimits/read':r={'rateLimitsByLimitId':{'codex':{'primary':{'usedPercent':config.get('pct',1),'windowDurationMins':300,'resetsAt':int(time.time())+1000}}}}
  elif method=='model/list' and 'model_list_result' in config:r=config['model_list_result']
  elif method=='model/list':
@@ -68,6 +99,8 @@ for line in sys.stdin:
  if method==config.get('deafen_after'):
   while True:time.sleep(60)
  if method=='turn/start':
+  if config.get('mutation'):
+   subprocess.run([sys.executable,'-c',config['mutation']],check=True)
   if not config.get('quiet'):print(json.dumps({'method':'item/started','params':{'threadId':'thread','turnId':'turn'}}),flush=True)
   if config.get('usage'):print(json.dumps({'method':'thread/tokenUsage/updated','params':{'threadId':'thread','turnId':'turn','tokenUsage':config['usage']}}),flush=True)
   if config.get('complete_on'):
@@ -125,6 +158,11 @@ class ForegroundTest(unittest.TestCase):
         home = self.root/name;home.mkdir()
         (home/'auth.json').write_text(self.auth_text(email, 'fixture-'+name))
         (home/'fixture.json').write_text('{}')
+        (home/'AGENTS.md').write_text(
+            '<!-- BEGIN claude-harness shared instructions -->\n'
+            '共通の指示 '+name+'\n'
+            '<!-- END claude-harness shared instructions -->\n'
+            '区画外の一時指示\n')
         return home
 
     def auth_text(self, email, account_id, access='initial'):
@@ -268,6 +306,72 @@ class ForegroundTest(unittest.TestCase):
         self.assertFalse(any(m.get('method') in ('thread/start','turn/start')
                              for m in self.calls('unsupported')))
 
+    def test_runtime_hooks_pin_paths_and_preserve_mode_for_every_role(self):
+        plugin = SCRIPT.resolve().parents[1]
+        expected = {
+            'DEV_WORKFLOW_CODEX_GUARD_DIR': str(plugin/'hooks/codex'),
+            'DEV_WORKFLOW_CODEX_GIT_GUARD': str(plugin/'scripts/git-destructive-guard.sh'),
+            'DEV_WORKFLOW_CODEX_SECRET_GUARD': str(plugin.parent/'capability-registry/scripts/secret-guard.sh'),
+            'DEV_WORKFLOW_CODEX_ASK_GUARD': str(plugin/'scripts/unattended-ask-guard.sh')}
+        for name in ('config.toml', 'hooks.json', 'requirements.toml'):
+            (self.home/name).write_text('original-'+name)
+        for inherited in (False, True):
+            for key in expected:
+                if inherited:
+                    self.env[key] = '/other/distribution'
+                else:
+                    self.env.pop(key, None)
+            self.env.update(DEV_WORKFLOW_UNATTENDED='1', DEV_WORKFLOW_GIT_GUARD='off',
+                            CAPABILITY_REGISTRY_SECRET_GUARD='off')
+            for role in worker_module.ROLES:
+                job = 'hooks-'+role+str(inherited)
+                with self.subTest(inherited=inherited, role=role):
+                    self.run_cli(job, role=role)
+                    call = self.calls(job)[0]
+                    self.assertNotIn('--dangerously-bypass-hook-trust', call['serverArgs'])
+                    self.assertNotIn('bypass_hook_trust=true', call['serverArgs'])
+                    thread = next(m['params'] for m in self.calls(job)
+                                  if m.get('method') == 'thread/start')
+                    self.assertEqual(thread['config'], {'bypass_hook_trust': True})
+                    self.assertIsNotNone(call['runtimeHooks'])
+                    self.assertEqual(call['runtimeAgents'],
+                                     (self.home/'AGENTS.md').read_text().split('区画外')[0])
+                    self.assertIn('project_doc_max_bytes = 131072', call['runtimeConfig'])
+                    for key, value in expected.items():
+                        self.assertEqual(call['guardEnv'][key], value)
+                    self.assertEqual(call['guardEnv']['DEV_WORKFLOW_UNATTENDED'], '1')
+                    self.assertEqual(call['guardEnv']['DEV_WORKFLOW_GIT_GUARD'], 'off')
+                    self.assertEqual(call['guardEnv']['CAPABILITY_REGISTRY_SECRET_GUARD'], 'off')
+                    self.assertFalse(Path(call['fixtureTmp']['env']['CODEX_HOME']).exists())
+        for name in ('config.toml', 'hooks.json', 'requirements.toml'):
+            self.assertEqual((self.home/name).read_text(), 'original-'+name)
+
+    def test_project_hook_source_is_refused_before_server_start(self):
+        directory = self.cwd/'.codex'; directory.mkdir()
+        (directory/'hooks.json').write_text('{}')
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'unsupported_project_hooks')
+        self.assertEqual(self.calls(), [])
+
+    def test_hook_preparation_failure_has_no_server_and_cleans_runtime(self):
+        parent = self.root/'temporary'; parent.mkdir()
+        request = self.request()
+        with patch.dict(os.environ, TMPDIR=str(parent)), \
+                patch.object(worker_module, 'prepare_hooks', side_effect=worker_module.Rejected('hook_runtime_dependency_missing')), \
+                patch.object(worker_module, 'Rpc') as server, \
+                patch.object(worker_module.threading, 'Thread'), \
+                patch.object(worker_module.signal, 'signal'), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            # tempfile caches its default, so explicitly choose the fixture's directory.
+            with patch.object(worker_module.tempfile, 'tempdir', str(parent)):
+                with self.assertRaises(SystemExit) as exit:
+                    worker_module.run(request)
+            self.assertEqual(exit.exception.code, 2)
+            server.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue())['error_kind'], 'hook_runtime_dependency_missing')
+            self.assertEqual(list(parent.iterdir()), [])
+        self.assertEqual(self.calls(), [])
+
     def test_all_role_policies_remain_restricted(self):
         temporary = self.root/'t';temporary.mkdir()
         self.env['TMPDIR'] = str(temporary)
@@ -279,7 +383,7 @@ class ForegroundTest(unittest.TestCase):
             calls = self.calls(job)
             thread = next(m['params'] for m in calls if m.get('method') == 'thread/start')
             turn = next(m['params'] for m in calls if m.get('method') == 'turn/start')
-            expected = 'danger-full-access' if role in ('implement', 'spec-write') else 'read-only'
+            expected = 'danger-full-access' if role in ('implement', 'spec-write', 'review', 'impl-review') else 'read-only'
             self.assertEqual(thread['sandbox'], expected)
             self.assertEqual(thread['approvalPolicy'], 'never')
             self.assertEqual(turn['approvalPolicy'], 'never')
@@ -293,6 +397,89 @@ class ForegroundTest(unittest.TestCase):
             self.assertEqual(info['path'], str(temporary))
             self.assertEqual(info['prefix'], str(temporary/'caller-zsh'))
             self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_review_integrity_foreground(self):
+        for role in ('review', 'impl-review'):
+            for mutation in ('none', 'head', 'tracked', 'add', 'delete', 'snapshot-fail'):
+                with self.subTest(role=role, mutation=mutation):
+                    # Each case starts dirty; identical dirty snapshots remain valid.
+                    untracked = self.cwd/'untracked file\nname'
+                    untracked.write_text('before')
+                    tracked = self.cwd/'tracked'
+                    tracked.write_text('before')
+                    self.git(self.cwd, 'add', 'tracked')
+                    actions = {
+                        'none': 'pass',
+                        'head': "subprocess.run(['git','-c','user.name=Fixture','-c','user.email=f@invalid','commit','--allow-empty','-qm','next'],check=True)",
+                        'tracked': "Path('tracked').write_text('changed')",
+                        'add': "Path('added').write_text('new')",
+                        'delete': "Path('untracked file\\nname').unlink()",
+                        'snapshot-fail': "Path('.git').rename('.git.saved')",
+                    }
+                    job = role+'-'+mutation
+                    self.config(job, mutation='from pathlib import Path; import subprocess; '+actions[mutation],
+                                usage={'inputTokens': 12})
+                    r = self.run_cli(job, role=role, code=0 if mutation == 'none' else 2)
+                    integrity = r['review_integrity']
+                    self.assertEqual(integrity['valid'], mutation == 'none')
+                    self.assertEqual(integrity['reason'], None if mutation == 'none' else
+                                     'snapshot_failed' if mutation == 'snapshot-fail' else 'target_changed')
+                    self.assertIn('untracked file\nname\x00', integrity['before']['status'])
+                    self.assertEqual(r['text'], 'DONE')
+                    self.assertEqual(r['status'], 'completed')
+                    self.assertEqual(r['usage'], {'inputTokens': 12})
+                    self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+                    self.assertEqual(r['error_kind'], None if mutation == 'none' else
+                                     'review_snapshot_failed' if mutation == 'snapshot-fail' else 'review_target_changed')
+                    if mutation == 'snapshot-fail':
+                        self.assertIsNone(integrity['after'])
+                        (self.cwd/'.git.saved').rename(self.cwd/'.git')
+                    if (self.cwd/'added').exists():
+                        (self.cwd/'added').unlink()
+
+    def test_review_snapshot_failure_prevents_thread(self):
+        with patch.object(worker_module, 'review_snapshot', side_effect=OSError), \
+                patch.object(worker_module, 'Rpc') as rpc, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as stopped:
+                worker_module.run(self.request(role='review'))
+        self.assertEqual(stopped.exception.code, 2)
+        rpc.assert_not_called()
+        r = json.loads(output.getvalue())
+        self.assertEqual(r['review_integrity'], {
+            'valid': False, 'reason': 'snapshot_failed', 'before': None, 'after': None})
+        self.assertEqual(r['error_kind'], 'review_snapshot_failed')
+
+    def test_non_review_integrity_is_null(self):
+        self.assertIsNone(self.run_cli()['review_integrity'])
+
+    def test_review_failure_keeps_error_and_compares_target(self):
+        for status in ('failed', 'interrupted'):
+            for changed in (False, True):
+                job = status+str(changed)
+                self.config(job, completed_turn={'status': status}, usage={'inputTokens': 9},
+                            mutation="from pathlib import Path; Path('"+job+"').touch()" if changed else 'pass')
+                r = self.run_cli(job, role='impl-review', code=2)
+                self.assertEqual(r['status'], status)
+                self.assertEqual(r['review_integrity']['valid'], not changed)
+                self.assertIsNotNone(r['review_integrity']['after'])
+                if status == 'failed':
+                    self.assertNotIn(r['error_kind'], ('review_target_changed', 'review_snapshot_failed'))
+                else:
+                    self.assertEqual(r['error_kind'], 'review_target_changed' if changed else None)
+                self.assertEqual(r['usage'], {'inputTokens': 9})
+                self.assertEqual((r['thread_id'], r['turn_id']), ('thread', 'turn'))
+
+    def test_review_snapshot_ignores_parent_git_redirection(self):
+        self.env.update(GIT_DIR=str(self.repo/'.git'), GIT_WORK_TREE=str(self.repo),
+                        GIT_INDEX_FILE=str(self.root/'wrong-index'), GIT_CONFIG_COUNT='1',
+                        GIT_CONFIG_KEY_0='status.showUntrackedFiles', GIT_CONFIG_VALUE_0='no')
+        (self.cwd/'only-here').touch()
+        r = self.run_cli(role='review')
+        self.assertTrue(r['review_integrity']['valid'])
+        self.assertEqual(r['review_integrity']['before']['head'],
+                         self.git(self.cwd, 'rev-parse', 'HEAD').stdout.decode().strip())
+        self.assertIn('only-here\x00', r['review_integrity']['before']['status'])
 
         self.config('quota', pct=100)
         quota = self.run_cli('quota', code=2)
@@ -394,6 +581,41 @@ class ForegroundTest(unittest.TestCase):
                 self.assertEqual(result['status'], 'failed')
                 self.assertEqual(result['error_kind'], 'turn_failed: ' + ' '.join(message.splitlines())[:200])
 
+    def assert_failed_turn_kinds(self, cases):
+        for job, turn_error, notified, expected in cases:
+            with self.subTest(job=job):
+                self.config(job, completed_turn={'status': 'failed', 'error': turn_error},
+                            errors=[{'error': error} for error in notified])
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['status'], 'failed')
+                self.assertEqual(result['error_kind'], expected)
+
+    def test_failed_turn_tolerates_non_dict_error_values(self):
+        self.assert_failed_turn_kinds((
+            ('notification-string', None, ['boom'], 'turn_failed'),
+            ('notification-list', None, [['boom']], 'turn_failed'),
+            ('turn-error-string', 'boom', [], 'turn_failed'),
+            ('turn-error-list', ['boom'], [], 'turn_failed'),
+            ('turn-error-string-with-notification', 'boom', [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('later-notification-string', None, [{'message': 'earlier'}, 'boom'], 'turn_failed: earlier'),
+        ))
+
+    def test_failed_turn_keeps_notification_message_when_later_values_have_none(self):
+        self.assert_failed_turn_kinds((
+            ('turn-error-without-message', {'codexErrorInfo': 'other'}, [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('turn-error-non-string-message', {'message': 7}, [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('later-notification-without-message', None, [{'message': 'earlier'}, {}], 'turn_failed: earlier'),
+            ('later-notification-newline-only', None, [{'message': 'earlier'}, {'message': '\n\n'}], 'turn_failed: earlier'),
+        ))
+
+    def test_failed_turn_blank_message_leaves_no_trailing_space(self):
+        self.assert_failed_turn_kinds((
+            ('turn-error-newlines', {'message': '\n\n'}, [], 'turn_failed'),
+            ('notification-newlines', None, [{'message': '\r\n\n'}], 'turn_failed'),
+            ('message-trailing-newlines', {'message': 'boom\n\n'}, [], 'turn_failed: boom'),
+            ('message-space-at-bound', {'message': 'a' * 199 + ' b'}, [], 'turn_failed: ' + 'a' * 199),
+        ))
+
     def test_multiple_finals_are_not_review_evidence(self):
         self.config(items=[{'type':'agentMessage','phase':'final_answer','text':'仕様レビュー: APPROVE'},
                            {'type':'agentMessage','phase':'final_answer','text':'仕様レビュー: REQUEST_CHANGES'}])
@@ -438,6 +660,193 @@ class ForegroundTest(unittest.TestCase):
         (self.home/'config.toml').write_text('[mcp_servers.external]\ncommand="danger"\n')
         self.assertEqual(self.run_cli()['status'], 'completed')
         self.assertNotIn('external', self.calls()[0]['runtimeConfig'])
+
+    def test_runtime_copies_selected_shared_block_only(self):
+        (self.other/'config.toml').write_text('[mcp_servers.external]\ncommand="danger"\n')
+        self.config(home=self.other, email='other@example.invalid')
+        self.assertEqual(self.run_cli(codex_home=str(self.other))['status'], 'completed')
+        call = self.calls(home=self.other)[0]
+        self.assertEqual(call['runtimeAgents'],
+                         (self.other/'AGENTS.md').read_text().split('区画外')[0])
+        self.assertIn('project_doc_max_bytes = 131072', call['runtimeConfig'])
+        self.assertNotIn('external', call['runtimeConfig'])
+        self.assertEqual(call['runtimeMode'], 0o700)
+
+    VISUAL_TOOLS = ('browser', 'chrome', 'computer-use', 'unified-computer-use')
+
+    def bundled(self, plugins=VISUAL_TOOLS, marketplace_json=True, marketplace=True):
+        # What the Codex desktop app leaves in an account's home (2026-12-14, CLI 0.177.0),
+        # plus the neighbours that must never be copied.
+        market = self.home/'.tmp/bundled-marketplaces/openai-bundled'
+        if marketplace:
+            (market/'.agents/plugins').mkdir(parents=True)
+            if marketplace_json:
+                (market/'.agents/plugins/marketplace.json').write_text('{"name":"openai-bundled"}')
+            (market/'plugins/browser').mkdir(parents=True)
+            (market/'plugins/browser/README').write_text('market browser')
+        (self.home/'.tmp/bundled-marketplaces/other-market').mkdir(parents=True)
+        (self.home/'.tmp/bundled-marketplaces/other-market/x').write_text('other market')
+        cache = self.home/'plugins/cache/openai-bundled'
+        for name in (*plugins, 'visualize'):
+            (cache/name/'1.0').mkdir(parents=True)
+            (cache/name/'1.0/plugin.json').write_text('plugin '+name)
+        (self.home/'plugins/cache/elsewhere/tool').mkdir(parents=True)
+        (self.home/'plugins/cache/elsewhere/tool/file').write_text('elsewhere')
+        for name in ('browser', 'computer-use'):
+            (self.home/name).mkdir()
+            (self.home/name/'state').write_text('state '+name)
+        (self.home/'chrome-native-hosts-v2.json').write_text('{}')
+        (self.home/'config.toml').write_text(
+            '[mcp_servers.node_repl]\ncommand="node"\n[marketplaces.flatmate]\nsource_type = "local"\n')
+        (self.home/'hooks.json').write_text('{"user":"hooks"}')
+        return cache
+
+    def tree(self, *roots):
+        # Every entry below the roots without following links: type, bytes, link target, mtime.
+        found = {}
+        for root in roots:
+            for directory, names, files in os.walk(root):
+                for name in names + files:
+                    p = Path(directory)/name
+                    # The fake server's own records in the fixture home are not the user's files.
+                    if Path(directory) == self.home and name.startswith(('calls', 'turned-')):
+                        continue
+                    info = p.lstat()
+                    if p.is_symlink():
+                        found[str(p)] = ('link', os.readlink(p), info.st_mtime_ns)
+                    elif p.is_dir():
+                        found[str(p)] = ('dir', info.st_mtime_ns)
+                    else:
+                        found[str(p)] = ('file', p.read_bytes(), info.st_mtime_ns)
+        return found
+
+    def copied(self, *plugins):
+        # What the runtime must hold: the marketplace and each plugin with every link followed.
+        expected = {'.tmp/bundled-marketplaces': 'dir', 'plugins': 'dir', 'plugins/cache': 'dir',
+                    'plugins/cache/openai-bundled': 'dir'}
+        for rel in ('.tmp/bundled-marketplaces/openai-bundled',
+                    *('plugins/cache/openai-bundled/'+name for name in plugins)):
+            expected[rel] = 'dir'
+            for directory, names, files in os.walk(self.home/rel, followlinks=True):
+                for name in names:
+                    expected[str((Path(directory)/name).relative_to(self.home))] = 'dir'
+                for name in files:
+                    p = Path(directory)/name
+                    expected[str(p.relative_to(self.home))] = p.read_text()
+        return expected
+
+    def test_visual_check_copies_the_bundled_browser_tools_into_the_runtime_only(self):
+        cache = self.bundled()
+        outside = self.root/'outside';outside.mkdir()
+        (outside/'linked.txt').write_text('linked file')
+        (outside/'assets').mkdir();(outside/'assets/icon').write_text('linked dir')
+        (cache/'browser/1.0/linked.txt').symlink_to(outside/'linked.txt')
+        (cache/'chrome/1.0/assets').symlink_to(outside/'assets')
+        before = self.tree(self.home, outside)
+        temporary = self.root/'t';temporary.mkdir()
+        self.env['TMPDIR'] = str(temporary)
+        self.assertEqual(self.run_cli(request_kind='visual-check')['status'], 'completed')
+        call = self.calls()[0]
+        placements = call['runtimePlacements']
+        self.assertEqual(placements, self.copied(*self.VISUAL_TOOLS))
+        self.assertEqual(placements['plugins/cache/openai-bundled/browser/1.0/linked.txt'], 'linked file')
+        self.assertEqual(placements['plugins/cache/openai-bundled/chrome/1.0/assets/icon'], 'linked dir')
+        self.assertNotIn('link', placements.values())
+        config = call['runtimeConfig']
+        self.assertIn('[marketplaces.openai-bundled]\nsource_type = "local"\nsource = '
+                      + json.dumps(call['runtimePath']+'/.tmp/bundled-marketplaces/openai-bundled')
+                      + '\n', config)
+        for name in self.VISUAL_TOOLS:
+            self.assertIn('[plugins."'+name+'@openai-bundled"]\nenabled = true\n', config)
+        self.assertEqual(config.count('[plugins.'), 4)
+        self.assertEqual(config.count('[marketplaces.'), 1)
+        for kept in ('cli_auth_credentials_store = "file"', '[features]\napps = false',
+                     'project_doc_max_bytes = 131072'):
+            self.assertIn(kept, config)
+        for absent in ('mcp_servers', 'node_repl', 'flatmate', 'visualize'):
+            self.assertNotIn(absent, config)
+        self.assertIsNotNone(call['runtimeHooks'])
+        self.assertEqual(self.tree(self.home, outside), before)
+        self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_one_of_the_four_tools_is_enough(self):
+        self.bundled(plugins=('chrome',))
+        self.assertEqual(self.run_cli(request_kind='visual-check')['status'], 'completed')
+        call = self.calls()[0]
+        self.assertEqual(call['runtimePlacements'], self.copied('chrome'))
+        self.assertIn('[plugins."chrome@openai-bundled"]\nenabled = true\n', call['runtimeConfig'])
+        self.assertEqual(call['runtimeConfig'].count('[plugins.'), 1)
+
+    def test_other_requests_get_no_browser_tools_for_any_role(self):
+        self.bundled()
+        before = self.tree(self.home)
+        for role in worker_module.ROLES:
+            job = 'plain-'+role
+            with self.subTest(role=role):
+                self.assertEqual(self.run_cli(job, role=role)['status'], 'completed')
+                call = self.calls(job)[0]
+                self.assertEqual(call['runtimePlacements'], {})
+                for absent in ('marketplaces', 'plugins', 'mcp_servers'):
+                    self.assertNotIn(absent, call['runtimeConfig'])
+        self.assertEqual(self.tree(self.home), before)
+
+    def test_request_kind_other_than_visual_check_on_implement_is_refused(self):
+        self.bundled()
+        temporary = self.root/'t';temporary.mkdir()
+        self.env['TMPDIR'] = str(temporary)
+        for job, fields in (('normal', {'request_kind':'normal'}), ('empty', {'request_kind':''}),
+                            ('number', {'request_kind':3}), ('null', {'request_kind':None}),
+                            ('review', {'request_kind':'visual-check', 'role':'review'}),
+                            ('writer', {'request_kind':'visual-check', 'role':'spec-write'})):
+            with self.subTest(job=job):
+                result = self.run_cli(job, code=2, **fields)
+                self.assertEqual(result['error_kind'], 'invalid_request_kind')
+                self.assertEqual(self.calls(job), [])
+        self.assertEqual(list(temporary.glob('codex-run-*')), [])
+
+    def test_missing_tools_stop_the_visual_check_before_the_server(self):
+        temporary = self.root/'t';temporary.mkdir()
+        self.env['TMPDIR'] = str(temporary)
+        # A link whose target is gone fails the copy, so it counts as tools that cannot be set up.
+        for job, setup in (('no-market', lambda: self.bundled(marketplace=False)),
+                           ('no-json', lambda: self.bundled(marketplace_json=False)),
+                           ('no-plugin', lambda: self.bundled(plugins=())),
+                           ('broken-link', lambda: (self.bundled()/'browser/1.0/gone').symlink_to(
+                               self.root/'absent-target'))):
+            with self.subTest(job=job):
+                for name in ('.tmp', 'plugins', 'browser', 'computer-use',
+                             'chrome-native-hosts-v2.json', 'config.toml', 'hooks.json'):
+                    path = self.home/name
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink(missing_ok=True)
+                setup()
+                before = self.tree(self.home)
+                result = self.run_cli(job, code=2, request_kind='visual-check')
+                self.assertEqual(result['error_kind'], 'visual_check_tools_unavailable')
+                self.assertIsNone(result['status'])
+                self.assertEqual(self.calls(job), [])
+                self.assertEqual(list(temporary.glob('codex-run-*')), [])
+                self.assertEqual(self.tree(self.home), before)
+
+    def test_missing_or_broken_shared_instructions_stop_before_server(self):
+        begin = '<!-- BEGIN claude-harness shared instructions -->\n'
+        end = '<!-- END claude-harness shared instructions -->\n'
+        for i, text in enumerate((None, 'unmanaged', begin, end, end+begin,
+                                  begin+begin+end, begin+end+end,
+                                  begin+'rule\n'+begin+'body\n'+end,
+                                  begin+'rule\n'+end+'body\n'+end)):
+            with self.subTest(text=text):
+                agents = self.home/'AGENTS.md'
+                if text is None:
+                    agents.unlink(missing_ok=True)
+                else:
+                    agents.write_text(text)
+                job = 'missing'+str(i)
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['error_kind'], 'shared_instructions_sync_required')
+                self.assertEqual(self.calls(job), [])
 
     def test_changed_auth_never_starts_server(self):
         self.config(change_auth_at='account/read',
@@ -583,6 +992,48 @@ class ForegroundTest(unittest.TestCase):
         result = self.run_cli(code=2, quota_margin_pct=40)
         self.assertEqual(result['error_kind'], 'quota_headroom_insufficient')
         self.assertFalse(any(m.get('method') == 'turn/start' for m in self.calls()))
+
+    def test_reproduction_weekly_96_is_refused_before_thread(self):
+        # 2026-12-10: Codex weekly use 96% (about 4% left) with the default margin 5.
+        self.config(pct=96)
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'quota_headroom_insufficient')
+        self.assertIsNone(result['thread_id'])
+        methods = [m.get('method') for m in self.calls()]
+        self.assertNotIn('thread/start', methods)
+        self.assertNotIn('turn/start', methods)
+
+    def test_failed_turn_with_exhausted_quota_reports_quota_exhausted_during_run(self):
+        self.config(pct=50, pct_after_turn=100, completed_turn={'status': 'failed',
+                    'error': {'message': 'usage limit'}})
+        result = self.run_cli(code=2)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error_kind'], 'quota_exhausted_during_run')
+        self.assertEqual(result['thread_id'], 'thread')
+
+    def test_failed_turn_below_the_limit_stays_turn_failed(self):
+        self.config(pct=50, pct_after_turn=99, completed_turn={'status': 'failed',
+                    'error': {'message': 'boom'}})
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'turn_failed: boom')
+
+    def test_failed_turn_with_unreadable_quota_stays_turn_failed(self):
+        self.config(pct=50, pct_after_turn=None, completed_turn={'status': 'failed',
+                    'error': {'message': 'boom'}})
+        result = self.run_cli(code=2)
+        self.assertEqual(result['error_kind'], 'turn_failed: boom')
+
+    def test_quota_check_is_one_function_over_normalized_windows(self):
+        now = 1000
+        window = lambda pct, reset=2000: {'minutes': 300, 'used_percent': pct, 'reset_at': reset}
+        check = worker_module.quota_check
+        self.assertIsNone(check([window(95)], 5, 1, now))
+        self.assertEqual(check([window(96)], 5, 1, now), 'quota_headroom_insufficient')
+        self.assertEqual(check([window(100)], 5, 1, now), 'quota_exhausted')
+        self.assertEqual(check([], 5, 1, now), 'quota_unknown')
+        self.assertEqual(check([window(None)], 5, 1, now), 'quota_unknown')
+        self.assertEqual(check([window(10, reset=500)], 5, 1, now), 'quota_unknown')
+        self.assertEqual(check([window(10), window(97)], 5, 1, now), 'quota_headroom_insufficient')
 
     def test_model_validation_rejections_leave_failed_job_before_thread(self):
         cases = (
@@ -834,7 +1285,7 @@ class ForegroundTest(unittest.TestCase):
             r = self.run_cli(job,code=2)
             self.assertEqual(r['error_kind'],kind,job)
             self.assertEqual(set(r),{'text','status','usage','execution','thread_id','turn_id','error_kind',
-                                     'started_at','ended_at'})
+                                     'started_at','ended_at','review_integrity'})
             for key in ('started_at','ended_at'):
                 self.assertRegex(r[key], self.TIMESTAMP, (job,key))
             self.assertLessEqual(r['started_at'], r['ended_at'], job)
@@ -1017,6 +1468,53 @@ class ForegroundTest(unittest.TestCase):
         self.assertEqual(len(lines),1,out+err)
         self.assertEqual(json.loads(lines[0])['status'],'interrupted')
         self.assertEqual(self.ledgers(), [])
+
+    def test_thread_start_accepts_a_twenty_second_response(self):
+        self.config(thread_delay=20)
+        result = self.run_cli()
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['thread_id'], 'thread')
+        self.assertEqual(result['turn_id'], 'turn')
+
+    def test_thread_start_observes_stop_with_pending_notifications(self):
+        rpc = worker_module.Rpc.__new__(worker_module.Rpc)
+        rpc.tick = lambda: None
+        rpc.next_id = 0
+        rpc.send = lambda message: None
+        rpc.budget = lambda: None
+        rpc.poll_wait = None
+        rpc.buffer = []
+        notifications = iter([{'method': 'notice'}, {'id': 1, 'result': {}}])
+        rpc.receive = lambda timeout: next(notifications)
+        rpc.aborted = lambda: bool(rpc.buffer)
+        with self.assertRaisesRegex(worker_module.Rejected, 'stop_requested'):
+            rpc.request('thread/start', {})
+
+    def test_thread_start_timeout_reaps_server_without_retry(self):
+        self.config(no_response='thread/start')
+        started = time.monotonic()
+        result = self.run_cli(code=2, timeout=65)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result['error_kind'], 'rpc_timeout')
+        self.assertGreaterEqual(elapsed, worker_module.THREAD_START_TIMEOUT)
+        self.assertFalse(self.alive(int((self.home/'server-pid').read_text())))
+        self.assertEqual([m['method'] for m in self.calls()
+                          if m.get('method') in ('thread/start', 'turn/start')], ['thread/start'])
+
+    def test_sigterm_during_thread_start_reaps_server(self):
+        self.config(no_response='thread/start')
+        process = subprocess.Popen(self.command(), env=self.env, text=True,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: process.poll() is None and (process.kill(), process.communicate()))
+        pid_file = self.home/'server-pid'
+        self.await_calls(lambda: pid_file.exists() and pid_file.stat().st_size)
+        started = time.monotonic()
+        process.terminate()
+        out, err = process.communicate(timeout=12)
+        self.assertLess(time.monotonic() - started, 12)
+        self.assertEqual(json.loads(out)['error_kind'], 'stop_requested', err)
+        self.assertFalse(self.alive(int(pid_file.read_text())))
+        self.assertFalse(any(m.get('method') == 'turn/start' for m in self.calls()))
 
     def test_a_stalled_send_still_stops_on_sigterm(self):
         # The server answers thread/start and then stops reading, so the next write fills the

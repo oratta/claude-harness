@@ -71,7 +71,7 @@ else:
         note = "（上限の大小が逆。強制停止は働かない。通知は DEV_WORKFLOW_CONTEXT_CAP 超で出る）"
     lines.append(f"- {cap_s} / {hard_s}{note}")
 # サブエージェントは ${CLAUDE_PLUGIN_ROOT} を展開できないので、解決済みのパスで案内する
-root = os.environ.get("CLAUDE_PLUGIN_ROOT") or "${CLAUDE_PLUGIN_ROOT}"
+root = os.environ.get("CLAUDE_PLUGIN_ROOT") or "<plugin>"
 lines.append("- 通知や強制停止に当たったときの扱いと return の 1 行目の書式の正本は "
              f"`{root}/skills/develop/references/return-declaration.md`")
 
