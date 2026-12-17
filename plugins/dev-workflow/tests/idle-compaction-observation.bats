@@ -202,6 +202,48 @@ PY
   collect
   assert_result observed
 }
+@test "idle: an empty interval stays unverified" {
+  mutate '{"end_line":2}'
+  collect
+  assert_result unverified empty-interval
+}
+@test "normal-compact: start context is auxiliary and may be unmeasurable" {
+  mutate '{"kind":"normal-compact","start_line":0,"end_line":1,"compact_kind":"automatic","compact_source":"session-observation","hook_notice":"yes","skill_read":"yes"}'
+  collect
+  assert_result observed
+  python3 -c 'import json,sys,glob; r=json.load(open(glob.glob(sys.argv[1]+"/*.json")[0])); assert r["context_tokens"] is None and r["boundary_count"]==1 and r["reasons"]==[], r' "$LLM_LOG_DIR"
+}
+@test "auxiliary: child argument does not decide, effective value does" {
+  mutate '{"role":"child","child_idle_argument":"on"}'
+  collect
+  assert_result observed
+  mutate '{"child_idle_argument":"off","effective_idle":"unknown"}'
+  collect
+  assert_result unverified effective-off-unconfirmed
+}
+@test "auxiliary: missing parent declarations do not block a confirmed config" {
+  mutate '{"kind":"config","parent_before":"unknown","parent_after":"unknown","parent_application":"unknown"}'
+  collect
+  assert_result observed
+  mutate '{"parent_before":"on","parent_after":"off","parent_application":"live","effective_idle":"unknown"}'
+  collect
+  assert_result unverified effective-config-unconfirmed
+}
+@test "failures: deeply nested metadata JSON uses the fixed error" {
+  python3 -c 'import sys; open(sys.argv[1],"w").write("["*1000000+"]"*1000000)' "$WORK/meta.json"
+  collect
+  [ "$status" -eq 1 ]
+  [ "$output" = unreadable-metadata ]
+}
+@test "failures: deeply nested transcript JSON is an invalid transcript" {
+  head -n 2 "$WORK/log.jsonl" > "$WORK/deep.jsonl"
+  python3 -c 'print("["*1000000+"]"*1000000)' >> "$WORK/deep.jsonl"
+  mv "$WORK/deep.jsonl" "$WORK/log.jsonl"
+  mutate '{"end_line":3}'
+  collect
+  assert_result unverified invalid-transcript
+  [[ "$output" != *Traceback* ]] || return 1
+}
 @test "failures: missing metadata, bad arguments and unsavable destination use fixed errors" {
   run python3 "$SCRIPT" --transcript "$WORK/SECRET_FIXTURE" --metadata "$WORK/SECRET_FIXTURE"
   [ "$status" -eq 1 ]; [[ "$output" != *SECRET_FIXTURE* ]] || return 1
