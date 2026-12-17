@@ -229,7 +229,9 @@ def is_dispatch(rec):
         return False
     if rec.get("type") == "attachment":
         att = rec.get("attachment")
-        prompt = att.get("prompt") if isinstance(att, dict) else None
+        if not isinstance(att, dict) or att.get("type") != "queued_command":
+            return False
+        prompt = att.get("prompt")
         return isinstance(prompt, str) and dispatch_text(prompt)
     if rec.get("type") != "user":
         return False
@@ -239,6 +241,7 @@ def is_dispatch(rec):
         texts = [content]
     elif isinstance(content, list):
         texts = [item.get("text") for item in content if isinstance(item, dict) and isinstance(item.get("text"), str)]
+        texts.append("\n".join(texts))  # 要素をまたいで書かれた起動の指示も拾う
     else:
         return False
     return any(dispatch_text(text) for text in texts)
@@ -246,7 +249,7 @@ def is_dispatch(rec):
 
 def codex_child(session):
     """Codex の rollout に子を起動する入力があれば True（issue #1848）。"""
-    return any(event["kind"] == "input" and isinstance(event.get("text"), str) and dispatch_text(event["text"])
+    return any(event["kind"] == "input" and isinstance(event.get("text"), str) and bool(RAW_DISPATCH.match(event["text"]))
                for turn in session["turns"] for event in turn["events"])
 
 

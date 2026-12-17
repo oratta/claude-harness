@@ -345,6 +345,22 @@ TYPED='{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"1111
   done
 }
 
+@test "owner-reply #1848: a launch instruction split across text parts marks a child session" {
+  add '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"11111111-1111-4111-8111-111111111198","timestamp":"2026-12-17T14:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":"<command-name>/develop</command-name>"},{"type":"text","text":"<command-args>#1463"},{"type":"text","text":"（エピック #1410 の子。親ワークツリー /p から tmux で起動）</command-args>"}]}}'
+  add "$TYPED"
+  run_check "$SID" "許容の前提"
+  [ "$status" -eq 2 ]
+  run_check --locate "$SID" "許容の前提"
+  [ "$status" -eq 2 ]
+}
+
+@test "owner-reply #1848: an attachment other than queued_command does not mark a child session" {
+  add '{"type":"attachment","isSidechain":false,"uuid":"11111111-1111-4111-8111-111111111199","timestamp":"2026-12-17T14:00:00.000Z","attachment":{"type":"file","prompt":"/develop #1463 （エピック #1410 の子。親ワークツリー /p から tmux で起動）"}}'
+  add "$TYPED"
+  run_check "$SID" "許容の前提"
+  [ "$status" -eq 0 ]
+}
+
 @test "owner-reply #1848: an allowed sender's channel message still counts in a child session" {
   export OWNER_REPLY_CHANNEL_SENDERS="plugin:discord:discord=531"
   add "$LAUNCH"

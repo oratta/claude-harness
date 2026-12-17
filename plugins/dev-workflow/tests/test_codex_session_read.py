@@ -272,6 +272,17 @@ class RolloutTests(unittest.TestCase):
                 self.assertNotIn("MATCH:", run.stdout)
                 self.assertEqual(self.owner("--locate", THREAD, "許容の前提").returncode, 2)
 
+    def test_owner_quoted_launch_does_not_mark_child_session(self):
+        # issue #1848: 起動の形を引用しただけの入力では子にしない（判定は入力の先頭の生の起動形式だけ）
+        self.start("> /develop #2 （エピック #1 の子。親ワークツリー /p から tmux で起動） と送られてきた")
+        self.finish("了解")
+        self.start("許容の前提で進めてください")
+        self.finish("了解")
+        self.write()
+        run = self.owner(THREAD, "許容の前提")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("MATCHES=1", run.stdout)
+
     def test_owner_locate_relay_and_excludes_non_owner_input(self):
         self.start("/develop #2 許容します")
         self.finish(URL)

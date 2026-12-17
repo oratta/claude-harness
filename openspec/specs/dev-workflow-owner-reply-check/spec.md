@@ -64,8 +64,8 @@ Codex 分岐の守備範囲: 入力元は本体/G/親が指定した会話と原
 - **THEN** 同じ MATCH/MATCHES と exit 0 を返し、locate もその実発言を指す。Claude の既定二引数の探索先と結果は変わらない
 
 #### Scenario: Codex の引用や通知を本人の返事にしない
-- **WHEN** 原文が assistant、引用、tool 出力、通知、compact 要約、親経由の文、起動指示、予約文だけにあり、本人の通常入力には無い
-- **THEN** 本人照合は MATCHES=0/exit 1 となる。親経由の文は本人の承認として通らない
+- **WHEN** 子を起動する入力（入力の先頭が生の起動形式のもの）が無い通常の Codex セッションで、原文が assistant、引用、tool 出力、通知、compact 要約、親経由の文、起動指示の引用、予約文だけにあり、本人の通常入力には無い
+- **THEN** 本人照合は MATCHES=0/exit 1 となる。親経由の文は本人の承認として通らない（子を起動する入力がある Codex セッションは「Codex の子のセッションでも本人入力を数えない」で exit 2）
 
 #### Scenario: Codex の会話の対応を確かめられない
 - **WHEN** account/cwd/thread が違う、複数の対応候補、壊れた rollout または未知形式しか無い
@@ -191,8 +191,8 @@ owner-reply-check.sh は、会話ログの行のうち、次のすべてを満�
 
 #### Scenario: 人の入力でない queued_command は通さない
 
-- **WHEN** `attachment.type` が `queued_command` でも、`commandMode` が `prompt` でない、`origin` が無い、`origin.kind` が `human` でない、`prompt` が文字列でない、`isSidechain` が true、`isMeta` が true、または本文が `主の返事（親エピック #` で始まる
-- **THEN** その行は主の発言として数えず、既定の使い方と `--locate` は exit 1 を返す
+- **WHEN** 子を起動する指示の行が無い通常のセッションで、`attachment.type` が `queued_command` でも、`commandMode` が `prompt` でない、`origin` が無い、`origin.kind` が `human` でない、`prompt` が文字列でない、`isSidechain` が true、`isMeta` が true、または本文が `主の返事（親エピック #` で始まる
+- **THEN** その行は主の発言として数えず、既定の使い方と `--locate` は exit 1 を返す（子のセッションでは数えられる一致が 0 件なので exit 2）
 
 #### Scenario: queue-operation の行は数えない
 
@@ -203,7 +203,7 @@ owner-reply-check.sh は、会話ログの行のうち、次のすべてを満�
 
 `plugins/dev-workflow/scripts/owner-reply-check.sh` は、既定の使い方に加えて、`--locate` を付けたときの使い方を持たなければならない（MUST）。読む会話ログ（`<projects>/*/<セッション ID>.jsonl` だけで、`subagents/` の下は読まない）、主の発言の 9 条件、`python3` が無い・会話ログが無い・読めないときの exit 2 は既定の使い方と同じでなければならない（MUST）。
 
-**`--locate <セッション ID> <原文>`** は、既定の使い方と同じ比べ方で一致した主の発言ごとに `MATCH: <timestamp> <uuid> <空白をまとめた本文の全文>` を出し、最後に `MATCHES=<件数>` を出さなければならない（MUST）。`uuid` の無い行は出さず、件数にも数えない（MUST）。終了コードは既定の使い方と同じ（0 = 1 件以上 / 1 = 0 件 / 2 = 確かめられない）。
+**`--locate <セッション ID> <原文>`** は、既定の使い方と同じ比べ方で一致した主の発言ごとに `MATCH: <timestamp> <uuid> <空白をまとめた本文の全文>` を出し、最後に `MATCHES=<件数>` を出さなければならない（MUST）。`uuid` の無い行は出さず、件数にも数えない（MUST）。終了コードは既定の使い方と同じ（0 = 1 件以上 / 1 = 0 件 / 2 = 確かめられない。子を起動する指示の行があるセッション（子のセッション）で数えられる一致が 0 件のときも 2）。
 
 守備範囲: ①入力の出どころは、エピックの親が禁止の一覧を主の言葉で広げるときに `epic-denylist.sh` の `--session` と `--said` に渡し、`epic-denylist.sh` がそのまま `--locate` に渡す親のセッション ID と主の発言の原文、同じ PC の親のセッションの会話ログ ②拾いたい誤りは、主の入力でない行（ツールの結果・親の発言・要約・hook の差し込み・サブエージェントの会話・上の親からの打ち込み）の uuid を主の発言として返すこと ③通ることを許す入力は既定の使い方と同じ。発言の順番（報告の直後か、間に別の発言があるか）は見ない ④穴を塞ぎ切ることをこの要件の完了条件にしない（MUST NOT）。
 
