@@ -133,6 +133,23 @@ same_as_base() {
   same_as_base "$T" || return 1
 }
 
+@test "line: a trailing zero-usage synthetic assistant keeps C and timestamp of the last real one" {
+  { asst false 0 0 250000 7200
+    printf '{"type":"assistant","timestamp":"%s","message":{"model":"<synthetic>","usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}}\n' "$(jq -nr 'now | todate')"
+  } > "$T"
+  [[ "$(line2 "$T" 20)" == "Context 20%（cost limit 68%）"* ]] || return 1
+}
+
+@test "line: zero-usage assistants beyond the first tail window do not hide the real C" {
+  { asst false 0 0 250000 60; for _ in $(seq 410); do asst false 0 0 0 30; done; } > "$T"
+  [[ "$(line2 "$T" 20)" == "Context 20%（cost limit 36%）"* ]] || return 1
+}
+
+@test "line: hidden when every assistant has zero usage totals" {
+  { asst false 0 0 0 120; asst false 0 0 0 60; } > "$T"
+  same_as_base "$T" || return 1
+}
+
 @test "line: STATUSLINE_RESTART_BREAKEVEN=0 hides it" {
   { asst false 0 0 250000 60; } > "$T"
   run_sl "" 20 > "$WORK/base.out"

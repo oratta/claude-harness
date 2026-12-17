@@ -312,7 +312,8 @@ if [ "${STATUSLINE_RESTART_BREAKEVEN:-1}" != "0" ] && [ -n "$context_info" ]; th
         rl_filter='fromjson? | select(type == "object" and .type == "assistant" and (.isSidechain != true)
                    and (.message.usage | type) == "object")
                    | [((.message.usage.input_tokens // 0) + (.message.usage.cache_read_input_tokens // 0) + (.message.usage.cache_creation_input_tokens // 0)),
-                      (try (.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch 0)]'
+                      (try (.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch 0)]
+                   | select(.[0] > 0)'
         rl_c=""; rl_ts=0
         for rl_tail in 400 4000 0; do
             if [ "$rl_tail" = 0 ]; then rl_src=$(cat "$tp" 2>/dev/null); else rl_src=$(tail -n "$rl_tail" "$tp" 2>/dev/null); fi
