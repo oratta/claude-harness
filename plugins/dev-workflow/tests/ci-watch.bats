@@ -702,3 +702,85 @@ put_runs() {
   [ "$(jq -r .result <<<"$output")" = timeout ]
   [ "$(jq -r .obs.head <<<"$output")" = hA ]
 }
+
+# ── 同じ HEAD に古い run の行が残っているときは新しい run で判定する（#1595）──────────
+
+# run 11 と 12 が同じ workflow の run である、という gh run list の応答
+put_same_workflow_runs() {
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1},{"status":"completed","databaseId":12,"workflowDatabaseId":1}]' > "${WORK}/runs/1.json"
+}
+
+@test "next: an old cancelled run next to a newer successful run of the same check is ready" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test SUCCESS 12 78)]" h1
+  put_same_workflow_runs
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = ready ]
+}
+
+@test "wait: an old cancelled run does not settle while the newer run of the same check is running" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  put_view 2 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test SUCCESS 12 78)]" h1
+  put_same_workflow_runs
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = settled ]
+  [ "$(jq -r .obs.state <<<"$output")" = ready ]
+  [ "$(pr_view_calls)" -eq 2 ]
+}
+
+@test "wait: an old failed run does not settle while the newer run of the same check is running" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test FAILURE 11 77),$(actions_check test '' 12 78)]" h1
+  put_same_workflow_runs
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=2 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}
+
+@test "wait: an old cancelled or failed run does not settle while the newer run of the same check is queued" {
+  local c
+  for c in CANCELLED FAILURE; do
+    put_view 1 OPEN MERGEABLE "[$(actions_check test "$c" 11 77),$(actions_check test '' 12 78 | jq -c '.status = "QUEUED"')]" h1
+    put_same_workflow_runs
+    DEV_WORKFLOW_CI_WATCH_TIMEOUT=2 run --separate-stderr "$SCRIPT" wait o/r 5
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .result <<<"$output")" = timeout ]
+    [ "$(jq -r .obs.state <<<"$output")" = wait ]
+  done
+}
+
+@test "next: a run list failure with the same check in two runs does not rerun the old run" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5 --unrelated test
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ ! -e "$(state_file)" ]
+}
+
+@test "wait: a run list failure with the same check in two runs does not settle as ci-fail" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"result":"error","obs":null}' ]
+}
+
+@test "wait: a newer run that appears between the two run lists does not settle" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1}]' > "${WORK}/runs/1.json"
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1},{"status":"queued","databaseId":12,"workflowDatabaseId":1}]' > "${WORK}/runs/2.json"
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=3 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}
+
+@test "next: a run list failure does not rerun the old run when the newer check carries targetUrl" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78 | jq -c '.targetUrl = .detailsUrl | del(.detailsUrl)')]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5 --unrelated test
+  [ "$status" -ne 0 ]
+  [ ! -e "$(state_file)" ]
+}
