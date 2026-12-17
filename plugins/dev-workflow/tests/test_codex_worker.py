@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from git_isolate import setUpModule  # noqa: E402,F401
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-worker.py'
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEVELOP = SCRIPT.parent / 'codex-develop.py'
 spec = importlib.util.spec_from_file_location('codex_worker', SCRIPT)
 worker_module = importlib.util.module_from_spec(spec)
@@ -844,6 +845,33 @@ class ForegroundTest(unittest.TestCase):
                 else:
                     agents.write_text(text)
                 job = 'missing'+str(i)
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['error_kind'], 'shared_instructions_sync_required')
+                self.assertEqual(self.calls(job), [])
+
+    def real_block(self):
+        # The block the harness really distributes, not a hand-written stand-in.
+        spec = importlib.util.spec_from_file_location(
+            'shared_generator', REPO_ROOT/'scripts/codex-shared-instructions.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.generate(REPO_ROOT)
+
+    def test_real_generated_block_is_accepted_and_one_sided_marker_change_rejected(self):
+        block = self.real_block()
+        (self.home/'AGENTS.md').write_bytes(block+'区画外の一時指示\n'.encode())
+        result = self.run_cli('real')
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(self.calls('real')[0]['runtimeAgents'], block.decode())
+        begin, end = block.split(b'\n', 1)[0], b'<!-- END claude-harness shared instructions -->'
+        self.assertTrue(block.rstrip(b'\n').endswith(end))
+        for i, (old, new) in enumerate(((begin, b'<!-- BEGIN claude-harness shared instruction -->'),
+                                        (end, b'<!-- END claude-harness shared instruction -->'))):
+            with self.subTest(changed=old):
+                broken = block.replace(old, new)
+                self.assertNotEqual(broken, block)
+                (self.home/'AGENTS.md').write_bytes(broken)
+                job = 'oneside'+str(i)
                 result = self.run_cli(job, code=2)
                 self.assertEqual(result['error_kind'], 'shared_instructions_sync_required')
                 self.assertEqual(self.calls(job), [])
