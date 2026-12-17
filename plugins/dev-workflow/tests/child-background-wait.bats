@@ -280,3 +280,12 @@ PY
     grep -qF "$term" "$ext" || { echo "missing: $term"; return 1; }
   done
 }
+
+@test "spec excludes the background keepalive phrase from owner priority and names both canonical targets" {
+  local spec
+  spec="$(cd "$(dirname "$BATS_TEST_FILENAME")/../../.." && pwd)/openspec/specs/dev-workflow-child-background-wait/spec.md"
+  grep -qF '主・親からの入力（作業待ち向け予約文と完全一致する入力を除く）を自己通知より優先し' "$spec"
+  grep -qF '停止済み・作業待ちの子の声かけの共有正本（受信の拡張は dev-workflow-develop に従う）、Codex の起動契約を変更してはならない（MUST NOT）' "$spec"
+  run grep -qF '停止済み子の声かけの共有正本、' "$spec"
+  [ "$status" -eq 1 ] || return 1
+}
