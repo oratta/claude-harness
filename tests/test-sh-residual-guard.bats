@@ -218,3 +218,88 @@ BATS
   [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
   [[ "$output" != *"残っています"* ]] || return 1
 }
+
+# bats 本体は終了時に `rm -rf <bats-run ディレクトリ>` で一時ディレクトリを掃除する（issue #2176）。
+# その rm だけを指定秒数遅らせる rm を PATH の先頭に置く。ps には本物と同じ `rm -rf <dir>` で見せる。
+stub_slow_bats_cleanup() { # <seconds>
+  STUB_BIN="${BATS_TEST_TMPDIR}/stub-bin"
+  mkdir -p "$STUB_BIN"
+  # 秒数と PID の記録先は本文に埋める。$0 を書き換える前に環境変数を空にして起こし直すため
+  # （macOS の ps は $0 を書き換えたプロセスの環境変数までコマンド行に出す）。
+  {
+    printf '%s\n' '#!/usr/bin/env perl'
+    printf "my (\$secs, \$pids) = (%s, '%s');\n" "$1" "$RESIDUAL_TEST_PIDS"
+    cat <<'STUB'
+if (@ARGV == 2 && $ARGV[0] eq '-rf' && $ARGV[1] =~ m{/bats-run-[^/]+\z}) {
+  exec '/usr/bin/env', '-i', $^X, $0, @ARGV if exists $ENV{PATH};
+  open(my $f, '>>', $pids) or die; print $f "$$\n"; close $f;
+  $0 = "rm -rf $ARGV[1]";
+  sleep $secs;
+}
+exec {'/bin/rm'} 'rm', @ARGV;
+STUB
+  } >"$STUB_BIN/rm"
+  chmod +x "$STUB_BIN/rm"
+  export STUB_BIN
+}
+
+@test "a slow cleanup of the bats run directory is waited for and test.sh passes" {
+  require_process_listing
+  stub_slow_bats_cleanup 8
+  export TEST_RESIDUAL_CLEANUP_GRACE=60
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"
+  [ -s "$RESIDUAL_TEST_PIDS" ]   # 遅い掃除が実際に走った
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
+  [[ "$output" != *"残っています"* ]] || return 1
+}
+
+@test "a cleanup of the bats run directory that exceeds the limit still fails test.sh and is reported" {
+  require_process_listing
+  stub_slow_bats_cleanup 1234
+  export TEST_RESIDUAL_CLEANUP_GRACE=3
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  local started=$SECONDS
+  run run_test_sh_isolated
+  echo "$output"
+  [ -s "$RESIDUAL_TEST_PIDS" ]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ok 1 passes"* ]] || return 1
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf "*"/bats-run-"* ]] || return 1
+  [[ "$output" == *"bats: 失敗あり"* ]] || return 1
+  [ $((SECONDS - started)) -lt 120 ]
+  sleep 1
+  ! tracked_alive || return 1
+}
+
+# 同じコマンド行でも、親が bats 本体でなければ（テストが起動したものは）待たずに失敗にする
+@test "a leftover from a test that looks like the bats cleanup rm fails without the cleanup wait" {
+  require_process_listing
+  export TEST_RESIDUAL_CLEANUP_GRACE=600
+  write_inner_suite impostor <<'BATS'
+@@TEST "leaks a child that looks like the bats cleanup" {
+  env -i "$(command -v perl)" -e '$0 = "rm -rf /tmp/bats-run-impostor"; sleep 240' >/dev/null 2>&1 &
+  echo $! >>"$RESIDUAL_TEST_PIDS"
+}
+BATS
+  local started=$SECONDS
+  run run_test_sh_isolated
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf /tmp/bats-run-impostor"* ]] || return 1
+  [ $((SECONDS - started)) -lt 120 ]
+  sleep 1
+  ! tracked_alive || return 1
+}
