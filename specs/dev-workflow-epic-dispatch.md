@@ -21,6 +21,7 @@
 - `wait --resolve` は送る直前に再開された子（止まっていない子）には何も送らず判断も記録せず、`reply` のように今の端末へ送らない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait --resolve: a child resumed just before the send gets nothing and no decision is recorded」
 - `launch` と `reply` の起動し直しは、子のコピーの禁止の一覧を書き、起動コマンドに `EPIC_DENYLIST_FILE=` でそのパスを付ける。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「launch: writes the child's copy of the epic denylist and passes it as EPIC_DENYLIST_FILE」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「reply: relaunching the child rewrites its denylist copy and passes it as EPIC_DENYLIST_FILE」
 - 別セッション方式の親は、子の `stopped` か `split-merged` で起こされたとき、子の PR の変更ファイルの名前かゲートの最新の仕分けのコメントで「この PR で直す」に回った指摘が子 issue の受け入れ条件と `## 触るファイル` の外にあれば、差分のコードを読まずに `範囲外:` で始まる返事で別 issue への切り出しを指示し、エピックに `範囲外の指示:` の行を残す。判断できないときは指示しない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「epic-loop.md: the parent checks the scope and tells the child to split out」
+- `launch` の重なり判定は、触るファイルの欄の `<番号>`・`<N>`・`<issue 番号>`・`<issue番号>` を、その欄を持つ子（候補も重なりの相手も）の issue 番号に先に置き換えてから、残りの `*`・`?`・`{`・`<` で後ろを切る。番号以外の置き場所は従来どおり切る。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「launch overlap: an issue number placeholder is read as the child's own number (#2170)」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「launch overlap: a placeholder in the running peer's field is read as the peer's own number (#2170)」
 
 ## 守らないもの
 
