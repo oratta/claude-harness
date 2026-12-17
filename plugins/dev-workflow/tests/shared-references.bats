@@ -165,12 +165,23 @@ setup() {
   ! grep -q 'plan.md' "$WFEXEC" || return 1
 }
 
-@test "tripwires and develop SKILL.md route large work to workflow-execution instead of /lr:e" {
+@test "tripwires mention workflow-execution, and neither tripwires nor develop SKILL.md route to /lr:e" {
   grep -q 'workflow-execution.md' "$TRIPWIRES"
-  local docs
-  docs="$(develop_docs)"
-  grep -qF 'workflow-execution.md' <<< "$docs"
   ! grep -qF '/lr:' "$TRIPWIRES" || return 1
   ! grep -qF '/lr:' "$SKILL" || return 1
   ! grep -q 'longrun' "$SKILL" || return 1
+}
+
+# #1736: 起動時の本文を分けたときに消えた --executor の扱い
+@test "explicit adapter doc defines --executor: codex alias, required form, unknown refused, not passed to request" {
+  local f="${REFS}/codex-develop-explicit.md"
+  grep -qF '`--executor codex` は後方互換の別名' "$f" || return 1
+  grep -qF 'profile 形式か旧形式のどちらかを必須' "$f" || return 1
+  grep -qF '`codex` 以外の値' "$f" || return 1
+  grep -qF '依頼本文から分離し' "$f" || return 1
+  grep -qF '`request` には渡さない' "$f" || return 1
+}
+
+@test "codex-develop.md sends any --executor value to the explicit rules" {
+  grep -qF '`--executor`（値によらず）' "${REFS}/codex-develop.md"
 }
