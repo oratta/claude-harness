@@ -431,3 +431,30 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   grep -F '同じ周' <<<"$p" | grep -F '代理投稿' | grep -F '仕様レビュー: APPROVE' | grep -qF 'W を再開しない'
   grep -F '最新の `REQUEST_CHANGES`' <<<"$p" | grep -qF '残った BLOCKER だけ'
 }
+
+# --- #1700: 見込みの差分が大きい依頼は、独立にマージできる単位があるかを確かめる ---
+
+stepc_sec() { awk '/^## Step C/{f=1; print; next} /^## /{f=0} f' "$CRITERIA"; }
+
+@test "split (#1700): step C checks for independently mergeable units over 600 estimated lines" {
+  l="$(stepc_sec | grep -F '600 行')"
+  grep -qF '記録先の記述から見て差分が 600 行を超えるなら' <<<"$l"
+  grep -qF '見込み行数と独立にマージできる単位（別のユーザー体験）の有無を記録先に残し' <<<"$l"
+  grep -qF '体験ごとに item を分けて粒度計算に通す' <<<"$l"
+  grep -qF '粒度計算が複数 group なら子 issue（エピック）に分け' <<<"$l"
+}
+
+@test "split (#1700): one experience is not split by size and falls back to PR cuts" {
+  l="$(stepc_sec | grep -F '600 行')"
+  grep -qF '体験 1 つなら大きさでは分けず PR の区切りで受ける' <<<"$l"
+}
+
+@test "split (#1700): body length and mentioned file count stay excluded as inputs" {
+  grep -qF 'issue 本文の長さ・チェックリスト数・言及ファイル数 — 分割判定の入力にしない' "$CRITERIA"
+}
+
+@test "split (#1700): worker spec stage points at the 600-line check" {
+  l="$(section "$WORKER" '分割判定' | grep -F '600 行')"
+  grep -qF '600 行超の見込みは Step C' <<<"$l"
+  section "$WORKER" '分割判定' | grep -qF 'エピック化も選べ、600 行超はエピック'
+}
