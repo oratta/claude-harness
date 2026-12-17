@@ -6,6 +6,7 @@
 
 ## 壊してはいけない決まり
 
+- 回している途中で足された子は、エピックの記録の行（`起動待ち（主の判断待ち）: #N`・`起動の承認: #N`・`親の判断: 子 #N を起動した`）を正本に、再開した親でも承認の行が無ければ起動しない。テスト: plugins/dev-workflow/tests/epic-added-child-record.bats「epic-loop.md checks the record and the approval on resume and before launch」
 - 区切りの PR のマージ待ちの子は `mark split-wait <N> <PR の URL>` で、PR の URL と今の `turn_input` の組を記録に残す。ターンの送り手によらず書け、ターンの記録が無ければ `skipped <N> no-turn`、PR の URL でなければ使い方の誤り。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「mark split-wait: writes the PR URL and the current turn whoever sent the turn」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「mark split-wait: no turn yet is skipped, a URL that is not a PR is a usage error」
 - `wait --watch-stopped` は、記録の組が今の組で PR がマージ済みのときだけ `split-merged <N>` を出し（stderr に `split-merged <N> <PR の URL>`）、記録を受領済みの止まりにして、その子を `stopped`・`owner-away` に出さない。そのあと `reply --as parent` は `not-stopped` にならず送れる。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: a merged split PR of the current turn wakes the parent and reply --as parent is sent」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: comes after done, stopped and owner-away, and a received stop is not repeated」
 - マージ前（open・マージされずに閉じた）の PR では何も出さず記録を変えない。組が古いときは PR を読まない（`gh` を呼ばない）。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: an open or unmerged split PR sends nothing and leaves the record」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: a split wait of an older turn does not read the PR」
