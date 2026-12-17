@@ -183,5 +183,5 @@ setup() {
 }
 
 @test "codex-develop.md sends any --executor value to the explicit rules" {
-  grep -qF '`--executor`（値によらず）' "${REFS}/codex-develop.md"
+  grep -qF '`--executor`・明示入力は [explicit](codex-develop-explicit.md)' "${REFS}/codex-develop.md"
 }
