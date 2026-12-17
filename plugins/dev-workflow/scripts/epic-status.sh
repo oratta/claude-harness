@@ -27,7 +27,17 @@ rc=0
 declare -a failed=()
 
 # --- 子の一覧 ---
-declare -A unreadable=()
+# 読めない記録の番号とパスを同じ位置で持つ。macOS の bash 3.2 に連想配列は無く、番号を添字にすると先頭の 0 が八進数になる
+declare -a unreadable_nums=() unreadable_paths=()
+# 番号 $1 の読めない記録のパスを出す。無ければ 1
+unreadable_path() {
+  local i=0
+  while [ "$i" -lt "${#unreadable_nums[@]}" ]; do
+    [ "${unreadable_nums[$i]}" != "$1" ] || { printf '%s' "${unreadable_paths[$i]}"; return 0; }
+    i=$((i + 1))
+  done
+  return 1
+}
 nums=""
 dir="$ES_ROOT/$(es_name "$repo" "$epic")"
 for f in "$dir"/*.json; do
@@ -38,7 +48,7 @@ for f in "$dir"/*.json; do
   else
     n="$(basename "$f" .json | sed -n 's/.*-\([0-9][0-9]*\)$/\1/p')"
     if [ -n "$n" ]; then
-      nums="$nums $n"; unreadable[$n]="$f"
+      nums="$nums $n"; unreadable_nums+=("$n"); unreadable_paths+=("$f")
       echo "unreadable state record: $f" >&2; rc=2
     fi
   fi
@@ -90,8 +100,8 @@ declare -a rows=() owner_lines=()
 for n in $children; do
   pr="" ; pr_txt="-"; gate="-"; who=""; why=""
   issue="" ; blockers=""
-  if [ -n "${unreadable[$n]:-}" ]; then
-    who="不明"; why="読めない記録: ${unreadable[$n]}"
+  if bad="$(unreadable_path "$n")"; then
+    who="不明"; why="読めない記録: $bad"
     rows+=("#$n|-|-|$who|$why"); continue
   fi
   if ! issue="$(gh api "repos/$repo/issues/$n" 2>/dev/null)" || [ -z "$issue" ]; then
