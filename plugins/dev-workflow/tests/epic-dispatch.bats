@@ -13931,3 +13931,49 @@ put_log() {
   [ "$(rec_get 11 stop)" = stopped ]
   [ "$(rec_get 11 dead.reason)" = "no process, no PR" ]
 }
+
+# tmux のペイン一覧の取得だけが失敗し、tmux 自体は動いている（ペインの有無を判別できない）
+pane_list_fails() {
+  {
+    echo '#!/bin/bash'
+    echo 'case "$1" in list-panes) exit 1 ;; list-sessions) exit 0 ;; esac; exit 1'
+  } > "$STUB_BIN/tmux"
+  chmod +x "$STUB_BIN/tmux"
+}
+
+@test "launch dead child: a failed pane list while tmux is running is unknown and keeps the record running" {
+  make_stub orca; dead_stubs; pane_list_fails
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+  [ "$(rec_get 11 dead)" = null ]
+  grep -q 'in use 1' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "in-use dead child: a child whose liveness is unknown uses a slot and is not shown as dead" {
+  dead_stubs; pane_list_fails
+  put_peer 11; put_log 11 99999
+  run dispatch in-use
+  [ "$status" -eq 0 ]
+  [ "$(rec_get 11 stop)" = "" ]
+  case "$output" in *"in use 1"*) ;; *) false ;; esac
+  case "$output" in *"(dead)"*) false ;; *) ;; esac
+}
+
+@test "reply dead child: explicit --relaunch to a dead-marked child whose liveness is unknown sends to its terminal without closing it" {
+  reply_ready term-a-11
+  dead_stubs
+  local f; f="$(rec_of 1122 11)"
+  jq '.status = "running" | .stop = "stopped" | .dead = {at: "2026-12-01T00:00:00Z", reason: "no process, no PR"}' "$f" > "$f.new"
+  mv "$f.new" "$f"
+  echo 1 > "$STUB_CFG/lsof_exit"
+  put_log 11 99999
+  run dispatch reply --relaunch --as owner 400 11 'A で進めて'
+  [ "$output" = "sent 11" ]
+  [ "$(calls '^orca terminal send --terminal term-a-11 ')" -eq 1 ]
+  [ "$(calls '^orca terminal close')" -eq 0 ]
+  [ "$(calls '^orca terminal create')" -eq 0 ]
+  [ "$(rec_get 11 dead.reason)" = "no process, no PR" ]
+}
