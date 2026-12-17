@@ -25,10 +25,11 @@ Codex を呼ぶ、または呼び方を書いている手順書・スクリプ�
 | `plugins/dev-workflow/references/develop-procedure-targets.json` | 共通本文・両対応・hook・生成依頼の検査対象一覧。呼出しは行わない | 言及のみ |
 | `plugins/dev-workflow/scripts/check-develop-operations.py` | 依頼の生成と hook fixture の本文を検査する。役の委譲は行わない | 言及のみ |
 | `plugins/dev-workflow/docs/codex-develop.md` | 手動で Codex 経路を試す人向けの使い方 | 移行済み |
+| `plugins/dev-workflow/references/codex-trial-start.md` | 単発とエピックの子が共有する開始時の照合・委譲手順 | 移行済み |
+| `plugins/dev-workflow/references/codex-develop-exceptions.md` | Claude 固定の例外の扱い。全部 Codex の構成の画面確認役は `codex-worker.py run` を前景で起こして結果を読む（#2122）。引き継ぎ判定・論点なし確認の判定役も同じく Codex の読み取り専用の判定役で起こす（#2123） | 移行済み |
 | `plugins/dev-workflow/docs/codex-hook-inventory.md` | Claude hook の Codex 向け分類と対象別の未確認状態。起動は行わない | 言及のみ |
 | `plugins/dev-workflow/scripts/CODEX-WORKER.md` | 前景コマンド `codex-worker.py run` の使い方 | 移行済み |
 | `plugins/dev-workflow/skills/develop/references/pr-token-budget.md` | Codex 委譲前のトークン計測と消費記録の規約 | 言及のみ |
-| `plugins/dev-workflow/skills/develop/SKILL.md` | 本体が role ごとに `request` を呼び、投げ先を選ぶ。従来経路の G の説明も含む | 移行済み |
 | `plugins/dev-workflow/skills/develop/references/roles/spec-reviewer.md` | R1 のモデルを `request --phase spec-review` で得る | 移行済み |
 | `plugins/dev-workflow/skills/pr-review-gate/stages/triage.md` | レビュー failed からの昇格で `request --failure` を呼ぶ | 移行済み |
 | `plugins/dev-workflow/skills/pr-review-gate/stages/triage-escalation.md` | failed の原因分類と `request --failure` の正本（triage.md から移動） | 移行済み |
@@ -49,7 +50,13 @@ Codex を呼ぶ、または呼び方を書いている手順書・スクリプ�
 | `plugins/dev-workflow/skills/pr-review-gate/stages/reviewer-brief.md` | レビュアー向けの指示。Codex が返す形の読み替え | 言及のみ |
 | `plugins/dev-workflow/templates/escalation-tripwires.md` | 昇格の段と格の表 | 言及のみ |
 | `plugins/dev-workflow/docs/provider-compat-update.md` | Claude / Codex の更新時の確認手順。呼び出しの語は手順の説明に出るだけ（#325） | 言及のみ |
+| `plugins/dev-workflow/evals/develop-spec-review-skipped/prompt.md` | 仕様レビューの省略のお題の文。Bash が使えないので `codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
+| `plugins/dev-workflow/evals/develop-spec-review-merge-condition/prompt.md` | マージの条件に触れる変更のお題の文。Bash が使えないので `codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
+| `plugins/dev-workflow/evals/develop-main-delegates-by-criteria/prompt.md` | 3 基準に当たる変更で本体が W を起こすのお題の文。`codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
+| `plugins/dev-workflow/evals/develop-spec-review-request-changes/prompt.md` | R1 の REQUEST_CHANGES のあとに W を `段: spec` で再開するのお題の文。`codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
+| `plugins/dev-workflow/evals/develop-hard-stop-main-commits/prompt.md` | 強制停止の `工程中断:` のあとに本体が commit するのお題の文。`codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
 | `plugins/worktree/references/wt-clean-orphan-detection.md` | 居残りプロセスの判定。`ps` の出力例に `codex app-server` が出る | 言及のみ |
+| `specs/dev-workflow-role-selection.md` | 自動選択の仕様から実装を参照 | 言及のみ |
 | `plugins/statusline/scripts/statusline-codex.py` | ステータスラインの Codex 行。使用量の取得で App Server を起動する | 委譲外 |
 | `scripts/poc/codex-appserver/poc.py` | App Server の読み取りだけの試作 | 委譲外 |
 

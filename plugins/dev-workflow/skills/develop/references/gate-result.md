@@ -10,23 +10,24 @@ Status の処理前に読む。以下の references/ は skills/develop/ が基�
 
 ## passed
 
-passed → 本体が `plugins/dev-workflow/references/ci-watch.md` の手順で CI の見張りを始める（G は見張りを始めない）。
+passed → 本体が [ci-watch.md](../../../references/ci-watch.md) の手順で CI の見張りを始める（G は見張りを始めない）。
 G の return に `issue で承認済み:` があれば、CI の見張りの前に主へその行（宣言 URL・分類・引用）を1回伝える（pr-review-gate `stages/issue-approved.md`）。
-見張り・修正担当の引き継ぎ・`stopped` / `killed` 通知は、開始前に `plugins/dev-workflow/references/ci-watch.md` 全文を必ず Read して従う。同正本の7が `references/handover.md`「CI 見張りの修正担当の引き継ぎ」へ接続する。
+見張り・修正担当の引き継ぎ・`stopped` / `killed` 通知は、開始前に [ci-watch.md](../../../references/ci-watch.md) 全文を必ず Read して従う。同正本の7が `references/handover.md`「CI 見張りの修正担当の引き継ぎ」へ接続する。
 `fix` の担当と段は `references/light-path.md`「CI 見張りの fix からの戻し方」を必ず Read する。通常経路のゲート取り直しは前提確認と重さ判定の新しい G から。unmanned は (4) を回さないので対象外。
+区切りの PR（最初の参照が `Refs` で `## この PR で満たす受け入れ条件` の節がある）も CI の見張り・マージ待ち・親のマージ判断をそのまま通し、マージされるか閉じられるまで W を残りの項目へ再開しない（そのあいだの直しの push はその区切りの PR の直しだけ）。`--until-merged` でマージを見届けたらループを終えず、`references/epic-granularity.md`「動いている時の PR の区切り」の手順 5（`git fetch origin` → `git merge origin/main` → W を `段: implement` で再開）に戻る。
 
 
 ## needs-reviewer
 
-needs-reviewer → adapter 経路では G は full でも light でもこれを返す。本体は次の順で進む:
+needs-reviewer → adapter 経路では G は full でも light でもこれを返す。エピックの子も本体が次の順で進める:
      ① `plugins/dev-workflow/references/codex-develop.md`「起動と role 解決」を必ず Read し、phase `review` の投げ先を選び直す。
      ② 同正本の監査項目を dispatch 記録として投稿する。投稿に成功するまでレビュアーを起動しない
      ③ 同正本の provider 操作でレビュアーを起動する。Codex は plugin の `references/codex-develop-exceptions.md` を必ず Read して従う。
         一周目で payload に区画があり executor が claude なら、区画ごとに 1 体ずつ並列に起こす。description は
         `Reviewer: 区画 <k>/<n> for PR #<N> (#<issue>)` とする。executor が codex なら区画を使わず差分全体を 1 つの request に渡す。
-     ④ レビュー要約と、選ばれた executor / model・dispatch 記録のコメント URL を G に渡す。Codex では worker JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` も渡す。未観測の resolved は null とし、要求値・dispatch の model で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result とともに渡す（pr-review-gate stages/prepare-reviewer.md「needs-reviewer の return」）。Codex の G は新しい phase gate の入力に渡す（codex-develop.md「品質と transport 差分」）。
+     ④ 要約と executor / model・dispatch 記録のコメント URL を G に渡す。Codex は同じ worker JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` / `execution.effective.model` / `execution.evidence.model` を fresh G 入力に明示する。欠測は null とし、推測や他欄・本文で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result も渡す（prepare-reviewer.md）。Codex の G は新しい phase gate の入力に渡す。
         全区画の要約が揃ったら、各要約の先頭に `区画 <k>/<n>` の見出しを付け、G を 1 体だけ起こして渡す。G は見出しで区画レビューかを判定する。
-     Codex 結果は同正本「品質と transport 差分」を必ず Read し、本体・G の確認に従う。
+     Codex は同正本「品質と transport 差分」と [op:role-wait](../../../references/develop-providers/codex.md#op-role-wait) に従う。
      通常の初回レビュー依頼も補足要求も同じ ①〜④ で進める。`needs-reviewer` が一周目照合の補足要求である場合に限り、③ のレビュアーへ
      同じレビューの固定 HEAD・元の三表・残差・補足済み回数を payload のまま渡し、不足分だけを補わせ、④ で fresh G に渡す。補足済み回数は最新の `レビュー三表:` の PR コメントから読むため fresh thread でもリセットしない。
      補足は `一周目の区画:` の構成と既存 ID のまま、元の三表を置き換えず残差だけを補う。区画を計算し直さず、差分全体のレビューを始めない。
@@ -56,7 +57,7 @@ failed → 原因分類（実装品質起因／仕様が曖昧／レビュアー
 
 ## 保留
 
-保留 → needs-approval のまま本体がオーナーに 1 アクション（許容する／しない、動作確認の結果、切り出しの確認への回答（切り出す／この PR で直す））で依頼する。止まる前に `references/handover.md` どおり記録先へ引き継ぎを残し、主に新しいセッションでの再開を案内する（channel では新しいセッションを案内せず、同ファイルの channel の案内をチャンネルに送る）。依頼を出したあとに同じ保留の通知・報告の再送が届いたときは、同ファイルの「依頼の出し直し」に従う。回答が届いたら保留の解除の G を新しく起こし、回答を渡す（新しいセッションなら同ファイルの再開手順から）。リスク許容を会話で受けたら主に PR へのコメントを求めず、自分のセッション ID（`$CLAUDE_CODE_SESSION_ID`）・その発言の日時（会話ログの timestamp。`owner-reply-check.sh` を回す前に `references/handover.md` の「会話で受けた返事の日時の取り方」を Read し、その手順で取る）・原文を G に渡す（記録の書式と真正性確認は pr-review-gate 手順 5 の「会話で受領」が正本）。エピックの子が親経由で許容を受けたときは、自分のセッション ID で確かめず、`references/epic-child-stop.md` の「親から届いた返事」の手順で確かめてから G に渡す
+保留 → needs-approval のまま本体がオーナーに 1 アクション（許容する／しない、動作確認の結果、切り出しの確認への回答（切り出す／この PR で直す））で依頼する。止まる前に `references/handover.md` どおり記録先へ引き継ぎを残し、主に新しいセッションでの再開を案内する（channel では新しいセッションを案内せず、同ファイルの channel の案内をチャンネルに送る）。依頼を出したあとに同じ保留の通知・報告の再送が届いたときは、同ファイルの「依頼の出し直し」に従う。回答が届いたら保留の解除の G を新しく起こし、回答を渡す（新しいセッションなら同ファイルの再開手順から）。リスク許容を会話で受けたら主に PR へのコメントを求めず、自分のセッション ID（`$CLAUDE_CODE_SESSION_ID`）・その発言の日時（会話ログの timestamp。`owner-reply-check.sh` を回す前に `references/handover.md` の「会話で受けた返事の日時の取り方」を Read し、その手順で取る）・原文を G に渡す（記録の書式と真正性確認は pr-review-gate 手順 5 の「会話で受領」が正本）。エピックの子が親経由で許容を受けたら照合せず、保留の解除の G が子の禁止の一覧の `pr-risk` を確かめる（`references/epic-child-stop.md` の「親から届いた返事」）
 
 ## needs-fix-check
 

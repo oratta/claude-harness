@@ -39,7 +39,8 @@ SH
 }
 
 @test "nested body reads the reference before starting or extending a long wait" {
-  grep -qE 'nested.*本体.*agent.*CI.*op:role-wait.*Codex.*待ち.*前.*references/child-background-wait.md.*Read' "$SKILL"
+  # #2077: 場面ごとに読む参照文書の表の行にした（表の行は「場面 | 読む」の形で、Read の語を持たない）
+  grep -qE 'nested.*本体.*agent.*CI.*op:role-wait.*Codex.*待ち.*前.*references/child-background-wait.md' "$SKILL"
   grep -q '開始前または延長前' "$REF"
   grep -q 'worker は本体用タイマーを起動せず' "$REF"
   # 入口と正本のローカル Markdown リンクが実在する。

@@ -50,8 +50,9 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
 # ===== worker.md =====
 
 @test "worker: does not re-run openspec new change when artifacts exist" {
-  grep -qF '`openspec new change` を再実行しない' "$W_SPEC"
-  grep -qF 'そのまま' "$W_SPEC"
+  # change を作らない: 手順に openspec new change が無く、openspec/changes/ にファイルを作らない
+  if grep -qF 'openspec new change' "$W_SPEC"; then echo "worker/spec.md still runs openspec new change"; return 1; fi
+  grep -qF '`openspec/changes/` にファイルを作らない' "$W_SPEC"
 }
 
 
@@ -106,13 +107,15 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
 }
 
 @test "worker: openspec CLI degraded path returns to main for the same spec review" {
-  grep -A3 'openspec CLI で artifact を作る場合' "$W_SPEC" | grep -q '仕様レビュー'
-  grep -A3 'openspec CLI で artifact を作る場合' "$W_SPEC" | grep -q 'return'
+  s="$(section "$W_SPEC" '仕様化する場合（(1) の終わり）')"
+  grep -qF '1 行目が `仕様シナリオ`' <<<"$s"
+  grep -F '投稿したら本体に return し' <<<"$s" | grep -q '仕様レビュー'
+  if grep -qF 'openspec CLI' "$W_SPEC"; then echo "worker/spec.md still has the openspec CLI path"; return 1; fi
 }
 
 @test "worker: spec path returns after openspec new change and does not apply before R1 APPROVE" {
-  grep -q 'openspec new change' "$W_SPEC"
-  grep -q 'openspec validate' "$W_IMPL"
+  grep -qF '1 行目が `仕様シナリオ`' "$W_SPEC"
+  grep -qF '投稿したら本体に return し' "$W_SPEC"
   grep -qE 'APPROVE.*(まで|前).*(apply|実装).*(進まない|進んではならない|入らない)|(apply|実装).*APPROVE.*(まで|前)' "$W_SPEC"
 }
 
@@ -135,7 +138,8 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '工程完了: 実装＋verify' <<<"$a"
   grep -q '検査コマンド' <<<"$a"
   grep -q 'exit code' <<<"$a"
-  grep -qF 'openspec validate' <<<"$a"
+  grep -qF 'changed-tests-check.py' <<<"$a"
+  if grep -qF 'openspec validate <' <<<"$a"; then echo "(3a) still runs openspec validate" >&2; return 1; fi
   # 否定は `!` で書かない。bats（set -e）は `!` 付きコマンドの失敗を最終行以外で無視するため、
   # `! ... | grep -q ...` は退行を検出できない（bats 1.13 で実測）。
   if echo "$a" | grep -F 'openspec archive' | grep -vF '(3b)' | grep -q .; then
@@ -144,7 +148,8 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   fi
   # (3b): archive 以降。PR 番号と仕様宣言のコメント URL を return に載せる
   grep -qF '工程完了: archive＋PR＋仕様宣言' <<<"$b"
-  grep -qF 'openspec archive' <<<"$b"
+  grep -qF 'archive はしない（変更フォルダを作らず移さない）' <<<"$b"
+  if grep -qF 'openspec archive <' <<<"$b"; then echo "(3b) still runs openspec archive" >&2; return 1; fi
   grep -q 'PR #' <<<"$b"
   grep -q '仕様宣言のコメント URL' <<<"$b"
 }
@@ -167,8 +172,9 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
 @test "worker: CLI path stops at verify in (3a) and archives in (3b)" {
   s="$(section "$W_SPEC" '仕様化する場合（(1) の終わり）')"
   [ -n "$s" ] || { echo "no spec-writing section in worker/spec.md"; return 1; }
-  section "$W_IMPL" '(3a) 実装＋verify' | grep -qF 'openspec validate <change-name> --strict'
-  section "$W_FINISH" '(3b) archive＋PR＋仕様宣言' | grep -qF 'openspec archive <change-name>'
+  section "$W_IMPL" '(3a) 実装＋verify' | grep -qF 'changed-tests-check.py'
+  section "$W_FINISH" '(3b) archive＋PR＋仕様宣言' | grep -qF '紙に決まりを足す'
+  section "$W_FINISH" '(3b) archive＋PR＋仕様宣言' | grep -qF 'spec-sheets-lint.sh'
 
 }
 
@@ -183,7 +189,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   step3="$(awk '/^\(3\) W を .*op:role-resume.*で再開/{f=1} f&&/^\(4\) /{exit} f' "${PLUGIN_DIR}/skills/develop/SKILL.md")"
   grep -qF 'これより細かく' <<<"$step3"
   grep -q '固定分' <<<"$step3"
-  grep -qF 'Red のまま止まったテストから再出発' <<<"$step3"
+  grep -qF '実装の途中で交代すると設計意図を再発明する' <<<"$step3"
   if grep -qF '理由の正本は references/roles/worker.md' <<<"$step3"; then echo "SKILL.md の (3) が worker.md を理由の正本として指している" >&2; return 1; fi
 }
 
@@ -215,6 +221,8 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '触る範囲: <パス>:<開始行>-<終了行>' <<<"$s"
   grep -qF 'ずれうる' <<<"$s"
   grep -qF '編集前に該当範囲を読む' <<<"$s"
+  grep -qF 'return に書く' <<<"$s"
+  if grep -qF 'tasks.md' "$W_SPEC"; then echo "worker/spec.md still writes tasks.md"; return 1; fi
   section "$W_SPEC" '仕様化判断（opsx / openspec の要否）と記録' \
     | grep -F '仕様化しないと判定した場合は' | grep -qF '触る範囲:'
 }
@@ -227,18 +235,20 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
 # ===== spec-reviewer.md =====
 
 @test "reviewer: six review criteria are listed with spec path + requirement name on conflict" {
-  grep -q '一意' "$REVIEWER"
-  grep -qE '既存.*openspec/specs' "$REVIEWER"
-  grep -qE 'config|引数' "$REVIEWER"
-  grep -q '前提' "$REVIEWER"
-  grep -qE 'proposal.*specs.*design.*tasks' "$REVIEWER"
-  grep -qE 'spec.*パス.*要件名|要件名.*パス' "$REVIEWER"
+  s="$(section "$REVIEWER" 'レビュー観点')"
+  grep -qF '1. **受け入れ条件の一意性**' <<<"$s"
+  grep -qF '2. **固有値の直書き**' <<<"$s"
+  grep -qE 'config|引数' <<<"$s"
+  grep -qF '3. **前提の明記**' <<<"$s"
+  grep -qF '4. **守備範囲の明記**' <<<"$s"
+  grep -qF '5. **変えるテストの要否**' <<<"$s"
+  if grep -qE 'proposal.*specs.*design.*tasks|既存.*openspec/specs' "$REVIEWER"; then echo "spec-reviewer.md still reviews openspec artifacts"; return 1; fi
 }
 
 @test "reviewer (#287): coverage criterion is in the review criteria section, limited to input-checking requirements, missing one is REQUEST_CHANGES" {
   s="$(section "$REVIEWER" 'レビュー観点')"
   [ -n "$s" ] || { echo "no review criteria section in spec-reviewer.md"; return 1; }
-  grep -qF '## レビュー観点（6 つ' <<<"$s"
+  grep -qF '## レビュー観点（5 つ' <<<"$s"
   grep -q '守備範囲' <<<"$s"
   grep -qF '入力を検査・判定する要件' <<<"$s"
   # 段落に改行が入っても節内の共起として検査できるよう、節を 1 行に潰してから grep する（#389）
@@ -425,7 +435,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF 'G 自身は選び直さない' "$real_gate"
   grep -F '| G（`dev-workflow:gate-runner`）' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '中位（`sonnet`）'
   grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '上位（`opus`）'
-  grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '担当種別 `dev-workflow:decider`'
+  grep -F '| G が要求するレビュアー' "${PLUGIN_DIR}/skills/develop/SKILL.md" | grep -qF '`--pre-class` で `dev-workflow:decider`'
   ! gate_scope | grep -q 'マージ条件・聖域・層間契約' || return 1
   ! gate_scope | grep -q '聖域・層間契約による' || return 1
   ! gate_scope | grep -qE '実装品質起因なら.*`model: fable`' || return 1
@@ -549,7 +559,7 @@ $(cat "$rd")"
 @test "SKILL.md forbids isolation: remote for W / G" {
   grep -qF 'op:workspace-prepare' "${PLUGIN_DIR}/skills/develop/SKILL.md"
   grep -qF 'isolation: "remote" は禁止' "${PLUGIN_DIR}/references/develop-providers/claude.md"
-  grep -qF 'remote 分離は禁止' "${PLUGIN_DIR}/skills/develop/SKILL.md"
+  grep -qF 'remote 分離はしない' "${PLUGIN_DIR}/skills/develop/SKILL.md"
 }
 
 @test "gate-runner.md: commit is also main's job, not G's" {
@@ -1046,20 +1056,20 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
   ! worker_all | grep -q 'W が `/wt-setup`' || return 1
   section "$skill" 'worktree の用意' | grep -qF 'op:workspace-prepare'
   grep -qF '/wt-setup' "${PLUGIN_DIR}/references/develop-providers/claude.md"
-  grep -qF 'openspec new change' "$W_SPEC"
-  grep -qF 'openspec validate' "$W_IMPL"
-  grep -qF 'openspec archive' "$W_FINISH"
+  for f in "$W_SPEC" "$W_IMPL" "$W_FINISH"; do
+    if grep -qE 'openspec (new change|validate <|archive <|--version)' "$f"; then echo "worker still runs the openspec CLI: $f"; return 1; fi
+  done
   if section "$W_IMPL" '(3a) 実装＋verify' | grep -qF '/opsx:'; then return 1; fi
   if section "$W_FINISH" '(3b) archive＋PR＋仕様宣言' | grep -qF '/opsx:'; then return 1; fi
   if worker_all | grep '/opsx:' | grep -v -e 本体 -e 主; then return 1; fi
   ! worker_all | grep -qF 'ls .claude/commands/opsx/' || return 1
-  grep -qF 'openspec --version' "$W_SPEC"
   loop="$(section "$skill" '1 ループ')"
   if grep -qE '/opsx:(ff|apply|verify|archive)' <<<"$loop"; then return 1; fi
-  grep -qF 'openspec new change' <<<"$loop"
+  if grep -qE 'openspec (new change|validate|archive)' <<<"$loop"; then return 1; fi
+  grep -qF '仕様シナリオ' <<<"$loop"
   codex_procedures | grep -qF 'dev-workflow:worker'
   codex_procedures | grep -qF 'dev-workflow:gate-runner'
-  grep -E '^\| \*\*openspec' "$skill" | grep -qF 'openspec --version'
+  if grep -qE '^\| \*\*openspec' "$skill"; then return 1; fi
   if grep -E '^\| (仕様レビュアー|R1|G が要求するレビュアー)' "$skill" | grep -qE 'dev-workflow:(worker|gate-runner)'; then return 1; fi
   if grep -qE '(`worker` role|`gate` role|W の phase|G の phase)[^、。]*general-purpose' "$codex"; then return 1; fi
   section "$W_IMPL" '(3a) 実装＋verify' | grep -qF '画面確認:'
@@ -1117,7 +1127,8 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
 }
 
 @test "spec-reviewer: change creation describes the openspec CLI and existing changes" {
-  grep -qF 'W が `openspec new change` と artifact の直書きで作った change（本体や主が `/opsx:ff` で先に作った change を含む）' "$REVIEWER"
+  grep -qF 'W が記録先に投稿した最新の `仕様シナリオ` のコメント' "$REVIEWER"
+  if grep -qF 'openspec new change' "$REVIEWER"; then echo "spec-reviewer.md still names openspec new change"; return 1; fi
 }
 
 # ===== 直し方の判定（issue #722）=====
@@ -1186,22 +1197,16 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
 # develop 配下で change 名を伴う archive の実行指示は、すべて --yes を付ける。
 @test "develop: every openspec archive <change> instruction carries --yes (#596)" {
   # 出現単位で見る（同じ行に付き・無しが並んでもすり抜けない）
+  # archive しない流れになったので、openspec archive の実行指示が 1 件も無い
   hits="$(grep -rhoE 'openspec archive <[^>]+>( --yes)?' "${PLUGIN_DIR}/skills/develop" || true)"
-  [ -n "$hits" ] || { echo "no openspec archive instruction found"; return 1; }
-  while IFS= read -r h; do
-    case "$h" in
-      *' --yes') ;;
-      *) echo "--yes の付かない openspec archive の実行指示がある: $h" >&2; return 1 ;;
-    esac
-  done <<< "$hits"
+  [ -z "$hits" ] || { echo "openspec archive の実行指示が残っている: $hits" >&2; return 1; }
 }
 
 # --yes は未完了タスクの確認も飛ばす（openspec 1.2.0 実測）。finish.md の手順で補う。
 @test "worker/finish.md guards archive: no archive with open tasks, verify the move (#596)" {
   F="${ROLES}/worker/finish.md"
-  grep -qF '`--yes` は未完了タスクの確認も飛ばす' "$F" || return 1
-  grep -qF '`tasks.md` に `- [ ]` が残っていれば archive せず' "$F" || return 1
-  grep -qF '`openspec/changes/archive/` へ移り、元の `openspec/changes/<change-name>/` が無いことを確かめ' "$F" || return 1
+  grep -qF 'archive はしない（変更フォルダを作らず移さない）' "$F" || return 1
+  if grep -qE 'openspec/changes|tasks\.md|--yes' "$F"; then echo "finish.md still guards an archive" >&2; return 1; fi
 }
 
 # W の指示書に旧規則の「2 周キャップ」を残さない。周回は develop の references/fix-check.md の節が正本（#752。#1222 で SKILL.md から移した）。
@@ -1250,4 +1255,47 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
   done
   grep -F 'return-declaration.md' "$W_COMMON" | grep -qF '読' || return 1
   grep -F 'return-declaration.md' "$GATE" | grep -qF '読' || return 1
+}
+
+# spec: split-pr-on-growth（区切りの PR は Refs で issue を閉じず、archive しない）
+@test "worker/finish.md branches on the split PR line: no archive, Refs body, split-PR declaration" {
+  F="${ROLES}/worker/finish.md"
+  grep -qF '本体の再開指示に `区切りの PR: <k> 本目` の行がある' "$F" || return 1
+  grep -qF 'PR は作業ブランチから今の HEAD（区切りの commit）で作る' "$F" || return 1
+  grep -qF '最初の参照を `Refs #<issue>`、`Closes`・`Fixes` を書かない' "$F" || return 1
+  grep -qF '仕様宣言は区切りでない PR と同じシナリオの形' "$F" || return 1
+  if grep -qF '未 archive' "$F"; then echo "finish.md still has the unarchived form" >&2; return 1; fi
+}
+
+# spec: dev-workflow-pr-split「作業役は項目を単独でマージできる順に進め、項目ごとに commit を区切る」Scenario「手順書に書いてある」（#1958）
+@test "pr split (#1958): implement.md orders items, cuts commits per item, measures and returns two lines" {
+  for k in '単独でマージできる順' '`区切り: 項目 <番号>`' '項目の途中の変更を混ぜない' \
+           'pr-split-check.sh' '`区切り: <HEAD の 40 桁>`' '`区切りのきっかけ: <triggers の語を読点で>`' \
+           '測れなかった' '`区切りのきっかけ: 待ち`' '変えずに返せる場合だけ' \
+           'PR を自分で分けない' '区切りの PR が開いているあいだに W が起こされるのはその PR の直しのときだけ'; do
+    grep -qF -- "$k" "$W_IMPL" || { echo "missing in implement.md: $k"; return 1; }
+  done
+}
+
+# spec: dev-workflow-pr-split「作業役は段の切れ目の印のある項目を終えたら返す」Scenario「段の切れ目の印のある節を終えたら返す」（#1958）
+@test "pr split (#1958): an item marked as a stage break ends (3a) regardless of pr-split-check" {
+  grep -qF '見出しの末尾が `（段の切れ目）`' "$W_IMPL"
+  grep -qF '`pr-split-check.sh` の結果によらず' "$W_IMPL"
+  grep -qF '`区切りのきっかけ: 段の切れ目`' "$W_IMPL"
+  grep -qF '残りの項目が無ければ、印があっても今までどおり (3a) を終える' "$W_IMPL"
+}
+
+# spec: dev-workflow-pr-split「段の切れ目は作業役が項目に印を付けて見分ける」（#1958）
+@test "pr split (#1958): spec.md marks stage breaks from the record target and nothing otherwise" {
+  grep -qF '見出しの末尾に `（段の切れ目）`' "$W_SPEC"
+  grep -qF '切れ目で終わる項目の末尾に同じ印' "$W_SPEC"
+  grep -qF '記録先に段の切れ目が無ければ印を付けない' "$W_SPEC"
+}
+
+# spec: dev-workflow-escalation-tripwires「昇格トリップワイヤー3本の定義」の規模超過（#1958）
+@test "pr split (#1958): size tripwire continues in the same issue and leaves PR splits to the main agent" {
+  for f in "$W_COMMON" "${PLUGIN_DIR}/templates/escalation-tripwires.md"; do
+    grep -qF '同じ issue で続け、PR の区切りは本体が決める' "$f" || { echo "missing in $f"; return 1; }
+    if grep -qF '同じ PR で続け' "$f"; then echo "old wording in $f"; return 1; fi
+  done
 }

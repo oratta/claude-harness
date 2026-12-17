@@ -8,7 +8,7 @@ TBD - created by archiving change dev-workflow-execution-strategy. Update Purpos
 ### Requirement: 昇格トリップワイヤー3本の定義
 dev-workflow プラグインは、作業役（develop スキルの W、または hook 注入を読む本体自身）が手を止める条件を定義する常駐ルールテンプレートを配布しなければならない（SHALL）。テンプレートは以下のトリップワイヤーを、行為ベースの数えられる条件として定義する:
 
-1. **規模超過 → 別の単位の作業が増えたら return**: 増えた作業が、別のユーザー体験の変更（例外に当たるものを除く）・別リポジトリ・承認待ちのどれかに当たるときに手を止める（SHALL）。文脈や累計の計画用上限の超過、量が不明なこと、編集ファイルの数、作業項目の増加回数を、それだけで停止・分割する理由にしてはならない（MUST NOT）。W は増えた作業・当たる条件・成果を本体に return し、本体は `references/epic-granularity.md` の基準に従って再計画する。W 以外も同じ参照先に従う。当たらないときは同じ PR の中で続け、文脈が作業の邪魔になったら実装役の手渡しで続ける（SHALL）。見込み回数の再計算は任意とする。実行中の既存の上限（文脈の手渡しと PR トークン上限）で止まる仕組みは変えない（MUST NOT 変える）。
+1. **規模超過 → 別の単位の作業が増えたら return**: 増えた作業が、別のユーザー体験の変更（例外に当たるものを除く）・別リポジトリ・承認待ちのどれかに当たるときに手を止める（SHALL）。文脈や累計の計画用上限の超過、量が不明なこと、編集ファイルの数、作業項目の増加回数を、それだけで停止・分割する理由にしてはならない（MUST NOT）。W は増えた作業・当たる条件・成果を本体に return し、本体は `references/epic-granularity.md` の基準に従って再計画する。W 以外も同じ参照先に従う。当たらないときは同じ issue の中で続け、文脈が作業の邪魔になったら実装役の手渡しで続ける（SHALL）。同じ issue の中で PR を区切るのは、作業役が項目の区切りで測ったきっかけに当たって本体に返し、本体が区切りの PR を出すと決めたときだけとする（SHALL。きっかけと手順の正本は `dev-workflow-pr-split`）。作業役が自分の判断で PR を分けてはならない（MUST NOT）。見込み回数の再計算は任意とする。実行中の既存の上限（文脈の手渡しと PR トークン上限）で止まる仕組みは変えない（MUST NOT 変える）。区切りの PR を出して PR トークン上限の計測の基準を移すこと（`dev-workflow-pr-split`）は、この仕組みを変えることに数えない。
 2. **失敗ループ → 決める役 / 実行役の分離ラダー**: 同じテストが2連続で落ちた、または同じ箇所を2回書き直した。実行役を1段ずつ上げるのではなく、失敗の原因が「決めた内容が間違っていた（判断側）」か「決めたとおりに実行できなかった（実行側）」かで、上げる相手を**一方だけ**決める（両方同時に上げない）。決める役は数ターンで終わるので先に上げ、実行役を上げるのは実行側が原因と分かったときだけとする（SHALL）。ラダーは格（最安・中位・上位・最上位。語の正本は `model-tier-resolution`）と、`codex-develop.py request` に渡す `--failure` の値で書かなければならない（MUST）。モデル名は `plugins/dev-workflow/references/model-tier-map.json` で引いた値とし、Claude での値は括弧書きの例に留めなければならない（MUST。Claude・Codex の片方の名前だけで段を書いてはならない）。表の格は `request` の要求の格（`requested_tier`。残量モードと構成の上限を適用する前の値）であり、テンプレートはそのことを表の直前か直後に明記しなければならない（MUST）。ラダーは次のとおり:
 
    | 段階 | `--failure` | 決める役の要求の格（phase `decider`） | 実行役の要求の格（W の phase） |
@@ -44,6 +44,10 @@ dev-workflow プラグインは、作業役（develop スキルの W、または
 #### Scenario: 量が不明でも止めない
 - **WHEN** 新たに触るファイルの量が不明で、更新後の見込み回数を計算できないが、増えた作業は同じユーザー体験の変更に属する
 - **THEN** 量が不明なことでは止めず、作業を続ける
+
+#### Scenario: 区切りのきっかけに当たったら本体に返す
+- **WHEN** 増えた作業は同じユーザー体験の変更に属するが、項目の区切りで測った区切りのきっかけに当たった
+- **THEN** 作業役は次の項目に進まず、`区切り:` と `区切りのきっかけ:` の行を書いて本体に返し、PR を自分で分けない
 
 #### Scenario: 1 回目の失敗では誰も上げない
 - **WHEN** 同じテストが2連続で落ちて 1 回目の失敗として扱う
@@ -178,9 +182,11 @@ snapshot は **schema 2** であり、次の構造でなければならない（
 - `schema`: `2`
 - `active`: 現在アクティブなスロットの id。判定規則は `usage-account-registry` capability の「active スロットの判定規則」に従う
 - `accounts`: スロット id をキーとするオブジェクト。各スロットの値フィールドのキー名は上記に固定する（`label` / `securestorage` / `fetched_at` / `five_hour_pct` / `five_hour_resets_at` / `five_hour_resets_epoch` / `weekly_all_pct` / `weekly_resets_at` / `weekly_resets_epoch` / `fable_weekly_pct` / `fable_active`）。値が得られないフィールドは `null` とする。ただし任意の欄 `reset_grants` はこの限りでなく、得られないときは `null` にせずキーごと出さない
+- `storage_binding` / `account_id`（任意）: そのスロットの値がどの認証ストアのどのアカウントのものかの印。既定の認証ストア（`CLAUDE_SECURESTORAGE_CONFIG_DIR` が未設定または空文字）で取り直した既定スロット（`securestorage` が無いスロット）にだけ、`storage_binding: "storage-v1:default"` と、`$HOME/.claude.json` の `oauthAccount.accountUuid` から作る `account_id` を書く（SHALL）。得られないときは `null` にせずキーごと出さない。前回値を引き継いだスロットは前回の印も一緒に引き継ぐ。判定の規則と守備範囲の正本は `specs/dev-workflow-usage-probe.md`。層間契約であり、読み手は flatmate の burn と rate-guard（`scripts/burn_snapshot.py` の `select_usage`）
 - `reset_grants`（任意）: そのスロットのリセット権。応答の `cedar_ember.grants` の各束から `resets_left`・`ends_at`・`paused` の 3 つだけを、値を変えずに写した配列でなければならない（SHALL）。`ends_at` は epoch に直さず、ISO 8601 の文字列か `null` のまま渡す。束は選り分けない（`paused` が true の束や `resets_left` が 0 の束も写す。数え方は読み手が持つ）。元の束に無い欄は省いても `null` にしてもよい。`cedar_ember` が無い・`null`、`eligible` が true でない、`grants` が配列でない、のいずれかのときは欄を出さない（SHALL）。`grants` が元から空の配列なら `[]` を出す。`grants` が空でないのに、すべての要素が束（オブジェクト）でなく写せる束が 1 つも無いときは、確定した 0 回と区別するため欄を出さない（一部だけ不正なときは、写せる束だけを出す）。層間契約であり、読み手はダッシュボード（genetta-inc/flatmate#1654）と statusline
 - スロットの `fetched_at`: **そのスロットの値を実際に取得できた時刻**（epoch 秒）。fail-open で前回値を引き継いだスロットは、前回の `fetched_at` をそのまま保たなければならない（SHALL）。probe の実行時刻を書いてはならない（MUST NOT）
 - トップレベルの `fetched_at` / `fable_weekly_pct` / `fable_active` / `weekly_all_pct` / `weekly_resets_at` / `weekly_resets_epoch` / `five_hour_pct` / `five_hour_resets_at` / `five_hour_resets_epoch`: **active スロットの同名フィールドをミラーしたもの**でなければならない（SHALL）。既存の読み手（statusline の Fable 表示と 6 時間鮮度ゲート、および外部の読み手）を無改修で動かすための後方互換であり、独立に計算してはならない（MUST NOT）。特にトップレベル `fetched_at` は probe の実行時刻ではなく active スロットの取得時刻である（statusline の鮮度ゲートがこの値を読むため、実行時刻を書くと古い数字が新鮮な顔で表示される）
+- トップレベルの `storage_binding` / `account_id`: active スロットにその欄があるときだけ、同じ値を写す（SHALL）。無ければトップレベルにもキーを出さない
 
 **実行条件**: probe はスロットごとに、次のすべてを満たすときだけ API をフェッチしなければならない（SHALL）。満たさないスロットはフェッチせず、スロット単位 fail-open と同じく前回値を保つ。snapshot の mtime による TTL で判定してはならない（MUST NOT）（全スロットが失敗すると mtime が進まず、呼ばれるたびに叩き直すため）。`USAGE_PROBE_TTL` は読まない。
 

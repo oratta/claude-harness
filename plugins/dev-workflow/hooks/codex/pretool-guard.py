@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Codex PreToolUse adapter; inspect pending commands, never execute them.
 
-Dependency overrides must be absolute script paths. Defaults describe the source
-repository layout, not an installed/trusted Codex deployment (see #1863).
+The secret guard must come from the verified distribution.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,11 +11,14 @@ import shutil
 import subprocess
 import sys
 
-PLUGIN = Path(__file__).resolve().parents[2]
+SCRIPT = Path(os.path.abspath(__file__))
+LEXICAL_PLUGIN = SCRIPT.parents[2]
+PLUGIN = SCRIPT.resolve().parents[2]
+CACHED = len(LEXICAL_PLUGIN.parents) > 4 and LEXICAL_PLUGIN.parents[2].name == 'cache'
+# Match the resolver pinned by codex-hook-runtime.py before executing cache code.
+RESOLVER_SHA256 = '0f847f4e771d0d1bdf3f7528173485f4da24ddc4e22f49927edf76ec764a7a48'
 DEPENDENCIES = {
     'git': ('DEV_WORKFLOW_CODEX_GIT_GUARD', PLUGIN / 'scripts/git-destructive-guard.sh'),
-    'secret': ('DEV_WORKFLOW_CODEX_SECRET_GUARD',
-               PLUGIN.parent / 'capability-registry/scripts/secret-guard.sh'),
     'ask': ('DEV_WORKFLOW_CODEX_ASK_GUARD', PLUGIN / 'scripts/unattended-ask-guard.sh'),
 }
 # Only this synchronous hook name was measured on codex-cli 0.163.0.
@@ -28,13 +31,28 @@ def unchecked(kind, reason):
 
 
 def inspect(kind, data):
-    variable, default = DEPENDENCIES[kind]
-    path = Path(os.environ.get(variable, str(default)))
+    if kind == 'secret':
+        try:
+            helper = PLUGIN/'scripts/codex-guard-source.py'
+            if CACHED and helper.resolve() != helper:
+                raise ValueError('resolver path unverified')
+            code = helper.read_bytes()
+            if CACHED and hashlib.sha256(code).hexdigest() != RESOLVER_SHA256:
+                raise ValueError('resolver content mismatch')
+            namespace = {}
+            exec(compile(code, str(helper), 'exec'), namespace)
+            path = namespace['secret_guard'](PLUGIN)
+        except (OSError, ValueError):
+            unchecked(kind, 'distribution dependency unavailable')
+            return None
+        override = os.environ.get('DEV_WORKFLOW_CODEX_SECRET_GUARD', str(path))
+        if override != str(path):
+            unchecked(kind, 'dependency override ignored')
+    else:
+        variable, default = DEPENDENCIES[kind]
+        path = Path(os.environ.get(variable, str(default)))
     if not path.is_absolute() or not path.is_file():
         unchecked(kind, 'dependency must be an existing absolute script path')
-        return None
-    if kind == 'secret' and not path.with_suffix('.py').is_file():
-        unchecked(kind, 'secret-guard.py sibling missing')
         return None
     if not shutil.which('bash') or not shutil.which('python3'):
         unchecked(kind, 'bash/python3 unavailable')
@@ -76,6 +94,11 @@ def main():
     tool, inp = data.get('tool_name'), data.get('tool_input')
     if not isinstance(tool, str) or not isinstance(inp, dict):
         return
+    if CACHED:
+        home = LEXICAL_PLUGIN.parents[4]
+        if home.resolve()/SCRIPT.relative_to(home) != SCRIPT.resolve():
+            unchecked('source', 'distribution path unverified')
+            return
     reasons = []
     if tool == 'Bash' and isinstance(inp.get('command'), str):
         normalized = {'tool_name': 'Bash', 'tool_input': {'command': inp['command']}}

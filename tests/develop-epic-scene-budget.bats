@@ -16,13 +16,13 @@ SCENES="nested-entry nested-stop parent-start parent-stopped nested-delegated pa
 scene_files() {
   case "$1" in
     nested-entry) printf '%s\n' "$R/epic.md" ;;
-    nested-stop) scene_files nested-entry; printf '%s\n' "$R/epic-child-stop.md" "$R/epic-keepalive.md" references/child-cache-keepalive.json "$R/parent-pass-criteria.md" ;;
+    nested-stop) scene_files nested-entry; printf '%s\n' "$R/epic-child-stop.md" "$R/epic-keepalive.md" references/child-cache-keepalive.json "$R/parent-pass-criteria.md" ../casting/catalog/ronten.md ;;
     parent-start) scene_files nested-entry; printf '%s\n' "$R/epic-loop.md" ;;
-    parent-stopped) scene_files parent-start; printf '%s\n' "$R/epic-stop.md" "$R/epic-child-stop.md" "$R/parent-pass-criteria.md" "$R/reply-after-idle.md" "$R/epic-keepalive.md" "$R/epic-keepalive-watch.md" ;;
-    nested-delegated) scene_files nested-stop; printf '%s\n' "$R/epic-delegation.md" ;;
-    parent-delegated) scene_files parent-stopped; printf '%s\n' "$R/epic-delegation.md" ;;
+    parent-stopped) scene_files parent-start; printf '%s\n' "$R/epic-stop.md" "$R/epic-child-stop.md" "$R/parent-pass-criteria.md" "$R/reply-after-idle.md" "$R/epic-keepalive.md" "$R/epic-keepalive-watch.md" ../casting/catalog/ronten.md ;;
+    nested-delegated) scene_files nested-stop; printf '%s\n' "$R/epic-delegation.md" ../casting/catalog/prohibitions.md ;;
+    parent-delegated) scene_files parent-stopped; printf '%s\n' "$R/epic-delegation.md" ../casting/catalog/prohibitions.md ;;
     parent-merge-wait) scene_files parent-stopped; printf '%s\n' "$R/epic-merge-wait.md" "$R/parent-merge-criteria.md" ;;
-    parent-merge-delegated) scene_files parent-merge-wait; printf '%s\n' "$R/epic-delegation.md" ;;
+    parent-merge-delegated) scene_files parent-merge-wait; printf '%s\n' "$R/epic-delegation.md" ../casting/catalog/prohibitions.md ;;
     parent-multirepo) scene_files parent-start; printf '%s\n' "$R/epic-multirepo.md" ;;
     parent-subagent) scene_files parent-start; printf '%s\n' "$R/epic-subagent.md" "$R/epic-worker-slots.md" ;;
     nested-workers) scene_files nested-entry; printf '%s\n' "$R/epic-worker-slots.md" ;;
@@ -124,7 +124,6 @@ parent-pass-criteria.md epic-stop.md
 parent-pass-criteria.md epic-delegation.md
 parent-merge-criteria.md epic-stop.md
 parent-merge-criteria.md epic-merge-wait.md
-parent-merge-criteria.md epic-delegation.md
 EDGES
 }
 check_naming() {
@@ -132,7 +131,7 @@ check_naming() {
   while read -r from to; do
     grep -qF "$to" "$root/$R/$from" || { echo "missing edge $from -> $to" >&2; rc=1; }
   done < <(edges)
-  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|PR トークン上限の子|主の委任|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
+  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|PR トークン上限の子|禁止の一覧|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
     echo 'entry contains parent operations' >&2; rc=1
   fi
   if grep -Eq '^[[:space:]]*([-+*][[:space:]]+)?\*\*マージ待ちの子\*\*' "$root/$R/epic-loop.md"; then
@@ -189,16 +188,17 @@ fixture_budget() {
 }
 @test "real: shared rule bodies each have one develop canonical source" {
   local r="$PLUGIN_DIR/$R"
-  [ "$(grep -lF '委任の記録が、①' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '委任の記録が、①' "$r/epic-delegation.md"
+  [ "$(grep -lF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r/epic-delegation.md"
   [ "$(grep -lF '| 親の最後のリクエストから 60 分以上 |' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
   grep -qF '| 親の最後のリクエストから 60 分以上 |' "$r/reply-after-idle.md"
   ! grep -qF '60 分以上: timeout' "$r"/*.md || return 1
   [ "$(grep -lF '型どおり' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
   grep -qF '型どおり' "$r/epic-keepalive.md"
   ! grep -qF 'request_template' "$r/epic-child-stop.md" || return 1
-  [ "$(grep -lF '3000 秒以上 3600 秒未満' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '3000 秒以上 3600 秒未満' "$r/epic-keepalive-watch.md"
+  [ "$(grep -lF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR"/references/develop-providers/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -qF 'op:cache-keepalive' "$r/epic-keepalive-watch.md"
   [ "$(grep -lF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
   grep -qF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r/epic-worker-slots.md"
   grep -qF '一回確認（`--interval 0 --timeout 0`）と片付け待ちだけの wait では送らない' "$r/epic-keepalive-watch.md"

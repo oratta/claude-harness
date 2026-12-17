@@ -44,8 +44,16 @@
     "kind": "common"
   },
   {
+    "path": "references/codex-trial-start.md",
+    "kind": "common"
+  },
+  {
     "path": "scripts/agent-model-guard.sh",
     "kind": "output"
+  },
+  {
+    "path": "scripts/check-develop-operations.py",
+    "kind": "wiring"
   },
   {
     "path": "scripts/codex-develop.py",
@@ -77,6 +85,10 @@
   },
   {
     "path": "scripts/model-switch-recache-notice.sh",
+    "kind": "output"
+  },
+  {
+    "path": "scripts/pr-token-guard.sh",
     "kind": "output"
   },
   {
@@ -196,6 +208,14 @@
     "kind": "common"
   },
   {
+    "path": "skills/develop/references/loop-end.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/develop/references/owner-decisions.md",
+    "kind": "common"
+  },
+  {
     "path": "skills/develop/references/parent-merge-criteria.md",
     "kind": "common"
   },
@@ -280,14 +300,6 @@
     "kind": "common"
   },
   {
-    "path": "skills/pr-review-gate/stages/authenticity-delegated.md",
-    "kind": "common"
-  },
-  {
-    "path": "skills/pr-review-gate/stages/authenticity-relayed.md",
-    "kind": "common"
-  },
-  {
     "path": "skills/pr-review-gate/stages/authenticity.md",
     "kind": "common"
   },
@@ -332,10 +344,6 @@
     "kind": "common"
   },
   {
-    "path": "skills/pr-review-gate/stages/pass-wording.md",
-    "kind": "common"
-  },
-  {
     "path": "skills/pr-review-gate/stages/pass.md",
     "kind": "common"
   },
@@ -349,6 +357,10 @@
   },
   {
     "path": "skills/pr-review-gate/stages/prepare-reviewer.md",
+    "kind": "common"
+  },
+  {
+    "path": "skills/pr-review-gate/stages/prepare-scenario.md",
     "kind": "common"
   },
   {

@@ -39,7 +39,7 @@ W は名前付き spawn ＋ [op:role-resume](../../../references/develop-operati
 
 両経路はそれぞれ計測に採用した usage と同じ assistant レコードの `message.model` を使う。欠落・非文字列・空白だけは不明とし、過去のレコード・親・環境から補わない。CLI は `--cap` > 文脈上限 env > モデル行 / fallback、hook は各文脈 env > モデル行 / fallback の順で、使う指標の env だけを渡す。env の空白だけは未設定、前後空白付き ASCII 非負整数は有効。CLI の有効な `--cap` は不正 env も遮蔽し、0 を許す。hook は両閾値に正数を要求し、どちらかが 0 なら両イベントとも判定しない。強制停止の閾値が文脈上限以下なら Pre だけ判定せず、Post の通知は保つ。
 
-fallback・利用指標の再検証診断は上書き時も呼出しごとに stderr へ出し、要求モデル・根拠モデル・指標・実行中の同梱プラグインの手順の絶対パスを案内する。CLI の stdout は従来の測定 JSON だけに保つ。hook は exit 0 の stderr が Claude に届かないため、利用する指標に再検証が要るときは同じ診断を、その hook が動くサブエージェント本人に届く `additionalContext` にも入れる（閾値内なら通知だけの JSON、cap 超の PostToolUse は締め通知の本文のあとに別段落で追記、hard 超の PreToolUse は拒否の本文を変えず同じ出力へ追加）。本人は、この通知だけを理由に作業を止めず、自分で再検証も始めず、次の return に再検証が要る旨を書く。診断だけで締め・拒否はしない。再検証が要らない閾値内は従来どおり stdout 空。表・上書きの不正や共通処理のロード失敗・API 欠損（`resolver_unavailable`）は理由を stderr に出し、CLI は `error` の JSON と exit 1、hook は stdout 空・exit 0（fail-open）とする。hook の正数条件違反も理由付きで fail-open とし、失敗を隠れた定数で補わない。
+fallback・利用指標の再検証診断は上書き時も呼出しごとに stderr へ出し、要求モデル・根拠モデル・指標・実行中の同梱プラグインの手順の絶対パスを案内する。CLI の stdout は従来の測定 JSON だけに保つ。hook は exit 0 の stderr が Claude に届かないため、利用する指標に再検証が要るときは同じ診断を、その hook が動くサブエージェント本人に届く `additionalContext` にも入れる（閾値内なら通知だけの JSON、cap 超の PostToolUse は締め通知の本文のあとに別段落で追記、hard 超の PreToolUse は拒否の本文を変えず同じ出力へ追加。PostToolUse で経過時間の通知も出るときは、締め通知 → 経過時間の通知 → 再検証通知の順に、出るものだけを別段落で並べる）。本人は、この通知だけを理由に作業を止めず、自分で再検証も始めず、次の return に再検証が要る旨を書く。診断だけで締め・拒否はしない。再検証が要らない閾値内は従来どおり stdout 空。表・上書きの不正や共通処理のロード失敗・API 欠損（`resolver_unavailable`）は理由を stderr に出し、CLI は `error` の JSON と exit 1、hook は stdout 空・exit 0（fail-open）とする。hook の正数条件違反も理由付きで fail-open とし、失敗を隠れた定数で補わない。ただし PostToolUse で経過時間の通知が出る条件を満たすときは、再検証が要らない閾値内・usage が無い・解決の失敗・正数条件違反でも stdout を空にせず、経過時間の通知だけの JSON を出して exit 0 とする（stderr の診断は変えない。正本は `openspec/specs/dev-workflow-execution-strategy/spec.md` の要件「サブエージェントに最初の起動からの経過時間を 10 分ごとに見せる」）。
 
 | 環境変数 | 既定 | 何が起きるか |
 |---|---|---|
@@ -66,7 +66,7 @@ fallback・利用指標の再検証診断は上書き時も呼出しごとに st
 再開前チェックは「再開の瞬間」しか見ないので、1 回の起動の中で膨らむぶんは素通りする。`hooks/hooks.json` に配線した `scripts/context-tripwire.sh` が PostToolUse（全ツール）と PreToolUse（`Edit|Write|NotebookEdit|Bash`）で走り、**そのサブエージェント自身の**トランスクリプトを測ってこれを止める。計測対象は hook が受け取る `agent_id` から導出するので、[op:workspace-prepare](../../../references/develop-operations.md#op-workspace-prepare) の worktree 分離 で起こしたサブエージェントでも同じように効く。メインスレッド（親セッション）は対象外。
 
 - **通知・強制停止を受けたときの W と G の振る舞い**（締めて return する・Bash を含めて拒否される・途中停止したときの 1 行目・G が強制停止に当たったとき）は `references/return-declaration.md`。強制停止で止まった W の後片付け（未コミット差分の commit）は本体が行う（本体側の手順は `skills/develop/SKILL.md` の該当箇所が正本）
-- **fail-open**: 測れない・閾値が不正・`off` のときは hook は何も出力しない（作業は止まらない）。途中計測が効かないだけで、再開前チェックは従来どおり働く。この hook は `agent_id` の有無で本体（メインスレッド）を対象外にする前提だが、その前提の出どころは配布バイナリの入力スキーマという外部契約であり、将来これが崩れて本体まで巻き込んで止まった場合の逃げ道は `DEV_WORKFLOW_CONTEXT_TRIPWIRE=off` だけである（Bash に窓を残さない設計にしたぶん、本体が止まると後片付けの担い手も同時に失われるため）
+- **fail-open**: 測れない・閾値が不正のときは hook は締めの通知も拒否も出さず（PostToolUse で経過時間の通知が出る条件を満たすときは、その通知だけを出す）、`off` のときは何も出力しない（どれでも作業は止まらない）。途中計測が効かないだけで、再開前チェックは従来どおり働く。この hook は `agent_id` の有無で本体（メインスレッド）を対象外にする前提だが、その前提の出どころは配布バイナリの入力スキーマという外部契約であり、将来これが崩れて本体まで巻き込んで止まった場合の逃げ道は `DEV_WORKFLOW_CONTEXT_TRIPWIRE=off` だけである（Bash に窓を残さない設計にしたぶん、本体が止まると後片付けの担い手も同時に失われるため）
 
 モードが動かすのは役割の既定モデルと昇格上限だけで、1 ループの構造・トリップワイヤーは変えない。env のためセッション起動後の明示的な変更は次セッションから反映される（モード切替は週単位想定のため許容）。自動導出は [op:context-refresh](../../../references/develop-operations.md#op-context-refresh) の起動時処理 毎に更新される。
 

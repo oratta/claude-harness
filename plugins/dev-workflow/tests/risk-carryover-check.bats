@@ -12,7 +12,10 @@
 # （RESOLVED_OUTSIDE_ALLOWLIST=）があっても exit 0（#1329）。PR 自身の commit があるときの判定を見るテストは pr_own_commit を積む。
 # spec: dev-workflow-pr-review-gate「risk-carryover-check.sh が差分の範囲と根拠ファイルの PR 自身の差分を判定する」
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/risk-carryover-check.sh"
   REPO="$BATS_TEST_TMPDIR/repo"

@@ -4,7 +4,6 @@ import argparse
 import base64
 import datetime
 import hashlib
-import importlib.util
 import json
 import math
 import os
@@ -15,11 +14,15 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+import types
 
 TERMINAL = {'completed', 'failed', 'interrupted'}
+# Verify the cached runtime before it checks the rest of the installed plugin.
+HOOK_RUNTIME_SHA256 = '59df390e1e4050fbf01a59295b21a37a72f62fdc150f8a19bca28183a309025a'
 # How long a running turn tolerates an unreadable auth.json: a token refresh may be caught
 # mid-write, while a file that stays unreadable is treated like a switched account.
 AUTH_UNREADABLE_GRACE = 5.0
@@ -45,6 +48,17 @@ DROPPED_ENV = ('CODEX_HOME',
                'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'CODEX_AUTH_JSON',
                'OPENAI_ORGANIZATION', 'OPENAI_PROJECT',
                'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')
+
+# The one place that names the visual check's browser tools (Codex CLI 0.177.0 on 2026-12-14):
+# the bundled marketplace and the plugins it installs, relative to an account's CODEX_HOME.
+# When a later Codex moves or renames them the copy finds nothing and the check reports
+# visual_check_tools_unavailable instead of running without tools.
+VISUAL_CHECK_KIND = 'visual-check'
+VISUAL_CHECK_MARKETPLACE = 'openai-bundled'
+VISUAL_CHECK_MARKETPLACE_DIR = Path('.tmp/bundled-marketplaces')/VISUAL_CHECK_MARKETPLACE
+VISUAL_CHECK_MARKETPLACE_FILE = Path('.agents/plugins/marketplace.json')
+VISUAL_CHECK_PLUGIN_DIR = Path('plugins/cache')/VISUAL_CHECK_MARKETPLACE
+VISUAL_CHECK_PLUGINS = ('browser', 'chrome', 'computer-use', 'unified-computer-use')
 
 
 class Rejected(Exception):
@@ -112,7 +126,8 @@ def git_common_dir(cwd):
 
 
 def validate_request(payload):
-    require(set(payload) <= {'request_id', 'origin', 'account', 'cwd', 'model', 'role', 'prompt', 'effort'}, 'unknown_request_field')
+    require(set(payload) <= {'request_id', 'origin', 'account', 'cwd', 'model', 'role', 'prompt', 'effort',
+                             'request_kind'}, 'unknown_request_field')
     for field in ('request_id', 'account', 'cwd', 'model', 'role', 'prompt'):
         require(isinstance(payload.get(field), str) and bool(payload[field].strip()), 'missing_'+field)
     require(re.fullmatch(r'[A-Za-z0-9_-]{1,100}', payload['request_id']), 'invalid_request_id')
@@ -120,6 +135,10 @@ def validate_request(payload):
     require(payload['role'] in ROLES, 'unsupported_role')
     if 'effort' in payload:
         require(isinstance(payload['effort'], str) and bool(payload['effort'].strip()), 'invalid_effort')
+    if 'request_kind' in payload:
+        # Only the screen checker names a kind, and it runs as implement (no sandbox, network).
+        require(payload['request_kind'] == VISUAL_CHECK_KIND and payload['role'] == 'implement',
+                'invalid_request_kind')
     cwd = Path(payload['cwd']).expanduser().resolve()
     require(cwd.is_dir() and cwd.stat().st_uid == os.getuid(), 'cwd_not_owned')
     def git(*args):
@@ -228,10 +247,23 @@ def reject_project_config(cwd, common):
 
 
 def hook_runtime_module():
-    spec = importlib.util.spec_from_file_location(
-        'codex_hook_runtime', Path(__file__).resolve().with_name('codex-hook-runtime.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    script = Path(os.path.abspath(__file__))
+    runtime = script.with_name('codex-hook-runtime.py')
+    plugin = runtime.parents[1]
+    cached = len(plugin.parents) > 4 and plugin.parents[2].name == 'cache'
+    if cached:
+        home = plugin.parents[4]
+        if any(home.resolve()/path.relative_to(home) != path.resolve() for path in (script, runtime)):
+            raise ValueError('hook_runtime_dependency_source_unverified')
+    else:
+        runtime = script.resolve().with_name(runtime.name)
+    code = runtime.read_bytes()
+    if cached and hashlib.sha256(code).hexdigest() != HOOK_RUNTIME_SHA256:
+        raise ValueError('hook_runtime_dependency_content_mismatch')
+    # Compile the same source bytes we checked without reading or writing bytecode.
+    module = types.ModuleType('codex_hook_runtime')
+    module.__file__ = str(runtime)
+    exec(compile(code, str(runtime), 'exec'), module.__dict__)
     return module
 
 
@@ -260,7 +292,32 @@ def shared_instructions(source):
     return data[start:stop+len(end)]
 
 
-def install_runtime(runtime, source, instructions):
+def install_visual_check_tools(runtime, source):
+    # Copy, never link: Codex may write below these places, and that must not reach the
+    # account's home. Links inside are followed, so a link whose target is gone fails the copy
+    # and counts as tools that cannot be set up. The account's config.toml is not read.
+    source = Path(source)
+    market = source/VISUAL_CHECK_MARKETPLACE_DIR
+    plugins = [name for name in VISUAL_CHECK_PLUGINS
+               if (source/VISUAL_CHECK_PLUGIN_DIR/name).is_dir()]
+    require((market/VISUAL_CHECK_MARKETPLACE_FILE).is_file() and plugins,
+            'visual_check_tools_unavailable')
+    try:
+        shutil.copytree(market, runtime/VISUAL_CHECK_MARKETPLACE_DIR)
+        for name in plugins:
+            shutil.copytree(source/VISUAL_CHECK_PLUGIN_DIR/name,
+                            runtime/VISUAL_CHECK_PLUGIN_DIR/name)
+    except OSError:
+        raise Rejected('visual_check_tools_unavailable') from None
+    sections = ['[marketplaces.'+VISUAL_CHECK_MARKETPLACE+']', 'source_type = "local"',
+                'source = '+json.dumps(str(runtime/VISUAL_CHECK_MARKETPLACE_DIR))]
+    for name in plugins:
+        sections += ['[plugins."'+name+'@'+VISUAL_CHECK_MARKETPLACE+'"]', 'enabled = true']
+    config = runtime/'config.toml'
+    config.write_text(config.read_text()+'\n'.join(sections)+'\n')
+
+
+def install_runtime(runtime, source, instructions, request_kind=None):
     (runtime/'auth.json').symlink_to(Path(source)/'auth.json')
     config = runtime/'config.toml'
     config.write_text('cli_auth_credentials_store = "file"\n[features]\napps = false\n')
@@ -270,10 +327,12 @@ def install_runtime(runtime, source, instructions):
     prepare_hooks(runtime)
     (runtime/'AGENTS.md').write_bytes(instructions)
     config.write_text('project_doc_max_bytes = 131072\n'+config.read_text())
+    if request_kind == VISUAL_CHECK_KIND:
+        install_visual_check_tools(runtime, source)
     return runtime
 
 
-def foreground_runtime(job, source, cwd, common):
+def foreground_runtime(job, source, cwd, common, request_kind=None):
     # The one runtime CODEX_HOME goes into the
     # caller's temporary area (TMPDIR when set, the platform default otherwise). What the
     # App Server and its children receive as TMPDIR/TMPPREFIX is untouched.
@@ -284,7 +343,7 @@ def foreground_runtime(job, source, cwd, common):
     runtime = base/job
     runtime.mkdir(mode=0o700)
     try:
-        return install_runtime(runtime, source, instructions)
+        return install_runtime(runtime, source, instructions, request_kind)
     except Exception:
         # The caller cannot own cleanup until this function returns the runtime.
         shutil.rmtree(base, ignore_errors=True)
@@ -386,29 +445,70 @@ class AuthWatch:
         return False
 
 
-def quota_available(result, margin, inflight):
-    # Bucket selection follows statusline-codex.py; unlike display, reject malformed windows.
+def quota_windows(result):
+    """The windows of an account/rateLimits/read result, or None for a malformed bucket.
+
+    Bucket selection follows statusline-codex.py. Windows keep the server's values unchecked;
+    quota_check decides whether they can be read.
+    """
     buckets = result.get('rateLimitsByLimitId')
     bucket = buckets.get('codex') if isinstance(buckets, dict) else result.get('rateLimits')
-    require(isinstance(bucket, dict) and bucket.get('limitId') in (None, 'codex'), 'quota_unknown')
-    found = False
+    if not (isinstance(bucket, dict) and bucket.get('limitId') in (None, 'codex')):
+        return None
+    windows = []
     for name in ('primary', 'secondary'):
         window = bucket.get(name)
         if window is None:
             continue
-        require(isinstance(window, dict), 'quota_unknown')
-        pct, mins, reset = (window.get(k) for k in ('usedPercent', 'windowDurationMins', 'resetsAt'))
-        require(type(pct) in (int, float) and math.isfinite(pct) and 0 <= pct <= 100 and
-                type(mins) is int and mins > 0 and type(reset) is int and reset > time.time(), 'quota_unknown')
-        require(pct < 100, 'quota_exhausted')
+        if not isinstance(window, dict):
+            return None
+        windows.append({'minutes': window.get('windowDurationMins'),
+                        'used_percent': window.get('usedPercent'),
+                        'reset_at': window.get('resetsAt')})
+    return windows
+
+
+def quota_check(windows, margin, inflight, now):
+    """The one rule for "can Codex run now": None, or the refusal's error kind.
+
+    codex-develop.py calls this same function on its cached windows when it picks an account
+    to move a stopped role to, so the choosing side and the running side cannot disagree.
+    """
+    if not windows:
+        return 'quota_unknown'
+    for window in windows:
+        pct, mins, reset = (window.get(k) for k in ('used_percent', 'minutes', 'reset_at'))
+        if not (type(pct) in (int, float) and math.isfinite(pct) and 0 <= pct <= 100 and
+                type(mins) is int and mins > 0 and type(reset) is int and reset > now):
+            return 'quota_unknown'
+        if pct >= 100:
+            return 'quota_exhausted'
         # Reserve margin for every request counted in inflight.
-        require(pct + margin*inflight <= 100, 'quota_headroom_insufficient')
-        found = True
-    require(found, 'quota_unknown')
+        if pct + margin*inflight > 100:
+            return 'quota_headroom_insufficient'
+    return None
+
+
+def quota_available(result, margin, inflight):
+    windows = quota_windows(result)
+    require(windows is not None, 'quota_unknown')
+    error = quota_check(windows, margin, inflight, time.time())
+    require(error is None, error)
+
+
+def quota_exhausted_now(rpc):
+    """After a failed turn: whether a window is used up (the turn stopped at the usage limit)."""
+    try:
+        windows = quota_windows(rpc.request('account/rateLimits/read', {}))
+    except Exception:
+        return False
+    return bool(windows) and any(
+        type(w['used_percent']) in (int, float) and w['used_percent'] >= 100 for w in windows)
 
 
 # Rpc.close waits up to three times this long: after closing stdin, after SIGTERM, after SIGKILL.
 CLOSE_WAIT = 3
+THREAD_START_TIMEOUT = 30
 
 
 class Rpc:
@@ -444,11 +544,12 @@ class Rpc:
             pass
         self.events.put({'disconnected': True})
 
-    def deadline(self):
+    def deadline(self, timeout=None):
         # The same budget the replies wait on: under the foreground grace period it is what is
         # left of it, and otherwise the plain per-request timeout.
         limit = self.budget()
-        return time.monotonic()+(self.timeout if limit is None else max(0.0, min(self.timeout, limit)))
+        timeout = self.timeout if timeout is None else timeout
+        return time.monotonic() + (timeout if limit is None else max(0.0, min(timeout, limit)))
 
     def send(self, msg):
         data = (json.dumps(msg)+'\n').encode()
@@ -487,15 +588,17 @@ class Rpc:
         self.next_id += 1
         rid = self.next_id
         self.send({'id': rid, 'method': method, 'params': params})
-        deadline = self.deadline()
+        deadline = self.deadline(THREAD_START_TIMEOUT if method == 'thread/start' else None)
         while time.monotonic() < deadline:
+            if self.aborted():
+                raise Rejected('stop_requested')
             wait = max(.001, deadline-time.monotonic())
             try:
                 msg = self.receive(min(wait, self.poll_wait) if self.poll_wait else wait)
             except queue.Empty:
-                if self.aborted():
-                    raise Rejected('stop_requested')
                 continue
+            if self.aborted():
+                raise Rejected('stop_requested')
             if msg.get('id') == rid and 'method' not in msg:
                 if msg.get('error'):
                     raise ServerRejected(msg['error'].get('code'))
@@ -538,6 +641,14 @@ class TurnState:
         self.thread_id = None
         self.turn_id = None
         self.usage = None
+
+
+def server_message(error):
+    """One bounded line from a server error object, or None when it carries no usable message."""
+    message = error.get('message') if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        return None
+    return ' '.join(message.splitlines())[:200].rstrip() or None
 
 
 def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
@@ -625,7 +736,7 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
             continue
         if params.get('turnId') == turn:
             if msg.get('method') == 'error':
-                turn_error_message = (params.get('error') or {}).get('message')
+                turn_error_message = server_message(params.get('error')) or turn_error_message
             if msg.get('method') == 'thread/tokenUsage/updated':
                 state.usage = params.get('tokenUsage')
                 recorder.record_usage(state.usage)
@@ -645,15 +756,16 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
                     return ('failed', '', str(error))
             error_kind = ('auth_profile_changed' if changed else
                           'unsupported_server_request' if rpc.unsupported else None)
+            if status == 'failed' and error_kind is None and quota_exhausted_now(rpc):
+                # A turn that stops at the usage limit is told apart by reading the usage again,
+                # not by the server's message, whose wording can change.
+                error_kind = 'quota_exhausted_during_run'
             if status == 'failed' and error_kind is None:
                 error_kind = 'turn_failed'
                 # Only server messages are safe here; exception text can contain credentials.
-                message = (params['turn']['error'].get('message')
-                           if params['turn'].get('error') else turn_error_message)
-                if isinstance(message, str):
-                    detail = ' '.join(message.splitlines())[:200]
-                    if detail:
-                        error_kind += ': ' + detail
+                detail = server_message(params['turn'].get('error')) or turn_error_message
+                if detail:
+                    error_kind += ': ' + detail
             return (status, text, error_kind)
 
 
@@ -805,7 +917,8 @@ def run(request_path):
         threading.Thread(target=watch_caller, args=(stop, caller, since), daemon=True).start()
         recorder = ForegroundRecorder(execution, stop)
         common = git_common_dir(payload['cwd'])
-        runtime = foreground_runtime(payload['request_id'], str(home), payload['cwd'], common)
+        runtime = foreground_runtime(payload['request_id'], str(home), payload['cwd'], common,
+                                     payload.get('request_kind'))
         runtime_identity_matches(runtime, account)
         rpc = Rpc(str(runtime), payload['cwd'])
         rpc.budget = recorder.budget

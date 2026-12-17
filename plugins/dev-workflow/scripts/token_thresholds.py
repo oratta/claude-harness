@@ -9,7 +9,7 @@ import sys
 
 TABLE_PATH = Path(__file__).resolve().parent.parent / 'references/token-thresholds.json'
 GUIDE = 'plugins/dev-workflow/skills/develop/references/token-thresholds.md'
-METRICS = ('context_cap', 'context_hard_cap', 'pr_token_cap', 'epic_child_token_cap')
+METRICS = ('context_cap', 'context_hard_cap', 'pr_token_cap')
 OVERRIDES = {
     'context_cap': 'DEV_WORKFLOW_CONTEXT_CAP',
     'context_hard_cap': 'DEV_WORKFLOW_CONTEXT_HARD_CAP',

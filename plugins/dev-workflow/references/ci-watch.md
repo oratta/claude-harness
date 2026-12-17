@@ -36,7 +36,12 @@
 
 ## 3. 待ち方
 
-`ci-watch.sh wait` を Bash ツールの `run_in_background` で起動し、完了通知で起こされてから出力を 1 回読む。前景のループで待たない。途中で出力を覗かない（ポーリングの途中経過を会話に出さないため）。
+本体の種類で書き分ける。どちらも `ci-watch.sh wait` を 1 回起動して決着の 1 行を 1 回読み、前景のループで `wait` を繰り返し起動しない。同じ PR に 2 つ目の `wait` を起動しない。
+
+- Claude 本体: `ci-watch.sh wait` を Bash ツールの `run_in_background` で起動し、完了通知で起こされてから出力を 1 回読む。
+- Codex 本体（背景タスクの完了通知で同じ手順に戻れないホスト）: `wait` をシェル実行で起動し、実行 handle を保存して、同じターンのうちに同じ handle で終端（stdout の 1 行・stderr・終了コード）まで回収してから 4 に進む。回収の仕方と回収できないときの扱いは [develop-providers/codex.md の「CI の見張りの待ち方」](develop-providers/codex.md#ci-watch-wait) が正本で、ここに写さない。
+
+どちらも途中で出力を覗かない（ポーリングの途中経過を会話に出さないため）。
 
 間隔と上限時間は `DEV_WORKFLOW_CI_WATCH_INTERVAL`（秒、既定 30）と `DEV_WORKFLOW_CI_WATCH_TIMEOUT`（秒、既定 3600）で変えられる。`wait` は最初の観測の前に 1 間隔待つ（push や `gh run rerun` の直後に古い失敗を読まないため）。
 
@@ -81,19 +86,21 @@
 
 直しで `agent-review:passed` を外した PR（`agent-review:pending` が付いている）は、先にゲートを取り直す。取り直したゲートに合格するまで、下の 1〜3 のマージ待ち・マージ依頼に進まない。取り直したゲートが failed なら、ゲートの通常の周回で指摘を直し、push したら 6 の表の `fix` の行と同じく `wait` から続けて、`ready` になってから再び取り直す。保留になるか 2 周で合格が確定しなければオーナーに上げる。合格したら、同じ見張りの続きとして下の 1 から進む（上の 2 の開始の判定・開始のコメントはしない）。
 
-1. まず PR のラベルを見る（`gh api repos/<owner/repo>/issues/<PR番号> --jq '.labels[].name'`）。`human-merge` / `needs-human-merge` / `human-only` / `needs-approval`（`.github/workflows/auto-merge.yml` の `BLOCKING_LABELS`。一覧が変わったらここも直す）のどれかが付いていれば、`--until-merged` で待たずに PR の URL を添えてオーナーにマージを頼み、見張りを終える（頼む文面は `~/.claude/output-styles/readable.md` の節 3 の型で書く。主に聞く理由は、人が押すと決まっているマージ。エピックの子のセッションの頼む文面は、1〜3 のあとの段落に従う）
-   - ただし、エピックの子のセッション（`scripts/epic-dispatch.sh route`（子の番号なし）が `nested` を返す）で、付いている見送りラベルが `human-merge` だけで、PR の base ブランチの `auto-merge.yml` に `parent-merge-approved` の語があるとき（`gh api "repos/<owner>/<repo>/contents/.github/workflows/auto-merge.yml?ref=<PR の base ブランチ>" --jq .content | base64 -d | grep -qF parent-merge-approved` が成功する）は、オーナーに直接頼まず、親の判断を待つ。記録は残さず、develop の `skills/develop/references/epic-child-stop.md`（エピックの子が主の返事を待って止まるとき）の手順どおり、最後の発言の末尾に `止まった理由: PR のマージ待ち（human-merge）: <PR の URL>` の行を書いて止まる（見張りの終了のコメントは投稿して終える）。どれかを満たさなければ上のとおりオーナーに頼む。発言には次の中身を書く。親が決める役に渡す入力になる（行の形の正本は `skills/develop/references/epic-child-stop.md` の側）:
-     - 主に聞く理由: 決まりで主の承認が要る（聖域のファイルに触れた PR は、人の判断を通してからマージすると決まっている。聖域の変更が人の目を通らずに入るのを防ぐため）。論点なし（決まりで聞いている。リスク宣言が「リスクなし」か、論点なしのとき）。論点ありのリスク宣言なら、その論点を書く。親の判断で回せる仕組みがあるので、まず親に判断を求める
+1. まず PR のラベルを見る（`gh api repos/<owner/repo>/issues/<PR番号> --jq '.labels[].name'`）。`human-merge` / `needs-human-merge` / `human-only` / `needs-approval`（`.github/workflows/auto-merge.yml` の `BLOCKING_LABELS`。一覧が変わったらここも直す）のどれかが付いていれば、`--until-merged` で待たずに PR の URL を添えてオーナーにマージを頼み、見張りを終える（頼む文面は `~/.claude/output-styles/readable.md` の節 3 の型で書く。禁止事項は `owner-only`（人が押すと決まっているマージ）。エピックの子のセッションの頼む文面は、1〜3 のあとの段落に従う）
+   - ただし、エピックの子のセッション（`scripts/epic-dispatch.sh route`（子の番号なし）が `nested` を返す）で、付いている見送りラベルが `human-merge` だけで、PR の base ブランチの `auto-merge.yml` に `parent-merge-approved` の語があるとき（`gh api "repos/<owner>/<repo>/contents/.github/workflows/auto-merge.yml?ref=<PR の base ブランチ>" --jq .content | base64 -d | grep -qF parent-merge-approved` が成功する）は、オーナーに直接頼まず、親の判断を待つ。記録は残さず（PR が区切りの PR〔本文の最初の参照が `Refs`〕なら例外で、止まる前に develop の `skills/develop/references/handover.md` の引き継ぎを書く。待ち理由 `区切りの PR のマージ`・主への依頼 `なし（親のマージ判断待ち）` と PR の URL。続けて `scripts/epic-dispatch.sh mark split-wait <記録先の番号> <PR の URL>` を呼ぶ）、develop の `skills/develop/references/epic-child-stop.md`（エピックの子が主の返事を待って止まるとき）の手順どおり、最後の発言の末尾に `止まった理由: PR のマージ待ち（human-merge）: <PR の URL>` の行を書いて止まる（見張りの終了のコメントは投稿して終える）。どれかを満たさなければ上のとおりオーナーに頼む。発言には次の中身を書く。親が決める役に渡す入力になる（行の形の正本は `skills/develop/references/epic-child-stop.md` の側）:
+     - 主に聞く理由: 禁止事項 `sanctuary`（聖域のファイルに触れた PR は、人の判断を通してからマージする）。論点ありのリスク宣言なら、その論点も書く。親の判断で回せる仕組みがあるので、まず親に判断を求める
      - 聖域のどのパスに触れて `human-merge` が付いたか（自動マージの処理の投稿の URL）、ゲートの合格の HEAD と CI の状態
      - 推奨: 親の判断で自動マージの処理に回す
      - 推奨の根拠: 見送りが聖域接触だけで、ゲートが今の HEAD で済んでいる
      - マージで新たに生じるリスク: PR のリスク宣言のうち、マージすることで新たに生じるもの（宣言が「リスクなし」か論点なしなら `なし`）。書くときは何が起きるか・どれくらい起きるか・確かめたのか見込みかを添える
      - PR の URL と今の HEAD の SHA、ゲートの合格のコメントの URL
-   - 親から `親エピック #<E> の判断（主の承認ではない）:` で始まる返事（エピックが別のリポジトリにあるときは、番号のあとに `（<owner>/<repo>）` が付く `親エピック #<E>（<owner>/<repo>）の判断（主の承認ではない）:` の形。先頭の `親エピック #` で照合する）が届いたら、新しい見張りとして上の 2 の重複の確認（1 行目が `CI 見張り開始:` のコメントのあとに `CI 見張り終了:` のコメントが無ければ始めない）と `CI 見張り開始:` のコメントの投稿をしてから、`ci-watch.sh wait <owner/repo> <PR番号> --until-merged` を `run_in_background` で起動して見届ける（結果の扱いは上の 4 のまま。止まるときに `CI 見張り終了:` を投稿しているので、開始の記録なしに始めると、別のセッションが同じ PR の見張りを重ねて始められてしまう）。`--until-merged` の `timeout` で改めて止まるときは、`止まった理由:` を `PR のマージ待ち（human-merge、親の返事のあともマージされない）: <PR の URL>` にする。子は `parent-merge-approved` ラベルも `親のマージ判断:` のコメントも付けない。親の返事は聖域の変更や破壊的な操作の承認ではなく、その返事で聖域のファイルを変えたりマージしたりしない
-2. どれも付いておらず、自動マージの workflow（`.github/workflows/auto-merge.yml`）が対象リポにあれば、`ci-watch.sh wait <owner/repo> <PR番号> --until-merged` を `run_in_background` で起動して見届ける（結果の扱いは上の 4）
-3. 自動マージの workflow が無ければ、PR の URL を添えてオーナーにマージを頼み、見張りを終える（頼む文面は `~/.claude/output-styles/readable.md` の節 3 の型で書く。主に聞く理由は、人が押すと決まっているマージ。エピックの子のセッションの頼む文面は、1〜3 のあとの段落に従う）
+   - 親から `親エピック #<E> の判断（主の承認ではない）:` で始まる返事（エピックが別のリポジトリにあるときは、番号のあとに `（<owner>/<repo>）` が付く `親エピック #<E>（<owner>/<repo>）の判断（主の承認ではない）:` の形。先頭の `親エピック #` で照合する）が届いたら、新しい見張りとして上の 2 の重複の確認（1 行目が `CI 見張り開始:` のコメントのあとに `CI 見張り終了:` のコメントが無ければ始めない）と `CI 見張り開始:` のコメントの投稿をしてから、`ci-watch.sh wait <owner/repo> <PR番号> --until-merged` を 3 の待ち方で起動して見届ける（結果の扱いは上の 4 のまま。止まるときに `CI 見張り終了:` を投稿しているので、開始の記録なしに始めると、別のセッションが同じ PR の見張りを重ねて始められてしまう）。`--until-merged` の `timeout` で改めて止まるときは、`止まった理由:` を `PR のマージ待ち（human-merge、親の返事のあともマージされない）: <PR の URL>` にする。子は `parent-merge-approved` ラベルも `親のマージ判断:` のコメントも付けない。親の返事は聖域の変更や破壊的な操作の承認ではなく、その返事で聖域のファイルを変えたりマージしたりしない
+2. どれも付いておらず、自動マージの workflow（`.github/workflows/auto-merge.yml`）が対象リポにあれば、`ci-watch.sh wait <owner/repo> <PR番号> --until-merged` を 3 の待ち方で起動して見届ける（結果の扱いは上の 4）
+3. 自動マージの workflow が無ければ、PR の URL を添えてオーナーにマージを頼み、見張りを終える（頼む文面は `~/.claude/output-styles/readable.md` の節 3 の型で書く。禁止事項は `owner-only`（人が押すと決まっているマージ）。エピックの子のセッションの頼む文面は、1〜3 のあとの段落に従う）
 
-エピックの子のセッション（`scripts/epic-dispatch.sh route`（子の番号なし）が `nested` を返す）がオーナーにマージを頼んで見張りを終えるとき（1 の見送りラベルで親の判断を待たずに頼むとき・3・4 の表の `--until-merged` で起動した `wait` の `timeout`）は、頼む文面に「マージしたら教えてください」のような、マージ後にオーナーがこのタブへ戻って知らせる依頼を書かず、「マージしたらこのタブは放っておいてよい。記録先が閉じれば親が完了にしてワークツリーを片付ける」と書く。親の `epic-dispatch.sh wait --watch-done` が、記録先が completed で閉じて子のセッションが止まった子を完了と推定するため。エピックの子でないセッションの文面は変えない。
+エピックの子のセッション（`scripts/epic-dispatch.sh route`（子の番号なし）が `nested` を返す）がオーナーにマージを頼んで見張りを終えるとき（1 の見送りラベルで親の判断を待たずに頼むとき・3・4 の表の `--until-merged` で起動した `wait` の `timeout`）は、頼む文面に「マージしたら教えてください」のような、マージ後にオーナーがこのタブへ戻って知らせる依頼を書かず、「マージしたらこのタブは放っておいてよい。記録先が閉じれば親が完了にしてワークツリーを片付ける」と書く。親の `epic-dispatch.sh wait --watch-done` が、記録先が completed で閉じて子のセッションが止まった子を完了と推定するため。エピックの子でないセッションの文面は変えない。区切りの PR（本文の最初の参照が `Refs`）は例外で、記録先が閉じないので「記録先が閉じれば」の文を書かず、止まる前に `skills/develop/references/handover.md` の引き継ぎ（待ち理由 `区切りの PR のマージ`）を書き、`scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>` を呼んでから、「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」と頼む（親の `epic-dispatch.sh wait --watch-stopped` が PR のマージを見て `split-merged <N>` で起き、子に続きを送るため）。エピックの子でないセッションの区切りの PR は、今までどおり「マージしたら、このタブで『続けて』と打つ」と頼む。
+
+区切りの PR では、マージされるか閉じられるまで develop の本体は W を残りの項目へ再開せず、そのあいだの直しの push はその区切りの PR の直しだけにする。`--until-merged` でマージを見届けたらループを終えず、develop の `skills/develop/references/epic-granularity.md`「動いている時の PR の区切り」の手順 5 に戻る。
 
 どの呼び出し側でも、LLM が `gh pr merge` や merge API を叩いてはならない。
 
@@ -104,7 +111,7 @@ develop の通常経路では、見張りを始める前と修正後の待ちへ
 genetta-inc/flatmate の `docs/project-modes.md`「止まった人間マージ待ち PR の見張り」の修正手順を移したもの（住人の依頼の列とあなた待ちの操作は持ち込んでいない）。担い手は PR の実装者で、ゲートを回した側ではない（実装とレビューを別のコンテキストに保つため）。develop では W が直す。W がまだいない軽い通し方も含め、担当と起動段は `plugins/dev-workflow/skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」に従って用意する。develop を使わずメインセッションで pr-review-gate を回したときは、メインセッションが実装者のサブエージェント（model は sonnet）を起こして直させる。
 
 1. `git fetch origin` し、PR ブランチの worktree で作業する。残っていればそれを使い、無ければ対象リポの clone から切る。harness では開発用の clone から切り、marketplace dir では作業しない
-2. `conflict` は `git merge origin/main` で解く。版番号だけの競合は、main の値に PR の上げ幅を積んだ値にする（main が 1.4.0・PR が 1.3.0 → 1.3.1 なら 1.4.1）。`ci-fail` は `gh run view <run> --log-failed` を読み、PR 差分との関係を「5. `--unrelated` を渡す基準」の 2 条件で確かめる。develop の軽い通し方から起きた新しい W は、仕様化判断の再投稿より先にこの関係確認を行う（`plugins/dev-workflow/skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」）。実装者がログを読んで PR の差分と関係ない失敗だと判断したら、直さず push もせずに呼び出し側へ返し、呼び出し側は `next --unrelated <チェック名> --after-fix` を 1 回だけ実行してその一手に従う（`--after-fix` は、直前の `fix` の判定で書かれた同じ状態・同じ HEAD の記録を外してやり直しを効かせる。同じ HEAD でのやり直しは 1 回までなので、失うのは CI 1 周分で止まる）。関係がある、または無関係と判断できない場合は修正へ進む
+2. `conflict` は `git merge origin/main` で解く。版番号だけの競合は、main の値に PR の上げ幅を積んだ値にする（main が 1.4.0・PR が 1.3.0 → 1.3.1 なら 1.4.1）。`ci-fail` は `gh run view <run> --log-failed` を読み、PR 差分との関係を「5. `--unrelated` を渡す基準」の 2 条件で確かめる。develop の軽い通し方から起きた新しい W は、仕様化判断の再投稿より先にこの関係確認を行う（`plugins/dev-workflow/skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」）。実装者がログを読んで、`cause` が `real` の落ちたチェックのすべてを PR の差分と関係ない失敗だと判断したときだけ、直さず push もせずに該当するチェック名をすべて呼び出し側へ返し、呼び出し側は `next --unrelated <チェック名> --after-fix` を 1 回だけ実行してその一手に従う（返されたチェック名ごとに `--unrelated` を並べる）（`--after-fix` は、直前の `fix` の判定で書かれた同じ状態・同じ HEAD の記録を外してやり直しを効かせる。同じ HEAD でのやり直しは 1 回までなので、失うのは CI 1 周分で止まる）。関係がある、または無関係と判断できないチェックが 1 つでもあれば、ほかのチェックが無関係でも返さずに修正へ進む。`cause` が `real` の落ちたチェックが 0 件のときは、全部が無関係という条件が空で成り立ってしまうので、無関係として返さず修正へ進む
 3. `agent-review:passed` が付いていた PR のとき、push の前に `gh api -X DELETE repos/<owner/repo>/issues/<PR番号>/labels/agent-review:passed` で外し、`gh pr view <PR番号> --repo <owner/repo> --json labels` で外れたことを確かめ、PR が Draft でなければ `gh pr ready --undo`（`gh pr ready <PR番号> --repo <owner/repo> --undo`）で Draft に戻し、`agent-review:pending` を付ける
 4. オーナーにマージを頼んだ未解決の依頼があれば、差分が変わったので取り下げると PR にコメントする
 5. commit して push する

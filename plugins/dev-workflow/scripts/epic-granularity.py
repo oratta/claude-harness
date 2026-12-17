@@ -102,6 +102,7 @@ def validate(data, config):
             require('minor_reason' not in i, prefix + '.minor_reason', 'requires minor_of')
         n['capabilities'] = strings(field(i, 'capabilities', prefix), prefix + '.capabilities', True)
         n['depends_on'] = strings(field(i, 'depends_on', prefix), prefix + '.depends_on')
+        n['device_check_after'] = strings(i.get('device_check_after', []), prefix + '.device_check_after')
         for key in ['sanctuary', 'approval_wait']:
             require(type(field(i, key, prefix)) is bool, prefix + '.' + key, 'expected bool')
         for key in ['estimated_changed_lines', 'context_extra_tokens']:
@@ -134,6 +135,18 @@ def validate(data, config):
                                    read_id=f['read_id'], read_scope=f['read_scope']))
         n['files'].sort(key=lambda f: (f['path'], f['read_id'], f['read_scope'], f['access'], f['tokens'], f['source']))
         normalized[name] = n
+    def effective(i):
+        return i.get('minor_of', i['experience'])
+    for name, i in normalized.items():
+        prefix = f'items[{name}].device_check_after'
+        for dep in i['device_check_after']:
+            require(dep in normalized, prefix, f'unknown item {dep}')
+            require(dep != name, prefix, 'must not point to the item itself')
+            other = normalized[dep]
+            require(other['repo'] != i['repo'] or effective(other) != effective(i), prefix,
+                    f'{dep} has the same experience {effective(i)!r} in {i["repo"]}; '
+                    'give each stage its own experience')
+        i['depends_on'] = sorted(set(i['depends_on']) | set(i['device_check_after']))
     for name, i in normalized.items():
         for dep in i['depends_on']:
             require(dep in normalized and dep != name, f'items[{name}].depends_on', f'invalid dependency {dep}')
@@ -160,6 +173,11 @@ def validate(data, config):
         require(number.is_finite() and number > 0, 'config.' + key, 'expected finite positive number')
         numbers[key] = number
     require(numbers['planning_fraction'] < 1, 'config.planning_fraction', 'expected 0 < fraction < 1')
+    integer(field(config, 'merge_line_limit', 'config'), 'config.merge_line_limit', True)
+    for key in ['merge_line_limit_source', 'merge_line_limit_basis']:
+        string(field(config, key, 'config'), 'config.' + key)
+    require(config['merge_line_limit_source'].startswith('https://'), 'config.merge_line_limit_source',
+            'expected source URL')
     return normalized, numbers
 
 
@@ -213,10 +231,14 @@ class Planner:
             groups.setdefault(key, set()).add(name)
         return sorted(groups.values(), key=lambda g: tuple(sorted(g)))
 
+    def links(self, groups):
+        owners = {i: n for n, g in enumerate(groups) for i in g}
+        return {n: {owners[d] for i in g for d in self.items[i]['depends_on'] if owners[d] != n}
+                for n, g in enumerate(groups)}
+
     def edges(self, groups):
         owners = {i: n for n, g in enumerate(groups) for i in g}
-        edges = {n: {owners[d] for i in g for d in self.items[i]['depends_on'] if owners[d] != n}
-                 for n, g in enumerate(groups)}
+        edges = self.links(groups)
         cycle = set(find_cycle(edges))
         involved = {name for i in self.items for d in self.items[i]['depends_on']
                     if owners[i] != owners[d] and {owners[i], owners[d]} <= cycle for name in (i, d)}
@@ -224,12 +246,53 @@ class Planner:
                 'assign experience again so that groups do not depend on each other')
         return edges
 
+    def edited(self, group):
+        return {f['path'] for i in group for f in self.items[i]['files'] if f['access'] == 'edit'}
+
+    def combinable(self, parts, a, b):
+        """Whether the groups a and b (lists of experience groups) may become one child."""
+        x, y = set().union(*parts[a]), set().union(*parts[b])
+        first = [self.items[min(x)], self.items[min(y)]]
+        if first[0]['repo'] != first[1]['repo'] or any(self.items[i]['approval_wait'] for i in x | y):
+            return False
+        if not self.edited(x) & self.edited(y):
+            return False
+        if any(d in y for i in x for d in self.items[i]['device_check_after']) or \
+                any(d in x for i in y for d in self.items[i]['device_check_after']):
+            return False
+        rest = [set().union(*p) for n, p in enumerate(parts) if n not in (a, b)]
+        return not find_cycle(self.links(rest + [x | y]))
+
+    def combine(self, groups):
+        """Combine the pair with the smallest line total while it stays within the limit, until none is left."""
+        limit = self.config['merge_line_limit']
+        parts = [[g] for g in groups]
+        lines = lambda p: sum(self.items[i]['estimated_changed_lines'] for g in p for i in g)
+        while True:
+            pairs = sorted((lines(parts[a]) + lines(parts[b]),
+                            tuple(sorted(i for g in parts[a] + parts[b] for i in g)), a, b)
+                           for a in range(len(parts)) for b in range(a + 1, len(parts))
+                           if lines(parts[a]) + lines(parts[b]) <= limit)
+            pair = next(((a, b) for _, _, a, b in pairs if self.combinable(parts, a, b)), None)
+            if pair is None:
+                return sorted(parts, key=lambda p: tuple(sorted(i for g in p for i in g)))
+            a, b = pair
+            parts = [p for n, p in enumerate(parts) if n not in pair] + [parts[a] + parts[b]]
+
     def plan(self):
-        groups = self.groups()
+        initial = self.groups()
+        self.edges(initial)
+        parts = self.combine(initial)
+        groups = [set().union(*p) for p in parts]
         edges = self.edges(groups)
+        owners = {i: n for n, g in enumerate(groups) for i in g}
         output = []
         for n, g in enumerate(groups):
             items = [self.items[i] for i in sorted(g)]
+            merged = sorted((dict(experience=self.experience(min(p)), item_ids=sorted(p)) for p in parts[n]),
+                            key=lambda m: m['experience']) if len(parts[n]) > 1 else []
+            edits = [self.edited(p) for p in parts[n]]
+            shared = sorted({path for e in edits for path in e if sum(path in o for o in edits) > 1})
             output.append(dict(id=f'G{n+1:03d}', item_ids=sorted(g), experience=self.experience(items[0]['id']),
                                minor_items=[dict(item_id=i['id'], experience=i['experience'], minor_reason=i['minor_reason'])
                                             for i in items if 'minor_of' in i],
@@ -237,6 +300,9 @@ class Planner:
                                approval_wait=items[0]['approval_wait'],
                                source_issues=sorted({url for i in items for url in i['source_issues']}),
                                depends_on=[f'G{d+1:03d}' for d in sorted(edges[n])],
+                               device_check_after=sorted({f'G{owners[d]+1:03d}' for i in items
+                                                          for d in i['device_check_after']}),
+                               merged_from=merged, shared_files=shared,
                                **self.estimate(g)))
         single = self.estimate(self.items)['E']
         total = sum(g['E'] for g in output)
@@ -255,7 +321,11 @@ class Planner:
                                       available=self.data['worker_slots']['max_parallel'] - self.data['worker_slots']['occupied'],
                                       launch_authorized=False,
                                       note='snapshot only; recheck epic-worker-slots.md before launch'),
-                    boundaries=['different_experience', 'different_repo', 'approval_wait_singleton'],
+                    boundaries=['different_experience', 'different_repo', 'approval_wait_singleton',
+                                'device_check_wait'],
+                    merge_line_limit=dict(value=self.config['merge_line_limit'],
+                                          source=self.config['merge_line_limit_source'],
+                                          basis=self.config['merge_line_limit_basis']),
                     measurement_targets=dict(T='本体＋Claudeサブエージェント', E_S='本体を除くClaudeサブエージェント＋Codex', C='W保持文脈'),
                     uncertainty=self.config['uncertainty'], warnings=warnings)
 

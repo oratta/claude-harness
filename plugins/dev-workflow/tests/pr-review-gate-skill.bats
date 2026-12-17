@@ -691,7 +691,7 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
   has_all "$row" '直さないと受け入れ条件を満たせないか' '例外 3 種に当たるか'
   a="$(nonblocking_para '段 A（')"
   # 受け入れ条件の範囲は順 2 と同じ
-  has_all "$a" '直さないと受け入れ条件（記録先の受け入れ条件、またはこの PR の change の delta spec' \
+  has_all "$a" '直さないと受け入れ条件（記録先の受け入れ条件、またはシナリオ・紙' \
     '順 2 と同じ範囲' '安全機構の穴' 'データ破壊' '無言の機能不全' \
     '今の PR で直さず段 B から当てる'
   # 古い定義（触ったファイルの中で直せるなら直す）が残っていない
@@ -700,7 +700,7 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
 
 @test "acceptance scope (#1389): proposals for new parts are out of scope at any size, except the three exceptions" {
   a="$(nonblocking_para '段 A（')"
-  has_all "$a" '受け入れ条件も delta spec も求めていない新しい部品・機能を足す提案は、行数によらず範囲外' \
+  has_all "$a" '受け入れ条件も仕様シナリオも求めていない新しい部品・機能を足す提案は、行数によらず範囲外' \
     '今の PR で直せるのは例外 3 種に当たるときだけ'
 }
 
@@ -729,10 +729,10 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
 @test "acceptance scope (#1389): records name the acceptance criterion or the exception for stages A and row 4" {
   a="$(nonblocking_para '段 A（')"
   r="$(nonblocking_para '振り分けの記録')"
-  has_all "$a" '要る受け入れ条件の ID か delta spec の要件名、または当たる例外 3 種のどれか'
-  has_all "$r" '要る受け入れ条件の ID か delta spec の要件名、または当たる例外 3 種のどれか'
+  has_all "$a" '要る受け入れ条件の ID か仕様シナリオの名前、または当たる例外 3 種のどれか'
+  has_all "$r" '要る受け入れ条件の ID か仕様シナリオの名前、または当たる例外 3 種のどれか'
   ret="$(grep -F '仕分け（指摘を受け取ったすべての周の return で必須' "$TRIAGE")"
-  has_all "$ret" '段 A は「この PR で直す」と、要る受け入れ条件の ID か delta spec の要件名、または当たる例外 3 種のどれか' \
+  has_all "$ret" '段 A は「この PR で直す」と、要る受け入れ条件の ID か仕様シナリオの名前、または当たる例外 3 種のどれか' \
     '順 4 は W の記録「受け入れ条件の外・その場で直した・直し方 N 行」と当たる例外 3 種のどれか'
   row4="$(triage_row_section 4)"
   has_all "$row4" 'G は仕分け欄に、当てた例外 3 種のどれかもあわせて書く'
@@ -776,7 +776,7 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
   entry="$(awk '/^## 入口/{f=1;next} /^## /{f=0} f' "$REVIEWER_BRIEF")"
   has_all "$entry" '区画の有無によらず' '記録先の受け入れ条件の全文'
   blk="$(reviewer_block)"
-  has_all "$blk" '受け入れ条件の要否: `要る: <受け入れ条件 ID または delta spec の要件名>`' '`要らない`' \
+  has_all "$blk" '受け入れ条件の要否: `要る: <受け入れ条件 ID または仕様シナリオの名前>`' '`要らない`' \
     '行数によらず `要らない` にする' '`要らない` の指摘も省かない' \
     '例外 3 種に当たることは根拠の欄に書く'
   # 根拠は引用か例外 3 種のどれかで、引用できても例外 3 種なら併記する
@@ -861,10 +861,10 @@ $(nonblocking_para '段 C（')"
       '親の `sub_issues` の一覧が取れず、合流できる子があっても新しい子 issue ができること' || return 1
   done
   if printf '%s\n' "$c" | grep -qF '候補探しの前に済ませる'; then echo "stale: 候補探しの前"; return 1; fi
-  # 条件の答えを読み書きする文の 1 句は、spec・gate-runner.md・reviewer-brief.md で同じ
+  # 条件の答えを読み書きする文の 1 句は、spec・triage-nonblocking.md・reviewer-brief.md で同じ
   phrase='親が別リポジトリなら親のリポジトリの本文（`stages/triage-epic.md` の段 C の段落）'
   has_all "$(awk '/^### Requirement: 条件を主に聞くときは条件だけを聞き/{f=1;next} /^### Requirement: /{f=0} f' "$main_spec")" "$phrase" || return 1
-  has_all "$(cat "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md")" "$phrase" || return 1
+  has_all "$(cat "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-nonblocking.md")" "$phrase" || return 1
   has_all "$(cat "$REVIEWER_BRIEF")" "$phrase" || return 1
   grep -q '^\*\*段 C（' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md"
   parent_line="$(grep -nF 'issues/<記録先 issue の番号>/parent' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-nonblocking.md" | cut -d: -f1)"
@@ -908,7 +908,8 @@ $(nonblocking_para '段 C（')"
   common="$(sed -n '/^\*\*別セッション方式とサブエージェント方式に共通\*\*:/,/^### 完了条件/p' "$epic")"
   has_all "$common" 'レビュー由来は G の振り分けを保つ' '段 C で完了条件に効くものだけ' '効かないものは段 D・段 E'
   has_all "$(grep '^子のセッションの本体' "$epic")" '置き場所の指定より段 C の境界を優先する（共通の項目）' 'コメント自体は W・R1・G に引き継ぐ'
-  has_all "$(grep 'エピックの注意書き:' "$DEVELOP_SKILL")" '段 C で完了条件に効くとした問題だけ' '注意書きを理由に子にしない'
+  # 主に聞かずに決めることの型は develop の SKILL.md から references/owner-decisions.md へ移した
+  has_all "$(grep 'エピックの注意書き:' "${PLUGIN_DIR}/skills/develop/references/owner-decisions.md")" '段 C で完了条件に効くとした問題だけ' '注意書きを理由に子にしない'
 }
 
 @test "epic follow-up (#1646): same-place D candidate gets a reference without expanding acceptance or adding children" {
@@ -1465,10 +1466,22 @@ step3c_body() {
 
 @test "carryover (#441): 3-c picks the latest declaration that has both an acceptance and an authenticity line" {
   line="$(step3c_body | grep -F '前の宣言の選び方')"
-  echo "$line" | grep -qF '`主の回答: 許容`'
+  echo "$line" | grep -qF '`主の回答: 許容 — `'
+  echo "$line" | grep -qF '`主の回答: 許容（引き継ぎ） — `'
   echo "$line" | grep -qF '`真正性確認: 済`'
   echo "$line" | grep -qF '最新 1 件'
   echo "$line" | grep -qF '`対象 HEAD:`'
+}
+
+@test "carryover (#479): 3-c does not carry over when a later declaration has any owner answer line, and hold-resume records a refusal" {
+  line="$(step3c_body | grep -F '前の宣言の選び方')"
+  echo "$line" | grep -qF '選んだ宣言より後の `## リスク宣言` コメントに `主の回答:` で始まる行が 1 つでもあれば'
+  echo "$line" | grep -qF '`主の回答: 許容しない — `'
+  echo "$line" | grep -qF '回答の中身を問わない'
+  echo "$line" | grep -qF '引き継がず手順 6 で主に聞く'
+  line="$(grep -F '| | 不許容 |' "$PLUGIN_DIR/skills/pr-review-gate/stages/hold-resume.md")"
+  echo "$line" | grep -qF '`主の回答: 許容しない — <回答リンク>`'
+  echo "$line" | grep -qF '追記'
 }
 
 @test "carryover (#441): 3-c states it is the only exception to 'do not reuse previous passes'" {
@@ -2104,255 +2117,53 @@ filing_approval_block() { issue_approved_section | awk '/^- \*\*起票の承認\
   echo "$line" | grep -qF 'stages/issue-approved.md'
 }
 
-# --- Requirement: 合格条件はエピックの親経由で受けた許容を、親の会話ログで確かめて受け付ける（#1059） ---
-# 照合の対象は手順書（pass.md・hold.md）の文だけで、openspec の spec の文言は照合しない。
+# --- Requirement: 合格条件の許容の形は主から直接・禁止の一覧・issue で承認済みの 3 つ（#2124。#1059・#1293 の親経由・委任の形を置き換え） ---
+# 照合の対象は手順書（pass.md・declarations.md・hold-resume.md・carryover.md）の文だけで、openspec の spec の文言は照合しない。
 
-@test "relayed reply (#1059): step 5 has the relayed record format" {
-  step5_body | grep -qF '主の回答: 許容 — 親経由で受領（親セッション <セッション ID> / 発言 <uuid> / <日時>）停止の記録: <URL> 原文: <原文>'
-}
+denylist_body() { step5_body | awk '/^\*\*禁止の一覧の許容（エピックの子）\*\*/{f=1} /^\*\*issue で承認済みの確かめ直し/{f=0} f'; }
 
-@test "relayed reply (#1059): step 5 table treats a relayed record as accepted" {
-  row="$(step5_body | grep '^| ' | grep -F '親経由で受領')"
+@test "denylist acceptance (#2124): step 5 names the three acceptance forms plus carryover and the no-point check" {
+  step5_body | grep -qF '許容の形は、主から直接（許容回答リンク、または同じセッションの会話で受領）・禁止の一覧・issue で承認済みの 3 つで、ほかに前の HEAD からの引き継ぎ（手順 3-c）と `論点なしの確認: 通す` がある'
+  row="$(step5_body | grep '^| ' | grep -F '禁止の一覧の許容を同コメントに追記済み')"
   echo "$row" | grep -qF '| 可 |'
+  ! step5_body | grep -qF '親経由で受領' || return 1
 }
 
-@test "relayed reply (#1059): step 5 checks the stop record comment (first line, author association, record target)" {
-  body="$(step5_body | awk '/親経由で受けた許容（親経由で受領）の真正性確認/{f=1} f')"
-  echo "$body" | grep -qF '子の停止: 主の返事待ち'
-  echo "$body" | grep -qF 'author_association'
-  echo "$body" | grep -qF 'COLLABORATOR'
-  echo "$body" | grep -qF '記録先'
+@test "denylist acceptance (#2124): G checks pr-risk on the child's copy and counts sanctuary files by the +sanctuary lines of show, then appends the denylist line" {
+  body="$(denylist_body)"
+  echo "$body" | grep -qF '`EPIC_DISPATCH_PARENT_EPIC` が設定されている'
+  echo "$body" | grep -qF 'epic-denylist.sh check pr-risk'
+  echo "$body" | grep -qF '`EPIC_DENYLIST_FILE`'
+  echo "$body" | grep -qF '`+sanctuary<TAB><パス>` の行があるファイルだけ'
+  echo "$body" | grep -qF '`check sanctuary` の終了コードは見ない'
+  ! echo "$body" | grep -qF 'check sanctuary --target' || return 1
+  # declarations.md 3-0 の主が個別に許したファイルも同じ数え方
+  l="$(grep -F -- '- **主が個別に許したファイル**' "$PLUGIN_DIR/skills/pr-review-gate/declarations.md")"
+  echo "$l" | grep -qF '引数なしの `epic-denylist.sh show` の出力に `+sanctuary<TAB><パス>` の行があるもの'
+  echo "$l" | grep -qF '`check sanctuary` の終了コードは見ない'
+  ! echo "$l" | grep -qF 'check sanctuary --target' || return 1
+  echo "$body" | grep -qF '主の回答: 許容 — 禁止の一覧（pr-risk が子 #<N> の一覧に無い。<show が出すコメントの URL>）'
+  echo "$body" | grep -qF '親の会話ログも停止の記録も読まない'
 }
 
-@test "relayed reply (#1059): step 5 runs owner-reply-check.sh --relayed and records its exit 0" {
-  body="$(step5_body)"
-  echo "$body" | grep -qF 'owner-reply-check.sh --relayed <セッション ID> <uuid> <停止の記録の作成日時> <停止の記録の URL>'
-  echo "$body" | grep -qF '真正性確認: 済 — 確認者 <エージェント名> / <日時>（owner-reply-check.sh --relayed 終了コード 0）'
-  for r in not-found not-owner not-after not-asked not-direct; do
-    echo "$body" | grep -qF "$r" || return 1
-  done
+@test "denylist acceptance (#2124): a denied item holds the PR and a moved HEAD redoes the check instead of carrying it over" {
+  body="$(denylist_body)"
+  echo "$body" | grep -F 'exit 1・exit 2' | grep -qF '保留（手順 6）'
+  echo "$body" | grep -qF '手順 3-c の引き継ぎは使わない'
+  grep -qF '`主の回答: 許容 — 禁止の一覧（…）` の記録は主の直接の回答ではないので引き継がない' "$PLUGIN_DIR/skills/pr-review-gate/stages/carryover.md"
 }
 
-@test "relayed reply (#1059): step 5 reads the full text, passes unnamed and jointly named answers, and rejects other-child-only answers" {
-  body="$(step5_body | awk '/親経由で受けた許容（親経由で受領）の真正性確認/{f=1} f')"
-  echo "$body" | grep -F 'この子・この PR への許容' | grep -F '名指しが無い許容' | grep -qF '通す'
-  echo "$body" | grep -qF '別の PR・別の記録先・別の子・別のリスクだけを名指しした答えでない'
-  echo "$body" | grep -F '宣言コメントの作成日時' | grep -qF 'より後'
-  echo "$body" | grep -qF '子のタブ'
+@test "denylist acceptance (#2124): the hold resume row re-runs the denylist check when the parent asks to wake G" {
+  row="$(grep -F '| **リスク許容待ち**' "$PLUGIN_DIR/skills/pr-review-gate/stages/hold-resume.md")"
+  echo "$row" | grep -qF '保留の解除の G を起こして'
+  echo "$row" | grep -qF '「禁止の一覧の許容（エピックの子）」'
+  ! echo "$row" | grep -qF '親経由で受領' || return 1
 }
 
-@test "relayed reply (#1059): the scope sentence says only the fixed heads are not counted" {
-  scope="$(step5_body | grep '^守備範囲: 会話ログの改変')"
-  echo "$scope" | grep -qF '決まった頭'
-  echo "$scope" | grep -qF '主の返事（親エピック #'
-  echo "$scope" | grep -qF '頭の無い'
-}
-
-@test "relayed reply (#1059): step 6 resume row for risk acceptance handles a relayed record" {
-  row="$(awk '/^### 6\. /{f=1} f' "${HOLD}" | grep -F '| **リスク許容待ち**' | head -1)"
-  echo "$row" | grep -qF '親経由で受領'
-}
-
-@test "relayed reply (#1059): 3-c condition 3 accepts a relayed record and rechecks with --relayed" {
-  cond3="$(step3c_body | grep '^3\. ')"
-  echo "$cond3" | grep -qF '親経由で受領'
-  echo "$cond3" | grep -qF 'owner-reply-check.sh --relayed'
-  echo "$cond3" | grep -qF '真正性確認」の 1〜3'
-}
-
-@test "relayed reply (#1059): 3-c allows the relayed form on line 1" {
-  step3c_body | grep -F '1 行目' | grep -qF '親経由で受領（親セッション'
-}
-
-@test "relayed reply (#1059): step 5 reads html_url of the stop record and checks it is the latest stop record" {
-  body="$(step5_body | awk '/親経由で受けた許容（親経由で受領）の真正性確認/{f=1} f')"
-  echo "$body" | grep -qF "{body, author_association, issue_url, html_url, created_at}"
-  echo "$body" | grep -F '1 で取った' | grep -qF 'html_url'
-  echo "$body" | grep -qF 'last | .html_url'
-  echo "$body" | grep -F '最新の停止の記録' | grep -qF '一致'
-}
-
-@test "relayed reply (#1059): the relayed check has its own scope sentence" {
-  scope="$(step5_body | grep '^守備範囲: 親の会話ログの改変')"
-  echo "$scope" | grep -qF '頭を付けずに打ち込まれた文'
-  echo "$scope" | grep -qF '塞ぎ切る'
-}
-
-# --- Requirement: 合格条件は主の委任で親経由に受けた許容を、委任の確認と記録で確かめて受け付ける（#1293） ---
-# 4 条件・6 条件・推奨の判定の文字列は develop-skill.bats の DELEG_STOP4・DELEG_VALID6・DELEG_RECOMMEND と同じ文字列にする
-# （epic-delegation.md を親・子・G が読むため）。
-
-PRG_DELEG_VALID6='委任の記録が、①エピック #<E> の issue のコメントで、1 行目が `主の委任: リスク許容` なら 1〜4 行目が問いの形かきっかけの形のどちらかの定型の文ちょうど（きっかけの形なら 5 行目が `きっかけ: ` で始まり、そのあとの値が空白をまとめて空でなく `なし` でない）、`主の委任: 論点なしの止まり` なら 1〜5 行目が定型の文ちょうど、2 行目の番号が <E> ②投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のどれか ③エピックの、投稿者が同じ 3 種の `主の委任:` で始まるコメントのうち最新 ④`lastEditedAt` が null ⑤エピックが開いている ⑥子 issue がエピックの子（sub-issue か本文の子の表にある）'
-PRG_DELEG_STOP4='①子 issue の番号を、本文で最初に現れる `Closes #N`・`Fixes #N`・`Refs #N` の `N` に持つ開いた PR に `needs-approval` が付いている ②その PR の、投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` で `## リスク宣言` で始まる最新のコメントが `主のリスク許容が必要。` の行を持ち、`対象 HEAD:` が PR の今の HEAD と同じで、`主の回答:` で始まる行をまだ持たない（G では、今確かめている委任の形の記録の行だけは除く） ③停止の記録の作成日時が、そのコメントの作成日時より後（委任の確認の timestamp との前後は見ない。委任の確認より前に止まった子にも効く） ④停止の記録の `推奨:` の値（先頭の空白を除く）が `許容する` で始まる'
-PRG_DELEG_RECOMMEND='`推奨:` の値（先頭の空白を除く）が `許容する` で始まる'
-
-deleg_check_body() { step5_body | awk '/主の委任で親経由に受けた許容（親経由で受領（委任））の真正性確認/{f=1} /^\*\*issue で承認済みの確かめ直し/{f=0} f'; }
-
-@test "delegated reply (#1293): step 5 has the delegated record format" {
-  step5_body | grep -qF '主の回答: 許容 — 親経由で受領（委任）（親セッション <セッション ID> / 委任の確認 <uuid> / <日時>）委任の記録: <URL> 停止の記録: <URL> 原文: <原文>'
-}
-
-@test "delegated reply (#1293): step 5 table has a delegated row that is accepted" {
-  row="$(step5_body | grep '^| ' | grep -F '親経由で受領（委任）')"
-  [ -n "$row" ]
-  echo "$row" | grep -qF '| 可 |'
-}
-
-@test "delegated reply (#1293): the delegated check section sits after the relayed check and before the issue approval recheck" {
-  body="$(deleg_check_body)"
-  [ -n "$body" ]
-  relayed_line="$(step5_body | grep -nF '親経由で受けた許容（親経由で受領）の真正性確認' | head -1 | cut -d: -f1)"
-  deleg_line="$(step5_body | grep -nF '主の委任で親経由に受けた許容（親経由で受領（委任））の真正性確認' | head -1 | cut -d: -f1)"
-  [ "$relayed_line" -lt "$deleg_line" ]
-}
-
-deleg_reads_canonical() {
-  grep -F 'references/epic-delegation.md' "$1" | grep -F '判定前に' | grep -qF '委任が有効か' || return 1
-  grep -F 'references/epic-delegation.md' "$1" | grep -F '判定前に' | grep -F '委任が効く止まり' | grep -qF 'リスク許容の止まり'
-}
-
-@test "delegated reply (#1293): pass reads canonical validity and risk conditions before judging" {
-  deleg_reads_canonical "$PASS_STAGE"
-  body="$(deleg_check_body)"
-  echo "$body" | grep -qF 'G が扱うのはリスク許容の止まりだけ'
-  echo "$body" | grep -qF '今確かめている委任の形の記録の行だけは除く'
-}
-
-@test "delegated reply (#1293): removing the canonical reference fails" {
-  sed 's|references/epic-delegation.md|gone.md|g' "$PASS_STAGE" > "$BATS_TEST_TMPDIR/pass.md"
-  run deleg_reads_canonical "$BATS_TEST_TMPDIR/pass.md"
-  [ "$status" -ne 0 ]
-}
-
-@test "delegated reply (#1293): canonical keeps every validity and risk condition and child reads it" {
-  epic="$BATS_TEST_DIRNAME/../skills/develop/references/epic-delegation.md"
-  child="$BATS_TEST_DIRNAME/../skills/develop/references/epic-child-stop.md"
-  grep -qF 'references/epic-delegation.md' "$child"
-  grep -qF "$PRG_DELEG_VALID6" "$epic"
-  grep -qF "$PRG_DELEG_STOP4" "$epic"
-  grep -qF "$PRG_DELEG_RECOMMEND" "$epic"
-  grep -qF '⑤②の宣言が `論点なし — ` の行を持ち、停止の記録の `主に聞く理由:` が論点なしと書く' "$epic"
-}
-
-@test "delegated reply (#1293): the full validity and stop conditions live only in epic-delegation.md, gate included" {
-  d="$PLUGIN_DIR/skills/develop/references"; g="$PLUGIN_DIR/skills/pr-review-gate"
-  [ "$(grep -lF "$PRG_DELEG_VALID6" "$d"/*.md "$g"/*.md "$g"/stages/*.md | wc -l | tr -d ' ')" = 1 ]
-  [ "$(grep -lF "$PRG_DELEG_STOP4" "$d"/*.md "$g"/*.md "$g"/stages/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF "$PRG_DELEG_VALID6" "$d/epic-delegation.md"
-}
-
-@test "delegated reply (#1293): step 5 checks the stop record is the latest one and runs --delegated" {
-  body="$(deleg_check_body)"
-  echo "$body" | grep -qF '子の停止: 主の返事待ち'
-  echo "$body" | grep -qF 'last | .html_url'
-  echo "$body" | grep -qF 'owner-reply-check.sh --delegated <セッション ID> <uuid> <委任の記録の作成日時> <委任の記録の URL> -'
-  ! echo "$body" | grep -qF '<委任の記録の URL> <停止の記録の作成日時>' || return 1
-  for r in not-found not-owner not-after not-asked; do
-    echo "$body" | grep -F 'REASON（--delegated）' | grep -qF "$r" || { echo "missing $r"; return 1; }
-  done
-  ! echo "$body" | grep -qF 'not-before（' || return 1
-  echo "$body" | grep -F '任せる意思' | grep -qF 'MATCH:'
-}
-
-@test "delegated reply (#1653): step 5 does not list not-direct for --delegated and says an owner message in between is not rejected by order" {
-  body="$(deleg_check_body)"
-  ! echo "$body" | grep -qF 'not-direct' || return 1
-  echo "$body" | grep -qF '別の主の発言が挟まっても並び順では落とさない'
-}
-
-@test "delegated reply (#1293): step 5 records the --delegated exit 0 and never uses --relayed for the delegated form" {
-  body="$(deleg_check_body)"
-  echo "$body" | grep -qF '真正性確認: 済 — 確認者 <エージェント名> / <日時>（owner-reply-check.sh --delegated 終了コード 0）'
-  echo "$body" | grep -qF '真正性確認: 済 — 確認者 <エージェント名> / <日時>（owner-reply-check.sh --delegated-trigger 終了コード 0）'
-  echo "$body" | grep -F '使った照合に合わせて' | grep -qF -- '--delegated-trigger 終了コード 0'
-  echo "$body" | grep -F -- '--relayed' | grep -F 'で確かめない' | grep -qF 'not-after'
-  ! echo "$body" | grep -qF -- 'owner-reply-check.sh --relayed <' || return 1
-}
-
-@test "delegated reply (#1293): step 5 sends back to step 6 and the child's tab when any check fails" {
-  body="$(deleg_check_body)"
-  echo "$body" | grep -F '合格させず' | grep -F '手順6' | grep -qF '子のタブ'
-}
-
-@test "delegated reply (#1293): the delegated check has its own scope paragraph" {
-  scope="$(deleg_check_body | grep '^守備範囲（委任の形）: ')"
-  [ -n "$scope" ]
-  echo "$scope" | grep -qF '起動し直した'
-  echo "$scope" | grep -qF '塞ぎ切る'
-}
-
-@test "delegated reply (#1293): step 6 resume row for risk acceptance handles a delegated record" {
-  row="$(awk '/^### 6\. /{f=1} f' "${HOLD}" | grep -F '| **リスク許容待ち**' | head -1)"
-  echo "$row" | grep -qF '主の回答: 許容 — 親経由で受領（委任）（親セッション <セッション ID> / 委任の確認 <uuid> / <日時>）委任の記録: <URL> 停止の記録: <URL> 原文: <原文>'
-  echo "$row" | grep -F '親経由で受領（委任）' | grep -qF '追記してから手順5'
-  echo "$row" | grep -F '委任の記録の形に合った照合' | grep -F 'owner-reply-check.sh --delegated`' | grep -qF 'owner-reply-check.sh --delegated-trigger'
-}
-
-@test "delegated reply (#1293): 3-c condition 3 rechecks the delegated form with --delegated, not --relayed" {
-  cond3="$(step3c_body | grep '^3\. ')"
-  echo "$cond3" | grep -qF '親経由で受領（委任）'
-  echo "$cond3" | grep -qF 'owner-reply-check.sh --delegated'
-  echo "$cond3" | grep -qF -- '`--relayed` で確かめ直さず'
-  echo "$cond3" | grep -qF '元の委任の記録の 4 行目で形を見分け'
-  echo "$cond3" | grep -qF '問いの形は停止の記録の引数 `-` の `owner-reply-check.sh --delegated`、きっかけの形は `owner-reply-check.sh --delegated-trigger`'
-  echo "$cond3" | grep -qF -- 'きっかけの形の記録を `--delegated` で確かめ直さない'
-  echo "$cond3" | grep -qF 'この子・この止まりを除く条件も定型と違う期限や条件も付けていないこと'
-  echo "$cond3" | grep -qF '取り消し'
-  echo "$cond3" | grep -qF '`親経由で受領（委任）（親セッション ` で始まる行は委任の形、`親経由で受領（親セッション ` で始まる行は従来の形'
-}
-
-@test "delegated reply (#1293): 3-c allows four forms on line 1 and keeps four lines" {
-  body="$(step3c_body)"
-  echo "$body" | grep -F '1 行目' | grep -qF '親経由で受領（委任）（親セッション'
-  echo "$body" | grep -qF '主の回答: 許容（引き継ぎ） — 親経由で受領（委任）（親セッション … / 委任の確認 … / …）委任の記録: … 停止の記録: … 原文: …'
-  echo "$body" | grep -qF '4 つ'
-}
-
-@test "delegation trigger (#1609): step 5 picks the check by the record's 4th line and runs --delegated-trigger with the trigger value" {
-  body="$(deleg_check_body)"
-  echo "$body" | grep -qF -- "--jq '.created_at, .body'"
-  echo "$body" | grep -F '4 行目の `期間:` の文で形を見分け' | grep -qF '次のどちらかを回し'
-  echo "$body" | grep -qF '# 問いの形の記録'
-  echo "$body" | grep -qF 'owner-reply-check.sh --delegated-trigger <セッション ID> <uuid> <委任の記録の作成日時> <記録の きっかけ: の値>'
-  echo "$body" | grep -F '# きっかけの形の記録' | grep -qF '`きっかけ: ` のあとから本文の終わりまで'
-  for r in not-found not-owner not-before-record not-same not-adjacent; do
-    echo "$body" | grep -F 'REASON（--delegated-trigger）' | grep -qF "$r" || { echo "missing $r"; return 1; }
-  done
-}
-
-@test "delegation trigger (#1609): step 5 does not pass a trigger-form record whose MATCH text excludes this child, sets another period or names nothing" {
-  body="$(deleg_check_body)"
-  line="$(echo "$body" | grep '^4\. ')"
-  echo "$line" | grep -qF '`MATCH:` の全文だけから子の止まりを親に任せる意思が読め'
-  echo "$line" | grep -qF 'この子・この止まりを除く条件も定型と違う期限や条件も付けていない'
-  echo "$line" | grep -qF '「#2058 以外は任せる」でこの PR の子が #2058'
-  echo "$line" | grep -qF '「今日の分だけ任せる」'
-  echo "$line" | grep -qF '「任せる」だけ'
-  fail="$(echo "$body" | grep '^通したら、')"
-  echo "$fail" | grep -qF 'きっかけの形で `MATCH:` の全文がこの子を除くか定型と違う期限を付けているか子の止まりを任せる旨が読めない'
-  echo "$fail" | grep -F '合格させず' | grep -qF '子のタブ'
-  for r in not-before-record not-same not-adjacent; do
-    echo "$fail" | grep -qF "\`$r\`" || { echo "missing $r"; return 1; }
-  done
-  echo "$fail" | grep -qF 'きっかけの形で `きっかけ:` が なし'
-  echo "$fail" | grep -qF '宣言が今の HEAD でない'
-  ! echo "$fail" | grep -qF '確認より前の止まり' || return 1
-}
-
-@test "delegation trigger (#1609): step 5 does not fail on the order between the stop and the trigger, and the scope lets earlier stops through" {
-  body="$(deleg_check_body)"
-  echo "$body" | grep -qF '停止の記録がきっかけの発言や委任の確認より前に作られていても、停止との前後では落とさない'
-  echo "$body" | grep -qF 'リスク許容の止まりは委任の確認より前の止まりにも効くので、問いの形では停止の記録の引数に `-` を渡す'
-  echo "$body" | grep -F '委任の記録がきっかけの形のときも同じ行を追記し' | grep -qF '`委任の確認` の uuid はきっかけの発言の uuid、`原文` はきっかけの発言の全文'
-  scope="$(echo "$body" | grep '^守備範囲（委任の形）: ')"
-  echo "$scope" | grep -qF '記録に写した全文と違う発言・記録より後の発言・記録の前に主が次の発言をしていたきっかけ'
-  echo "$scope" | grep -qF 'きっかけの発言そのものを確認にしたもの、委任の確認より前に止まったリスク許容の止まりは通してよい'
-}
-
-@test "delegation trigger (#1609): removing the trigger-form check from step 5 fails the test" {
-  sed 's/--delegated-trigger <セッション ID>/--delegated <セッション ID>/' "$PLUGIN_DIR/skills/pr-review-gate/stages/authenticity-delegated.md" > "$BATS_TEST_TMPDIR/d.md"
-  run grep -qF 'owner-reply-check.sh --delegated-trigger <セッション ID> <uuid> <委任の記録の作成日時> <記録の きっかけ: の値>' "$BATS_TEST_TMPDIR/d.md"
-  [ "$status" -ne 0 ]
+@test "denylist acceptance (#2124): 3-c line 1 has only the answer link and the conversation forms" {
+  c="$PLUGIN_DIR/skills/pr-review-gate/stages/carryover.md"
+  grep -qF '1 行目の形は回答リンクと `会話で受領` の 2 つ' "$c"
+  ! grep -qF '親経由で受領' "$c" || return 1
 }
 
 @test "nonblocking triage (#1498): stage C checks whether the child is in progress before adding, and splits off a new child if so" {
@@ -2383,9 +2194,9 @@ $(nonblocking_para '段 C（')"
   has_all "$(cat "$arc/design.md")" '作業中の子の PR のマージ後に着手' '作業中の子には新しい子の番号をコメントで書く'
 }
 
-@test "condition question delivery (#1013): the same sentence is in gate-runner.md, triage.md and the spec; develop SKILL.md points to it" {
+@test "condition question delivery (#1013): triage and the spec retain the delivery instruction and gate-runner points to it" {
   s='照合と振り分けの G の return の仕分け欄に `条件の確認待ち` の質問文があれば、G を起こした側（develop では本体）は、その質問文と `条件の確認待ち` の PR コメントの URL を主への次の報告にそのまま載せる（無人運用（loop-dev-agent）では記録先にコメントする）。'
-  grep -qF -- "$s" "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
+  grep -qF "条件の答えを受け取ったときは \`stages/triage-nonblocking.md\` を読む。" "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
   grep -qF -- "$s" "$TRIAGE"
   # archive 前は change の delta spec、archive 後は main spec を読む
   spec="${PLUGIN_ROOT}/openspec/changes/condition-question-delivery/specs/dev-workflow-pr-review-gate/spec.md"
@@ -2429,7 +2240,7 @@ end_cond_para() { grep -F '**周の終わりの止める指摘の条件**' "$TRI
 
 @test "end-of-round condition (#1486): the three guards are written" {
   p="$(end_cond_para)"
-  for k in 'この PR が触れる openspec の spec（change の delta spec を含む）の文がその場面の振る舞いを求めている' '主が順 5 で「この PR で直す」と答えた指摘' '`## 条件の答え`' 'change の artifact に書かれた想定は根拠にしない'; do
+  for k in 'この PR が触れる仕様（仕様シナリオと紙）の文がその場面の振る舞いを求めている' '主が順 5 で「この PR で直す」と答えた指摘' '`## 条件の答え`' '仕様シナリオに書かれた想定は根拠にしない'; do
     echo "$p" | grep -qF "$k" || { echo "lacks: $k"; return 1; }
   done
 }
@@ -2605,10 +2416,9 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 }
 
 @test "no-point (#1653): declarations step 3 names the decider as the only checker and lists the three outcomes" {
-  grep -F '論点なしの確認' "$DECLARATIONS" | grep -qF 'dev-workflow:decider'
-  grep -qF 'エピックの子でも決める役が確かめ、親は確かめない' "$DECLARATIONS"
+  grep -F '論点なし — ' "$DECLARATIONS" | grep -qF 'dev-workflow:decider'
+  grep -qF 'エピックの子でも同じにする。親（エピック）は確かめない' "$DECLARATIONS"
   # 結果ごとの後続は 6-0 の「結果ごとの後続」の項だけが正本（言い換えの 3 行は置かない）
-  grep -qF '確認の結果ごとの後続は、下の「6-0. 論点なしの宣言の確認」が正本' "$DECLARATIONS"
   r="$(grep -F -- '- **結果ごとの後続**:' "$DECLARATIONS")"
   echo "$r" | grep -qF '`通す` なら手順 6 に入らず `stages/pass.md` の手順 4・5 へ進む'
   echo "$r" | grep -qF '`論点あり` なら G は宣言を `論点あり — ` の形で投稿し直して手順 6'
@@ -2667,7 +2477,7 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 
 @test "no-point (#1653): the first of the four categories is limited to has-point or a failed no-point check" {
   row="$(grep -E '^\| 1 \| リスク許容の確認 \|' "$HOLD")"
-  echo "$row" | grep -qF '論点ありの宣言か、論点なしの確認で通らなかったものに限る'
+  echo "$row" | grep -qF '論点ありの宣言か、論点なしの確認で通らなかったもの（論点の行に論点の有無を確かめられなかった理由を書く）に限る'
 }
 
 @test "no-point (#1653): the G return format has a needs-no-point-check section with the four fields" {
@@ -2714,14 +2524,12 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   done
 }
 
-@test "issue1671: hold.md writes a no-point request in the short form and takes the line count from section 3" {
+@test "issue1671: hold.md writes a request whose no-point check failed in the has-point form" {
   local l
   l="$(grep -E '^3\. 主への確認依頼は' "$HOLD")"
   [ -n "$l" ]
-  printf '%s\n' "$l" | grep -qF '論点なしの短い形'
-  printf '%s\n' "$l" | grep -qF '行数は `~/.claude/output-styles/readable.md` の節 3 の論点の無い依頼の決まりに従い'
+  printf '%s\n' "$l" | grep -qF '依頼を論点ありの形で書き、論点の行に論点の有無を確かめられなかった理由を書き'
   printf '%s\n' "$l" | grep -qF '宣言を写さない'
-  printf '%s\n' "$l" | grep -qF 'アクションの行に畳み'
 }
 
 @test "preflight (#1765): check final per-word tables before posting and report failures" {
@@ -2751,4 +2559,12 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   for token in '補足済み回数: 1' '残差' 'review-incomplete' '合格処理へ進まない'; do
     echo "$receive" | grep -qF -- "$token" || return 1
   done
+}
+
+@test "delegated G sends only findings tied to child acceptance criteria into another round" {
+  f="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-convergence.md"
+  p="$(grep -F '**委任中の子の PR レビュー**' "$f")"
+  grep -F '2 周目以降' <<<"$p" | grep -F '子 issue 本文の最新の受け入れ条件' | grep -qF '仕分け前'
+  grep -F '該当行を示せない指摘は止めず段 B〜E' <<<"$p" | grep -qF '全件が条件外なら次の修正周を開かない'
+  grep -qF 'epic-denylist.sh check review-narrow' <<<"$p"
 }

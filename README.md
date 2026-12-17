@@ -8,11 +8,27 @@ Codex への共通ルールの明示配布・容量検査・worker 継承・自�
 
 ```bash
 # マーケットプレイスを登録
-/plugin marketplace add oratta/claude-harness
+/plugin marketplace add oratta/claude-harness#stable
 
 # プラグインをインストール
 /plugin install dev-workflow@oratta-claude-harness
 ```
+
+`#stable` は安定版のブランチを指す。安定版は、主が日常の作業で確かめた範囲の安定で、全プラグインの品質保証ではない（主が使わないプラグインは使い込まれないまま入る）。打つ条件と手順は [docs/stable-release.md](docs/stable-release.md)。
+
+公式以外のマーケットプレイスは自動更新が既定で切れている。stable が進んだ版を受け取るには、`/plugin` の Marketplaces タブでこのマーケットプレイスの自動更新を入れる。
+
+### すでに main で入れている場合
+
+マーケットプレイスの登録を外すと、入れていたプラグインも外れる（`/plugin marketplace remove oratta-claude-harness` が一覧を出して知らせる）。登録し直して入れ直す。
+
+```bash
+/plugin marketplace remove oratta-claude-harness
+/plugin marketplace add oratta/claude-harness#stable
+/plugin install dev-workflow@oratta-claude-harness   # 使っていたプラグインを入れ直す
+```
+
+開発用 clone や、主自身の marketplace dir（常に main のまま自動更新に任せる。`CLAUDE.md` 参照）は切り替えの対象外。
 
 シークレットの値が画面に出る形の Bash と Read を実行前に止める `secret-guard` は `capability-registry` に入っている。`/plugin install capability-registry@oratta-claude-harness` で有効になり、`settings.json` の編集は要らない。
 
@@ -68,7 +84,7 @@ export CLD_DEFAULT_ARGS="--dangerously-skip-permissions --remote-control"   # �
 - 本体は Edit でコードを書かず、レビューを代行しない。別コンテキストを要する工程（仕様レビュー・PR レビュー）はすべて本体が起こす
 - エピック（単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで複数に分かれる依頼）は子 issue ごとに 1 ループを並列に回す（`orca` があり本体が Orca 管理のワークツリーにいれば Orca の子ワークツリーの独立セッション、それ以外と unmanned は `isolation: "worktree"` のサブエージェント。`plugins/dev-workflow/scripts/epic-dispatch.sh`）。Orca 経路では、子が「用が済んだ」の印を付けたワークツリーを親セッションが片付ける
 - loop-dev-agent の無人サイクル（憲法は各リポの `docs/agent-loop.md`。flatmate が保守）では、憲法のメインが develop の本体を務める（`--unmanned`）
-- 上流の壁打ち（`/opsx:explore`）は呼ばない（issue 化前の壁打ちとは切り分ける）
+- 上流の壁打ち（issue の体裁になる前の構想の整理）は呼ばない。先に issue（受け入れ条件付き）にしてから入る
 - `references/`（プラグイン直下）に他プラグインと共有する契約を置く: 自己検証の共通原則・PR / issue 本文の型・Workflow 実行のロール別ティア・Workflow 実行の型。`issueify` スキルはタスクメモを受け入れ条件付き issue に変換する
 
 詳細は `plugins/dev-workflow/skills/develop/SKILL.md` を参照。
