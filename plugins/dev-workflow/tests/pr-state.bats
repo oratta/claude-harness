@@ -531,6 +531,25 @@ no_gh_called() {
   [ "$(jq -r .state <<<"$PREV")" = conflict ]
 }
 
+@test "observe: UNKNOWN mergeable is wait even with a failed check (#1849)" {  # observe: UNKNOWN は落ちたチェックがあっても wait（#1849）
+  run observe_of "$(view UNKNOWN '[{"name":"test","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/555/job/9"}]' h)"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.state, .retry, .failed, .runs, (.checks | length)]' <<<"$output")" = '["wait",false,["test"],["555"],1]' ]
+}
+
+@test "decide: CONFLICTING and UNKNOWN alternating with a failed check keeps fixes at 1 (#1849)" {  # decide: 落ちたチェックを残したまま UNKNOWN を挟んでも修正回数が進まない（#1849）
+  local acts='' m
+  for m in CONFLICTING UNKNOWN CONFLICTING UNKNOWN CONFLICTING; do
+    run observe_of "$(view "$m" '[{"name":"test","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/555/job/9"}]' h1)"
+    [ "$status" -eq 0 ]
+    step "$output"
+    acts="${acts}${ACT} "
+  done
+  [ "$acts" = "fix none none none none " ]
+  [ "$(jq -r .fixes <<<"$PREV")" = 1 ]
+  [ "$(jq -r .state <<<"$PREV")" = conflict ]
+}
+
 @test "decide: wait after a new head records state wait and the next stop is fix" {  # decide: HEAD が変わったあとの wait は状態名を wait にし、次の止まりは fix
   PREV='{"state":"conflict","head":"h1","fixes":1}'
   step "$(obs wait h2)"

@@ -94,6 +94,7 @@ def observe($hints; $runs; $unrelated):
                          elif any($unrelated[]; tostring | gsub("[\t\n,]"; " ") == $n) then "unrelated"
                          else "real" end)})) as $fc
   | (if .mergeable == "CONFLICTING" then "conflict"
+     elif .mergeable == "UNKNOWN" then "wait"
      elif ($f | length) > 0 then "ci-fail"
      elif .mergeable == "MERGEABLE" and all($cs[]; .v == "ok") and all($runs[]; .status == "completed") then "ready"
      else "wait" end) as $state
