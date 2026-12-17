@@ -110,7 +110,7 @@ ci_state() {
       *) printf unknown ;;
     esac
   elif printf '%s' "$1" | jq -e '[.statusCheckRollup[]?
-      | {n: (.name // .context), r: ((.detailsUrl // .targetUrl // "") | tostring | (capture("/actions/runs/(?<id>[0-9]+)") | .id) // null)}
+      | {n: (.name // .context), r: ((.detailsUrl // .targetUrl // "") | tostring | (capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id) // null)}
       | select(.r != null)]
     | group_by(.n) | any(map(.r) | unique | length > 1)' >/dev/null 2>&1; then
     printf unknown

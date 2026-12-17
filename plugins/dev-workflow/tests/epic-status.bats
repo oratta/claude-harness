@@ -425,3 +425,12 @@ one_child() {
   [ "$status" -eq 0 ]
   [[ "$(row 7)" == *"CI"*"チェックが失敗している"* ]] || return 1
 }
+
+@test "run list failure: an external status URL that only resembles a run URL is not another run" {
+  one_child '[
+    {"name":"test","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://github.com/o/r/actions/runs/100/job/1"},
+    {"context":"test","state":"SUCCESS","targetUrl":"https://ci.example.com/actions/runs/200-summary"}]'; runs_stub
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$(row 7)" == *"CI"*"チェックが失敗している"* ]] || return 1
+}
