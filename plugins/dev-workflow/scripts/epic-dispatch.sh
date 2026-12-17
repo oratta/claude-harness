@@ -1644,11 +1644,14 @@ deliver_reply() {
   # 送れたら（生きていることと送信の成功で再開を確かめたとして）排他の中で死亡印と対応する止まった印を外し、枠と重なりの集計に戻す
   # closed_notify は上書きしない（wait --resolve は受領した組を渡し、止まりが変わった子を not-stopped で飛ばす）。
   # 送る前の止まりの組（stop_turn・stop_uuid）を控え、送信後はそれが同じときだけ印を外す（送信中の新しい止まりを消さない）
-  local revived=0 revived_turn=""
-  if es_read "$rec" 2>/dev/null | jq -e '.dead != null' >/dev/null 2>&1; then
-    dead_child_check "$(es_read "$rec")" "$rec"
-    if [ "$dc_state" = alive ]; then
-      revived_turn="$(es_read "$rec" | jq -c '[.stop_turn, (.stop_uuid // "")]')" && revived=1 && relaunch=0
+  # 死亡印（dead）と止まりの組は、生存確認より前に同じ 1 回の読み取りから控える（確認中に書き換わった値を拾わない）
+  local revived=0 revived_turn="" dead_snap=""
+  dead_snap="$(es_read "$rec" 2>/dev/null)" || dead_snap=""
+  if [ -n "$dead_snap" ] && printf '%s' "$dead_snap" | jq -e '.dead != null' >/dev/null 2>&1; then
+    revived_turn="$(printf '%s' "$dead_snap" | jq -c '{dead: .dead, turn: [.stop_turn, (.stop_uuid // "")]}')" || revived_turn=""
+    dead_child_check "$dead_snap" "$rec"
+    if [ "$dc_state" = alive ] && [ -n "$revived_turn" ]; then
+      revived=1 && relaunch=0
     fi
   fi
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
@@ -1739,7 +1742,7 @@ deliver_reply() {
   case "$res" in
     sent)
       if [ "$revived" = 1 ]; then
-        es_modify "$rec" 'if .dead != null and (.stop == "stopped" or .stop == "stopped-seen") and ([.stop_turn, (.stop_uuid // "")] == $prev) then del(.dead) | .stop = "" else empty end' --argjson prev "$revived_turn" >/dev/null \
+        es_modify "$rec" 'if .dead != null and (.stop == "stopped" or .stop == "stopped-seen") and (.dead == $prev.dead) and ([.stop_turn, (.stop_uuid // "")] == $prev.turn) then del(.dead) | .stop = "" else empty end' --argjson prev "$revived_turn" >/dev/null \
           || echo "could not clear the dead mark of $(child_label "$n"): $rec" >&2
       fi
       echo "sent $n"; return 0 ;;
