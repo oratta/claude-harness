@@ -820,7 +820,7 @@ refute() {
 }
 
 # 消費の記録の印（#1158。読み取り側 flatmate の burn-consumption-ledger の契約に合わせる）
-@test "consumption mark: form, vocabulary and three places are written once in the token budget section" {
+@test "consumption mark: form, vocabulary and three places are written in the token budget section" {
   s="$(develop_procedures)"
   grep -qF '[消費記録 工程=<工程> 試行=<n> アカウント=<provider>:<登録名> 引継ぎ=<k>]' <<<"$s"
   for st in spec spec-review implement impl-review finish gate-prepare gate-triage gate-pass gate-hold decide screen-check; do
@@ -830,6 +830,8 @@ refute() {
   grep -qF 'codex:<CODEX_HOME 対応表の登録名>' <<<"$s"
   grep -q '最初の担当には書かない' <<<"$s"
   grep -qF '2 行目以降' <<<"$s"
+  grep -qF '`#N` と同じ文字列の中' <<<"$s"
+  grep -qF '印は同じ文字列の中に入れる' <<<"$s"
 }
 
 @test "consumption mark: time keys only in the Codex consumption comment, and an unknown account name is omitted not guessed" {

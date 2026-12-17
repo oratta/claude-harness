@@ -155,6 +155,7 @@ for meta_path in sorted(glob.glob(os.path.join(projects, "*", "*", "subagents", 
                     continue
                 if d.get("type") != "assistant":
                     continue
+                if d.get("isApiErrorMessage") or d.get("error") is not None: continue
                 msg = d.get("message")
                 u = msg.get("usage") if isinstance(msg, dict) else None
                 if not isinstance(u, dict):
