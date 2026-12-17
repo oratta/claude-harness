@@ -34,7 +34,7 @@ sh "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces/oratta-claude-harne
 
 管理区画は同期した時点の写しである。公開 `rules/`・harness の AGENTS・許可済み個人ルールを変えたら、その変更が同期元に入ったあとで `--codex` を付けて再同期する。`--codex` なしの同期では管理区画は更新されない。
 
-対象は `~/.codex`、現在の `CODEX_HOME`（設定時）、明示された登録先の和集合。実体パスで重複を除く。登録は `--account-home NAME=PATH` の反復、または `--account-home-file PATH` の平坦な JSON（例: `{"current":"/absolute/existing/home"}`）を使う。両形式の併用、重複名（JSON キーも含む）、空・非文字列・相対パス・存在しない登録先は拒否する。認証の有効性は配布時には検査しない。別台帳やホーム探索は行わない。
+対象は `~/.codex`、現在の `CODEX_HOME`（設定時）、明示された登録先の和集合。実体パスで重複を除く。登録は `--account-home NAME=PATH` の反復、または `--account-home-file PATH` の平坦な JSON（例: `{"current":"/absolute/existing/home"}`）を使う。空でない `--account-home-file` と `--account-home` の併用、重複名（JSON キーも含む）、空・非文字列・相対パス・存在しない登録先は拒否する。認証の有効性は配布時には検査しない。別台帳やホーム探索は行わない。
 
 個人 rules の許可は既存の `$CLAUDE_CONFIG_DIR/harness-overlays`（既定 `~/.claude/harness-overlays`）と marketplace 直下の `.harness-overlay` を使う。許可取消は次回同期で管理区画からも除く。ファイル順・marketplace 順は安定している。
 

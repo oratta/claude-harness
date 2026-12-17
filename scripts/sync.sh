@@ -16,7 +16,7 @@
 #   scripts/sync.sh --no-pull  # clone の pull を省略。Codex 更新は行う（ネットワークを使いうる）
 #   scripts/sync.sh --codex    # 上に加え、共通指示を Codex ホームの AGENTS.md へ配り config.toml の容量値を更新
 #   scripts/sync.sh --codex --account-home NAME=PATH   # 配布先を足す（反復可。PATH は実在する絶対パス）
-#   scripts/sync.sh --codex --account-home-file PATH   # 配布先を平坦な JSON で渡す（--account-home と併用不可）
+#   scripts/sync.sh --codex --account-home-file PATH   # 配布先を平坦な JSON で渡す（PATH が空でなければ --account-home と併用不可。空文字はファイル指定なし扱い）
 #   引数の誤り（--codex なしの --account-home* を含む）と、--codex の事前検査（登録先・各ホームの
 #   AGENTS/config/override の検査）の失敗では、pull も Codex 更新も配線もせず非0で終わる。
 #   詳細と復旧: docs/codex-shared-instructions.md（自動の退避は無い）
