@@ -748,6 +748,40 @@ PYTHON
   done
 }
 
+@test "explicit sessions: API error records add no model, and one sharing a requestId keeps the real request (#2191)" {
+  explicit_records
+  {
+    arec r1 m1 u1 100 0 0 0 '"claude-opus-5-5"'
+    synthetic_rec r1 u2 '"isApiErrorMessage":true,"error":"rate_limit",'
+    synthetic_rec r2 u3 '"isApiErrorMessage":true,'
+    synthetic_rec r3 u4 '"error":"rate_limit",'
+  } > "$LOG"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS" --session-records "$SESSIONS" --cap 1000
+  [ "$status" -eq 0 ]
+  [ "$(j '(d["claude_sessions"][0]["tokens"], d["claude_sessions"][0]["requests"], d["claude_tokens"])')" = "(100, 1, 100)" ]
+  [ "$(j 'd["session_unresolved"]')" = 0 ]
+  [[ "$stderr" != *unknown_model* ]] || false
+  [[ "$stderr" != *revalidation_required* ]] || false
+  [[ "$stderr" != *"<synthetic>"* ]] || false
+}
+
+@test "explicit sessions: a record holding only API error records is unresolved as usage unavailable (#2191)" {
+  explicit_records
+  {
+    synthetic_rec r1 u1 '"isApiErrorMessage":true,"error":"rate_limit",'
+    synthetic_rec r2 u2 '"error":"rate_limit",'
+  } > "$LOG"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS" --session-records "$SESSIONS" --cap 1000
+  [ "$status" -eq 1 ]
+  [ "$(j 'd["session_unresolved"]')" = 1 ]
+  [ "$(j 'd["session_errors"][0]["reason"]')" = claude_unresolved ]
+  [ "$(j 'd["session_errors"][0]["detail"]')" = "usage unavailable" ]
+  [ "$(j 'd["claude_sessions"]')" = "[]" ]
+  [[ "$stderr" != *unknown_model* ]] || false
+}
+
 # --- 起動・再開の前に hook が測る（#2076。pr-token-guard.sh と入力ファイル） ---
 
 # 合計 416（Claude 216・Codex 200）の固定入力を、本物の計測処理と hook で測る場を作る。
