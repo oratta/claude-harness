@@ -1126,7 +1126,7 @@ ov_plan() {
 # して stderr に出す（差分は欄の書き足しでは直らない）。予定だけを読めなければ差分だけで比べる。
 # <エピックのリポジトリ> <rec> <api>
 ov_add_record() {
-  local rec="$2" api="$3" repo num label wt range plan="" diff unread=0
+  local rec="$2" api="$3" repo num label wt range plan="" diff unread=0 dead="${4-}"
   repo="$(es_lower "$(es_get "$rec" repo)")"; num="$(es_get "$rec" number)"
   label="$(ov_label "$1" "$repo" "$num")"
   wt="$(es_get "$rec" worktree)"; range="origin/$(es_get "$rec" base)...HEAD"
@@ -1135,7 +1135,12 @@ ov_add_record() {
     return 0
   fi
   if diff="$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames "$range" 2>/dev/null)"; then
-    plan="$(ov_plan "$api" "$label" "; comparing its committed changes only")" || plan=""
+    # 死んだ子（#2167）は commit 済みの差分だけで比べ、差分も open の PR も無ければ相手にしない（第 4 引数 dead:<PR 有り 1|無し 0>）
+    if [ -n "$dead" ]; then
+      [ -n "$diff" ] || [ "${dead#dead:}" = 1 ] || return 0
+    else
+      plan="$(ov_plan "$api" "$label" "; comparing its committed changes only")" || plan=""
+    fi
   else
     unread=1
     plan="$(ov_plan "$api" "$label")" || plan=""
@@ -1199,11 +1204,46 @@ ${OV_DIFF[i]}")"
 
 # 枠を使っている子の数（in_use）・一覧（in_use_list）・記録ファイル（in_use_files）を、呼び出し側の変数に入れる。
 # $1 = 親ワークツリー、$2 = 重なりの相手に足すエピックのリポジトリ（空なら足さない。in-use が読むだけのとき）
+# 死んだ子の判定（#2167。<記録の JSON>）。記録に pane / pid は無いので、worktree の下を cwd に持つプロセス（lsof）・
+# tmux のペイン・会話ログの最後の活動（EPIC_DISPATCH_DONE_IDLE_SEC 秒以内）のどれかが有れば生きているとみなす。
+# dc_state に alive / dead / unknown（読めない情報があった）、dead のとき dc_pr（open の PR 有り 1・無し 0）と dc_reason を入れる
+dead_child_check() {
+  local rec="$1" wt branch repo out idle now act tdir prs
+  dc_state=unknown dc_pr=0 dc_reason=""
+  wt="$(printf '%s' "$rec" | jq -r '.worktree // empty')"
+  [ -n "$wt" ] && [ -d "$wt" ] || return 0
+  command -v lsof >/dev/null 2>&1 || return 0
+  out="$(lsof -a -d cwd -F n 2>/dev/null)"
+  [ -n "$out" ] || return 0
+  if printf '%s\n' "$out" | awk -v w="$wt" 'substr($0,1,1)=="n" { p=substr($0,2); if (p==w || index(p, w "/")==1) f=1 } END { exit f?0:1 }'; then
+    dc_state=alive; return 0
+  fi
+  if command -v tmux >/dev/null 2>&1 && out="$(tmux list-panes -a -F '#{pane_current_path}' 2>/dev/null)"; then
+    if printf '%s\n' "$out" | awk -v w="$wt" '$0==w || index($0, w "/")==1 { f=1 } END { exit f?0:1 }'; then
+      dc_state=alive; return 0
+    fi
+  fi
+  idle="${EPIC_DISPATCH_DONE_IDLE_SEC:-1800}"; is_num "$idle" || idle=1800
+  tdir="$(transcript_dir "$wt")"
+  if act="$(last_activity "$tdir")"; then
+    now="$(date +%s)"
+    if [ $(( now - ${act%% *} )) -lt "$idle" ]; then dc_state=alive; return 0; fi
+  elif ls "$tdir"/*.jsonl >/dev/null 2>&1; then
+    return 0
+  fi
+  branch="$(printf '%s' "$rec" | jq -r '.branch // empty')"; repo="$(printf '%s' "$rec" | jq -r '.repo // empty')"
+  prs="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" || return 0
+  dc_pr="$(printf '%s' "$prs" | jq -r --arg b "$branch" '[.[]? | select(.headRefName == $b)] | if length > 0 then 1 else 0 end' 2>/dev/null)" \
+    && [ -n "$dc_pr" ] || { dc_pr=0; return 0; }
+  dc_state=dead
+  if [ "$dc_pr" = 1 ]; then dc_reason="no process, open PR"; else dc_reason="no process, no PR"; fi
+}
+
 count_slots_in_use() {
-  local parent="$1" erepo="$2"
+  local parent="$1" erepo="$2" mode="${3-read}"
   # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
   # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
-  local rf rec cst clabel capi cwt cstopped
+  local rf rec cst clabel capi cwt cstopped cdead new rc
   in_use=0 in_use_list="" in_use_files=" "
   for rf in "$ES_ROOT"/*/*.json; do
     [ -f "$rf" ] || continue
@@ -1221,7 +1261,27 @@ count_slots_in_use() {
     capi="$(issue_api "${clabel#\#}" "$rf")"
     cst="$(gh api "$capi" --jq .state)" || cst=""
     [ "$cst" = closed ] && continue
-    [ -z "$cwt" ] || [ -z "$erepo" ] || ov_add_record "$erepo" "$rf" "$capi"
+    # 死んだ子（#2167）: launch は止まった印と dead を書き、枠に数えない。in-use は書かずに (dead) と出すだけ
+    cdead=""
+    if printf '%s' "$rec" | jq -e '.dead != null and (.stop == "stopped" or .stop == "stopped-seen")' >/dev/null 2>&1; then
+      dead_child_check "$rec"
+      if [ "$dc_state" = dead ]; then cdead="dead:$dc_pr"; else cdead="dead:1"; fi
+    elif [ "$cstopped" -eq 0 ] && printf '%s' "$rec" | jq -e '.status == "running" and ((.stop // "") == "")' >/dev/null 2>&1; then
+      dead_child_check "$rec"
+      if [ "$dc_state" = dead ]; then
+        if [ "$mode" = write ]; then
+          new="$(es_modify "$rf" 'if .status == "running" and ((.stop // "") == "") then .stop = "stopped" | .dead = {at: $now, reason: $r} else empty end' --arg r "$dc_reason")"; rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "marked ${clabel#\#} stopped (dead child: $dc_reason)" >&2
+            cdead="dead:$dc_pr"; cstopped=1; rec="$new"
+          fi
+        else
+          cdead="dead:$dc_pr"; cstopped=1
+          in_use_list="$in_use_list $clabel(dead)"
+        fi
+      fi
+    fi
+    [ -z "$cwt" ] || [ -z "$erepo" ] || ov_add_record "$erepo" "$rf" "$capi" "$cdead"
     [ "$cstopped" -eq 0 ] || continue
     [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
     in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
@@ -1313,7 +1373,7 @@ cmd_launch() {
   list="$(launcher list)" || exit 1
 
   local in_use=0 in_use_list="" in_use_files=" " free
-  count_slots_in_use "$parent" "$erepo"
+  count_slots_in_use "$parent" "$erepo" write
   echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list" >&2
   free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
   ov_warn_running "$erepo"

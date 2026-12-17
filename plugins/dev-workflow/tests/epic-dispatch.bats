@@ -13654,3 +13654,112 @@ split_waiting() {
   grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
   grep -qF '1 行目が `仕分け` で始まらないゲートのコメント' <<<"$s"
 }
+
+# --- launch: 死んだ子の記録（#2167） ---
+# spec: dev-workflow-epic-state「同時に枠を使う子は記録から数える」
+
+# lsof のスタブ（cwd の一覧は lsof_out。lsof_exit で終わる）。会話ログの置き場は BATS_TEST_TMPDIR の下にする
+dead_stubs() {
+  {
+    echo '#!/bin/bash'
+    echo 'cat "$STUB_CFG/lsof_out" 2>/dev/null; exit "$(cat "$STUB_CFG/lsof_exit" 2>/dev/null || echo 0)"'
+  } > "$STUB_BIN/lsof"
+  chmod +x "$STUB_BIN/lsof"
+  printf 'p1\nfcwd\nn/somewhere/else\n' > "$STUB_CFG/lsof_out"
+  printf '[]\n' > "$STUB_CFG/pr_out"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+}
+
+# 子 <N> の worktree の会話ログに、<秒> 前の活動を 1 行置く
+put_log() {
+  local d; d="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$BATS_TEST_TMPDIR/work/issue-$1" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$d"
+  printf '{"type":"assistant","timestamp":"%s"}\n' "$(date -u -r $(( $(date +%s) - $2 )) +%Y-%m-%dT%H:%M:%SZ)" > "$d/s.jsonl"
+}
+
+@test "launch dead child: a dead running record becomes stopped, uses no slot and is not an overlap peer" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+  [ "$(rec_get 11 stop)" = stopped ]
+  [ "$(rec_get 11 status)" = running ]
+  [ "$(rec_get 11 dead.reason)" = "no process, no PR" ]
+  grep -q '^marked 11 stopped (dead child: no process, no PR)$' "$BATS_TEST_TMPDIR/stderr"
+  grep -q 'in use 0' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "launch dead child: a child with a process in its worktree or recent log activity stays running and in use" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  printf 'p1\nfcwd\nn%s/sub\n' "$BATS_TEST_TMPDIR/work/issue-11" > "$STUB_CFG/lsof_out"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+  grep -q 'in use 1' "$BATS_TEST_TMPDIR/stderr"
+  printf 'p1\nfcwd\nn/somewhere/else\n' > "$STUB_CFG/lsof_out"
+  put_log 11 10
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+}
+
+@test "launch dead child: a dead child with an open PR or committed changes is stopped but still an overlap peer" {
+  make_stub orca; dead_stubs
+  set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  printf 'a/x.sh\n' > "$STUB_CFG/diff_11"
+  printf '[{"number":5,"headRefName":"oratta/issue-11"}]\n' > "$STUB_CFG/pr_out"
+  run dispatch launch 400 12
+  [ "${output%%=*}" = "deferred 12 overlap 11" ]
+  [ "$(rec_get 11 stop)" = stopped ]
+  grep -q 'dead child: no process, open PR' "$BATS_TEST_TMPDIR/stderr"
+  grep -q 'in use 0' "$BATS_TEST_TMPDIR/stderr"
+  printf '[]\n' > "$STUB_CFG/pr_out"
+  rm -f "$(rec_of 400 12)"
+  run dispatch launch 400 12
+  [ "${output%%=*}" = "deferred 12 overlap 11" ]
+  : > "$STUB_CFG/diff_11"
+  rm -f "$(rec_of 400 12)"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+}
+
+@test "launch dead child: unreadable process, PR or log information keeps the record running" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  echo 1 > "$STUB_CFG/pr_exit"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+  rm -f "$STUB_CFG/pr_exit"
+  : > "$STUB_CFG/lsof_out"; echo 1 > "$STUB_CFG/lsof_exit"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+}
+
+@test "launch dead child: done and waiting records are not rewritten" {
+  make_stub orca; dead_stubs
+  set_files 12 a/x.sh
+  for st in done waiting; do
+    put_peer 11 status="$st"; put_log 11 99999
+    run dispatch launch 400 12
+    [ "$(rec_get 11 status)" = "$st" ]
+    [ "$(rec_get 11 stop)" = "" ]
+    rm -f "$(rec_of 400 12)"
+  done
+  ! grep -q 'dead child' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "in-use dead child: the record is not rewritten and the child is shown as dead" {
+  dead_stubs
+  put_peer 11; put_log 11 99999
+  run dispatch in-use
+  [ "$status" -eq 0 ]
+  [ "$(rec_get 11 stop)" = "" ]
+  case "$output" in *"in use 0: #11(dead)"*) ;; *) false ;; esac
+}
