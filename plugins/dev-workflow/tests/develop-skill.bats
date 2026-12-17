@@ -872,6 +872,23 @@ refute() {
   grep -qF '`工程=` と `試行=` は省いてよい' <<<"$s"
 }
 
+@test "consumption mark: the description list that carries stage and attempt includes the reviewer G asked for (#1536)" {
+  grep -qF '（G・V・決める役・G が要求したレビュアー・R1 の周ごとの spawn、再開しない手渡しの担当）だけ' \
+    "${SKILL_DIR}/references/pr-token-budget.md"
+}
+
+@test "consumption mark: the Claude account name is the accounts.json id, taken from usage_view.py active (#1537)" {
+  p="$(grep -F -- '- アカウントは `claude:<登録名>`' "${SKILL_DIR}/references/pr-token-budget.md")"
+  grep -qF 'Claude の登録名は `accounts.json` の `id`（`label` ではない）' <<<"$p"
+  grep -qF '`scripts/usage_view.py --json` の `active` の値' <<<"$p"
+}
+
+@test "consumption mark: the start comment body begins with the phrase the reader matches on (#1539)" {
+  local rule='本文は `develop 開始` で始める'
+  grep -F -- '- 置き場は 3 か所' "${SKILL_DIR}/references/pr-token-budget.md" | grep -qF "$rule"
+  grep -F 'develop 開始コメントの本文は' "${PLUGIN_DIR}/references/develop-providers/claude.md" | grep -qF "$rule"
+}
+
 @test "token budget: a failed comment fetch skips the budget and is handled as exit 1" {
   s="$(develop_procedures)"
   grep -q 'pr-token-measure.sh` は' <<<"$s"

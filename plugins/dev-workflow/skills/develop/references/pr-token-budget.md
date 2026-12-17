@@ -2,13 +2,13 @@
 
 記録先ごとの累計に上限を掛ける（#288）。
 
-**消費の記録の印**（工程・試行・アカウントごとに消費を数えるため。読み取り側は flatmate の `scripts/burn_consumption.py` で、契約は同 repo の `burn-consumption-ledger`「工程・試行・アカウントを記録の印から読む」）: 消費の記録には 1 行の印 `[消費記録 工程=<工程> 試行=<n> アカウント=<provider>:<登録名> 引継ぎ=<k>]` を書く。キー順は任意。自由文で工程や試行を書いても読み取り側は読まない。
-- 工程は `spec`・`spec-review`・`implement`・`impl-review`・`finish`・`gate-prepare`・`gate-triage`・`gate-pass`・`gate-hold`・`decide`・`screen-check` のどれか（この一覧が正本。以下の 3 か所の規約はここを指す）
+**消費の記録の印**（工程・試行・アカウントごとに消費を数えるため。読み取り側は flatmate の `scripts/burn_consumption.py` で、契約は同 repo の `burn-consumption-ledger`「工程・試行・アカウントを記録の印から読む」）: 消費の記録には 1 行の印 `[消費記録 工程=<工程> 試行=<n> アカウント=<provider>:<登録名> 引継ぎ=<k>]` を書く。キー順は任意。自由文の工程や試行は読まれない。
+- 工程は `spec`・`spec-review`・`implement`・`impl-review`・`finish`・`gate-prepare`・`gate-triage`・`gate-pass`・`gate-hold`・`decide`・`screen-check` のどれか（この一覧が正本）
 - 試行は、記録先ごと・工程ごとに 1 から数え、差戻しの修正で同じ工程をやり直すたびに 1 増やす。数えるのは本体。`引継ぎ=<k>` は、同じ工程と試行で手渡しにより起こし直した k 番目の担当にだけ書く（最初の担当には書かない）
-- アカウントは `claude:<登録名>` か `codex:<CODEX_HOME 対応表の登録名>`。登録名が取れないときは推測で埋めず、`アカウント=` のキーごと省き、読み取り側に欠測として読ませる
+- アカウントは `claude:<登録名>` か `codex:<CODEX_HOME 対応表の登録名>`。Claude の登録名は `accounts.json` の `id`（`label` ではない）で、dev-workflow の `scripts/usage_view.py --json` の `active` の値。登録名が取れないときは推測で埋めず、`アカウント=` のキーごと省き、欠測にする
 - 時刻の `開始=` `終了=` は `Codex 消費:` コメントの印にだけ書き、description と `develop 開始` コメントの印には書かない
-- 置き場は 3 か所: ① `Codex 消費:` コメントの 2 行目以降 ② サブエージェントの `description`（`#N` と同じ文字列の中） ③ `develop 開始` コメント（本体の起動アカウント。`工程=` と `試行=` は省いてよい）
-- **同じサブエージェントを [op:role-resume](../../../references/develop-operations.md#op-role-resume) で別の工程・試行へ再開しうる W**（既定の W）は、description の印に `アカウント=`（と該当すれば `引継ぎ=`）だけを書き、`工程=` と `試行=` を書かない。読み取り側は 1 体を 1 行にして description の印から 1 つだけ読むので、書くと再開後の消費が起動時の工程・試行へ誤帰属する（書かなければ欠測になる）。再開のたびに、再開の指示文の先頭にその再開が担う工程・試行の印を 1 行置く（今の読み取り側は読まないが、境目として残る）。工程と試行を description に書くのは、1 つの工程・試行にしか使わない 1 体（G・V・決める役・R1 の周ごとの spawn、再開しない手渡しの担当）だけ
+- 置き場は 3 か所: ① `Codex 消費:` コメントの 2 行目以降 ② サブエージェントの `description`（`#N` と同じ文字列の中） ③ `develop 開始` コメント（本体の起動アカウント。`工程=` と `試行=` は省いてよい。本文は `develop 開始` で始める）
+- **同じサブエージェントを [op:role-resume](../../../references/develop-operations.md#op-role-resume) で別の工程・試行へ再開しうる W**（既定の W）は、description の印に `アカウント=`（と該当すれば `引継ぎ=`）だけを書き、`工程=` と `試行=` を書かない。読み取り側は 1 体の description の印を 1 つだけ読むので、書くと再開後の消費が起動時の工程・試行へ誤帰属する。再開のたびに、再開の指示文の先頭にその再開が担う工程・試行の印を 1 行置く。工程と試行を description に書くのは、1 つの工程・試行にしか使わない 1 体（G・V・決める役・G が要求したレビュアー・R1 の周ごとの spawn、再開しない手渡しの担当）だけ
 - G 自身の工程は、本体が起こした段（G の名前 `G-<PR>-<prepare|triage|pass|hold>-<n>` の段）から `gate-<段>` と決める。Gate Result の `段:` は使わない（日本語名か `一括（従来経路）` を返すため）。G が要求した Codex・Claude のレビュアーは `impl-review`。G の名前の `<n>` は起動回数で試行ではない（`工程中断:` の手渡しでも増える）。G の試行は、その段をやり直した回数（差戻しのあとの同じ段は 1 増える）。手渡しで起こし直したときは試行を変えず `引継ぎ=` を増やす
 
 **紐付けの規約**: その記録先のためにサブエージェントを spawn するときは、役割を問わない（W / R1 / G / G のレビュアー / 決める役はその例）で [op:role-start](../../../references/develop-operations.md#op-role-start)の `description` に記録先番号を `#N` の形で入れる（例: `W: impl for #288`。PR 番号も分かっていれば `G: gate for PR #400 (#288)` のように併記してよい）。番号の無い description のサブエージェントは計測から漏れる。印は同じ文字列の中に入れる（例: `W: impl for #288 [消費記録 アカウント=claude:a]`。再開される W の書き方は上の「消費の記録の印」）。
