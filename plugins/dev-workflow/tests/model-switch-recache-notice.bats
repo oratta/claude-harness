@@ -352,11 +352,19 @@ system_python_usable() {
   [ "$status" -ne 0 ] || { echo "stub was treated as usable" >&2; return 1; }
 }
 
-# run_under_ulimit0 <スクリプト> — ulimit -f 0 の下でスクリプトを実行し、終了コードと標準エラーを受ける。
+# run_under_ulimit0 <スクリプト> — ulimit -f 0 の下でスクリプトを実行する。標準エラーは $STDERR_FILE に入る。
 # run --separate-stderr は標準エラーを通常ファイルへ書くので、そのままでは ulimit -f 0 で書き込みが失敗して空に見える。
 # スクリプトの標準エラーはパイプで、制限の外にいる cat に渡す。終了コードは pipefail でスクリプトのものを返す。
+# $stderr ではなくファイルに受けるのは、bats が $stderr に読み込むとき末尾の改行を落とし、改行だけの出力が空に見えるため。
 run_under_ulimit0() {
-  run --separate-stderr bash -c "set -o pipefail; { ( ulimit -f 0; exec bash '$1' < '$PAYLOAD' ) 2>&1 1>&3 3>&- | cat >&2; } 3>&1"
+  STDERR_FILE="${BATS_TEST_TMPDIR}/stderr-under-ulimit0"
+  run bash -c "set -o pipefail; { ( ulimit -f 0; exec bash '$1' < '$PAYLOAD' ) 2>&1 1>&3 3>&- | cat > '$STDERR_FILE'; } 3>&1"
+}
+
+# assert_no_stderr_under_ulimit0 — 直前の run_under_ulimit0 で標準エラーに何も出ていないこと
+assert_no_stderr_under_ulimit0() {
+  [ -f "$STDERR_FILE" ] || { echo "stderr was not captured" >&2; return 1; }
+  [ ! -s "$STDERR_FILE" ] || { echo "stderr=$(cat "$STDERR_FILE")" >&2; return 1; }
 }
 
 @test "fail-open: a failing body read (ulimit -f 0) is silent with exit 0 and empty stderr" {
@@ -366,10 +374,19 @@ run_under_ulimit0() {
   # （macOS の 3.2）は書き込みに失敗して無出力、パイプで渡す bash（Linux の 5.x）は失敗せず通知を出す。どちらも許す。
   # このため PATH の bash が 5.x の環境では、スクリプトから書き込み失敗への備え（trap）を外してもこのテストは通る。
   [ "$status" -eq 0 ] || { echo "status=$status" >&2; return 1; }
-  [ -z "$stderr" ] || { echo "stderr=$stderr" >&2; return 1; }
+  assert_no_stderr_under_ulimit0
   if [ -n "$output" ]; then
     has "$output" "モデル切替"
   fi
+}
+
+@test "harness: a newline-only stderr under ulimit -f 0 is not treated as empty" {
+  mk
+  noisy="${BATS_TEST_TMPDIR}/newline.sh"
+  printf 'echo >&2\n' > "$noisy"
+  run_under_ulimit0 "$noisy"
+  run assert_no_stderr_under_ulimit0
+  [ "$status" -ne 0 ] || { echo "newline-only stderr was treated as empty" >&2; return 1; }
 }
 
 @test "harness: stderr written under ulimit -f 0 is captured" {
@@ -377,7 +394,8 @@ run_under_ulimit0() {
   noisy="${BATS_TEST_TMPDIR}/noisy.sh"
   printf 'echo noisy-stderr >&2\n' > "$noisy"
   run_under_ulimit0 "$noisy"
-  [ "$stderr" = "noisy-stderr" ] || { echo "status=$status stderr=$stderr" >&2; return 1; }
+  got="$(cat "$STDERR_FILE")"
+  [ "$got" = "noisy-stderr" ] || { echo "status=$status stderr=$got" >&2; return 1; }
 }
 
 # ---------- 5. hooks.json と権限 ----------
