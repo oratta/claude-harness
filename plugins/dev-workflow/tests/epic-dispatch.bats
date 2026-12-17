@@ -500,6 +500,12 @@ case "${2-}" in
       cat "$STUB_CFG/comments_$issue" 2>/dev/null || echo "[]"
       exit 0
     fi ;;
+  */pulls/[0-9]*/files)
+    # 死んだ子の open の PR の変更ファイル（#2167）。prfiles_<P> を返し、prfiles_fail_<P> で失敗する
+    pn="${2%/files}"; pn="${pn##*/}"
+    [ ! -e "$STUB_CFG/prfiles_fail_$pn" ] || { echo "gh: mock failure for pull files $pn" >&2; exit 1; }
+    cat "$STUB_CFG/prfiles_$pn" 2>/dev/null
+    exit 0 ;;
   */pulls/[0-9]*)
     # wait の区切りの PR の確かめ（#2011。gh api repos/<o>/<r>/pulls/<P>）。pull_<P> を返し、pull_fail_<P> で失敗する
     if [ "$#" -eq 2 ] && [ "$1" = api ]; then
@@ -13809,4 +13815,25 @@ put_log() {
   run dispatch in-use
   [ "$status" -eq 0 ]
   case "$output" in *"#11(dead)"*) ;; *) false ;; esac
+}
+
+@test "launch dead child: an empty local diff is compared with the open PR's files, and unreadable PR files defer" {
+  make_stub orca; dead_stubs
+  set_files 12 a/x.sh
+  put_peer 11; put_log 11 99999
+  : > "$STUB_CFG/diff_11"
+  printf '[{"number":5,"headRefName":"oratta/issue-11"}]\n' > "$STUB_CFG/pr_out"
+  printf 'a/x.sh\n' > "$STUB_CFG/prfiles_5"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = stopped ]
+  rm -f "$(rec_of 400 12)"
+  printf 'b/y.sh\n' > "$STUB_CFG/prfiles_5"
+  run dispatch launch 400 12
+  [ "$output" = "launched 12" ]
+  rm -f "$(rec_of 400 12)"
+  touch "$STUB_CFG/prfiles_fail_5"
+  run dispatch launch 400 12
+  [ "${output#deferred 12}" != "$output" ]
+  grep -q 'could not read the files of the open PR of 11' "$BATS_TEST_TMPDIR/stderr"
 }

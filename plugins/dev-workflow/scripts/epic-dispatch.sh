@@ -1135,9 +1135,21 @@ ov_add_record() {
     return 0
   fi
   if diff="$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames "$range" 2>/dev/null)"; then
-    # 死んだ子（#2167）は commit 済みの差分だけで比べ、差分も open の PR も無ければ相手にしない（第 4 引数 dead:<PR 有り 1|無し 0>）
+    # 死んだ子（#2167）は commit 済みの差分だけで比べ、差分も open の PR も無ければ相手にしない
+    # （第 4 引数 dead:<PR 有り 1|無し 0>[:<PR 番号>]）。差分が空で open の PR があれば、その PR の変更ファイルと比べ、
+    # PR のファイルを読めなければ比べられない子にする（重なりを確かめられないので後回しにされる）
     if [ -n "$dead" ]; then
-      [ -n "$diff" ] || [ "${dead#dead:}" = 1 ] || return 0
+      local dpr dprnum="" prfiles
+      dpr="${dead#dead:}"; case "$dpr" in *:*) dprnum="${dpr#*:}"; dpr="${dpr%%:*}" ;; esac
+      if [ -z "$diff" ]; then
+        [ "$dpr" = 1 ] || return 0
+        if [ -n "$dprnum" ] && prfiles="$(gh api "repos/$repo/pulls/$dprnum/files" --paginate --jq '.[].filename' 2>/dev/null)"; then
+          diff="$prfiles"
+        else
+          unread=1
+          echo "could not read the files of the open PR of $label; not compared for overlap" >&2
+        fi
+      fi
     else
       plan="$(ov_plan "$api" "$label" "; comparing its committed changes only")" || plan=""
     fi
@@ -1238,10 +1250,10 @@ dead_child_check() {
   if [ $(( now - act )) -lt "$idle" ]; then dc_state=alive; return 0; fi
   branch="$(printf '%s' "$rec" | jq -r '.branch // empty')"; repo="$(printf '%s' "$rec" | jq -r '.repo // empty')"
   prs="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" || return 0
-  dc_pr="$(printf '%s' "$prs" | jq -r --arg b "$branch" '[.[]? | select(.headRefName == $b)] | if length > 0 then 1 else 0 end' 2>/dev/null)" \
+  dc_pr="$(printf '%s' "$prs" | jq -r --arg b "$branch" '[.[]? | select(.headRefName == $b)] | if length > 0 then "1:\(.[0].number)" else "0" end' 2>/dev/null)" \
     && [ -n "$dc_pr" ] || { dc_pr=0; return 0; }
   dc_state=dead
-  if [ "$dc_pr" = 1 ]; then dc_reason="no process, open PR"; else dc_reason="no process, no PR"; fi
+  if [ "${dc_pr%%:*}" = 1 ]; then dc_reason="no process, open PR"; else dc_reason="no process, no PR"; fi
 }
 
 count_slots_in_use() {
