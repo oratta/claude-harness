@@ -12,12 +12,17 @@ allowed-tools: Read, Glob, Grep, Bash, Agent, Skill
 ## ファイル特定
 
 ```bash
+plugin_root="${CLAUDE_PLUGIN_ROOT}"
+DW_NG=; if [ -n "${ZSH_VERSION:-}" ] && [[ ! -o nullglob ]]; then setopt nullglob; DW_NG=1; fi
 for dir in \
-  "${CLAUDE_PLUGIN_ROOT:+${CLAUDE_PLUGIN_ROOT}}" \
+  "${plugin_root:+$plugin_root}" \
+  ~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/dev-workflow \
   ~/.claude/plugins/marketplaces/*/plugins/dev-workflow \
   ~/.claude/plugins/installed/*/dev-workflow; do
   [ -n "$dir" ] && [ -f "$dir/references/ci-watch.md" ] && echo "$dir" && break
 done
+if [ -n "$DW_NG" ]; then unsetopt nullglob; fi
+unset DW_NG
 ```
 
 見つかったディレクトリの `references/ci-watch.md` を Read で読み、`scripts/ci-watch.sh` をそのディレクトリからの絶対パスで呼ぶ。
@@ -38,7 +43,7 @@ reference の手順どおりに進める。ここで独自の待ち方や仕分�
 3. `settled` なら reference の「5. `--unrelated` を渡す基準」で、落ちた run のログの末尾と PR の変更ファイルを見て、2 条件を両方満たすチェックだけを `ci-watch.sh next <repo> <number> --unrelated <チェック名>` に渡す。どちらかが判断できなければ `--unrelated` を渡さず、そのまま `fix` に回す。やり直しは同じ HEAD で 1 回までで、その判定は `next` が持つ
 4. `next` の `act` ごとに reference の「6. `next` の一手ごとの動き」に従い、実行した一手と結果を PR にコメントする。`ready` だけは下の 3 で扱う
 
-`fix` の直しは、メインセッションが実装者のサブエージェント（model は sonnet）を起こし、reference の「7. 直し方」で直させる。メインセッションは自分で直さない（見張りと直しを別のコンテキストに保つため）。実装者が PR の差分と関係ない失敗だと返したら、push せずに `ci-watch.sh next <owner/repo> <PR番号> --unrelated <チェック名> --after-fix` を 1 回だけ実行し、その一手に従う。直しの push のあとは同じ見張りの続きとして `wait` から始め直す。
+`fix` の直しは、メインセッションが実装者のサブエージェント（model は sonnet）を起こし、reference の「7. 直し方」で直させる。メインセッションは自分で直さない（見張りと直しを別のコンテキストに保つため）。実装者が、`cause` が `real` の落ちたチェックのすべてを PR の差分と関係ない失敗だと返したら、push せずに、`ci-watch.sh next <owner/repo> <PR番号> --unrelated <チェック名> --after-fix` を、返されたチェック名ごとに `--unrelated` を並べて 1 回だけ実行し、その一手に従う（一部だけ関係ないときは実装者が返さず修正へ進む）。直しの push のあとは同じ見張りの続きとして `wait` から始め直す。
 
 ## 3. `ready` を受けたら
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PR の状態を分類し、前回の状態から次の一手を決める。セッションと住人（flatmate の pr-watch）が
+# PR の状態を分類し、前回の状態から次の一手を決める。セッションと常駐の見張り（pr-watch など）が
 # 同じ判断を呼ぶための共有部品で、状態の保存・依頼の列・あなた待ち・`gh run rerun` の実行は
 # 呼び出し側が持つ。
 #
@@ -9,31 +9,46 @@
 #     | pr-state.sh decide "$prev"      # → {"act":..., "next":{...}, "obs":{...}}
 #
 # サブコマンド（入力はどれも標準入力、出力は 1 行 JSON）:
-#   observe [--hints <file>] [--unrelated <check名>]...
+#   observe [--hints <file>] [--runs <file>] [--unrelated <check名>]...
 #       gh pr view の JSON → {head, state, failed, runs, checks, retry}
-#       state: conflict / ci-fail / ready / wait。checks は落ちたチェックごとの
+#       state: conflict / ci-fail / ready / wait。--runs（runs の出力）に status が completed でない
+#       run が 1 つでもあれば、ready でなく wait（Ready 化直後は Draft のときの skipping だけが
+#       チェックに残り、新しい run はまだチェックに現れないため）。checks は落ちたチェックごとの
 #       {name, run, job, cause}、cause は runner-lost（--hints の annotations_by_job.<job> に
-#       通信切れの文言）→ unrelated（--unrelated の名前）→ real の順。retry は ci-fail で、
+#       通信切れの文言）→ job-timeout（同じく、ジョブの上限時間での打ち切りの文言）→
+#       unrelated（--unrelated の名前）→ real の順。retry は ci-fail で、
 #       落ちたチェックがすべて real でなく、すべてに run ID があるときだけ true
 #   decide [<前回の状態の JSON>]
 #       observe の出力 → {act, next, obs}。act: none / ready / rerun / fix / escalate
-#       状態のキー: state / head / reran_head（やり直した HEAD）/ fixes（PR ごとの修正回数の累計）/
+#       状態のキー: state / head / reran_head（やり直した HEAD）/
+#       reran_jobs（やり直し前のジョブ ID の並び）/ fixes（PR ごとの修正回数の累計）/
 #       raised（オーナーに上げ済み）。知らないキーは next にそのまま引き継ぐ。
 #       前回の状態が省略・null・{} なら初見。やり直しは HEAD ごとに 1 回、fix は 2 回まで、
-#       3 回目は escalate
+#       3 回目は escalate。やり直しを使い切った HEAD で、real が混ざらず job-timeout を含む
+#       失敗を見たら、fix でなく escalate（fixes は増やさない。前回の原因は見ない）
+#       やり直した HEAD で、観測のジョブ ID がすべて reran_jobs に含まれる失敗を見たら none
+#       （next は前回の状態のまま。古い結果の読み飛ばし）
 #   annotations <owner/repo>
 #       gh pr view の JSON → {"annotations_by_job": {"<job>": [<message>, ...]}}
 #       落ちた Actions のジョブごとに gh api repos/<owner/repo>/check-runs/<job>/annotations を呼ぶ
 #       （Actions ではジョブ ID とチェックラン ID が同じ）。gh の認証と対象リポジトリの checks の
 #       読み取り権限が要る。1 件の取得に失敗したらそのジョブを除いて警告し、残りを続けて exit 0
 #
-# gh を呼ぶのは annotations だけ。observe / decide は入力だけで決まる。
+#   runs <owner/repo>
+#       gh pr view の JSON → headRefOid の workflow run の一覧 [{"status": ...}, ...]（新しい順に 100 件）
+#       取得に失敗したら標準出力に何も出さず exit 1
+#
+# gh を呼ぶのは annotations と runs だけ。observe / decide は入力だけで決まる。
 # 読めない入力（JSON でない標準入力・前回の状態・--hints）は標準出力に何も出さず exit 1。
 # 仕様の正本: openspec の dev-workflow-pr-state。
 set -uo pipefail
 
 # 実行マシンの通信切れを示す annotation の文言（GitHub が変えたらここだけ直す）
 RUNNER_LOST_MSG='The self-hosted runner lost communication with the server'
+# ジョブが上限時間（timeout-minutes）で打ち切られたことを示す annotation の文言。全文は
+# "The job running on runner <名前> has exceeded the maximum execution time of <N> minutes." の形で
+# ランナー名と分数が入るので、変わらない部分だけを見る（GitHub が変えたらここだけ直す）
+JOB_TIMEOUT_MSG='maximum execution time'
 
 PR_STATE_JQ='
 def verdict:
@@ -49,18 +64,20 @@ def checks:
        v: verdict,
        run: ($u | (capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id) // null),
        job: ($u | (capture("/actions/runs/[0-9]+/job/(?<id>[0-9]+)") | .id) // null) }];
-def observe($hints; $unrelated):
+def observe($hints; $runs; $unrelated):
   checks as $cs
   | ($cs | map(select(.v == "fail"))) as $f
   | ($f | map({name, run, job,
                cause: (.job as $j | .name as $n
-                       | if $j != null and any(($hints.annotations_by_job[$j] // [])[];
-                                               tostring | contains($lost)) then "runner-lost"
-                         elif any($unrelated[]; . == $n) then "unrelated"
+                       | (if $j != null then [($hints.annotations_by_job[$j] // [])[] | tostring]
+                          else [] end) as $msgs
+                       | if any($msgs[]; contains($lost)) then "runner-lost"
+                         elif any($msgs[]; contains($timedout)) then "job-timeout"
+                         elif any($unrelated[]; tostring | gsub("[\t\n,]"; " ") == $n) then "unrelated"
                          else "real" end)})) as $fc
   | (if .mergeable == "CONFLICTING" then "conflict"
      elif ($f | length) > 0 then "ci-fail"
-     elif .mergeable == "MERGEABLE" and all($cs[]; .v == "ok") then "ready"
+     elif .mergeable == "MERGEABLE" and all($cs[]; .v == "ok") and all($runs[]; .status == "completed") then "ready"
      else "wait" end) as $state
   | { head: ((.headRefOid // "") | tostring),
       state: $state,
@@ -69,6 +86,7 @@ def observe($hints; $unrelated):
       checks: $fc,
       retry: ($state == "ci-fail" and ($fc | length) > 0
               and all($fc[]; .cause != "real" and .run != null)) };
+def job_ids($obs): [($obs.checks // [])[] | .job];
 def decide($prev; $obs):
   ($prev // {}) as $p
   | ($p + {state: $obs.state, head: $obs.head}) as $seen
@@ -76,8 +94,15 @@ def decide($prev; $obs):
     elif $obs.state == "ready" then {act: "ready", next: $seen}
     elif $p.state == $obs.state and $p.head == $obs.head then {act: "none", next: $seen}
     elif $p.raised == true then {act: "none", next: $seen}
+    elif $obs.state == "ci-fail" and $p.reran_head == $obs.head
+         and ($p.reran_jobs | type) == "array" and $p.reran_jobs != [] and all($p.reran_jobs[]; . != null)
+         and job_ids($obs) != [] and all(job_ids($obs)[]; IN($p.reran_jobs[]))
+      then {act: "none", next: $p}
     elif $obs.state == "ci-fail" and $obs.retry == true and $p.reran_head != $obs.head
-      then {act: "rerun", next: ($seen + {state: "wait", reran_head: $obs.head})}
+      then {act: "rerun", next: ($seen + {state: "wait", reran_head: $obs.head, reran_jobs: job_ids($obs)})}
+    elif $obs.state == "ci-fail" and $obs.retry == true
+         and any(($obs.checks // [])[]; .cause == "job-timeout")
+      then {act: "escalate", next: ($seen + {raised: true})}
     elif ($p.fixes // 0) >= 2 then {act: "escalate", next: ($seen + {raised: true})}
     else {act: "fix", next: ($seen + {fixes: (($p.fixes // 0) + 1)})} end
   | . + {obs: $obs};
@@ -86,13 +111,18 @@ def decide($prev; $obs):
 die() { echo "pr-state.sh: $*" >&2; exit 1; }
 
 cmd_observe() {
-  local hints='{}' unrelated=()
+  local hints='{}' runs='[]' unrelated=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --hints)
         [ -n "${2-}" ] || die "--hints needs a file"
-        hints="$(jq -ce 'if type == "object" then . else error("not an object") end' "$2" 2>/dev/null)" \
+        hints="$(jq -cse 'if length == 1 and (.[0] | type == "object") and ((.[0].annotations_by_job // {}) | type == "object" and all(.[]; type == "array" or type == "null")) then .[0] else error("bad hints") end' "$2" 2>/dev/null)" \
           || die "cannot read --hints file: $2"
+        shift 2 ;;
+      --runs)
+        [ -n "${2-}" ] || die "--runs needs a file"
+        runs="$(jq -cse 'if length == 1 and (.[0] | type == "array" and all(.[]; type == "object")) then .[0] else error("bad runs") end' "$2" 2>/dev/null)" \
+          || die "cannot read --runs file: $2"
         shift 2 ;;
       --unrelated)
         [ -n "${2-}" ] || die "--unrelated needs a check name"
@@ -102,8 +132,8 @@ cmd_observe() {
   done
   local names
   names="$(jq -cn '$ARGS.positional' --args ${unrelated[@]+"${unrelated[@]}"})"
-  jq -ce --arg lost "$RUNNER_LOST_MSG" --argjson hints "$hints" --argjson unrelated "$names" \
-    "$PR_STATE_JQ"' if type == "object" then observe($hints; $unrelated) else error("not an object") end' \
+  jq -ce --arg lost "$RUNNER_LOST_MSG" --arg timedout "$JOB_TIMEOUT_MSG" --argjson hints "$hints" --argjson runs "$runs" --argjson unrelated "$names" \
+    "$PR_STATE_JQ"' if type == "object" then observe($hints; $runs; $unrelated) else error("not an object") end' \
     2>/dev/null || die "cannot read gh pr view JSON from stdin"
 }
 
@@ -133,9 +163,20 @@ cmd_annotations() {
   jq -cn --argjson a "$out" '{annotations_by_job: $a}'
 }
 
+cmd_runs() {
+  local repo="${1-}" head
+  [ -n "$repo" ] || die "usage: pr-state.sh runs <owner/repo>"
+  head="$(jq -er 'if type == "object" then .headRefOid // empty else error("not an object") end' 2>/dev/null)" \
+    && [ -n "$head" ] || die "cannot read headRefOid from stdin"
+  gh run list --repo "$repo" --commit "$head" --limit 100 --json status 2>/dev/null \
+    | jq -ce 'if type == "array" then . else error("not an array") end' 2>/dev/null \
+    || die "cannot list workflow runs for ${head} in ${repo}"
+}
+
 case "${1-}" in
+  runs) shift; cmd_runs "$@" ;;
   observe) shift; cmd_observe "$@" ;;
   decide) shift; cmd_decide "$@" ;;
   annotations) shift; cmd_annotations "$@" ;;
-  *) die "usage: pr-state.sh observe [--hints F] [--unrelated NAME]... | decide [PREV] | annotations OWNER/REPO" ;;
+  *) die "usage: pr-state.sh observe [--hints F] [--runs F] [--unrelated NAME]... | decide [PREV] | annotations OWNER/REPO | runs OWNER/REPO" ;;
 esac
