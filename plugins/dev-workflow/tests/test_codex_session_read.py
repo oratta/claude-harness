@@ -254,8 +254,26 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(json.loads(run.stdout)["uuid"], ident)
         self.assertEqual(self.owner(THREAD, "許容します").returncode, 1)
 
+    def test_owner_child_session_does_not_count_owner_input(self):
+        # issue #1848: 子を起動する入力がある rollout では、本人入力も主の発言と数えない
+        for launch in ("/develop #2 （エピック #1 の子。親ワークツリー /p から tmux で起動）",
+                       "$develop oratta/repo#2 （エピック #1 の子。返事を受けて起動し直し）"):
+            with self.subTest(launch=launch):
+                self.rows = self.rows[:1]
+                self.turn = 0
+                self.start(launch)
+                self.finish("了解")
+                self.start("許容の前提で進めてください")
+                self.finish("了解")
+                self.write()
+                run = self.owner(THREAD, "許容の前提")
+                self.assertEqual(run.returncode, 2, run.stdout)
+                self.assertIn("MATCHES=0", run.stdout)
+                self.assertNotIn("MATCH:", run.stdout)
+                self.assertEqual(self.owner("--locate", THREAD, "許容の前提").returncode, 2)
+
     def test_owner_locate_relay_and_excludes_non_owner_input(self):
-        self.start("/develop #2 （エピック #1 の子。許容します）")
+        self.start("/develop #2 許容します")
         self.finish(URL)
         ident, at = self.start("今回の変更を\n許容します")
         self.finish("了解")
