@@ -248,8 +248,8 @@ wt_comm_side_violations() {
 @test "skill: comm extraction strips a leading dash before taking the basename" {
   local lines
   lines=$(wt_skill_fn proc_comm)
-  [[ "$lines" == *'comm=${comm#-}'* ]]
-  [[ "$lines" == *'comm=${comm##*/}'* ]]
+  [[ "$lines" == *'comm=${comm#-}'* ]] || return 1
+  [[ "$lines" == *'comm=${comm##*/}'* ]] || return 1
 }
 
 @test "skill: ps -o comm= is called only inside proc_comm" {
