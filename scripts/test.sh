@@ -193,6 +193,8 @@ echo "----------------------------------------"
 #   2. TAP を出す bats-exec-suite が終わったのに bats 本体が RESIDUAL_GRACE 秒以内に
 #      終了しなければ「残留プロセスがパイプを握っている」と判定し、残留を表示して
 #      グループごと SIGKILL、非 0 で終える。
+#      例外は、残留が bats 本体の終了処理 `rm -rf <この実行の bats-run ディレクトリ>` だけのとき。
+#      ディスクが遅いと掃除が猶予を超えるので、RESIDUAL_CLEANUP_GRACE 秒まで余分に待つ（issue #2176）。
 #   3. bats が正常終了したあともグループに生き残りがあれば同様に失敗にする
 #      （fd を閉じていても teardown で回収し忘れた背景プロセスは欠陥）。
 #
@@ -202,6 +204,8 @@ echo "----------------------------------------"
 # （issue #320。取れないまま続けると全件実行を誤検知で SIGKILL してしまう）。
 #
 #   TEST_RESIDUAL_GRACE=<秒>   判定の猶予（6 桁までの非負整数。既定 15。テストからの短縮用）
+#   TEST_RESIDUAL_CLEANUP_GRACE=<秒>   bats 自身の掃除を上の猶予のあと余分に待つ上限
+#                              （6 桁までの非負整数。既定 120。テストからの短縮用）
 # ─────────────────────────────────────────────────────────────
 RESIDUAL_GRACE="${TEST_RESIDUAL_GRACE:-15}"
 # 比較できる非負整数以外は拒否する。[ -ge ] が比較エラーになると猶予超過が永遠に偽になり、
@@ -215,6 +219,16 @@ case "$RESIDUAL_GRACE" in
 esac
 if [ "${#RESIDUAL_GRACE}" -gt 6 ]; then
   echo "TEST_RESIDUAL_GRACE が大きすぎます（6 桁まで）: '$RESIDUAL_GRACE'" >&2
+  exit 1
+fi
+RESIDUAL_CLEANUP_GRACE="${TEST_RESIDUAL_CLEANUP_GRACE:-120}"
+case "$RESIDUAL_CLEANUP_GRACE" in
+  ""|*[!0-9]*)
+    echo "TEST_RESIDUAL_CLEANUP_GRACE は非負の整数（秒）で指定してください: '$RESIDUAL_CLEANUP_GRACE'" >&2
+    exit 1 ;;
+esac
+if [ "${#RESIDUAL_CLEANUP_GRACE}" -gt 6 ]; then
+  echo "TEST_RESIDUAL_CLEANUP_GRACE が大きすぎます（6 桁まで）: '$RESIDUAL_CLEANUP_GRACE'" >&2
   exit 1
 fi
 
@@ -271,6 +285,29 @@ residual_pids() { # <pgid>
     fi
     echo "$p"
   done
+}
+
+# pid が bats 本体の終了処理 `rm -rf <bats-run ディレクトリ>` か。親が bats 本体（libexec の bats）で
+# あることまで見る。テストが起動したものは、同じコマンド行でも親が bats-exec-test か孤児になる。
+is_bats_cleanup_rm() { # <pid>
+  # 末尾の空白は落とす（macOS の ps は、引数を書き換えたプロセスの行を空白で埋める）
+  rm_cmd=$(ps -ww -o command= -p "$1" 2>/dev/null | sed 's/ *$//')
+  case "$rm_cmd" in "rm -rf "*/bats-run-*) ;; *) return 1 ;; esac
+  case "${rm_cmd##*/bats-run-}" in ""|*[!A-Za-z0-9]*) return 1 ;; esac
+  rm_pp=$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')
+  is_bats_command "$(ps -ww -o command= -p "$rm_pp" 2>/dev/null)" || return 1
+  [ "$name" = bats ]
+}
+
+# いま待ってよいか: 残留が無い（掃除が終わり bats の終了を待つだけ）か、残留が全部 bats 自身の掃除。
+only_bats_cleanup_left() { # <pgid>
+  for q in $(residual_pids "$1"); do
+    is_bats_cleanup_rm "$q" && continue
+    # 列挙のあとに終わった pid は残留に数えない
+    kill -0 "$q" 2>/dev/null || continue
+    return 1
+  done
+  return 0
 }
 
 # residual_pids を「pid ppid 経過時間 コマンド」で表示する。
@@ -338,6 +375,7 @@ run_bats_guarded() {
 
   hang=0
   suite_gone_since=""
+  cleanup_seen=0
   while [ ! -s "$status_file" ]; do
     sleep 1
     if [ -z "$pgid" ] || pgrep -g "$pgid" -f bats-exec-suite >/dev/null 2>&1; then
@@ -347,6 +385,20 @@ run_bats_guarded() {
     now=$(date +%s)
     [ -n "$suite_gone_since" ] || suite_gone_since=$now
     if [ $((now - suite_gone_since)) -ge "$RESIDUAL_GRACE" ]; then
+      # 残留が bats 自身の掃除だけなら上限まで待つ。掃除を一度も見ていないのに残留が無い場合は待たない
+      if [ $((now - suite_gone_since)) -lt $((RESIDUAL_GRACE + RESIDUAL_CLEANUP_GRACE)) ] \
+        && only_bats_cleanup_left "$pgid"; then
+        if [ -n "$(residual_pids "$pgid")" ]; then
+          cleanup_seen=1
+          continue
+        fi
+        if [ "$cleanup_seen" -eq 1 ]; then
+          # 掃除は終わった。bats が exit code を書くまで通常の猶予だけ待つ
+          wait_status "$RESIDUAL_GRACE"
+          [ -s "$status_file" ] && break
+        fi
+      fi
+      [ -s "$status_file" ] && break
       hang=1
       break
     fi
