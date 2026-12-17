@@ -13892,3 +13892,30 @@ put_log() {
   [ "$(rec_get 11 stop)" = stopped ]
   [ "$(rec_get 11 dead.reason)" = "again" ]
 }
+
+@test "reply dead child: a failed process check does not hide a fresh log, so the revived child's dead mark is cleared" {
+  reply_ready term-a-11
+  dead_stubs
+  local f; f="$(rec_of 1122 11)"
+  jq '.status = "running" | .stop = "stopped" | .dead = {at: "2026-12-01T00:00:00Z", reason: "no process, no PR"}' "$f" > "$f.new"
+  mv "$f.new" "$f"
+  : > "$STUB_CFG/lsof_out"; echo 1 > "$STUB_CFG/lsof_exit"
+  put_log 11 10
+  run dispatch reply --as owner 400 11 'A で進めて'
+  [ "$output" = "sent 11" ]
+  [ "$(rec_get 11 dead)" = null ]
+}
+
+@test "reply dead child: a dead-marked child whose liveness is unknown gets the reply in its terminal and keeps the mark" {
+  reply_ready term-a-11
+  dead_stubs
+  local f; f="$(rec_of 1122 11)"
+  jq '.status = "running" | .stop = "stopped" | .dead = {at: "2026-12-01T00:00:00Z", reason: "no process, no PR"}' "$f" > "$f.new"
+  mv "$f.new" "$f"
+  echo 1 > "$STUB_CFG/lsof_exit"
+  put_log 11 99999
+  run dispatch reply --as owner 400 11 'A で進めて'
+  [ "$output" = "sent 11" ]
+  [ "$(rec_get 11 stop)" = stopped ]
+  [ "$(rec_get 11 dead.reason)" = "no process, no PR" ]
+}

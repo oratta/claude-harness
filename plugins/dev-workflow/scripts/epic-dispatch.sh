@@ -1222,36 +1222,51 @@ ${OV_DIFF[i]}")"
 # lsof が非 0 で終われば出力が部分的でも unknown。会話ログの活動時刻は保存された子 CLI で読み分け（Codex は record_log_json、
 # Claude は last_activity）、時刻が取れなければ unknown。<記録の JSON> <記録のパス>
 dead_child_check() {
-  local rec="$1" rf="$2" wt branch repo out idle now act prs log
+  # 生きている根拠が 1 つでもあれば alive。根拠が無く、要る確認（プロセス・ペイン・ログ・PR）のどれかに失敗していれば unknown。
+  # 全部確かめられて根拠が無いときだけ dead。1 つの確認の失敗や空の結果で打ち切らず、残りの根拠も見る。
+  local rec="$1" rf="$2" wt branch repo out idle now act prs log cli fail=0
   dc_state=unknown dc_pr=0 dc_reason=""
   wt="$(printf '%s' "$rec" | jq -r '.worktree // empty')"
   [ -n "$wt" ] && [ -d "$wt" ] || return 0
-  command -v lsof >/dev/null 2>&1 || return 0
-  out="$(lsof -a -d cwd -F n 2>/dev/null)" || return 0
-  [ -n "$out" ] || return 0
-  if printf '%s\n' "$out" | awk -v w="$wt" 'substr($0,1,1)=="n" { p=substr($0,2); if (p==w || index(p, w "/")==1) f=1 } END { exit f?0:1 }'; then
-    dc_state=alive; return 0
-  fi
-  if command -v tmux >/dev/null 2>&1 && out="$(tmux list-panes -a -F '#{pane_current_path}' 2>/dev/null)"; then
-    if printf '%s\n' "$out" | awk -v w="$wt" '$0==w || index($0, w "/")==1 { f=1 } END { exit f?0:1 }'; then
+  if command -v lsof >/dev/null 2>&1 && out="$(lsof -a -d cwd -F n 2>/dev/null)" && [ -n "$out" ]; then
+    if printf '%s\n' "$out" | awk -v w="$wt" 'substr($0,1,1)=="n" { p=substr($0,2); if (p==w || index(p, w "/")==1) f=1 } END { exit f?0:1 }'; then
       dc_state=alive; return 0
+    fi
+  else
+    fail=1
+  fi
+  if command -v tmux >/dev/null 2>&1; then
+    if out="$(tmux list-panes -a -F '#{pane_current_path}' 2>/dev/null)"; then
+      if printf '%s\n' "$out" | awk -v w="$wt" '$0==w || index($0, w "/")==1 { f=1 } END { exit f?0:1 }'; then
+        dc_state=alive; return 0
+      fi
+    elif tmux list-sessions >/dev/null 2>&1; then
+      fail=1
     fi
   fi
   idle="${EPIC_DISPATCH_DONE_IDLE_SEC:-1800}"; is_num "$idle" || idle=1800
-  if [ "$(es_child_cli "$rf")" = codex ]; then
-    log="$(record_log_json "$rf")" || return 0
-    act="$(jq -er '.last_activity_epoch | select(. != null) | floor' <<< "$log" 2>/dev/null)" || return 0
+  cli="$(es_child_cli "$rf" 2>/dev/null)" || cli=""
+  act=""
+  case "$cli" in
+    codex)
+      if log="$(record_log_json "$rf")"; then
+        act="$(jq -er '.last_activity_epoch | select(. != null) | floor' <<< "$log" 2>/dev/null)" || act=""
+      fi ;;
+    claude)
+      act="$(last_activity "$(transcript_dir "$wt")")" || act=""
+      act="${act%% *}" ;;
+  esac
+  if is_num "$act"; then
+    now="$(date +%s)"
+    if [ $(( now - act )) -lt "$idle" ]; then dc_state=alive; return 0; fi
   else
-    act="$(last_activity "$(transcript_dir "$wt")")" || return 0
-    act="${act%% *}"
+    fail=1
   fi
-  is_num "$act" || return 0
-  now="$(date +%s)"
-  if [ $(( now - act )) -lt "$idle" ]; then dc_state=alive; return 0; fi
   branch="$(printf '%s' "$rec" | jq -r '.branch // empty')"; repo="$(printf '%s' "$rec" | jq -r '.repo // empty')"
-  prs="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" || return 0
+  prs="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" || { dc_pr=0; return 0; }
   dc_pr="$(printf '%s' "$prs" | jq -r --arg b "$branch" '[.[]? | select(.headRefName == $b)] | if length > 0 then "1:\(.[0].number)" else "0" end' 2>/dev/null)" \
     && [ -n "$dc_pr" ] || { dc_pr=0; return 0; }
+  [ "$fail" = 0 ] || return 0
   dc_state=dead
   if [ "${dc_pr%%:*}" = 1 ]; then dc_reason="no process, open PR"; else dc_reason="no process, no PR"; fi
 }
@@ -1646,12 +1661,18 @@ deliver_reply() {
   # 送る前の止まりの組（stop_turn・stop_uuid）を控え、送信後はそれが同じときだけ印を外す（送信中の新しい止まりを消さない）
   # 死亡印（dead）と止まりの組は、生存確認より前に同じ 1 回の読み取りから控える（確認中に書き換わった値を拾わない）
   local revived=0 revived_turn="" dead_snap=""
+  # 死亡印の有無を読めなければ、起動し直さず今の端末への経路で送る。死亡印があって生死を決めきれない（unknown）ときも、
+  # 今の端末を閉じずにそこへ送り、印は外さない（起動し直すのは全部確かめて dead のときだけ）
   dead_snap="$(es_read "$rec" 2>/dev/null)" || dead_snap=""
-  if [ -n "$dead_snap" ] && printf '%s' "$dead_snap" | jq -e '.dead != null' >/dev/null 2>&1; then
+  if [ -z "$dead_snap" ] || ! printf '%s' "$dead_snap" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    relaunch=0
+  elif printf '%s' "$dead_snap" | jq -e '.dead != null' >/dev/null 2>&1; then
     revived_turn="$(printf '%s' "$dead_snap" | jq -c '{dead: .dead, turn: [.stop_turn, (.stop_uuid // "")]}')" || revived_turn=""
     dead_child_check "$dead_snap" "$rec"
     if [ "$dc_state" = alive ] && [ -n "$revived_turn" ]; then
       revived=1 && relaunch=0
+    elif [ "$dc_state" != dead ]; then
+      relaunch=0
     fi
   fi
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
