@@ -334,3 +334,34 @@ row() { grep -E "^#$1 " <<<"$output"; }
   printf '%s\n' "$line" | grep -qF '処理を終えたら' || return 1
   printf '%s\n' "$line" | grep -qF '全体の状況' || return 1
 }
+
+# #1952: macOS の /bin/bash（3.2）は連想配列を持たない。CI の bash 4 以降では stderr に出ないので宣言も見る
+@test "runs on /bin/bash without associative arrays and prints nothing on stderr" {
+  ! grep -qE '(declare|local|typeset) +-[a-zA-Z]*A' "$SCRIPT" || return 1
+  issue 7 open; issue 8 open; issue 9 open
+  run --separate-stderr /bin/bash "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$(grep -cE '^#(7|8|9) ' <<<"$output")" -eq 3 ]
+}
+
+# #1952: 番号を配列の添字にすると、先頭の 0 が八進数として読まれる
+@test "a child number with a leading zero does not cut the list short" {
+  issue 1 open '- [ ] 子 #7 #08 #9'
+  issue 7 open; issue 08 open; issue 9 open
+  run /bin/bash "$SCRIPT" 1
+  [ -n "$(row 7)" ]
+  [ -n "$(row 08)" ]
+  [ -n "$(row 9)" ]
+  [[ "$output" != *"value too great for base"* ]] || return 1
+}
+
+@test "an unreadable record numbered 010 does not mark child 8 as unknown" {
+  issue 8 open
+  issue 1 open '- [ ] 子 #8'
+  echo '{broken' > "$EPIC_STATE_ROOT/o.r-1/o.r-010.json"
+  run /bin/bash "$SCRIPT" 1
+  [ "$status" -eq 2 ]
+  [[ "$(row 8)" == *"作業中"* ]] || return 1
+  [[ "$(row 010)" == *"読めない記録"* ]] || return 1
+}
