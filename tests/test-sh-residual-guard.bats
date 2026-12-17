@@ -263,7 +263,7 @@ BATS
 @test "a cleanup of the bats run directory that exceeds the limit still fails test.sh and is reported" {
   require_process_listing
   stub_slow_bats_cleanup 1234
-  export TEST_RESIDUAL_CLEANUP_GRACE=3
+  export TEST_RESIDUAL_CLEANUP_GRACE=12
   write_inner_suite passing <<'BATS'
 @@TEST "passes" {
   true
@@ -278,6 +278,8 @@ BATS
   [[ "$output" == *"握ったまま残っています"* ]] || return 1
   [[ "$output" == *"rm -rf "*"/bats-run-"* ]] || return 1
   [[ "$output" == *"bats: 失敗あり"* ]] || return 1
+  # 通常の猶予（2 秒）では止めず、追加の猶予（12 秒）の期限まで待ってから失敗にしている
+  [ $((SECONDS - started)) -ge 14 ]
   [ $((SECONDS - started)) -lt 120 ]
   sleep 1
   ! tracked_alive || return 1
@@ -302,4 +304,47 @@ BATS
   [ $((SECONDS - started)) -lt 120 ]
   sleep 1
   ! tracked_alive || return 1
+}
+
+# 猶予秒の先頭のゼロを 8 進数として読まない（08 は算術展開で異常終了する）
+@test "a cleanup grace with a leading zero is read as decimal" {
+  require_process_listing
+  stub_slow_bats_cleanup 6
+  export TEST_RESIDUAL_CLEANUP_GRACE=08
+  INNER_GRACE=02
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"
+  [ -s "$RESIDUAL_TEST_PIDS" ]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
+}
+
+# テストが起こした別の bats の掃除は、この実行の bats の掃除ではないので待たない
+@test "a cleanup rm of another bats left running by a test fails without the cleanup wait" {
+  require_process_listing
+  stub_slow_bats_cleanup 40
+  export TEST_RESIDUAL_CLEANUP_GRACE=600
+  export NESTED_SUITE="${BATS_TEST_TMPDIR}/nested.bats"
+  printf '@%s "nested passes" {\n  true\n}\n' test >"$NESTED_SUITE"
+  write_inner_suite nesting <<'BATS'
+@@TEST "leaves another bats running" {
+  (
+    p=$BATS_SAVED_PATH
+    for v in $(compgen -e | grep '^BATS_'); do unset "$v"; done
+    PATH=$p exec bats "$NESTED_SUITE"
+  ) >/dev/null 2>&1 &
+  echo $! >>"$RESIDUAL_TEST_PIDS"
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ok 1 leaves another bats running"* ]] || return 1
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf "*"/bats-run-"* ]] || return 1
 }
