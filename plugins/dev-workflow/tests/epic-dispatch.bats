@@ -13863,3 +13863,18 @@ put_log() {
   [ "$(rec_get 11 stop)" = stopped ]
   [ "$(rec_get 11 dead.reason)" = "no process, no PR" ]
 }
+
+@test "reply dead child: a new stop written while sending to a revived child keeps its stop mark" {
+  reply_ready term-a-11
+  dead_stubs
+  local f; f="$(rec_of 1122 11)"
+  jq '.status = "running" | .stop = "stopped" | .stop_uuid = "u1" | .dead = {at: "2026-12-01T00:00:00Z", reason: "no process, no PR"}' "$f" > "$f.new"
+  mv "$f.new" "$f"
+  printf 'p1\nfcwd\nn%s\n' "$BATS_TEST_TMPDIR/work/issue-11" > "$STUB_CFG/lsof_out"
+  printf 'jq %s %s > %s.new && mv %s.new %s\n' "'.stop_uuid = \"u2\"'" "$f" "$f" "$f" "$f" > "$STUB_CFG/hook_send_term-a-11"
+  run dispatch reply --as owner 400 11 'A で進めて'
+  [ "$output" = "sent 11" ]
+  [ "$(rec_get 11 stop)" = stopped ]
+  [ "$(rec_get 11 stop_uuid)" = u2 ]
+  [ "$(rec_get 11 dead.reason)" = "no process, no PR" ]
+}

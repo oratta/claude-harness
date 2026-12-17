@@ -1642,10 +1642,14 @@ deliver_reply() {
   esac
   # 死亡印を付けた子（#2167）が再び動いていれば、送る直前に確かめ直し、起動し直さず今の端末へ送る。
   # 送れたら（生きていることと送信の成功で再開を確かめたとして）排他の中で死亡印と対応する止まった印を外し、枠と重なりの集計に戻す
-  local revived=0
+  # closed_notify は上書きしない（wait --resolve は受領した組を渡し、止まりが変わった子を not-stopped で飛ばす）。
+  # 送る前の止まりの組（stop_turn・stop_uuid）を控え、送信後はそれが同じときだけ印を外す（送信中の新しい止まりを消さない）
+  local revived=0 revived_turn=""
   if es_read "$rec" 2>/dev/null | jq -e '.dead != null' >/dev/null 2>&1; then
     dead_child_check "$(es_read "$rec")" "$rec"
-    if [ "$dc_state" = alive ]; then revived=1; relaunch=0; closed_notify=1; fi
+    if [ "$dc_state" = alive ]; then
+      revived_turn="$(es_read "$rec" | jq -c '[.stop_turn, (.stop_uuid // "")]')" && revived=1 && relaunch=0
+    fi
   fi
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
   # stop_turn の無い旧記録と --as owner は今までどおり。
@@ -1735,7 +1739,7 @@ deliver_reply() {
   case "$res" in
     sent)
       if [ "$revived" = 1 ]; then
-        es_modify "$rec" 'if .dead != null and (.stop == "stopped" or .stop == "stopped-seen") then del(.dead) | .stop = "" else empty end' >/dev/null \
+        es_modify "$rec" 'if .dead != null and (.stop == "stopped" or .stop == "stopped-seen") and ([.stop_turn, (.stop_uuid // "")] == $prev) then del(.dead) | .stop = "" else empty end' --argjson prev "$revived_turn" >/dev/null \
           || echo "could not clear the dead mark of $(child_label "$n"): $rec" >&2
       fi
       echo "sent $n"; return 0 ;;
