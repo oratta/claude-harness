@@ -839,9 +839,9 @@ develop の手順書は次を規定しなければならない（MUST）。子�
 - **THEN** stdout は `failed 11` と `skipped 11` の2行、`orca worktree create` は子 11 について 1 回だけ呼ばれ、`failed` が 1 件あるため exit code は 1
 
 ### Requirement: G が passed を返したら本体が CI を見張る
-`skills/develop/SKILL.md` の (4) の Status 表は passed の行で `references/gate-result.md#passed` を必読にする。`references/gate-result.md` の passed の節は、G が `passed` を return したあと、本体が `plugins/dev-workflow/references/ci-watch.md` の手順で CI の見張りを始めることを書かなければならない（MUST）。G の `passed` の return に `issue で承認済み:` の行があれば、本体は見張りを始める前に、主へその行（宣言コメントの URL・当たった分類・引用した issue の文）を 1 回伝えなければならない（MUST。pr-review-gate 手順 5 の事後報告。auto-merge 配備リポではマージまで主との会話が起きないため、本体の手順に置かないと報告が起きない）。見張りの一手が `fix` のときは、本体が W に直させる（MUST）。担当と段の分岐は `references/light-path.md` の「CI 見張りの fix からの戻し方」に定め、`references/gate-result.md` の passed の節と共有 reference の直し方から参照できなければならない（MUST）。軽い通し方（記録先の最新の仕様化判断に `通し方: 軽い` の行がある PR）では、本体が同じ worktree に W を `段: spec` で新しく起こし、PR・記録先・`fix` の観測（`ci-fail` または `conflict` と失敗したチェック・run などの修正材料）を渡す（SHALL）。起動指示には `plugins/dev-workflow/references/ci-watch.md`「7. 直し方」に従うこと（最初の push の前に手順 3 の passed 解除・Draft 化・pending 付与）と、`ci-fail` の関係確認を仕様化判断の再投稿より先に行うことを含める（SHALL）。存在しない W の再開や本体による直接修正をしてはならない（MUST NOT）。新しい W は、`ci-fail` では仕様化判断の手順に入る前に共有手順「7. 直し方」手順 2 の失敗ログと PR 差分の関係確認を行い、同文書「5. `--unrelated` を渡す基準」で差分と無関係と判断できた場合は、仕様化判断を投稿し直さず、artifact 作成・修正・push をせずにチェック名と根拠を本体へ返さなければならない（MUST）。この場合は最新の `通し方: 軽い` の判断を保持し、passed 解除・Draft 化・pending 付与にも進まず、本体が同じ PR・同じ状態ファイルで既存の `next --unrelated <チェック名> --after-fix` を 1 回だけ実行してその一手に従う（SHALL）。関係がある場合、または無関係と判断できない場合は、この確認のあと、実装前に同じ記録先へ `通し方:` の行の無い仕様化判断を投稿し直す（SHALL。「する」か「しない」かは W が決め直す）。`conflict` はこの無関係返却の対象とせず、従来どおり判断を投稿し直す（SHALL）。修正に進む場合、以後は通常の通し方で、仕様化するなら artifact 一式と R1 の APPROVE を経て実装し、どちらの判断でもテストを書き、修正を同じ PR に積む（SHALL）。同じ記録先へ `通し方: 軽い` を投稿し直してはならない（MUST NOT）。通常経路で既存 W がある場合（軽い通し方から既に通常へ戻った PR を含む）は、W を `段: implement` で再開し、再開か手渡しかは `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」に従う（SHALL）。この場合は CI 見張りの `fix` だけを理由に `段: spec` へ戻したり仕様化判断を投稿し直したりしない（SHALL）。軽い通し方から戻した W の仕様化途中の push では見張りに戻らず、通常経路の (1) → R1（仕様化する場合）→ (3a) → (3b) を進め、(3b) の return を受けてから `wait` → `next` に戻る（SHALL）。通常経路の既存 W が push したら本体が passed を外したまま同じ状態ファイルで `wait` → `next` を続け（CI のやり直し・再度の直しもここで処理する）、`ready` になってから前提確認と重さ判定の G を新しく起こしてゲートを取り直させ、G が再び `passed` を返したら見張りの続き（reference の「`ready` を受けたあと」）に進むこと、合格するまでマージ待ち・マージ依頼に進まないことを書く（MUST）。見張りの中身は reference を参照し、SKILL.md に言い換えて再掲してはならない（MUST NOT）。
+`skills/develop/SKILL.md` の (4) の Status 表は passed の行で `references/gate-result.md#passed` を必読にする。`references/gate-result.md` の passed の節は、G が `passed` を return したあと、本体が `plugins/dev-workflow/references/ci-watch.md` の手順で CI の見張りを始めることを書かなければならない（MUST）。G の `passed` の return に `issue で承認済み:` の行があれば、本体は見張りを始める前に、主へその行（宣言コメントの URL・当たった分類・引用した issue の文）を 1 回伝えなければならない（MUST。pr-review-gate 手順 5 の事後報告。auto-merge 配備リポではマージまで主との会話が起きないため、本体の手順に置かないと報告が起きない）。見張りの一手が `fix` のときは、本体が W に直させる（MUST）。担当と段の分岐は `references/light-path.md` の「CI 見張りの fix からの戻し方」に定め、`references/gate-result.md` の passed の節と共有 reference の直し方から参照できなければならない（MUST）。軽い通し方（記録先の最新の仕様化判断に `通し方: 軽い` の行がある PR）では、本体が同じ worktree に W を `段: spec` で新しく起こし、PR・記録先・`fix` の観測（`ci-fail` または `conflict` と失敗したチェック・run などの修正材料）を渡す（SHALL）。起動指示には `plugins/dev-workflow/references/ci-watch.md`「7. 直し方」に従うこと（最初の push の前に手順 3 の passed 解除・Draft 化・pending 付与）と、`ci-fail` の関係確認を仕様化判断の再投稿より先に行うことを含める（SHALL）。存在しない W の再開や本体による直接修正をしてはならない（MUST NOT）。新しい W は、`ci-fail` では仕様化判断の手順に入る前に共有手順「7. 直し方」手順 2 の失敗ログと PR 差分の関係確認を行い、`cause` が `real` の落ちたチェックのすべてが同文書「5. `--unrelated` を渡す基準」の 2 条件を満たし、差分と無関係と判断できた場合だけ、仕様化判断を投稿し直さず、artifact 作成・修正・push をせずに該当するすべてのチェック名と根拠を本体へ返さなければならない（MUST）。この場合は最新の `通し方: 軽い` の判断を保持し、passed 解除・Draft 化・pending 付与にも進まず、本体が同じ PR・同じ状態ファイルで返されたチェック名ごとに `--unrelated` を並べた既存の `next --unrelated <チェック名>... --after-fix` を 1 回だけ実行してその一手に従う（SHALL）。関係がある、または無関係と判断できないチェックが 1 つでもあれば、ほかのチェックが無関係でも返さず、この確認のあと、実装前に同じ記録先へ `通し方:` の行の無い仕様化判断を投稿し直す（SHALL。「する」か「しない」かは W が決め直す）。`conflict` はこの無関係返却の対象とせず、従来どおり判断を投稿し直す（SHALL）。修正に進む場合、以後は通常の通し方で、仕様化するなら artifact 一式と R1 の APPROVE を経て実装し、どちらの判断でもテストを書き、修正を同じ PR に積む（SHALL）。同じ記録先へ `通し方: 軽い` を投稿し直してはならない（MUST NOT）。通常経路で既存 W がある場合（軽い通し方から既に通常へ戻った PR を含む）は、W を `段: implement` で再開し、再開か手渡しかは `references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」に従う（SHALL）。この場合は CI 見張りの `fix` だけを理由に `段: spec` へ戻したり仕様化判断を投稿し直したりしない（SHALL）。軽い通し方から戻した W の仕様化途中の push では見張りに戻らず、通常経路の (1) → R1（仕様化する場合）→ (3a) → (3b) を進め、(3b) の return を受けてから `wait` → `next` に戻る（SHALL）。通常経路の既存 W が push したら本体が passed を外したまま同じ状態ファイルで `wait` → `next` を続け（CI のやり直し・再度の直しもここで処理する）、`ready` になってから前提確認と重さ判定の G を新しく起こしてゲートを取り直させ、G が再び `passed` を返したら見張りの続き（reference の「`ready` を受けたあと」）に進むこと、合格するまでマージ待ち・マージ依頼に進まないことを書く（MUST）。見張りの中身は reference を参照し、SKILL.md に言い換えて再掲してはならない（MUST NOT）。
 
-**復帰判定の守備範囲**: 入力は CI 見張りが返した `fix` の観測（`ci-fail` / `conflict`、チェック・run など）、記録先（issue または Draft PR）の最新の仕様化判断、本体が把握している W の有無と再開・手渡しの可否である。この判定は、存在しない W の再開、本体による直接修正、軽い判断を残したままの implement 起動、古い判断に基づく通常復帰後の spec 再起動を拾うために、担当・起動段・判断記録の接続を定める。CI 失敗と PR 差分の因果関係まで保証するものではなく、見張りが `fix` と判定した失敗のうち `cause` が `real` の落ちたチェックの全部を W がログ確認後に差分と無関係と判断したときだけ、修正・push せず該当するチェック名をすべて本体へ返し、共有手順の `next --unrelated <チェック名>... --after-fix` に進むことを許す。軽い通し方から起きた新しい W では、この関係確認は通常判断の再投稿より前に行い、無関係と判明した失敗では最新判断だけを通常化してはならない（MUST NOT）。完了条件は上記の接続を手順と関係テストで確認することであり、観測や W の判断に残る穴をすべて塞ぎ切ることを完了条件にしてはならない（MUST NOT）。
+**復帰判定の守備範囲**: 入力は CI 見張りが返した `fix` の観測（`ci-fail` / `conflict`、チェック・run など）、記録先（issue または Draft PR）の最新の仕様化判断、本体が把握している W の有無と再開・手渡しの可否である。この判定は、存在しない W の再開、本体による直接修正、軽い判断を残したままの implement 起動、古い判断に基づく通常復帰後の spec 再起動を拾うために、担当・起動段・判断記録の接続を定める。CI 失敗と PR 差分の因果関係まで保証するものではなく、見張りが `fix` と判定した失敗のうち `cause` が `real` の落ちたチェックの全部を W がログ確認後に差分と無関係と判断したときだけ、修正・push せず該当するチェック名をすべて本体へ返し、共有手順の `next --unrelated <チェック名>... --after-fix` に進むことを許す。軽い通し方から起きた新しい W では、この関係確認は通常判断の再投稿より前に行い、全部が無関係と判明したときは最新判断だけを通常化してはならない（MUST NOT）。完了条件は上記の接続を手順と関係テストで確認することであり、観測や W の判断に残る穴をすべて塞ぎ切ることを完了条件にしてはならない（MUST NOT）。
 
 G の指示書 `skills/develop/references/roles/gate-runner.md` は、G が CI の見張りを始めずに `passed` を return することを書かなければならない（MUST）。unmanned モードは (4) を回さないので、この見張りの対象外とする。
 
@@ -859,7 +859,7 @@ G の指示書 `skills/develop/references/roles/gate-runner.md` は、G が CI �
 
 #### Scenario: 軽い通し方の passed 後に CI 失敗の fix を受ける
 - **WHEN** W 未起動で、記録先の最新の仕様化判断に `通し方: 軽い` の行がある PR に対して、CI 見張りが `ci-fail` による `fix` を返す
-- **THEN** 本体は同じ worktree に新しい W を `段: spec` で起こし、PR・記録先・失敗したチェックと run を含む観測を渡す。本体は自分で直さず、W は仕様化判断の手順に入る前に共有手順で失敗ログと PR 差分の関係を確かめる。関係がある、または無関係と判断できない場合は、確認のあと実装前に `通し方:` の無い仕様化判断を同じ記録先へ投稿し直す
+- **THEN** 本体は同じ worktree に新しい W を `段: spec` で起こし、PR・記録先・失敗したチェックと run を含む観測を渡す。本体は自分で直さず、W は仕様化判断の手順に入る前に共有手順で失敗ログと PR 差分の関係を確かめる。関係がある、または無関係と判断できないチェックが 1 つでもあれば、確認のあと実装前に `通し方:` の無い仕様化判断を同じ記録先へ投稿し直す
 
 #### Scenario: 軽い通し方の passed 後に競合の fix を受ける
 - **WHEN** 同じ軽い通し方の PR に対して、CI 見張りが `conflict` による `fix` を返す
@@ -899,7 +899,7 @@ G の指示書 `skills/develop/references/roles/gate-runner.md` は、G が CI �
 
 #### Scenario: spec 段の一般手順より先に CI 失敗の関係を確認する
 - **WHEN** 軽い通し方の CI fix から新しい W を起こす指示と `roles/worker/spec.md` を読む
-- **THEN** light-path.md の復帰手順へ接続し、`ci-fail` の関係確認を仕様化判断の投稿より先に行い、無関係なら判断記録の手順へ入らず返すことが一意に定まる
+- **THEN** light-path.md の復帰手順へ接続し、`ci-fail` の関係確認を仕様化判断の投稿より先に行い、`cause` が `real` の落ちたチェックの全部が無関係のときだけ、判断記録の手順へ入らず返すことが一意に定まる
 
 ### Requirement: G は段ごとに要るファイルだけを読む
 
@@ -5473,7 +5473,7 @@ develop の手順書（`skills/develop` 配下）に `orca` のサブコマン�
 
 develop の本体は、通常経路で CI 見張りを始める前と修正後の待ちへ戻る前に、PR コメントへ `引き継ぎ: CI 見張りの修正担当` を 1 行目とする最新の引き継ぎを残さなければならない（MUST）。書式と作成手順は `references/handover.md` に置き、共有 ci-watch.md から参照する（SHALL）。情報は記録先、対象 PR/HEAD/ブランチ/worktree、前任 W の直近 return と手渡し可否の根拠、実行モード・実行先、周回、PR トークン上限を含む（SHALL）。手渡し許可は decision-criteria.md の既存の二条件に従い、確認できない場合は不可と記録する（MUST）。
 
-共有 ci-watch.md の開始手順は、7 冒頭の CI 用引き継ぎへ参照を持たなければならない（MUST）。handover.md の「修正後の待ちへ戻る前」は、今回の W が無関係と判断して push せず工程完了を返した後の `next --unrelated` 前も含むと明記する（MUST）。
+共有 ci-watch.md の開始手順は、7 冒頭の CI 用引き継ぎへ参照を持たなければならない（MUST）。handover.md の「修正後の待ちへ戻る前」は、今回の W が `cause` が `real` の落ちたチェックのすべてを無関係だと判断し、push せず工程完了を返した後の `next --unrelated` 前も含むと明記する（MUST）。
 
 #### Scenario: 通常経路の見張りを始める
 - **WHEN** 通常経路の G が passed を返し、本体が初めて CI の待ちを起動する
@@ -5492,7 +5492,7 @@ develop の本体は、通常経路で CI 見張りを始める前と修正後�
 - **THEN** 7 冒頭の CI 用引き継ぎへの参照があり、その先で handover.md の記録手順を読める。開始前の記録を見落とさずに CI の待ちへ進める
 
 #### Scenario: 無関係返却後に push せず同じ見張りを続ける
-- **WHEN** 今回起動／再開した W が CI 失敗を PR 差分と無関係と判断し、push せず `工程完了: <工程名>` を返して、本体が `next --unrelated <チェック名> --after-fix` に進む
+- **WHEN** 今回起動／再開した W が `cause` が `real` の落ちたチェックのすべてを PR 差分と無関係だと判断し、push せず該当するチェック名をすべて添えて `工程完了: <工程名>` を返して、本体が返されたチェック名ごとに `--unrelated` を並べた `next --unrelated <チェック名>... --after-fix` に進む
 - **THEN** 本体は next の前に、今回の工程完了と成果・編集ファイル・commit SHA を根拠とする新しい手渡し可の CI 用引き継ぎを投稿する。HEAD が変わらなくても前回の完了は流用しない。同じ PR・状態ファイルを使い、開始／終了や修正回数をリセットしない
 
 #### Scenario: 無関係との続行指示だけでは再許可しない
