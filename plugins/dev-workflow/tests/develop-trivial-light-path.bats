@@ -125,6 +125,12 @@ light_ci_worker() {
     printf '%s\n' "$step" | grep -qF "$phrase"
   done
 }
+@test "ci fix: main specs and callers state the all-checks condition" {
+  for f in openspec/specs/dev-workflow-develop/spec.md openspec/specs/dev-workflow-ci-watch/spec.md plugins/dev-workflow/commands/ci-watch.md plugins/dev-workflow/skills/develop/references/roles/worker/spec.md; do
+    grep -qF '`cause` が `real` の落ちたチェックの' "$BATS_TEST_DIRNAME/../../../$f"
+  done
+  grep -qF '0 件のとき' "$PLUGIN_DIR/references/ci-watch.md"
+}
 @test "ci fix: spec entry exits unrelated branch before general decision recording" {
   spec="$PLUGIN_DIR/skills/develop/references/roles/worker/spec.md"
   entry="$(sed '/^## 仕様化判断（opsx /,$d' "$spec")"
