@@ -9,7 +9,8 @@
 #
 # 分野の切り方（追跡されたファイル git ls-files だけで決める）:
 #   - 最上位のディレクトリのうち、直下の 2 つ以上のディレクトリが目印のファイル（下の MANIFESTS）を持つものがあれば
-#     複数パッケージの形で、目印を持つディレクトリだけが分野。無ければ追跡されたファイルを持つ最上位のディレクトリが分野
+#     複数パッケージの形で、目印を持つディレクトリだけが分野。無ければソースのファイル（下の SOURCE_EXTS の拡張子）を持つ最上位のディレクトリが分野
+#   - 目印の無い形では、ソースの拡張子のファイルを 1 つも持たないディレクトリ（画像だけの public・md だけの作業メモなど）は分野にしない
 #   - どちらの形でも、名前が . で始まるもの・テスト・文書・設定・外部や生成物（下の EXCLUDED。大文字小文字を区別しない）は除く
 #   - 分野の名前はディレクトリの名前。重なったらパスの / を - にした名前。並びは名前のバイト順
 # 仕様書の名前: --name は機能の名前を出さない。機能の名前は作業役が目次を読んで決める（worker/finish.md）
@@ -18,7 +19,7 @@
 #   - 想定する入力: develop を使うリポジトリの追跡されたファイルの一覧と、--name に W が渡す入口のファイルのパス
 #   - 拾いたい誤り: テスト・文書・設定のディレクトリが分野になること、既存のファイルを書き換えること、
 #     同じ状態から違う目次ができること
-#   - 通ることを許す入力: 目印の一覧に無い区切り（BUILD.bazel・project.json など）のパッケージ（最上位ディレクトリの形として切る）、
+#   - 通ることを許す入力: ソースの拡張子の一覧に無い言語だけのディレクトリが分野から落ちること、目印の一覧に無い区切り（BUILD.bazel・project.json など）のパッケージ（最上位ディレクトリの形として切る）、
 #     2 段より深い入れ子のパッケージ、除外の一覧に無い生成物のディレクトリ（分野になる）、最上位ディレクトリの形の
 #     リポジトリに 2 つ目の目印付きパッケージが足されて振り分けが変わり、既存の分野の --name が終了コード 1 になること、
 #     機能の名前を決めないので並列の PR が同じ機能に別の名前の紙を作ること（同じ入口の検査と R1・G が見る）
@@ -42,12 +43,20 @@ if [ "$mode" = setup ] && [ -e "$root/specs/index.md" ]; then
 fi
 
 git -C "$root" ls-files -z | python3 -c '
-import sys
+import os, sys
 mode, root, entry = sys.argv[1], sys.argv[2], sys.argv[3]
 MANIFESTS = [".claude-plugin/plugin.json", "package.json", "pyproject.toml", "setup.py", "Cargo.toml", "go.mod",
              "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "Gemfile", "mix.exs", "Package.swift", "deno.json"]
 EXCLUDED = {"test", "tests", "__tests__", "spec", "specs", "e2e", "doc", "docs", "documentation", "openspec",
             "config", "configs", "conf", "node_modules", "vendor", "dist", "build", "target", "out", "coverage"}
+
+SOURCE_EXTS = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte", ".astro",
+               ".sh", ".bash", ".zsh", ".go", ".rs", ".java", ".kt", ".kts", ".scala", ".swift", ".m", ".mm",
+               ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".cs", ".rb", ".php", ".ex", ".exs", ".erl",
+               ".hs", ".ml", ".clj", ".lua", ".pl", ".dart", ".r", ".jl", ".zig", ".sql"}
+
+def has_source(top):
+    return any(p.startswith(top + "/") and os.path.splitext(p)[1].lower() in SOURCE_EXTS for p in files)
 
 def excluded(name):
     return name.startswith(".") or name.lower() in EXCLUDED
@@ -63,7 +72,7 @@ for t in tops:
     if len(pk) >= 2:
         dirs += [t + "/" + s + "/" for s in pk]
 if not dirs:
-    dirs = [t + "/" for t in tops if not excluded(t)]
+    dirs = [t + "/" for t in tops if not excluded(t) and has_source(t)]
 base = [d.rstrip("/").rsplit("/", 1)[-1] for d in dirs]
 areas = sorted(((b if base.count(b) == 1 else d.rstrip("/").replace("/", "-")), d) for b, d in zip(base, dirs))
 areas.sort(key=lambda a: a[0].encode("utf-8"))
