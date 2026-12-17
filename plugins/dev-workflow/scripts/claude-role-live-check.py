@@ -112,21 +112,20 @@ def registered_log(records):
         return None
 
 
-def signalled(row):
-    """The route ended because of its signal, not because a timeout fired first."""
-    if row['route'] == 'cli-kill':
-        return row['result'].get('cli_exit_code') == -signal.SIGKILL
-    return row['result'].get('termination_reason') == 'signal'
+# Allowlist: a route passes only when it ended for its own reason. A launcher timeout also
+# exits 2 and may SIGKILL the CLI during cleanup, so exit codes alone cannot tell them apart.
+ROUTE_REASONS = {'normal': 'normal', 'max-turns': 'max_turns', 'cli-kill': 'cli_error',
+                 'INT': 'signal', 'TERM': 'signal'}
 
 
 def lifecycle_passed(results):
     return all(r['exit_code'] == (0 if r['route'] == 'normal' else 2) and
+               r['result'].get('termination_reason') == ROUTE_REASONS[r['route']] and
+               (r['route'] != 'cli-kill' or r['result'].get('cli_exit_code') == -signal.SIGKILL) and
                r['result'].get('cleanup', {}).get('ok') and r['outside_control_alive'] and
                r['background_started'] and r.get('background_alive_after') is False and
-               (r['route'] not in SIGNAL_ROUTES or
-                (r.get('background_observed') is True and signalled(r))) and
-               (r['route'] != 'max-turns' or
-               r['result'].get('termination_reason') == 'max_turns') for r in results)
+               (r['route'] not in SIGNAL_ROUTES or r.get('background_observed') is True)
+               for r in results)
 
 
 def resume_cap_passed(results):

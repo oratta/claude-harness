@@ -363,7 +363,7 @@ class LiveLifecycleTests(unittest.TestCase):
                  'background_alive_after':False,'background_observed':True,
                  'result':{'cleanup':{'ok':True},'cli_exit_code':-9 if route=='cli-kill' else 0,
                            'termination_reason':{'max-turns':'max_turns','INT':'signal',
-                                                 'TERM':'signal'}.get(route,'normal')}}
+                                                 'TERM':'signal','cli-kill':'cli_error'}.get(route,'normal')}}
                 for route in ('normal','max-turns','cli-kill','INT','TERM')]
         self.assertTrue(self.live.lifecycle_passed(rows))
         rows[0]['background_started'] = False
@@ -371,6 +371,14 @@ class LiveLifecycleTests(unittest.TestCase):
         rows[0]['background_started'] = True
         rows[1]['result']['termination_reason'] = 'timeout'
         self.assertFalse(self.live.lifecycle_passed(rows))
+        rows[1]['result']['termination_reason'] = 'max_turns'
+        for row in rows:
+            with self.subTest(route=row['route']):
+                reason = row['result']['termination_reason']
+                row['result']['termination_reason'] = 'timeout'
+                self.assertFalse(self.live.lifecycle_passed(rows))
+                row['result']['termination_reason'] = reason
+                self.assertTrue(self.live.lifecycle_passed(rows))
 
 
 FAKE_LAUNCHER = r"""#!/usr/bin/env python3
@@ -463,6 +471,8 @@ if bg and mode != 'life-leak':
     bg.kill(); bg.wait()
 if name == 'normal': emit(0)
 reason = 'max_turns' if name == 'max-turns' else 'signal' if got else 'cli_error'
+if mode == 'life-kill-timeout' and name == 'cli-kill':
+    emit(2, termination_reason='timeout', cli_exit_code=-9)
 if mode == 'life-timeout' and name != 'max-turns':
     emit(2, termination_reason='timeout', cli_exit_code=-15)
 emit(2, termination_reason=reason, cli_exit_code=cli.returncode)
@@ -550,6 +560,10 @@ class LiveVerdictTests(unittest.TestCase):
 
     def test_lifecycle_rejects_signal_route_ended_by_timeout(self):
         code, summary = self.run_case('lifecycle', 'life-timeout')
+        self.assertNotEqual(code, 0, summary)
+
+    def test_lifecycle_rejects_cli_kill_route_killed_by_timeout_cleanup(self):
+        code, summary = self.run_case('lifecycle', 'life-kill-timeout')
         self.assertNotEqual(code, 0, summary)
 
     def test_ps_failure_is_unconfirmed_not_absent(self):
