@@ -608,3 +608,41 @@ no_gh_called() {
   run observe_of "$v" --hints "${WORK}/hints.json"
   [ "$(jq -c '[.checks[0].cause, .retry]' <<<"$output")" = '["runner-lost",true]' ]
 }
+
+# ── observe --runs: 同じ HEAD の run が終わるまで ready にしない（#1580）────────
+
+runs_file() {
+  jq -cn '[$ARGS.positional[] | {status: .}]' --args "$@" > "${WORK}/runs.json"
+  printf '%s' "${WORK}/runs.json"
+}
+
+@test "observe --runs: skipped checks with one queued run is wait" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file completed queued)"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .state <<<"$output")" = wait ]
+}
+
+@test "observe --runs: skipped checks with an in_progress run is wait" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file in_progress)"
+  [ "$(jq -r .state <<<"$output")" = wait ]
+}
+
+@test "observe --runs: all runs completed or no runs is ready" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file completed completed)"
+  [ "$(jq -r .state <<<"$output")" = ready ]
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file)"
+  [ "$(jq -r .state <<<"$output")" = ready ]
+}
+
+@test "observe --runs: ci-fail and conflict do not wait for a queued run" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"FAILURE"}]' h)" --runs "$(runs_file queued)"
+  [ "$(jq -r .state <<<"$output")" = ci-fail ]
+  run observe_of "$(view CONFLICTING '[]' h)" --runs "$(runs_file queued)"
+  [ "$(jq -r .state <<<"$output")" = conflict ]
+}
+
+@test "observe --runs: an unreadable runs file exits non-zero" {
+  echo 'nope' > "${WORK}/runs.json"
+  run observe_of "$(view MERGEABLE '[]' h)" --runs "${WORK}/runs.json"
+  [ "$status" -ne 0 ]
+}
