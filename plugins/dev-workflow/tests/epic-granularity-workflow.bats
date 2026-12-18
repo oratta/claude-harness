@@ -261,6 +261,6 @@ PY2
   grep -qF '段のあいだの実機の確認待ち' "$REF/epic.md"
   run grep -F '出力の子は `device_check_after`' "$PLUGIN/../../specs/dev-workflow-epic-granularity.md"
   [ "$status" -eq 0 ]
-  [[ "$output" == *test_historical_fixtures* ]]
-  [[ "$output" != *test_exit_code_and_output_contract* ]]
+  [[ "$output" == *test_historical_fixtures* ]] || return 1
+  [[ "$output" != *test_exit_code_and_output_contract* ]] || return 1
 }
