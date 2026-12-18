@@ -387,8 +387,8 @@ PY
   local loop="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
   local link='develop-providers/codex.md#op-epic-watch'
   sed -n '/^## 主への報告$/,/^## 起床の入口$/p' "$loop" | grep -qF "$link"
-  sed -n '/^2\. .*launched/p' "$loop" | grep -qF "$link"
-  sed -n '/^\*\*待ちをやめてよい条件\*\*/p' "$loop" | grep -qF "$link"
+  sed -n '/^2\. .*launched/,/^3\. /p' "$loop" | grep -qF "$link"
+  sed -n '/^\*\*待ちをやめてよい条件\*\*/,/^\*\*同時に動く子の上限\*\*/p' "$loop" | grep -qF "$link"
   local codex claude
   codex="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
   claude="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
@@ -414,7 +414,7 @@ PY
   grep -qE '復帰が使えない.*同一ターン' <<<"$claude" || return 1
   grep -qE '書き直す.*ターンを終える条件' <<<"$report" || return 1
   grep -qE '^2\. .*主の返事待ち・マージ待ち.*位置引数' "$refs/epic-loop.md" || return 1
-  grep -qE '^7\. .*報告後.*op:epic-watch' "$refs/epic-loop.md" || return 1
+  sed -n '/^7\. /,/^9\. /p' "$refs/epic-loop.md" | grep -qE '報告後.*op:epic-watch' || return 1
   grep -qE 'stopped.*told.*op:epic-watch.*全行.*手順 2' "$refs/epic-stop.md" || return 1
   grep -qE '報告後.*op:epic-watch' "$refs/epic-merge-wait.md" || return 1
   grep -qE '^9\. .*expired.*wait.*掛けない' "$refs/epic-loop.md"
