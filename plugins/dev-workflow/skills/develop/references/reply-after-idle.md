@@ -50,6 +50,10 @@
 
 60 分前後で扱いが揺れる子、トランスクリプトが複数あってどれが子のものか分からない子は、そのまま送ってよい。
 
+### 子の CLI を切り替えて起動し直す
+
+主から子の CLI（Claude / Codex）を変えるよう指示されたとき、または Codex の子への `reply` が `failed <N> saved-account` などの Codex の起動の失敗で返ったときは、`epic-dispatch.sh reply --relaunch --cli <claude|codex> --as <parent|owner> <エピック> <子> <返事>` で切り替えて起動し直す（#2117）。Codex へ切り替えるときは `launch --cli codex` と同じくアカウントを選び直す。記録の `child_cli` と `codex_` で始まる欄は、起動し直せたときだけ `epic-dispatch.sh` が書き換える。状態の記録を手で書き換えない（記録と動いている端末の CLI がずれ、`wait` が別のログを読む）。止まっていない子には切り替えず `skipped <N> not-stopped` が返るので、止まるのを待ってから打ち直す。起動し直しに失敗したら記録は前の CLI のままなので、同じコマンドで打ち直せる。
+
 ### 停止中の子へのキャッシュ維持
 
 停止済み子の声かけを扱う前に `references/epic-keepalive-watch.md` を読む。送信条件は同ファイル、受信契約は `references/epic-keepalive.md`、固定データは `references/child-cache-keepalive.json`。
