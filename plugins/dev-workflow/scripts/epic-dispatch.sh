@@ -878,11 +878,12 @@ codex_relaunch() (
   else
     codex_retry="$(codex_dispatch_hint reply --relaunch --cli codex --as "$5" "$6" "$7" "$8")"
   fi
-  codex_launch_attempt "$1" "$2" deliver "$3" "$4"
+  # Claude からの切り替えは、端末を閉じる直前に元の Claude の記録で止まりを確かめ直す（#2117）
+  codex_launch_attempt "$1" "$2" deliver "$3" "$4" "${10-}" "${11-}"
 )
 
 codex_launch_attempt() {
-  local rec="$1" wt="$2" mode="$3" text="$4" prompt="$5"
+  local rec="$1" wt="$2" mode="$3" text="$4" prompt="$5" recheck_key="${6-}" recheck_expected="${7-}"
   local result handle record rc saved_account=""
   if [ -n "${codex_trial_fields:-}" ]; then
     local repo number suffix
@@ -897,6 +898,14 @@ codex_launch_attempt() {
     result="$(launcher start "$wt" "$codex_line" "$text" "$prompt")"
     rc=$?
   else
+    if [ -n "$recheck_key" ]; then
+      switch_recheck "$rec" "$recheck_key" "$recheck_expected"
+      case $? in
+        0) ;;
+        2) echo 'skipped not-stopped'; return 2 ;;
+        *) echo 'failed state-unreadable'; return 1 ;;
+      esac
+    fi
     result="$(launcher deliver "$wt" 1 "$text" "$codex_line" "$prompt")"
     rc=$?
   fi
@@ -1544,6 +1553,43 @@ cmd_retry_start() (
   echo "failed $n"; return 1
 )
 
+# CLI を切り替える前後で比べる止まりの組（#2117）。止まり・止まりの発言・受領した組・入力の世代・CLI・セッション・thread
+SWITCH_KEY='{stop: (.stop // ""), stop_uuid: (.stop_uuid // ""), stop_turn: (.stop_turn // null),
+  input: (.turn_input // null | if type == "object" then {generation, session_id} else . end),
+  child_cli: (.child_cli // "claude"), session: (.session // ""), thread: (.codex_thread_id // "")}'
+
+# CLI を切り替える直前に、最初の確かめのときと同じ止まりのままかを確かめ直す（<実記録> <最初の SWITCH_KEY> <expected>。#2117）。
+# expected（受領した組）が空の旧記録でも、止まりの組を比べて再開や新しい入力を見つける。会話ログの進みと依存待ちの例外は
+# 最初の確かめと同じ。Codex の記録は実記録の今の写しを REPLY_PROBE_DIR に取り直して同期し、実記録には書かない。
+# 写す前の実記録を SWITCH_LIVE、同期した写しを SWITCH_SYNCED に残す。止まったままなら 0、変わっていれば 2、読めなければ 1
+SWITCH_LIVE=""; SWITCH_SYNCED=""
+switch_recheck() {
+  local f="$1" json="" uuid
+  SWITCH_LIVE="$(es_read "$1")" || return 1
+  if [ "$(jq -r '.child_cli // "claude"' <<< "$SWITCH_LIVE")" = codex ]; then
+    f="$REPLY_PROBE_DIR/recheck.json"
+    printf '%s\n' "$SWITCH_LIVE" > "$f" || return 1
+    sync_child "$f" || return 1
+  fi
+  SWITCH_SYNCED="$(es_read "$f")" || return 1
+  [ "$(jq -c "$SWITCH_KEY" <<< "$SWITCH_SYNCED")" = "$2" ] || return 2
+  case "$(jq -r '.stop // ""' <<< "$SWITCH_SYNCED")" in
+    stopped|stopped-seen) ;;
+    *) return 2 ;;
+  esac
+  if [ -n "$3" ]; then wait_received "$f" "$3" >/dev/null || return 2; fi
+  uuid="$(jq -r '.stop_uuid // ""' <<< "$SWITCH_SYNCED")"
+  if [ "$(jq -r '.stop // ""' <<< "$SWITCH_SYNCED")" = stopped-seen ] && [ -n "$uuid" ] && ! received_dependency_stop "$f"; then
+    json="$(record_log_json "$f")" || json=""
+    if [ -n "$json" ] && log_moved "$json" "$uuid"; then return 2; fi
+  fi
+  if [ "$(jq -r '.child_cli // "claude"' <<< "$SWITCH_SYNCED")" = codex ]; then
+    [ -n "$json" ] || json="$(record_log_json "$f")" || return 1
+    jq -e '.turn_ended' <<< "$json" >/dev/null || return 2
+  fi
+  return 0
+}
+
 # 子の端末に、送り手を付けた返事を届ける（<relaunch 0|1> <parent|owner> <epic> <child> <text>）。
 # 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_timeouts を
 # 済ませてから呼ぶ。stdout に `sent <child>` / `relaunched <child>` / `failed <child> <理由>` の
@@ -1573,13 +1619,18 @@ deliver_reply() {
   path="$(es_get "$rec" worktree)"
   [ -n "$path" ] || { echo "failed $n no-worktree"; return 1; }
   # Codex から切り替えるときは、止まりの確かめを記録の写し（cmd_reply が作る REPLY_PROBE_DIR）で行い、
-  # 止まっていなくて skipped を返す子の記録を書き換えない。止まっていれば確かめのあとで記録そのものを同期する（#2117）
+  # 止まっていなくて skipped を返す子の記録を書き換えない。同期は Claude へ一時変更するときにあわせて書く（#2117）
   local live_rec="$rec"
   if [ "$switching" = 1 ] && [ "$from_cli" = codex ]; then
     { [ -n "$REPLY_PROBE_DIR" ] && cp "$rec" "$REPLY_PROBE_DIR/record.json"; } || { echo "failed $n state-unreadable"; return 1; }
     rec="$REPLY_PROBE_DIR/record.json"
   fi
   sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
+  # 切り替えるときは、最初に確かめた止まりの組を固定し、端末を変える直前に同じ組のままかを確かめ直す（#2117）
+  local first_key=""
+  if [ "$switching" = 1 ]; then
+    first_key="$(es_read "$rec" | jq -c "$SWITCH_KEY")" && [ -n "$first_key" ] || { echo "failed $n state-unreadable"; return 1; }
+  fi
   # 送る直前に、子がまだ止まっているかを確かめる（主が子のタブで答えて再開済みなら、重ねて送らない）。
   # 止まっていなければ送らず `skipped <child> not-stopped` を出して 2 を返す
   # closed_notify が 1 なら、止まっていない子は skipped にせず relaunch を 0 にして送る
@@ -1616,10 +1667,8 @@ deliver_reply() {
   fi
   # 切り替えは止まっている子にだけ行う。止まっていない子には今の端末へも送らない（#2117）
   if [ "$switching" = 1 ] && [ "$not_stopped" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
-  if [ "$rec" != "$live_rec" ]; then
-    rec="$live_rec"
-    sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
-  fi
+  # 実記録へはここで同期を書かない。Claude へ一時変更する直前の確かめ直しで、取り直した写しの同期を書く（#2117）
+  rec="$live_rec"
   # ここから先は切り替え先の CLI で起動し直す（止まりの確かめまでは記録の CLI のログを読んだ）
   [ "$switching" = 0 ] || child_cli="$REPLY_CLI"
   if [ "$relaunch" = auto ]; then
@@ -1677,7 +1726,7 @@ deliver_reply() {
       if ! codex_hook_preflight || ! codex_comparison_preflight; then
         echo "failed $n launch-config"; return 1
       fi
-      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text" "$from_cli")"
+      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text" "$from_cli" "$first_key" "$expected")"
     else
       [ -n "$codex_handle" ] || { echo "failed $n no-session"; return 1; }
       res="$(launcher deliver "$path" 0 "$msg" "$agent_cmd" "$prompt")"
@@ -1686,10 +1735,25 @@ deliver_reply() {
     local switch_before=""
     if [ "$switching" = 1 ]; then
       # Claude の入力フックは記録の CLI が claude の子の入力だけを記録するので、端末に送る前に記録の CLI を claude にし
-      # Codex 専用の欄を外す（送信の最中に走る初回の入力を記録させる）。起動し直しに失敗したら呼ぶ前の記録に戻す（#2117）
-      switch_before="$(es_read "$rec")" || { echo "failed $n state-unreadable"; return 1; }
-      es_modify "$rec" '.child_cli = "claude" | with_entries(select(.key | startswith("codex_") | not))' >/dev/null \
-        || { echo "failed $n state-save"; return 1; }
+      # Codex 専用の欄を外す（送信の最中に走る初回の入力を記録させる）。起動し直しに失敗したら呼ぶ前の記録に戻す（#2117）。
+      # 変える直前に止まりを確かめ直し、実記録が確かめたときのまま（止まり・入力世代・CLI・セッション）のときだけ、
+      # 取り直した写しの同期とあわせて書き換える
+      switch_recheck "$rec" "$first_key" "$expected"
+      case $? in
+        0) ;;
+        2) echo "skipped $n not-stopped"; return 2 ;;
+        *) echo "failed $n state-unreadable"; return 1 ;;
+      esac
+      switch_before="$SWITCH_LIVE"
+      es_modify "$rec" "def k: $SWITCH_KEY; select(k == (\$live | k))
+        | . + (\$synced | {turn_input, turn_state} | with_entries(select(.value != null)))
+        | .child_cli = \"claude\" | with_entries(select(.key | startswith(\"codex_\") | not))" \
+        --argjson live "$SWITCH_LIVE" --argjson synced "$SWITCH_SYNCED" >/dev/null
+      case $? in
+        0) ;;
+        4) echo "skipped $n not-stopped"; return 2 ;;
+        *) echo "failed $n state-save"; return 1 ;;
+      esac
     fi
     res="$(launcher deliver "$path" "$relaunch" "$msg" "$agent_cmd" "$prompt")"
     if [ -n "$switch_before" ] && [[ "$res" != "relaunched "* ]]; then
@@ -1699,6 +1763,8 @@ deliver_reply() {
   fi
   case "$res" in
     sent) echo "sent $n"; return 0 ;;
+    # Claude からの切り替えで、端末を閉じる直前の確かめ直しで止まっていなかった（#2117）
+    "skipped not-stopped") echo "skipped $n not-stopped"; return 2 ;;
     "relaunched "*)
       # 起動し直した子のセッションの端末を記録に残す（見張りの判定には使わない。書けなくても送信は成功）
       if [ "$switching" = 1 ] && [ "$child_cli" = claude ]; then
