@@ -17,7 +17,10 @@ from pathlib import Path
 PLUGIN = Path('plugins/dev-workflow')
 GATE = 'skills/pr-review-gate/'
 # Paths outside the gate, relative to the plugin root. A path into another plugin starts with '../'.
-EXTERNAL = ['skills/develop/references/epic-delegation.md', '../casting/catalog/prohibitions.md']
+DENYLIST = ['skills/develop/references/epic-delegation.md', '../casting/catalog/prohibitions.md']
+# Shared contract that gate text was moved into; hold-resume and reviewer-brief require it for a pending temp-write review.
+EXCEPTIONS = 'references/codex-develop-exceptions.md'
+EXTERNAL = [*DENYLIST, EXCEPTIONS]
 COMMON = ['skills/develop/references/roles/gate-runner.md',
           'skills/develop/references/return-declaration.md',
           'references/develop-operations.md']
@@ -38,6 +41,7 @@ CONDITIONS = {
     'review': {
         'fallback': ['prepare-reviewer'], 'partitions': ['prepare-partitions'],
         'summary': ['gate-triage'], 'comments': ['gate-triage', 'comment-parts'],
+        'temp-write-resume': [EXCEPTIONS],
     },
     'triage': {
         'summary': ['gate-triage'],
@@ -57,14 +61,14 @@ CONDITIONS = {
         'risk-link': ['hold', 'authenticity'],
         'risk-conversation': ['hold', 'authenticity', 'authenticity-conversation'],
         # The denylist form (an epic child's pr-risk check) reads the shared develop source and the item meanings in prohibitions.md.
-        'risk-denylist': ['hold', *EXTERNAL],
+        'risk-denylist': ['hold', *DENYLIST],
     },
     'hold': {
         'carryover': ['carryover', 'authenticity'],
         'judge': ['carryover', 'carryover-judge', 'authenticity'],
-        'no-point': ['no-point-check'], 'resume': ['hold-resume'],
+        'no-point': ['no-point-check'], 'resume': ['hold-resume', EXCEPTIONS],
         'categories': ['hold-categories'],
-        'split': ['hold-resume', 'triage-nonblocking', 'triage-epic'],
+        'split': ['hold-resume', 'triage-nonblocking', 'triage-epic', EXCEPTIONS],
     },
 }
 # The unsuffixed route is the ordinary GitHub-link answer. Other formats
@@ -141,6 +145,9 @@ def validate_inventory(root, plan):
         if reference.startswith('../'):
             # Another plugin's file is referenced by its marketplace path, which ends in plugins/<name>/...
             assert 'plugins/' + reference.removeprefix('../') + '`' in refs, ('unreferenced detail', path)
+        elif reference == EXCEPTIONS:
+            # Gate stages name it by its repository path.
+            assert '`' + str(PLUGIN / reference) + '`' in refs, ('unreferenced detail', path)
         else:
             assert '`' + reference + '`' in refs, ('unreferenced detail', path)
     gate = (root / PLUGIN / COMMON[0]).read_text()
@@ -309,6 +316,25 @@ def fixtures(root):
                         limit = len(initial_formats[key].encode())
                         must_fail(lambda: check({key: grown_formats[key]}, {key: limit}))
             target.write_bytes(body)
+        # Moving text from a gate stage into the shared exception contract must not shrink its routes.
+        caller = fixture / PLUGIN / GATE / 'stages/hold-resume.md'
+        shared = fixture / PLUGIN / 'references/codex-develop-exceptions.md'
+        caller_body, shared_body = caller.read_bytes(), shared.read_bytes()
+        before_move = measure(fixture, adapter)
+        head, sep, tail = caller_body.rpartition('\n出口:'.encode())
+        assert sep and tail
+        caller.write_bytes(head)
+        shared.write_bytes(shared_body + sep + tail)
+        after_move = measure(fixture, adapter)
+        moved_routes = [key for key, paths in plan.items() if GATE + 'stages/hold-resume.md' in paths]
+        assert moved_routes
+        for key in moved_routes:
+            for provider in ['claude/', 'codex/']:
+                old = len(before_move[provider + key].encode())
+                new = len(after_move[provider + key].encode())
+                assert new == old, ('moved text left the budget', provider + key, old, new)
+        caller.write_bytes(caller_body)
+        shared.write_bytes(shared_body)
         # The denylist form reads a shared develop source, once per conditional union.
         delegation = 'skills/develop/references/epic-delegation.md'
         affected = {'pass-risk-denylist', 'pass-max',
