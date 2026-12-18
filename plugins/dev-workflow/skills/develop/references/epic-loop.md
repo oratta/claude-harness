@@ -106,7 +106,7 @@ unmanned（`--unmanned`）と channel は `route` を呼ばずサブエージェ
 
 3. `done <N>...` は推定でも子の印でも `scripts/epic-dispatch.sh reap <N>...` を 1 回呼ぶ。同じ子の `closed` は手順 4 を先に処理する。安全確認は `reap` が行い、子の印を承認とし、wt-clean や個別確認は使わない。出力は子ごと 1 行。`reaped <N>`・`gone <N>` は片付け待ちから外し、`reaped <N> branch-kept` は `子 #N のローカルブランチを残した` を記録する。`kept <N> not-done` は待ちを続ける。
 
-   それ以外の `kept <N> <理由>` で消せるのは、(a) 残した理由が解消し、`git -C <path> status --porcelain` が空、かつ `<path>/LLM` が無い（`LLM/` は status に出ないので別に見る）、(b) HEAD が起点（`EPIC_DISPATCH_BASE`／`--base`、既定 main）のリモート先端に含まれるか、マージ済み PR の HEAD に入っている（`headRefOid` または tree が一致。squash は tree）の両方を親が確かめたときだけ。主に消すか聞かず、`LLM/` も消さない。
+   それ以外の `kept <N> <理由>` で消せるのは、(a) 残した理由が解消し、`git -C <path> status --porcelain` が空、かつ `<path>/LLM` が無い（`LLM/` は status に出ないので別に見る）、(b) HEAD が起点（`EPIC_DISPATCH_BASE`／`--base`、既定 main）のリモート先端に含まれるか、マージ済み PR の HEAD に入っている（`headRefOid` または tree が一致。squash は tree）の両方を親が確かめたときだけ。主に消すか聞かない。`LLM/` は残す。
 
    `ambiguous` は対象不明なので確かめず残す。`state-unreadable` は記録が読めないので確かめず残し、`子 #N のワークツリーを残した（state-unreadable） — <reap の stderr に出た記録のパス>` を記録する。`close-failed` は 1 回閉じ直しても端末が閉じず子が動いている可能性があるので確かめず残し、`子 #N のワークツリーを残した（close-failed） — <reap の stderr の owner action の行>` を記録する（主に画面と操作を渡す）。
 
