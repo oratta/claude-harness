@@ -423,3 +423,12 @@ CHECK
     [ -z "$output" ]
   done
 }
+
+# 正本の仕様書が openspec の無い環境で実行できないコマンドを指さない（#2046）
+@test "tripwires spec: does not point to /opsx commands" {
+  spec="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-escalation-tripwires/spec.md"
+  [ -f "$spec" ]
+  run grep -n '/opsx:' "$spec"
+  [ "$status" -eq 1 ]
+  grep -q '受け入れ条件付きの issue にして（issueify）主に返す' "$spec"
+}
