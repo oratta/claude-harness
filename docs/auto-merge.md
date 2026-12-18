@@ -316,8 +316,10 @@ PAT なしでも判定ログだけ出せる:
 
 ## ci.yml を変えるときの注意（最も踏みやすい落とし穴）
 
-main には branch protection が入っていて、PR を通さない push と、必須チェックが green でないマージを
-GitHub 側が管理者にも拒否する。auto-merge もそれとは別に、CI green を**チェック名の完全一致**で検証している。
+main には branch protection が入っていて、PR を通さない push と、必須チェックの要件を満たさないマージを
+GitHub 側が管理者にも拒否する。auto-merge もそれとは別に必須チェックを検証していて、条件は GitHub より厳しい。
+GitHub は結果が skipped・neutral でも満たしたものとして扱うが、auto-merge は**チェック名が完全に一致し、
+最新の結果が `success`** のときだけ通す。
 
 必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
 いまは `shellcheck` と `bats suites` の 2 つ。auto-merge が見るのはこの 2 つのチェックだけなので、
