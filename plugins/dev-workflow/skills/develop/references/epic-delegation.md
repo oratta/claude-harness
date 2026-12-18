@@ -49,7 +49,7 @@
 - 「#N の PR のリスクは許容する」「これは任せる」のような 1 件 → `allow <項目> --child <N>`（対象を限るなら `--target`）
 - 「今後のエピックでもこれは親がやって」→ `allow <項目> --standing`。`DEV_WORKFLOW_DENYLIST_PRESET_DIR` が未設定か空、または書き込み先が git の作業ツリーの中なら exit 3 で書かないので、主に置き場を聞く。禁止事項の 7 項目と `pr-risk`・`pr-merge` は `--standing` で消せない（exit 2）。主の回答の記録か決まった返事が要るため
 
-開いているエピックに前の仕組みで投稿した委任の記録のコメントがあっても読まない（そのエピックは `default` から始め、主が任せると言えば `preset delegate` にする）。
+前の仕組みの `主の委任:` は読み替えず `default` から始める（任せると言われたら `preset delegate`）。親は初回報告の前に `epic-denylist.sh notice --epic <E>` を呼び出力を載せる。
 
 ## issue ごとの聖域の委任（エピックの外）
 
