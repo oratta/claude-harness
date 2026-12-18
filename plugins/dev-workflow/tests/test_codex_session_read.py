@@ -92,6 +92,30 @@ class RolloutTests(unittest.TestCase):
             self.assertEqual(reason(["›", status, "  • Working (2s • esc to interrupt)", footer]),
                              "skipped busy")
 
+    def test_unindented_wrapped_title_is_not_read_as_a_dialog(self):
+        spec = importlib.util.spec_from_file_location("launch", SCRIPTS / "epic-launch-codex.py")
+        launch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launch)
+        status = "  GPT-6.2-Sol default · /work · fix the"
+        footer = "  ← for agents · ? for shortcuts"
+        for mode in ("orca", "tmux"):
+            def reason(rows, expected=None):
+                raw = "\n".join(rows)
+                if mode == "orca":
+                    term = dict(source="screen", tail=rows)
+                    if expected:
+                        term["draft"] = expected
+                    raw = json.dumps(dict(result=dict(terminal=term)))
+                return launch.screen_reason(mode, raw, expected)
+
+            for title in (["esc to cancel"], ["Trust this folder?"], ["press enter to confirm"],
+                          ["esc to interrupt"], ["折り返した題名の", "esc to cancel"]):
+                with self.subTest(mode=mode, title=title):
+                    self.assertEqual(reason(["›", status, *title, footer]), "ready")
+                    self.assertEqual(reason(["› reply", "", status, *title, footer], "reply"), "retained")
+            # A dialog separated from the status block is still a dialog.
+            self.assertEqual(reason(["›", status, "", "esc to cancel", footer]), "skipped dialog")
+
     def test_delivery_is_bound_to_selected_home_and_saved_thread(self):
         spec = importlib.util.spec_from_file_location("launch", SCRIPTS / "epic-launch-codex.py")
         launch = importlib.util.module_from_spec(spec)
@@ -297,11 +321,32 @@ class RolloutTests(unittest.TestCase):
         match = self.owner("--locate", THREAD, "変更を 許容します")
         self.assertEqual(match.returncode, 0, match.stderr)
         self.assertEqual(match.stdout, f"MATCH: {at} {ident} 今回の変更を 許容します\nMATCHES=1\n")
-        self.assertEqual(self.owner(THREAD, "許容します").stdout.count("MATCH:"), 1)
+        # The owner's own /develop input counts, as it does in the Claude log.
+        self.assertEqual(self.owner(THREAD, "許容します").stdout.count("MATCH:"), 2)
         self.assertEqual(self.owner(THREAD, "一致なし").returncode, 1)
         self.start("もう一度許容します")
         self.write()
-        self.assertIn("MATCHES=2", self.owner(THREAD, "許容します").stdout)
+        self.assertIn("MATCHES=3", self.owner(THREAD, "許容します").stdout)
+
+    def test_owner_develop_input_between_quoted_inputs_counts(self):
+        for command in ("/develop", "$develop", "<command-name>/develop</command-name>\n<command-args>"):
+            with self.subTest(command=command):
+                self.rows = self.rows[:1]
+                self.turn = 0
+                self.start("> マージしてよい")
+                self.finish("了解")
+                ident, at = self.start(f"{command} 2 変更を許容します")
+                self.finish("マージしてよい")
+                self.start("「マージしてよい」")
+                self.finish("了解")
+                self.write()
+                match = self.owner("--locate", THREAD, "変更を許容します")
+                self.assertEqual(match.returncode, 0, match.stdout + match.stderr)
+                self.assertIn(f"MATCH: {at} {ident} ", match.stdout)
+                self.assertIn("MATCHES=1", match.stdout)
+                # A reply the owner never typed is still not an approval.
+                check = self.owner(THREAD, "マージしてよい")
+                self.assertEqual(check.returncode, 1, check.stdout)
 
     def test_missing_duplicate_wrong_cwd_and_damaged_rollout(self):
         self.start("許容します")

@@ -204,7 +204,9 @@ def owner_records(session):
         for event in turn["events"]:
             text = event["text"]
             if event["kind"] == "input":
-                if input_kind(text) != "owner":
+                # A typed /develop is the owner's own input; child launch prompts are
+                # rejected by owner-reply-check.sh.
+                if input_kind(text) not in ("owner", "startup"):
                     continue
                 kind = "user"
             else:
