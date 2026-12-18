@@ -20,6 +20,8 @@
   - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow のエピックの禁止の一覧](dev-workflow-epic-denylist.md)
+  - [dev-workflow のエピックの状態の表示](dev-workflow-epic-status.md)
+  - [dev-workflow の主の返事の確かめ（エピックの子のセッション）](dev-workflow-owner-reply-check-child-session.md)
   - [dev-workflow の安定版（stable ブランチとタグ）](dev-workflow-stable-release.md)
   - [dev-workflow の途中計測（上限超の通知と経過時間の通知）](dev-workflow-context-tripwire.md)
   - [dev-workflow の develop の本文の大きさ](dev-workflow-develop-skill.md)

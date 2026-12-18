@@ -79,12 +79,45 @@ children="$(for n in $nums; do [ "$n" = "$epic" ] || echo "$n"; done | sort -n |
 # --- PR 一覧（1 回） ---
 pr_ok=1
 prs="$(gh pr list -R "$repo" --state all --limit "$PR_LIMIT" \
-  --json number,state,body,labels,statusCheckRollup,updatedAt,url 2>/dev/null)" && [ -n "$prs" ] || { pr_ok=0; prs='[]'; }
+  --json number,state,body,labels,statusCheckRollup,headRefOid,updatedAt,url 2>/dev/null)" && [ -n "$prs" ] || { pr_ok=0; prs='[]'; }
 if [ "$pr_ok" = 0 ]; then
   echo "could not list PRs; PR and gate are shown as 不明" >&2; rc=2
 elif [ "$(printf '%s' "$prs" | jq 'length')" -ge "$PR_LIMIT" ]; then
   echo "PR list may be truncated at $PR_LIMIT; older PRs of long-running children can show as no PR" >&2
 fi
+
+# open の PR $1 の CI を ok / run / fail / unknown に分ける。全件で数えて失敗のときだけ run の一覧を読み、
+# 新しい run に置き換えられた古い run の行を pr-state.sh と同じ規則で除く（判定は pr-state.sh に任せる）。
+# 一覧を取れず、同じ名前のチェックが複数の run にあるときは新旧を決められないので unknown
+ci_state() {
+  local ci runs state
+  ci="$(printf '%s' "$1" | jq -r '
+    [.statusCheckRollup[]? |
+      ((.conclusion // "") | tostring) as $c
+      | (if $c != "" then $c else ((.state // .status // "") | tostring) end) | ascii_upcase
+      | if IN("SUCCESS","NEUTRAL","SKIPPED") then "ok"
+        elif IN("PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED","") then "run"
+        else "fail" end] | if index("fail") then "fail" elif index("run") then "run" else "ok" end')"
+  [ "$ci" = fail ] || { printf '%s' "$ci"; return; }
+  if runs="$(printf '%s' "$1" | "$DIR/pr-state.sh" runs "$repo" 2>/dev/null)"; then
+    # mergeable はここでは見ないので MERGEABLE に固定し、state をチェックと run だけで決めさせる
+    state="$(printf '%s' "$1" | jq -c '.mergeable = "MERGEABLE"' \
+      | "$DIR/pr-state.sh" observe --runs <(printf '%s' "$runs") | jq -r '.state')"
+    case "$state" in
+      ready) printf ok ;;
+      wait) printf run ;;
+      ci-fail) printf fail ;;
+      *) printf unknown ;;
+    esac
+  elif printf '%s' "$1" | jq -e '[.statusCheckRollup[]?
+      | {n: (.name // .context), r: ((.detailsUrl // .targetUrl // "") | tostring | (capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id) // null)}
+      | select(.r != null)]
+    | group_by(.n) | any(map(.r) | unique | length > 1)' >/dev/null 2>&1; then
+    printf unknown
+  else
+    printf fail
+  fi
+}
 
 # 子 N の PR を選ぶ（open 優先 → 最新のマージ済み → 最新の closed）。無ければ空
 # マージ済みでも本文の最初の参照が Refs の PR（区切りの PR）は子の完了に数えない
@@ -147,15 +180,12 @@ for n in $children; do
     else who="親"; why="止まりを親が受けて捌いている"; fi
   elif [ "$pr_ok" = 0 ]; then who="不明"; why="PR 一覧を取得できない"
   elif [ "$pstate" = OPEN ]; then
-    # チェックの分類は pr-state.sh の verdict と同じ（SUCCESS・NEUTRAL・SKIPPED だけが通過。CANCELLED などは失敗）
-    ci="$(printf '%s' "$pr" | jq -r '
-      [.statusCheckRollup[]? |
-        ((.conclusion // "") | tostring) as $c
-        | (if $c != "" then $c else ((.state // .status // "") | tostring) end) | ascii_upcase
-        | if IN("SUCCESS","NEUTRAL","SKIPPED") then "ok"
-          elif IN("PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED","") then "run"
-          else "fail" end] | if index("fail") then "fail" elif index("run") then "run" else "ok" end')"
-    case ",$plabels," in
+    ci="$(ci_state "$pr")"
+    if [ "$ci" = unknown ]; then
+      echo "could not check the workflow runs of #$pnum; CI is shown as undecided" >&2; rc=2
+    fi
+    if [ "$ci" = unknown ]; then who="CI"; why="チェックの run 一覧を取得できない"
+    else case ",$plabels," in
       *,agent-review:passed,*)
         if [ "$ci" = ok ]; then
           who="親"
@@ -167,7 +197,7 @@ for n in $children; do
         elif [ "$ci" = run ]; then who="CI"; why="チェックが実行中"
         elif [ "$gate" = failed ]; then who="子"; why="ゲート不合格・修正中"
         else who="子"; why="ゲート中"; fi ;;
-    esac
+    esac; fi
   elif [ -z "$pr" ] && [ -n "$open_blocker" ]; then who="子"; why="依存先 #$open_blocker の完了待ち"
   elif [ "$pstate" = MERGED ] && [ "$pref" = refs ]; then who="子"; why="区切りの PR #$pnum はマージ済み・残りを作業中"
   else who="子"; why="作業中"; fi

@@ -427,6 +427,49 @@ screen_default_mode_with_input() {
   [ "$output" = 'started %5' ]
 }
 
+# bypass 付きの子で、状態行に shell や agents の表示が付くと (shift+tab to cycle) が出ない
+@test "start: a bypass footer without the mode hint counts as the input prompt" {
+  printf '%s\n' '  ⏵⏵ bypass permissions on · 1 shell · ← 3 agents' > "$STUB_CFG/screen"
+  put_log 2999-01-01T00:00:00.000Z '/develop #5'
+  run tm start "$WT" 'cld' '/develop #5' 5
+  [ "$status" -eq 0 ]
+  [ "$output" = 'started %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 1 ]
+}
+
+@test "start: no prompt is typed when a bypass footer comes with a dialog" {
+  printf '%s\n' '  Do you want to proceed?' '  ❯ 1. Yes' '    2. No' '  Esc to cancel' '  ⏵⏵ bypass permissions on · 1 shell · ← 3 agents' > "$STUB_CFG/screen"
+  run tm start "$WT" 'cld' '/develop #5' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
+}
+
+@test "start: nothing is typed or confirmed when a bypass footer comes with a selection screen" {
+  printf '%s\n' '  Which one?' '  ❯ first' '    second' '  Enter to select · ↑/↓ to navigate' '  ⏵⏵ bypass permissions on · 1 shell · ← 3 agents' > "$STUB_CFG/screen"
+  run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
+  [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 1 ]
+}
+
+@test "deliver: nothing is sent to a bypass pane that is still working" {
+  put_pane %8 node
+  printf '%s\n' '────────' '❯' '────────' '  ⏵⏵ bypass permissions on · 1 shell · Esc to interrupt' > "$STUB_CFG/screen"
+  run tm deliver "$WT" 0 '/develop #5 の指示' 'cld' '/develop #5'
+  [ "$status" -eq 1 ]
+  [ "$(calls 'tmux send-keys -t %8')" -eq 0 ]
+}
+
+@test "start: the bypass words in the middle of a line do not count as the input prompt" {
+  printf '%s\n' '  状態行は ⏵⏵ bypass permissions on になる' > "$STUB_CFG/screen"
+  run tm start "$WT" 'cld' '/develop #5' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
+}
+
 @test "start: failed ready without sending while the shell is still in front" {
   echo zsh > "$STUB_CFG/pane_cmd"
   run tm start "$WT" 'cld' '/develop #5' 5

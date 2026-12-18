@@ -5,7 +5,7 @@ TBD - created by archiving change statusline-prompt-cache-segment. Update Purpos
 ## Requirements
 ### Requirement: 2 行目にプロンプトキャッシュのヒット率の区画を出す
 
-`statusline.sh` は、stdin の JSON の `prompt_cache.hit_ratio` が 0 以上 1 以下の数値のとき、2 行目に `Cache <N>%` の区画を出さなければならない (MUST)。`<N>` は `hit_ratio × 100` を四捨五入した整数とする (MUST)。区画は `Context` 区画の直後、`API` 区画と `Session` 区画の前に置き、他の区画と同じ区切り（`│`）で連結しなければならない (MUST)。`Context` 区画が無いときは 2 行目の先頭に置く (MUST)。ヒット率の色は値によって変えてはならない (MUST NOT)。
+`statusline.sh` は、stdin の JSON の `prompt_cache.hit_ratio` が 0 以上 1 以下の数値のとき、2 行目に `Cache <N>%` の区画を出さなければならない (MUST)。`<N>` は `hit_ratio × 100` を四捨五入した整数とする (MUST)。区画は `Context` 区画（損益分岐の表示 `（cost limit <M>%）` があればそのうしろ）の直後、`API` 区画と `Session` 区画の前に置き、他の区画と同じ区切り（`│`）で連結しなければならない (MUST)。`Context` 区画も損益分岐の表示も無いときは 2 行目の先頭に置く (MUST)（損益分岐の表示は `Context` 区画があるときだけ、その直後に区切りなしで付く）。ヒット率の色は値によって変えてはならない (MUST NOT)。
 
 #### Scenario: hit_ratio 0.82 は 82% と出る
 
@@ -31,6 +31,16 @@ TBD - created by archiving change statusline-prompt-cache-segment. Update Purpos
 
 - **WHEN** `context_window` が無く `prompt_cache.hit_ratio` が `0.82` の JSON を渡す
 - **THEN** ANSI エスケープを除いた 2 行目は `Cache 82%` で始まる
+
+#### Scenario: cost limit の線が出るときは、そのうしろに並ぶ
+
+- **WHEN** `context_window.remaining_percentage` が `20`、最後の assistant の入力側トークンの合計が `250000` でその行に `timestamp` が無い会話ログを指す `transcript_path`、`prompt_cache.hit_ratio` が `0.82` の JSON を、`STATUSLINE_RESTART_BREAKEVEN`・`STATUSLINE_RESTART_LINE_TOKENS`・`STATUSLINE_RESTART_LINE_EXPIRED_TOKENS`・`STATUSLINE_PROMPT_CACHE` が未設定で、API 換算コストの区画（`STATUSLINE_API_PACE=0`）と `Session` 区画（`STATUSLINE_SESSION_COST=0`）が出ない条件で渡す
+- **THEN** ANSI エスケープを除いた 2 行目は `Context 20%（cost limit 36%）  │  Cache 82%` である
+
+#### Scenario: 会話ログがあっても Context が無ければ先頭に出る
+
+- **WHEN** 上と同じ `transcript_path` と `prompt_cache` を持ち、`context_window` が無い JSON を渡す
+- **THEN** ANSI エスケープを除いた 2 行目は `Cache 82%` で始まり、`cost limit` を含まない
 
 #### Scenario: 値が違っても色は同じ
 

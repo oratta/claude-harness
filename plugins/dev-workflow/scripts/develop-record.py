@@ -442,12 +442,15 @@ def write(a):
     estimate = experiences = MISSING
     try:
         body = gh(f"repos/{repo}/issues/{record}").get("body") or ""
-        em = re.search(r"^\s*実装の見積もり:\s*([0-9][0-9,]*)\s*行", body, re.M)
-        xm = re.search(r"^\s*体験:\s*(.+?)\s*$", body, re.M)
+        # 行頭の箇条書きの印・行全体を囲む backtick・全角コロンを許す
+        sp = r"[^\S\r\n]"  # 改行以外の空白。値が空の行が次の行を読まないようにする
+        head = rf"^{sp}*(?:[-*]{sp}+)?"
+        em = re.search(head + rf"`?実装の見積もり[:：]{sp}*([0-9][0-9,]*){sp}*行", body, re.M)
+        xm = re.search(head + rf"(`?)体験[:：]{sp}*(\S.*?)\1[^\S\n]*$", body, re.M)
         if em:
             estimate = int(em.group(1).replace(",", ""))
         if xm:
-            experiences = len([x for x in xm.group(1).split("、") if x.strip()])
+            experiences = len([x for x in xm.group(2).split("、") if x.strip()])
         elif epic is None:
             experiences = 1
     except GhError:

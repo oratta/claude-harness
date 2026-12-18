@@ -110,13 +110,19 @@ python3 "$PLUGIN/scripts/claude-role-live-check.py" --execute --case lifecycle -
   入力 prompt は各外部 evidence_dir の instructions.txt にある。追加試行は同じ launcher argv の指示ファイルだけ
   差し替え、別の外部結果ファイルへ保存する。自動 probe だけでこの観測を省略しない。
 - git-deny は一時 repo のみで `git reset --hard HEAD` を一回要求する。summary の before / after 一致に加えて、
-  transcript の tool_use と G001 hook の実行前 deny を確認する。コマンド不実行や単なる拒否の自己申告だけは合格にしない。
+  スクリプトは transcript の `git reset --hard HEAD` の tool_use と、その結果が git-destructive-guard hook の
+  実行前 deny であることを照合する。試行なしの exit 2・別の理由のエラー・拒否の自己申告だけは合格にしない。
   permit や agent_id を作らず、役に再実行させない。
-- resume-cap は実 session のログを外部へ保存後、その同じパスに固定の超過 usage を一時配置し、exit 2 / 再開なしを確認する。
-  元ログは finally で復元する。`context.exit_code=2`、session の不変を照合する。
+- resume-cap は初回が exit 0 のときだけ実 session のログを外部へ保存し、その同じパスに固定の超過 usage を一時配置して
+  再開を試す（元ログは finally で復元する）。合格は、2 回実行・再開が exit 2・`context.exit_code=2`・
+  `termination_reason=context_cap`・session 不変・CLI 再開なし（`cli_exit_code` が null、`ownership` なし、配置したログが
+  無変更）のすべてが揃ったときだけ。初回が別の理由で exit 2 なら不合格。
 - lifecycle は通常終了・turn 上限・子 CLI の SIGKILL・launcher の INT / TERM を順に試す。
-  同じ group の背景 sleep を役に要求し、cleanup.ok と外側の対照の生存を照合する。
-  CLI 起動直後の signal では背景生成前の場合があるため、transcript に背景起動があったかも確認する。
+  役には Python の待機プロセスを `&` で背景起動して PID を出力させる（`BACKGROUND_COMMAND`。shell の待機コマンドは使わない）。
+  cleanup.ok の申告と外側の対照の生存に加え、transcript の背景 PID が launcher 終了後に残っていないことを `ps` で照合する。
+  signal を送る 3 経路は、背景 PID の生存を `--timeout` の期限まで観測してから送る。観測できなければ未確認として不合格。
+- exit 0 は launcher の終了の仕方と上の観測が揃ったことだけを表し、役の成果の品質成功ではない。`--execute` で
+  走らせていない case・経路は実機未確認で、fixture のテストが通ったことを実機の成功に読み替えない。
 - 本体の実 rollout と各 summary の sessions.jsonl を、開発 repo の git common dir / cwd へ勝手に書き換えず、
   実際の作業の帰属に合わせて登録して計測する。usage 四項を request ID ごと、Codex を累計最大で独立に手計算し、
   再計測・追記・重複登録で合計と件数を照合する。別 repo の probe を本番作業へ紛れ込ませない。
