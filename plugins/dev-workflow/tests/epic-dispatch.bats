@@ -13753,8 +13753,8 @@ codex_switch_ready() {
   export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
   local logdir="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')"
   mkdir -p "$logdir"
+  git init -q "$CODEX_TEST_WT"
   child_wait_turn "$CODEX_TEST_WT" "$logdir/s2.jsonl" s2 "$(cat "$STUB_CFG/sent_term-11")" d2 "$(ago 1)"
-  cat "$(rec_of 1122 11)" >&3
   run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
   [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$(rec_get 11 stop_uuid)" = d2 ]
