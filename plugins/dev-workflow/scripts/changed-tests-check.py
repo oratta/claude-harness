@@ -120,8 +120,8 @@ def deleted_files(mb, head, targets):
     # core.quotePath=false: 非 ASCII のパスを引用符で囲ませない（それでも引用符が付くパスは unquote する）。
     diff = git('-c', 'core.quotePath=false', 'diff', '--no-renames', '--text', '--no-ext-diff', '--no-textconv',
                '-U0',
-               # 利用者の git 設定（noprefix・mnemonicPrefix・interHunkContext）で差分の形が変わらないようにする
-               '--src-prefix=a/', '--dst-prefix=b/', '--inter-hunk-context=0', mb, head)
+               # 利用者の git 設定（noprefix・mnemonicPrefix・interHunkContext・color）で差分の形が変わらないようにする
+               '--src-prefix=a/', '--dst-prefix=b/', '--inter-hunk-context=0', '--no-color', mb, head)
     found = []
     cur = None
     old_path, old = None, []   # base の本文はファイルごとに 1 回だけ読む

@@ -419,10 +419,11 @@ missing_count() { printf '%s\n' "$output" | grep -c '^漏れ: ' || true; }
   [ "$status" -eq 0 ]
 }
 
-@test "changed-tests-check: diff settings (noprefix, interHunkContext) do not change the result" {
+@test "changed-tests-check: diff settings (noprefix, interHunkContext, color) do not change the result" {
   git config diff.noprefix true
   git config diff.mnemonicPrefix true
-  git config diff.interHunkContext 5
+  git config diff.interHunkContext 50
+  git config color.ui always
   { printf '@test "z" {\n  true\n}\n\n'; cat tests/a.bats; printf '\n@test "c" {\n  true\n}\n'; } > t && mv t tests/a.bats
   commit_head
   check
