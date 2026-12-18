@@ -352,3 +352,69 @@ missing_count() { printf '%s\n' "$output" | grep -c '^漏れ: ' || true; }
   grep -q '拾いたい誤り' "$BATS_TEST_TMPDIR/head"
   grep -q '通ることを許す' "$BATS_TEST_TMPDIR/head"
 }
+
+# --- #1987: バイナリ・非 ASCII のパス・想定外の例外・既存テストへの行の追加 ---
+
+@test "changed-tests-check: adding a PNG does not fail the run" {
+  printf '\211PNG\r\n\032\n\000\377' > web/shot.png
+  commit_head
+  check
+  [ "$status" -eq 0 ]
+}
+
+@test "changed-tests-check: changing a binary under a test path is reported, not crashed" {
+  printf '\211PNG\000\377' > tests/shot.png
+  git add -A; git commit -qm png; BASE=$(git rev-parse HEAD)
+  printf '\211PNG\000\376\n' > tests/shot.png
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/shot.png'
+}
+
+@test "changed-tests-check: a quoted path with non-ASCII, quote, backslash and tab is read" {
+  name=$'tests/\xe8\xa9\xa6"q\\b\tt.txt'
+  printf 'one\n' > "$name"
+  git add -A; git commit -qm odd; BASE=$(git rev-parse HEAD)
+  printf 'two\n' > "$name"
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qxF "漏れ: $name"
+}
+
+@test "changed-tests-check: an unexpected exception exits 2, not 1" {
+  sed -i.bak 's/\[ "\$X" -eq 1 \]/[ "$X" -eq 2 ]/' tests/a.bats && rm tests/a.bats.bak
+  commit_head
+  printf '\377\376' > "$SCEN"
+  check
+  [ "$status" -eq 2 ]
+  [ "$(missing_count)" -eq 0 ]
+}
+
+@test "changed-tests-check: adding a skip line inside an existing test is a rewrite" {
+  awk '{ print } /"a" \{$/ { print "  skip" }' tests/a.bats > t && mv t tests/a.bats
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
+  printf '変えるテスト: tests/a.bats — skip\n' >> "$SCEN"
+  check
+  [ "$status" -eq 0 ]
+}
+
+@test "changed-tests-check: adding return 0 inside a TypeScript test is a rewrite" {
+  awk '{ print } /^it\(/ { print "  return 0;" }' web/login.test.ts > t && mv t web/login.test.ts
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+}
+
+@test "changed-tests-check: adding a nested test block passes" {
+  printf "describe('d', () => {\n  it('a', () => {\n    ok();\n  });\n  it('c', () => {\n    ok();\n  });\n});\n" > web/d.test.ts
+  git add -A; git commit -qm d; BASE=$(git rev-parse HEAD)
+  awk "/it\\('c'/ { print \"  it('b', () => {\"; print \"    ok();\"; print \"  });\" } { print }" web/d.test.ts > t && mv t web/d.test.ts
+  commit_head
+  check
+  [ "$status" -eq 0 ]
+}
