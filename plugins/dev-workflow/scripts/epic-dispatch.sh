@@ -480,6 +480,8 @@ child_record() { es_pick "$(es_find_for_parent "$1" "$2")"; }
 
 # 親の側の前提: jq と今のワークツリーの最上位のパス（PARENT_TOP に入れる）。無ければ stderr に理由を出して exit 1
 PARENT_TOP=""
+# reply --cli で切り替える先の CLI（#2117）。空なら記録の CLI のまま。deliver_reply が読む
+REPLY_CLI=""
 need_parent() {
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
   PARENT_TOP="$(toplevel)" && [ -n "$PARENT_TOP" ] \
@@ -852,17 +854,23 @@ codex_dispatch_hint() {
 }
 
 codex_relaunch() (
-  local codex_attempt="" codex_line codex_retry codex_trial_fields="" rc
+  local codex_attempt="" codex_line codex_retry codex_trial_fields="" rc codex_from_cli="${9:-codex}" select=deliver
   codex_trial_preflight || { echo 'failed launch-config'; return 1; }
   trap codex_cleanup_attempt EXIT
-  codex_prepare_attempt "$1" deliver
+  # Claude からの切り替え（#2117）には保存したアカウントが無いので、launch と同じく選び直す
+  [ "$codex_from_cli" = codex ] || select=start
+  codex_prepare_attempt "$1" "$select"
   rc=$?
   case "$rc" in
     0) ;;
     2) echo 'failed saved-account'; return 1 ;;
     *) echo 'failed launch-config'; return 1 ;;
   esac
-  codex_retry="$(codex_dispatch_hint reply --relaunch --as "$5" "$6" "$7" "$8")"
+  if [ "$codex_from_cli" = codex ]; then
+    codex_retry="$(codex_dispatch_hint reply --relaunch --as "$5" "$6" "$7" "$8")"
+  else
+    codex_retry="$(codex_dispatch_hint reply --relaunch --cli codex --as "$5" "$6" "$7" "$8")"
+  fi
   codex_launch_attempt "$1" "$2" deliver "$3" "$4"
 )
 
@@ -902,10 +910,12 @@ codex_launch_attempt() {
     | {codex_account:$s.account, codex_home:$s.home, codex_plugin_root:$s.plugin_root,
        codex_plugin_fingerprint:$s.fingerprint, codex_thread_id:$d.thread}' \
     "$codex_attempt/selection.json" "$codex_attempt/delivery.json")" || { echo "failed launch-identity $handle"; return 1; }
-  es_modify "$rec" 'select(.worktree == $wt and .child_cli == "codex"
+  # 記録の CLI は起動前の CLI で確かめ、起動し直せたときだけ codex に書き換える（Claude からの切り替え。#2117）
+  es_modify "$rec" 'select(.worktree == $wt and (.child_cli // "claude") == $from
     and (.session // "") == $old and (.codex_thread_id // "") == $thread)
-    | . + $identity | .session = $handle | .worktree = $real_wt | .launch_failed = ""' \
+    | . + $identity | .child_cli = "codex" | .session = $handle | .worktree = $real_wt | .launch_failed = ""' \
     --argjson identity "$record" --arg wt "$wt" --arg real_wt "$real_wt" --arg handle "$handle" \
+    --arg from "${codex_from_cli:-codex}" \
     --arg old "${codex_handle-}" --arg thread "${codex_thread-}" >/dev/null \
     || { echo "failed state-save $handle"; return 1; }
   printf '%s\n' "$result"
@@ -1549,8 +1559,10 @@ deliver_reply() {
     *) echo "failed $n no-worktree"; return 1 ;;
   esac
   rec="$ES_HIT"
-  local child_cli
+  local child_cli from_cli switching=0
   child_cli="$(es_child_cli "$rec")" || { echo "failed $n state-unreadable"; return 1; }
+  from_cli="$child_cli"
+  [ -z "$REPLY_CLI" ] || [ "$REPLY_CLI" = "$child_cli" ] || switching=1
   path="$(es_get "$rec" worktree)"
   [ -n "$path" ] || { echo "failed $n no-worktree"; return 1; }
   sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
@@ -1587,6 +1599,10 @@ deliver_reply() {
       if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
+  # 切り替えは止まっている子にだけ行う。止まっていない子には今の端末へも送らない（#2117）
+  if [ "$switching" = 1 ] && [ "$not_stopped" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
+  # ここから先は切り替え先の CLI で起動し直す（止まりの確かめまでは記録の CLI のログを読んだ）
+  [ "$switching" = 0 ] || child_cli="$REPLY_CLI"
   if [ "$relaunch" = auto ]; then
     if [ "$child_cli" = codex ]; then
       relaunch="$(codex_decide_relaunch "$json")"
@@ -1625,20 +1641,24 @@ deliver_reply() {
   # 部品がセッションの一覧を 1 回だけ読み、子のセッションへ送るか、閉じて起動し直すかを決める
   # （出力は sent / relaunched <session> / failed <理由> の 1 行）
   if [ -n "$expected" ] && ! wait_received "$rec" "$expected" >/dev/null; then
+    if [ "$switching" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
     if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
   fi
   if [ "$child_cli" = codex ]; then
-    local codex_home codex_thread codex_handle codex_turn
+    local codex_home codex_thread codex_handle codex_turn=""
     codex_home="$(es_get "$rec" codex_home)"
     codex_thread="$(es_get "$rec" codex_thread_id)"
     codex_handle="$(es_get "$rec" session)"
-    codex_turn="$(jq -er '.turn_id' <<< "$json")" || { echo "failed $n state-unreadable"; return 1; }
+    # Claude からの切り替えには Codex のターンが無い（読むのは Claude のログ）
+    if [ "$switching" = 0 ]; then
+      codex_turn="$(jq -er '.turn_id' <<< "$json")" || { echo "failed $n state-unreadable"; return 1; }
+    fi
     if [ "$relaunch" = 1 ]; then
       local codex_guards codex_comparison
       if ! codex_hook_preflight || ! codex_comparison_preflight; then
         echo "failed $n launch-config"; return 1
       fi
-      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text")"
+      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text" "$from_cli")"
     else
       [ -n "$codex_handle" ] || { echo "failed $n no-session"; return 1; }
       res="$(launcher deliver "$path" 0 "$msg" "$agent_cmd" "$prompt")"
@@ -1650,11 +1670,18 @@ deliver_reply() {
     sent) echo "sent $n"; return 0 ;;
     "relaunched "*)
       # 起動し直した子のセッションの端末を記録に残す（見張りの判定には使わない。書けなくても送信は成功）
-      [ "$child_cli" = codex ] || es_modify "$rec" '.session = $s' --arg s "${res#relaunched }" >/dev/null || echo "could not write the session to the state record: $rec" >&2
+      if [ "$switching" = 1 ] && [ "$child_cli" = claude ]; then
+        # Claude への切り替えは、起動し直せたときだけ記録の CLI を変え、Codex 専用の欄を外す（#2117）
+        es_modify "$rec" '.child_cli = "claude" | .session = $s | .launch_failed = ""
+          | with_entries(select(.key | startswith("codex_") | not))' --arg s "${res#relaunched }" >/dev/null \
+          || { echo "failed $n state-save"; return 1; }
+      else
+        [ "$child_cli" = codex ] || es_modify "$rec" '.session = $s' --arg s "${res#relaunched }" >/dev/null || echo "could not write the session to the state record: $rec" >&2
+      fi
       echo "relaunched $n"; return 0 ;;
     "failed "*)
       local reason="${res#failed }"
-      if [ "$child_cli" = codex ] && [ "$relaunch" = 1 ] && [[ "$reason" = *" "* ]]; then
+      if [ "$child_cli" = codex ] && [ "$switching" = 0 ] && [ "$relaunch" = 1 ] && [[ "$reason" = *" "* ]]; then
         es_modify "$rec" 'select(.session == $old and .codex_thread_id == $thread)
           | .session = $s | .launch_failed = $stage' \
           --arg old "$codex_handle" --arg thread "$codex_thread" \
@@ -1676,11 +1703,17 @@ cmd_reply() {
     case "$1" in
       --relaunch) relaunch=1; shift ;;
       --as) [ "$#" -ge 2 ] || usage; as="$2"; shift 2 ;;
+      --cli) [ "$#" -ge 2 ] || usage; REPLY_CLI="$2"; shift 2 ;;
       --*) usage ;;
       *) break ;;
     esac
   done
   case "$as" in parent|owner) ;; *) echo "--as must be parent or owner" >&2; usage ;; esac
+  # --cli は起動し直すときだけ、子の CLI を切り替える（#2117）。記録と同じ CLI なら --relaunch と同じ
+  if [ -n "$REPLY_CLI" ]; then
+    case "$REPLY_CLI" in claude|codex) ;; *) echo "--cli must be claude or codex" >&2; usage ;; esac
+    [ "$relaunch" -eq 1 ] || { echo "--cli needs --relaunch" >&2; usage; }
+  fi
   [ "$#" -eq 3 ] || usage
   is_num "$1" || { echo "not an issue number: $1" >&2; usage; }
   check_children "$2"

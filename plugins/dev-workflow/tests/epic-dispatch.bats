@@ -13720,3 +13720,51 @@ child_wait_ready() {
   [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d2 ]
 }
+
+# 子 11 を Codex で起動し、起動時のターンを止まりにして wait で受けた状態にする（#2117 の切り替えの前提）
+codex_switch_ready() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ] || { echo "launch: $output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  codex_fixture_stop 12345678-1234-1234-1234-123456789abc
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+}
+
+@test "reply --cli (#2117): a stopped Codex child is relaunched on Claude, the codex fields are dropped and child-log, wait and pending-owner read the Claude log" {
+  codex_switch_ready
+  # Codex の起動の下準備は通らない（preflight が失敗する設定でも起動し直せる）
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  : > "$STUB_LOG"
+  EPIC_TEST_PREFLIGHT_EXIT=1 run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  [ "$(calls '^cdx preflight')" -eq 0 ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = claude ]
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: Claude で続けて' ]
+  jq -e '.child_cli == "claude" and .session == "term-11" and .launch_failed == ""
+    and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  # 起動し直した Claude の子が新しいログで止まると、wait・child-log・pending-owner は Claude のログを読む
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  local logdir="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$logdir"
+  child_wait_turn "$CODEX_TEST_WT" "$logdir/s2.jsonl" s2 "$(cat "$STUB_CFG/sent_term-11")" d2 "$(ago 1)"
+  cat "$(rec_of 1122 11)" >&3
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(rec_get 11 stop_uuid)" = d2 ]
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .uuid <<< "$output")" = d2 ]
+  [ "$(jq -r .text <<< "$output")" = "$(printf '確認したい。\n状態: 主の返事待ち — A と B のどちらにするか')" ]
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ "$output" = 'pending 11 d2' ]
+  chat_line assistant "$(ago 0)" '進めます' '{"uuid":"d3"}' >> "$logdir/s2.jsonl"
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+}
