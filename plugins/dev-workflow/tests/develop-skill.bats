@@ -582,21 +582,19 @@ refute() {
     grep -qF '外すまで、未起動のその子を `launch` に渡さず、サブエージェント方式でも起こさない（状態表は `未起動（主の判断待ち）`）' || return 1
   loop="${SKILL_DIR}/references/epic-loop.md"
   para="$(grep '^\*\*承認待ちの子を外す\*\*: ' "$loop")"
-  for token in '`needs-approval` ラベルの付いた未起動の子' '依存が解けていても `launch` に渡さず、サブエージェント方式でも起こさない' \
-               '`launch` の記録が無いか記録の `worktree` が空で' '`develop 開始` か `実行モード:` の行があるコメントも無い' \
-               '再開では `adopt` のあとに見る' '起動済みの子には当てない' 'ラベルを外し、依存が解けていれば `launch` に渡す'; do
+  for token in '`needs-approval` の付いた未起動の子' '初回・渡し直し・再開・依存待ちの復元・`epic-stop.md` 手順 8 のどれでも `launch`・W の対象外' \
+               '`launch` の記録が無いか `worktree` が空で' '`develop 開始` か `実行モード:` の行を持つコメントも無い' \
+               '再開時は `adopt` 後に確認' '未起動とは' 'ラベルを外し依存が解ければ渡せる'; do
     grep -qF "$token" <<<"$para" || { echo "missing: $token"; return 1; }
   done
-  for head in '1. `scripts/epic-dispatch.sh launch' '3. `done <N>...` で起こされたら' '4. `closed <N>...` で起こされたら' \
-              '7. `回し方: Orca`' '手順 4 の closed 後と手順 7 の復元時に'; do
-    line="$(awk -v h="$head" 'index($0, h) == 1' "$loop")"
-    grep -qF '（承認待ちの子は除く）' <<<"$line" || { echo "not excluded in: $head"; return 1; }
+  for step in 1 3 4 7; do
+    epic_step "$step" | grep -qF '起動条件を満たす' || { echo "not excluded in step $step"; return 1; }
   done
-  # 手順 4 は completed と見送りの 2 か所で渡す
-  [ "$(awk 'index($0, "4. `closed <N>...` で起こされたら") == 1' "$loop" | grep -oF '（承認待ちの子は除く）' | wc -l)" -eq 2 ] || return 1
+  grep -F '手順 4 の closed 後と 7 の復元時に' "$loop" | grep -qF '起動条件を満たせば'
+  epic_step 4 | grep -qF '見送った子の後続を除いて手順 3 と同じに渡す'
   grep -F '止まった子は枠を使わなくなるので' "${SKILL_DIR}/references/epic-stop.md" |
     grep -qF '依存の解けた開いた子（承認待ちの子は除く。`references/epic-loop.md` の **承認待ちの子を外す**）を `launch` に渡し直す' || return 1
-  grep -F 'まだ起動していない子（後回し' "$loop" | grep -qF '主に聞いている子と承認待ちの子は `未起動（主の判断待ち）`' || return 1
+  grep -qF '追加の承認待ちとラベルによる承認待ちは `未起動（主の判断待ち）`' "$loop" || return 1
   # サブエージェント方式は手順書が別なので、先に読む段落と、子を起こす 2 か所を別に確かめる
   sub="${SKILL_DIR}/references/epic-subagent.md"
   for token in '「エピックである子を外す」と「承認待ちの子を外す」と「主への報告」を読む' \
@@ -626,16 +624,19 @@ refute() {
 
 @test "epic (#1912): the parent may stop waiting when only unstarted approval-waiting children remain, and still checks started ones" {
   loop="${SKILL_DIR}/references/epic-loop.md"
-  step2="$(awk 'index($0, "2. `launched` と `skipped` の子を") == 1' "$loop")"
-  for token in '承認待ちの子とそれを前提にする子だけが残るとき' '承認待ちの子の番号を主に報告して止まる' '`deferred` の出力は求めない'; do
+  step2="$(epic_step 2)"
+  for token in '承認待ちとその後続だけが残る場合' '番号を報告する' '`deferred` は出ない'; do
     grep -qF "$token" <<<"$step2" || { echo "missing: $token"; return 1; }
   done
-  stop="$(grep '^\*\*待ちをやめてよい条件\*\*: ' "$loop")"
-  for token in '後回しの子、承認待ちの子、それらを前提にする子だけが残るとき' '承認待ちの子の番号も添えて' \
-               '（閉じた子と承認待ちの子は除く。起動済みで主の返事を待つ子は除かない。以下、開いた子）'; do
+  stop="$(stop_cond)"
+  for token in '後回し・承認待ちとその後続だけ' '承認待ちの番号も報告' \
+               '以前 `launch` に渡した開いた子が対象（未起動の承認待ちは除き、起動済みの主待ちは含む）'; do
     grep -qF "$token" <<<"$stop" || { echo "missing: $token"; return 1; }
   done
-  [ "$(grep -cF '後回しの子か承認待ちの子だけなら 2 の報告' "$loop")" -eq 3 ] || return 1
+  for step in 3 4 7; do
+    epic_step "$step" | grep -qF '**clear の扱い**' || return 1
+  done
+  grep -F '**clear の扱い**（手順 3・4・7 と完了時に共通）' "$loop" | grep -qF '後回し・承認待ちだけが残るときの報告は手順 2'
 }
 
 @test "epic (#1646): restarted children retain trusted notes but stage C overrides their placement" {
@@ -650,10 +651,10 @@ refute() {
 
 @test "epic (#1646): both routes fill missing completion criteria from the body before dispatch" {
   start="$(sed -n '1,/^\*\*経路の決め方\*\*:/p' "${SKILL_DIR}/references/epic-loop.md")"
-  for token in '両方式共通' '完了条件の節が無ければ' '本文のユーザーストーリー・依頼から決め' \
-               '子の起動前に本文に記す' '本文だけでは決められないときだけ主に聞' \
-               '答えを本文に記すまで子を起動しない' '依頼に無い目的を足さない' \
-               '既存の節はそのまま使い' '確認を増やさない'; do
+  for token in '両方式共通' '既存の完了条件の節はそのまま使い' '本文のユーザーストーリー・依頼の範囲で決め' \
+               '子の起動前に本文へ記す' '本文だけで決められない場合だけ主に聞' \
+               '答えを記すまで起動しない' '本文のユーザーストーリー・依頼の範囲' \
+               '無ければ' '確認を増やさない'; do
     grep -qF "$token" <<<"$start" || { echo "missing: $token"; return 1; }
   done
 }
@@ -1298,7 +1299,7 @@ refute() {
 }
 
 @test "skill: step 7 of the Orca route re-presents children waiting for the owner before launch" {
-  p="$(grep -E '^7\. `回し方: Orca`' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
+  p="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p" | grep -qF 'pending-owner'
   printf '%s\n' "$p" | grep -qF '記録の `stop` が `stopped-seen`'
   printf '%s\n' "$p" | grep -qF '手順 8 と同じに扱い（照らして通すか、報告を本文で出し直す）'
@@ -1330,7 +1331,7 @@ refute() {
   printf '%s\n' "$p" | grep -qF '今回の停止の記録が無く、未回答の停止の記録も無く、`child-log --last` の `.questions` が空で `unreadable` でもなく、最後の発言に `止まった理由:` の行も無く、主への問いでもなければ、主に上げず、`scripts/epic-dispatch.sh dismiss <N>` を呼んでから `references/epic-loop.md` の手順 2 に戻る'
   printf '%s\n' "$p" | grep -qF '`.questions` が残る止まり・`unreadable` の止まり・未回答の停止の記録がある止まりは `dismiss` の対象でなく'
   printf '%s\n' "$p" | grep -qF '`dismiss` の出力が `skipped` か `failed` でも主に上げない'
-  p7="$(grep -E '^7\. `回し方: Orca`' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
+  p7="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p7" | grep -qF '手順 8 と同じく `dismiss` で戻して出し直さない'
 }
 
@@ -1358,17 +1359,17 @@ refute() {
   grep -qF '親の判断: 子 #N 通した — <理由> 発言 <止まりの uuid か 不明>' "$EPIC"
   grep -F '実装の差分の上限（<行数> / 上限 <値>）で' "$EPIC" | grep -qF '発言 <止まりの uuid> <停止の記録の URL>'
   run grep -F '<理由> <停止の記録の URL>' "$EPIC"; [ "$status" -eq 1 ]
-  p7="$(grep -E '^7\. `回し方: Orca`' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
+  p7="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p7" | grep -qF '`発言 <uuid>` が記録の `stop_uuid` と一致するもの'
   printf '%s\n' "$p7" | grep -qF '`pending <N> <uuid>`'
 }
 
 @test "skill: steps 2 and 5 say only permission prompts and unreadable logs go undetected" {
-  p5="$(grep -E '^5\. `timeout <N>...`' "$EPIC")"
-  printf '%s\n' "$p5" | grep -qF '`wait --watch-stopped` が子の会話ログから検知する'
-  printf '%s\n' "$p5" | grep -qF '権限確認の画面で止まった子と、会話ログを読めない子は、`wait` でもこの手順でも検知できない'
-  p2="$(grep -E '^2\. `launched` と `skipped` の子を動いている子とする' "$EPIC")"
-  printf '%s\n' "$p2" | grep -qF '権限確認の画面で止まった子と、会話ログを読めない子'
+  p5="$(epic_step 5)"
+  printf '%s\n' "$p5" | grep -qF '`wait --watch-stopped` が会話ログから拾う'
+  printf '%s\n' "$p5" | grep -qF '印の無い権限確認画面・読めないログは検知できない'
+  p2="$(epic_step 2)"
+  printf '%s\n' "$p2" | grep -qF '権限確認画面や読めないログで親が気づけない子'
 }
 
 @test "reply-after-idle: the keepalive and the restore table read the stop's uuid and stop_at" {
@@ -1419,7 +1420,7 @@ refute() {
 }
 
 @test "skill: step 7 drops a pending child whose pass on the epic matches the latest stop record" {
-  p="$(grep -E '^7\. `回し方: Orca`' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
+  p="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p" | grep -qF 'エピックのコメントの `親の判断: 子 #N 通した`'
   printf '%s\n' "$p" | grep -qF '停止の記録の URL が子の最新の `子の停止: 主の返事待ち` の URL と一致'
   printf '%s\n' "$p" | grep -qF '再報告から外す'
@@ -1612,6 +1613,25 @@ retry_para() {
 
 run_section() { cat "$EPIC"; }
 
+# Read one named paragraph and its continuations from the parent loop.
+loop_paragraph() {
+  awk -v title="$1" '
+    index($0, "**" title "**")==1 { reading=1; print; next }
+    reading && /^(\*\*|## )/ { exit }
+    reading { print }
+  ' "$SKILL_DIR/references/epic-loop.md"
+}
+
+epic_step() {
+  local number=$1
+  awk -v start="^$number\\. " '
+    $0 ~ start { reading=1; print; next }
+    reading && /^[^[:space:]]/ { exit }
+    reading { print }
+  ' "$SKILL_DIR/references/epic-loop.md"
+}
+
+
 @test "launcher parts: the run section is one procedure with a per-part table and no Orca-route heading" {
   r="$(run_section)"
   [ "$(printf '%s\n' "$r" | grep -c '^\*\*部品ごとの欄\*\*')" -eq 1 ]
@@ -1631,18 +1651,18 @@ run_section() { cat "$EPIC"; }
 }
 
 @test "launcher parts: EPIC_DISPATCH_LAUNCHER and tmux are written in the route rule" {
-  r="$(run_section | grep -F '**経路の決め方**')"
+  r="$(loop_paragraph "経路の決め方")"
   printf '%s\n' "$r" | grep -qF 'EPIC_DISPATCH_LAUNCHER=orca'
-  printf '%s\n' "$r" | grep -qF '`tmux`（Orca 管理外で'
+  printf '%s\n' "$r" | grep -qF 'Orca 管理外で `TMUX` が空でなく `tmux` が PATH にあれば `tmux`'
   printf '%s\n' "$r" | grep -qF '`回し方: tmux（並列可能な子 k 件）`'
 }
 
 @test "launcher parts: resuming passes the part named in the latest note and stops if it is unusable" {
-  r="$(run_section | grep -F '**経路の決め方**')"
-  printf '%s\n' "$r" | grep -qF '`launch` と `adopt` に環境変数 `EPIC_DISPATCH_LAUNCHER=<そのコメントの部品名'
-  printf '%s\n' "$r" | grep -qF '別の部品にもサブエージェント方式にも振り替えず'
+  r="$(loop_paragraph "経路の決め方")"
+  printf '%s\n' "$r" | grep -qF '`launch`・`adopt` に `EPIC_DISPATCH_LAUNCHER=<そのコメントの部品名'
+  printf '%s\n' "$r" | grep -qF '混在を避けるため振り替えずに止まる'
   printf '%s\n' "$r" | grep -qF '部品名を渡さない'
-  p="$(grep -E '^7\. `回し方: Orca`' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
+  p="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p" | grep -qF '`回し方: tmux`'
   printf '%s\n' "$p" | grep -qF 'EPIC_DISPATCH_LAUNCHER=<部品名>'
 }
@@ -1652,10 +1672,10 @@ run_section() { cat "$EPIC"; }
   printf '%s\n' "$r" | grep -qF 'epic-launch-tmux.sh remove <path>'
   # orca のコマンドの文字列は手順 3 の 1 か所だけに書く（orca のコマンドの書き方の要件）ので、部品の欄は参照で書く
   printf '%s\n' "$r" | grep -qF 'Orca の worktree を消す（`--force` なし。コマンドは手順 3 に書いた）'
-  printf '%s\n' "$r" | grep -F '3. `done <N>...`' | grep -qF '`orca worktree rm --worktree path:<path>`'
-  p="$(printf '%s\n' "$r" | grep -F '3. `done <N>...`')"
-  printf '%s\n' "$p" | grep -qF '部品の欄の操作'
-  printf '%s\n' "$p" | grep -qF 'どちらも `--force` なし'
+  epic_step 3 | grep -qF '`orca worktree rm --worktree path:<path>`'
+  p="$(epic_step 3)"
+  printf '%s\n' "$p" | grep -qF '`epic-launch-tmux.sh remove <path>`'
+  printf '%s\n' "$p" | grep -qF '（`--force` なし）で消し'
 }
 
 @test "launcher parts: a tmux epic is not told to reopen in the Orca parent worktree" {
@@ -1672,63 +1692,63 @@ run_section() { cat "$EPIC"; }
 # --- 親が待ちをやめてよい条件（#1248） ---
 # 親が見張りを自分から止めるとき、動いている子に主の返事待ちで止まった子が無いことを確かめてから止める
 
-stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; print; next} /^\*\*マージ待ちの子\*\*/{f=0} f'; }
+stop_cond() { loop_paragraph "待ちをやめてよい条件"; }
 
 @test "watch end: the conditions for ending the watch are written in one paragraph of the run section" {
   [ "$(run_section | grep -c '^\*\*待ちをやめてよい条件\*\*')" -eq 1 ]
   c="$(stop_cond)"
   # やめてよい場合: 完了（clear まで）・後回しだけ残る報告・error/failed の報告・片付け待ちだけの timeout・主の指示
   printf '%s\n' "$c" | grep -qF '`clear`'
-  printf '%s\n' "$c" | grep -qF '後回しの子、承認待ちの子、それらを前提にする子だけが残る'
+  printf '%s\n' "$c" | grep -qF '後回し・承認待ちとその後続だけ'
   printf '%s\n' "$c" | grep -qF '`error`'
-  printf '%s\n' "$c" | grep -qF '(d) 手順 2・4 の、片付け待ちの子だけを待つ'
-  printf '%s\n' "$c" | grep -qF '主がやめるよう言った'
+  printf '%s\n' "$c" | grep -qF '(d) 片付け待ちだけの `wait`（位置引数なし、手順 2・4）が `timeout`'
+  printf '%s\n' "$c" | grep -qF '主が終了を指示'
   # それ以外ではやめない（理由にならないものを列挙する）
-  printf '%s\n' "$c" | grep -qF 'それ以外ではやめない'
-  printf '%s\n' "$c" | grep -qF '`timeout` が何度続いても'
-  printf '%s\n' "$c" | grep -qF '変化が無い'
-  printf '%s\n' "$c" | grep -qF '主に上げた'
+  printf '%s\n' "$c" | grep -qF 'ターンを終えるのは次の場合に限る'
+  printf '%s\n' "$c" | grep -qF 'timeout の反復'
+  printf '%s\n' "$c" | grep -qF '変化なし'
+  printf '%s\n' "$c" | grep -qF '主への報告（手順 8 後は 2）'
 }
 
 @test "watch end: before ending, the open children are checked with a one-shot wait and pending-owner" {
   c="$(stop_cond)"
   printf '%s\n' "$c" | grep -qF 'scripts/epic-dispatch.sh wait --interval 0 --timeout 0 --watch-stopped <'
-  printf '%s\n' "$c" | grep -qF '`--resolve` は付けない'
+  printf '%s\n' "$c" | grep -qF '`--resolve`・`--watch-done` を付けず'
   # --watch-done を付けないので done の行は出ない。timeout の行が止まった子なしの意味
-  printf '%s\n' "$c" | grep -qF '`stopped`・`closed` の行'
+  printf '%s\n' "$c" | grep -qF '`stopped <N>...`、閉じた子を `closed <N>...`'
   refute "$c" -F '`done` の行を返した'
   printf '%s\n' "$c" | grep -qF 'scripts/epic-dispatch.sh pending-owner <'
   printf '%s\n' "$c" | grep -qF '`pending <N>`'
   printf '%s\n' "$c" | grep -qF '`needs-approval`'
   # 止まった子があればやめずに手順 8 で処理して 2 に戻る
-  printf '%s\n' "$c" | grep -qF 'やめずに'
+  printf '%s\n' "$c" | grep -qF '(a)(b)(d) は手順 4・8 で処理'
   printf '%s\n' "$c" | grep -qF '手順 8'
-  printf '%s\n' "$c" | grep -qF '手順 7 の照合で外さなかった `pending <N>`'
+  printf '%s\n' "$c" | grep -qF '手順 7 の照合後に `pending <N>` が残らず'
 }
 
 @test "watch end: with no open child the check is skipped, and (a) checks before clear" {
   c="$(stop_cond)"
   # 開いた子が 0 件で位置引数なしの wait / pending-owner を呼ぶと usage で exit 1 になるので呼ばない
-  printf '%s\n' "$c" | grep -qF '開いた子が 0 件なら (1)(2) を呼ばない'
+  printf '%s\n' "$c" | grep -qF '対象が 0 件なら呼ばず'
   printf '%s\n' "$c" | grep -qF '確かめる子が無かった'
   refute "$c" -F '`kept <N> not-done` の子を含む'
-  printf '%s\n' "$c" | grep -qF '`clear` の前に'
+  printf '%s\n' "$c" | grep -qF '終了前確認は clear より先'
 }
 
 @test "watch end: only a timeout with an empty stderr counts as no stopped child; (c) does not go back to 2" {
   c="$(stop_cond)"
   printf '%s\n' "$c" | grep -qF '`timeout <子>...`（exit 2）'
-  printf '%s\n' "$c" | grep -qF '(1)(2) の stderr が空'
-  printf '%s\n' "$c" | grep -qF '確かめられなかった'
-  printf '%s\n' "$c" | grep -qF '(c) では確かめるだけで手順 2 に戻らず'
-  printf '%s\n' "$c" | grep -qF '2 に戻るのは (a)(b)(d) だけ'
+  printf '%s\n' "$c" | grep -qF '両方の stderr が空'
+  printf '%s\n' "$c" | grep -qF '確認できなかった番号'
+  printf '%s\n' "$c" | grep -qF '(c) は戻らず'
+  printf '%s\n' "$c" | grep -qF 'し、主に上げても 2 に戻る。(c) は戻らず'
 }
 
 @test "watch end: step 4 timeout, step 5 and step 8 point to the conditions" {
-  p4="$(grep -E '^4\. `closed <N>...`' "$EPIC")"
+  p4="$(epic_step 4)"
   printf '%s\n' "$p4" | grep -qF '待ちをやめてよい条件'
-  printf '%s\n' "$p4" | grep -qF '確認を通'
-  p5="$(grep -E '^5\. `timeout <N>...`' "$EPIC")"
+  printf '%s\n' "$p4" | grep -qF '確認後に'
+  p5="$(epic_step 5)"
   printf '%s\n' "$p5" | grep -qF '待ちをやめてよい条件'
   p8="$(grep -E '^8\. `stopped <N>...`' "$EPIC")"
   printf '%s\n' "$p8" | grep -qF '待ちをやめてよい条件'
@@ -1742,25 +1762,25 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 #   規則のファイルに親の待ちの費用と使用量の超過中の扱いを書く）
 
 @test "short rewait (#1324): step 5 only starts the same wait again without reading children or reporting" {
-  p5="$(grep -E '^5\. `timeout <N>...`' "$EPIC")"
+  p5="$(epic_step 5)"
   [ -n "$p5" ]
   printf '%s\n' "$p5" | grep -qF 'reply-after-idle.md'
   grep -qF '60 分未満' "$SKILL_DIR/references/reply-after-idle.md"
   grep -qF '他の通知や主の返事が無い' "$SKILL_DIR/references/reply-after-idle.md"
-  printf '%s\n' "$p5" | grep -qF '子 issue もエピックも読まず'
-  printf '%s\n' "$p5" | grep -qF '主に報告もせず'
-  printf '%s\n' "$p5" | grep -qF '直前と同じ引数の `wait` を [op:epic-watch](../../../references/develop-operations.md#op-epic-watch) で再び 1 回起動して待つ'
-  printf '%s\n' "$p5" | grep -qF '`--timeout` は足さない'
+  printf '%s\n' "$p5" | grep -qF '子 issue・エピックを読まず'
+  printf '%s\n' "$p5" | grep -qF '読まず報告せず'
+  printf '%s\n' "$p5" | grep -qF '直前と同じ引数の `wait` を [op:epic-watch](../../../references/develop-operations.md#op-epic-watch) で 1 回掛け直す'
+  printf '%s\n' "$p5" | grep -qF '`--timeout` を足すと会話キャッシュの期限による再計算が効かない'
   printf '%s\n' "$p5" | grep -qF '**待ちをやめてよい条件**'
   printf '%s\n' "$p5" | grep -qF '`主がすること: なし`'
   # 主への問いが未回答のあいだは「なし」の 1 行も書かない（問いを繰り返しもしない）
-  printf '%s\n' "$p5" | grep -qF '主への問いが未回答のあいだは'
+  printf '%s\n' "$p5" | grep -qF '未回答の問いがあればこの行も問いの再掲も書かない'
   ! printf '%s\n' "$p5" | grep -qF 'needs-approval' || return 1
 }
 
 @test "short rewait (#1324): step 5 notes the child stopped without a record cannot be detected" {
-  p5="$(grep -E '^5\. `timeout <N>...`' "$EPIC")"
-  printf '%s\n' "$p5" | grep -qF '記録（`子の停止: 主の返事待ち`）'
+  p5="$(epic_step 5)"
+  printf '%s\n' "$p5" | grep -qF '`子の停止: 主の返事待ち` を残さなかった'
   printf '%s\n' "$p5" | grep -qF '子のタブ'
   printf '%s\n' "$p5" | grep -qF '検知できない'
   # 子のタブを見るよう主に伝えるのは手順 5 ではない
@@ -1768,11 +1788,11 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 }
 
 @test "short rewait (#1324): step 2 tells the owner once, at the first wait of the session, to look at the child tabs" {
-  p2="$(grep -E '^2\. `launched` と `skipped` の子を動いている子とする' "$EPIC")"
+  p2="$(epic_step 2)"
   [ -n "$p2" ]
-  printf '%s\n' "$p2" | grep -qF 'このセッションで最初に待ちに入る通知'
+  printf '%s\n' "$p2" | grep -qF '`launch` 後の最初の通知で一度だけ'
   printf '%s\n' "$p2" | grep -qF '子のタブも見る'
-  printf '%s\n' "$p2" | grep -qF '掛け直しのたびには伝えない'
+  printf '%s\n' "$p2" | grep -qF '手順 5 の掛け直しでは繰り返さない'
 }
 
 @test "short rewait (#1324): the child-epic check runs only when woken by closed" {
@@ -1785,16 +1805,16 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 }
 
 @test "short rewait (#1324): the wait for children left to clean up only gives the long limit" {
-  p4="$(grep -E '^4\. `closed <N>...`' "$EPIC")"
-  printf '%s\n' "$p4" | grep -F '`kept <N> not-done` の子だけを `--watch-done` に渡して' | grep -qF '片付け待ち用上限'
-  p2="$(grep -E '^2\. `launched` と `skipped`' "$EPIC")"
-  printf '%s\n' "$p2" | grep -F '動いている子が 0 件で片付け待ちの子だけを渡すとき' | grep -qF '片付け待ち用上限'
+  p4="$(epic_step 4)"
+  printf '%s\n' "$p4" | grep -F '`kept <N> not-done` だけなら位置引数なしで `--watch-done`' | grep -qF '片付け待ち用上限'
+  p2="$(epic_step 2)"
+  printf '%s\n' "$p2" | grep -F '位置引数なしで片付け待ちだけなら' | grep -qF '片付け待ち用上限'
   r="$(grep -F '片付け待ちの子だけを待つ' "$SKILL_DIR/references/reply-after-idle.md")"
   printf '%s\n' "$r" | grep -qF '（手順 2・4。'
 }
 
 @test "short rewait (#1324): the step 5 timeout report is gone from the list of messages and no step waits at most 6 hours" {
-  l="$(grep -E '^親が主に出す報告（途中報告と終了時の報告）' "$EPIC")"
+  l="$(section '主への報告' "$SKILL_DIR/references/epic-loop.md")"
   [ -n "$l" ]
   ! printf '%s\n' "$l" | grep -qF '手順 5 の `timeout` の報告' || return 1
   ! grep -qF '最長 6 時間' "$EPIC" || return 1
@@ -1884,16 +1904,16 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   for word in '手順 3〜8' '主の返事' '起床の API リクエストを除いた待機前' 'キャッシュを書いた行の時刻' '60 分以上' 'closed / done / stopped / unrecorded' '長い timeout' 'スリープ' '子を調べ直さず' 'wait を掛け直さず' 'worktree' 'stderr / exit code' '元セッション ID / 発言 uuid / 時刻' '/develop <エピック番号>' '記録に失敗' '未保存内容'; do
     printf '%s\n' "$p" | grep -qF "$word" || return 1
   done
-  p7="$(grep '^7\. ' "$EPIC")"
-  for word in '元発言の真正性と対象' '返事→通知→純粋な timeout' '引き継ぎコメントの写しだけ' 'pending-owner' '停止記録 URL' '再送しない' '条件 (d)' '終了直前の確認' '新たな 6 時間待ち'; do
+  p7="$(epic_step 7)"
+  for word in '保存した元セッション ID・uuid と最新の停止記録 URL を手順 8 で照合' '返事→通知→純粋な timeout' '引き継ぎコメントの写しだけ' 'pending-owner' '停止記録 URL' '再送しない' '条件 (d)' '終了直前の確認' '新たな 6 時間待ち'; do
     printf '%s\n' "$p7" | grep -qF "$word" || return 1
   done
-  l="$(grep '^親が主に出す報告（途中報告と終了時の報告）' "$EPIC")"
-  printf '%s\n' "$l" | grep -qF '`reply-after-idle.md`「親への適用」で続行する純粋な `timeout` で起こされたときは主に発言を書かない'
+  l="$(section '主への報告' "$SKILL_DIR/references/epic-loop.md")"
+  epic_step 5 | grep -F '純粋な timeout' | grep -qF '読まず報告せず'
   parent="$(section '親への適用' "$SKILL_DIR/references/reply-after-idle.md")"
   printf '%s\n' "$parent" | grep -F '| 親の最後のリクエストから 60 分未満' | grep -qF '| そのまま続ける |'
   printf '%s\n' "$parent" | grep -F '| 親の最後のリクエストから 60 分以上' | grep -qF '| 起動し直す |'
-  printf '%s\n' "$l" | grep -qF '長時間後の再開案内'
+  printf '%s\n' "$l" | grep -qF '旧親の再開案内'
 }
 
 @test "epic cache keepalive: documents normal-only question preservation and malformed stop invariance" {
@@ -1958,7 +1978,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
 }
 
 @test "skill: step 7 and the parent criteria keep a stop with the reason line from being dismissed" {
-  p7="$(grep -E '^7\. `回し方: Orca`' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
+  p7="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p7" | grep -qF '今回の停止の記録が無く、未回答の停止の記録も無く、`child-log --last` の `.questions` が空で `unreadable` でもなく、最後の発言に `止まった理由:` の行も無く、主への問いでもなければ'
   printf '%s\n' "$p7" | grep -qF '今回の停止の記録・未回答の停止の記録・`.questions`・`unreadable` が無く、最後の発言に `止まった理由:` の行も無く'
   ! printf '%s\n' "$p7" | grep -qF 'mark resumed' || return 1
@@ -1982,11 +2002,11 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   printf '%s\n' "$p8" | grep -qF '上げた子ごとに `scripts/epic-dispatch.sh told <N> <止まりの uuid>` を呼ぶ'
   printf '%s\n' "$p8" | grep -qF '`epic-merge-wait.md`「マージ待ちの子」の手順で主に上げた場合を含む'
   printf '%s\n' "$p8" | grep -qF '`skipped <N> ...`・`failed <N> ...` は主に上げずに `references/epic-loop.md` の手順 2 に戻る'
-  p7="$(grep -E '^7\. ' "$EPIC"; cat "$SKILL_DIR/references/epic-stop.md")"
+  p7="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p7" | grep -qF '報告を出し直した子には、待ちに入る前に手順 8 と同じく `scripts/epic-dispatch.sh told <N> <止まりの uuid>` を呼ぶ。'
-  p5="$(grep -E '^5\. `timeout <N>...`' "$EPIC")"
+  p5="$(epic_step 5)"
   printf '%s\n' "$p5" | grep -qF '`EPIC_DISPATCH_OWNER_WAIT_SEC`（秒。既定 43200＝12 時間）たつと `expired <N>...` で返る'
-  p9="$(grep -E '^9\. `expired <N>...`' "$EPIC")"
+  p9="$(epic_step 9)"
   printf '%s\n' "$p9" | grep -qF '`wait` を掛けない'
   printf '%s\n' "$p9" | grep -qF '`/develop <エピック番号>` で親を再開する'
   printf '%s\n' "$p9" | grep -qF '`reply-after-idle.md`「親への適用」の項目で再開の記録（起床理由は `expired <N>...`）をエピックに追記'
@@ -2114,7 +2134,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   make="$(awk '/^### 作り方/{f=1; next} /^### /{f=0} f' "$R/epic.md")"
   printf '%s\n' "$make" | grep -F '`## 触るファイル`' | grep -F '必須' | grep -qF 'repo 相対の実パス'
   printf '%s\n' "$make" | grep -F '`## 触るファイル`' | grep -qF '`<番号>` のような置き換えの印を使わず番号を入れて'
-  step1="$(grep '^1\. `scripts/epic-dispatch.sh launch' "$R/epic-loop.md")"
+  step1="$(epic_step 1)"
   printf '%s\n' "$step1" | grep -qF '欄を書き足してから `launch` に渡す'
   printf '%s\n' "$step1" | grep -qF '直接の依存を張ってから渡し直す'
   printf '%s\n' "$step1" | grep -F 'could not diff the worktree of' | grep -qF '欄では解けないので、パスを添えて主に報告する'
@@ -2124,7 +2144,7 @@ stop_cond() { run_section | awk '/^\*\*待ちをやめてよい条件\*\*/{f=1; 
   grep -qF '`未起動（#N と <ファイル> が重なる）`' "$R/epic-loop.md"
   grep -qF '主の返事待ちのときだけ括弧の中の末尾に `。#N は主の返事待ち`' "$R/epic-loop.md"
   grep -qF '依存待ちのときだけ `。#N は依存待ち`' "$R/epic-loop.md"
-  step2="$(grep '^2\. `launched` と `skipped`' "$R/epic-loop.md")"
+  step2="$(epic_step 2)"
   printf '%s\n' "$step2" | grep -qF '理由の付いた `deferred` の行'
   printf '%s\n' "$step2" | grep -qF '報告は出したうえで見張りを続ける'
 }
