@@ -13654,40 +13654,69 @@ split_waiting() {
   grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
   grep -qF '1 行目が `仕分け` で始まらないゲートのコメント' <<<"$s"
 }
+# #2121: 親が返事を送ったあと、子が新しい組（世代）で止まったら、受領済みの stopped-seen のままでも wait が止まりとして拾う。
+# 状態は直接書かず、子のセッション <sid> の入力フックに <prompt> を渡し、会話ログ <log> に uuid <uuid> の
+# `状態: 主の返事待ち` の発言を足して Stop フックを通す（wt は解決済みの子のワークツリー）
+child_wait_turn() {
+  local wt="$1" log="$2" sid="$3" prompt="$4" uuid="$5" at="$6" text payload
+  text="$(printf '確認したい。\n状態: 主の返事待ち — A と B のどちらにするか')"
+  payload="$(jq -cn --arg w "$wt" --arg l "$log" --arg s "$sid" --arg p "$prompt" '{hook_event_name:"UserPromptSubmit",
+    cwd:$w,session_id:$s,transcript_path:$l,prompt:$p}')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh" || return 1
+  chat_line assistant "$at" "$text" "{\"uuid\":\"$uuid\"}" >> "$log"
+  payload="$(printf '%s' "$payload" | jq -c --arg text "$text" '.hook_event_name="Stop" | .last_assistant_message=$text | del(.prompt)')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh"
+}
 
-# #2121: 親が返事を送ったあと、子が新しい組（世代）で止まったら、受領済みの stopped-seen のままでも wait が止まりとして拾う
-@test "wait state: a stopped-seen child answered by reply --as parent and stopped again under a new turn is received again (#2121)" {
-  reply_ready term-a-11
-  put_record 11 status=waiting
-  put_turn 11
-  gh_seq 11 open open open
-  put_chat 11 s1 "$(asked d1 "$(ago 300)")"
+# エピック #1122 の子 11 を起動の指示で s1 として始め、主の返事待ちで止まった止まり（uuid d1）を wait で受け取る
+child_wait_ready() {
+  make_stub orca
+  set_current 1122
+  put_record 11
+  set_terms 11 term-a-11
+  WT="$BATS_TEST_TMPDIR/work/issue-11"
+  git init -q "$WT"
+  WT="$(cd "$WT" && pwd -P)"
+  local f; f="$(rec_of 1122 11)"
+  jq --arg w "$WT" '.worktree=$w' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  LOGDIR="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$LOGDIR"
+  child_wait_turn "$WT" "$LOGDIR/s1.jsonl" s1 '/develop #11 （エピック #1122 の子。親ワークツリー /parent から Orca で起動）' d1 "$(ago 300)"
+  [ "$(rec_get 11 turn_input.sender)" = startup ]; [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
+  gh_seq 11 open open
   run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
-  [ "$output" = 'stopped 11' ]
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d1 ]
-  run dispatch reply --as parent 400 11 'A で通す'
-  [ "$output" = "sent 11" ]
-  # 子が次のターンで止まる（世代 2・別の uuid）。mark resumed は呼ばれない
-  put_turn 11 parent 主の返事待ち 2
-  put_chat 11 s1 "$(asked d1 "$(ago 300)")" "$(asked d2 "$(ago 1)")"
+}
+
+@test "wait state: a stopped-seen child answered by reply --as parent and stopped again under a new turn is received again (#2121)" {
+  child_wait_ready
+  run dispatch reply --as parent 1122 11 'A で通す'
+  [ "$output" = "sent 11" ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(cat "$STUB_CFG/sent_term-a-11")" = '親エピック #1122 の判断（主の承認ではない）: A で通す' ]
+  # 子は同じセッションで返事を受け、次のターンで別の uuid の発言で止まる。mark resumed は呼ばれない
+  child_wait_turn "$WT" "$LOGDIR/s1.jsonl" s1 "$(cat "$STUB_CFG/sent_term-a-11")" d2 "$(ago 1)"
+  [ "$(rec_get 11 turn_input.sender)" = parent ]; [ "$(rec_get 11 turn_input.generation)" = 2 ]
+  [ "$(rec_get 11 turn_state.generation)" = 2 ]; [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
+  [ "$(rec_get 11 stop)" = stopped-seen ]
   run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
-  [ "$output" = 'stopped 11' ] || { echo "output=$output"; false; }
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d2 ]
 }
 
 @test "wait state: a stopped-seen child relaunched by reply --relaunch --as parent and stopped again under a new turn is received again (#2121)" {
-  reply_ready term-a-11
-  put_record 11 status=waiting
-  put_turn 11
-  gh_seq 11 open open open
-  put_chat 11 s1 "$(asked d1 "$(ago 300)")"
+  child_wait_ready
+  run dispatch reply --relaunch --as parent 1122 11 'A で通す'
+  [ "$output" = "relaunched 11" ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: A で通す' ]
+  # 起動し直した子は新しいセッション s2 で端末が受け取った起動の指示を入力し、新しいログに別の uuid の発言を書いて止まる
+  child_wait_turn "$WT" "$LOGDIR/s2.jsonl" s2 "$(cat "$STUB_CFG/sent_term-11")" d2 "$(ago 1)"
+  [ "$(rec_get 11 turn_input.sender)" = startup ]; [ "$(rec_get 11 turn_input.session_id)" = s2 ]
+  [ "$(rec_get 11 turn_input.generation)" = 2 ]
+  [ "$(rec_get 11 turn_state.generation)" = 2 ]; [ "$(rec_get 11 turn_state.session_id)" = s2 ]
+  [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
   run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
-  [ "$output" = 'stopped 11' ]
-  run dispatch reply --relaunch --as parent 400 11 'A で通す'
-  [ "$output" = "relaunched 11" ] || { echo "output=$output"; false; }
-  put_turn 11 parent 主の返事待ち 2
-  put_chat 11 s1 "$(asked d1 "$(ago 300)")" "$(asked d2 "$(ago 1)")"
-  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
-  [ "$output" = 'stopped 11' ] || { echo "output=$output"; false; }
-  [ "$(rec_get 11 stop_uuid)" = d2 ]
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d2 ]
 }
