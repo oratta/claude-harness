@@ -13654,3 +13654,40 @@ split_waiting() {
   grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
   grep -qF '1 行目が `仕分け` で始まらないゲートのコメント' <<<"$s"
 }
+
+# #2121: 親が返事を送ったあと、子が新しい組（世代）で止まったら、受領済みの stopped-seen のままでも wait が止まりとして拾う
+@test "wait state: a stopped-seen child answered by reply --as parent and stopped again under a new turn is received again (#2121)" {
+  reply_ready term-a-11
+  put_record 11 status=waiting
+  put_turn 11
+  gh_seq 11 open open open
+  put_chat 11 s1 "$(asked d1 "$(ago 300)")"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ]
+  [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d1 ]
+  run dispatch reply --as parent 400 11 'A で通す'
+  [ "$output" = "sent 11" ]
+  # 子が次のターンで止まる（世代 2・別の uuid）。mark resumed は呼ばれない
+  put_turn 11 parent 主の返事待ち 2
+  put_chat 11 s1 "$(asked d1 "$(ago 300)")" "$(asked d2 "$(ago 1)")"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; false; }
+  [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d2 ]
+}
+
+@test "wait state: a stopped-seen child relaunched by reply --relaunch --as parent and stopped again under a new turn is received again (#2121)" {
+  reply_ready term-a-11
+  put_record 11 status=waiting
+  put_turn 11
+  gh_seq 11 open open open
+  put_chat 11 s1 "$(asked d1 "$(ago 300)")"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ]
+  run dispatch reply --relaunch --as parent 400 11 'A で通す'
+  [ "$output" = "relaunched 11" ] || { echo "output=$output"; false; }
+  put_turn 11 parent 主の返事待ち 2
+  put_chat 11 s1 "$(asked d1 "$(ago 300)")" "$(asked d2 "$(ago 1)")"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; false; }
+  [ "$(rec_get 11 stop_uuid)" = d2 ]
+}
