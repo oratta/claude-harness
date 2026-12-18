@@ -267,11 +267,45 @@ def hook_runtime_module():
     return module
 
 
+def updated_version_note(reason):
+    """Explain a source refusal caused by a plugin update under a running Claude session.
+
+    Words the refusal only: it runs after the check has failed and never changes the verdict.
+    """
+    if reason not in ('hook_runtime_dependency_source_unverified',
+                      'hook_runtime_dependency_version_mismatch'):
+        return ''
+    plugin = Path(os.path.abspath(__file__)).parents[1]
+    if len(plugin.parents) <= 4 or plugin.parents[2].name != 'cache':
+        return ''
+    marketplace = plugin.parent.parent.name
+    name = 'dev-workflow@' + marketplace
+    try:
+        registry = plugin.parents[3]
+        entry, = json.loads((registry/'installed_plugins.json').read_text())['plugins'][name]
+        known = json.loads((registry/'known_marketplaces.json').read_text())
+        registered, revision = str(entry['version']), str(entry['gitCommitSha'])
+        head = subprocess.check_output(
+            ['git', '-C', known[marketplace]['installLocation'], 'rev-parse', 'HEAD'],
+            env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
+            stderr=subprocess.DEVNULL, timeout=10).decode().strip()
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return ''
+    if head != revision:
+        return (': dev-workflow の版が更新された途中の状態（marketplace の checkout は ' + head[:12]
+                + '、登録の版は ' + registered + '）。取り直し方: `claude plugin update ' + name
+                + '` を実行し、セッションを起動し直してから、もう一度起こす')
+    if registered != plugin.name:
+        return (': dev-workflow の版が更新された（実行中 ' + plugin.name + '、登録 ' + registered
+                + '）。取り直し方: セッションを起動し直して登録の版を読み込み、request からやり直す')
+    return ''
+
+
 def prepare_hooks(runtime):
     try:
         return hook_runtime_module().prepare(runtime)
     except ValueError as error:
-        raise Rejected(str(error)) from None
+        raise Rejected(str(error) + updated_version_note(str(error))) from None
     except OSError:
         raise Rejected('hook_runtime_source_unavailable') from None
 
