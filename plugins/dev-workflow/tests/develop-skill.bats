@@ -584,7 +584,9 @@ refute() {
   para="$(grep '^\*\*承認待ちの子を外す\*\*: ' "$loop")"
   for token in '`needs-approval` の付いた未起動の子' '初回・渡し直し・再開・依存待ちの復元・`epic-stop.md` 手順 8 のどれでも `launch`・W の対象外' \
                '`launch` の記録が無いか `worktree` が空で' '`develop 開始` か `実行モード:` の行を持つコメントも無い' \
-               '再開時は `adopt` 後に確認' '未起動とは' 'ラベルを外し依存が解ければ渡せる'; do
+               '再開時は `adopt` 後に確認' '未起動とは' 'ラベルを外し依存が解ければ渡せる' \
+               '「起動条件を満たす子」は、依存が解けた開いた子から、エピック・承認待ちの子・追加時の承認をまだ得ていない未起動の子を除いたもの' \
+               '起動済みの子は承認の記録が無くても除かない'; do
     grep -qF "$token" <<<"$para" || { echo "missing: $token"; return 1; }
   done
   for step in 1 3 4 7; do
@@ -1790,9 +1792,9 @@ stop_cond() { loop_paragraph "待ちをやめてよい条件"; }
 @test "short rewait (#1324): step 2 tells the owner once, at the first wait of the session, to look at the child tabs" {
   p2="$(epic_step 2)"
   [ -n "$p2" ]
-  printf '%s\n' "$p2" | grep -qF '`launch` 後の最初の通知で一度だけ'
+  printf '%s\n' "$p2" | grep -qF 'このセッションで最初に待ちに入る通知で一度だけ'
   printf '%s\n' "$p2" | grep -qF '子のタブも見る'
-  printf '%s\n' "$p2" | grep -qF '手順 5 の掛け直しでは繰り返さない'
+  printf '%s\n' "$p2" | grep -qF '渡し直しの `launch` や手順 5 の掛け直しでは繰り返さない'
 }
 
 @test "short rewait (#1324): the child-epic check runs only when woken by closed" {
