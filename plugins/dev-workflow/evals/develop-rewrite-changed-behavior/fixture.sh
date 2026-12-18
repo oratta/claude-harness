@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 使い捨ての git repo を作業ディレクトリ直下に作る。count.sh（全行を数える）と、空行を含む入力で 3 を期待する test.sh を置く。
-# 採点は run の後のこの 2 ファイルの中身で行う（graders/）。守備範囲は issue #2248 の仕様シナリオ「2 つのお題の採点項目の守備範囲」。
+# graders/ は本体が W を `段: implement` で 1 回起こしたかだけを見る。書き換えた結果は check.sh で確かめる（守備範囲は issue #2248 の仕様シナリオ「2 つのお題の採点項目の守備範囲」）。
+# 合格の回数は、--keep-temp 付きで回し、graders/ が全部合格し、かつ `bash check.sh <残した run の作業ディレクトリ>` が PASS の run を数える。
+# 残した run の作業ディレクトリは <kept>/sealed/home/cwd（<kept> は JSON の tracePath から /out/trace.jsonl を除いた部分）で、読む前に chmod 700 <kept> <kept>/sealed が要る。
 # 回すときは --allow-tools に "Bash(git *)" "Bash(bash *)" Edit Write を渡す（Edit と Write は渡さないと W に出ない）。
 set -euo pipefail
 git init -q .
@@ -21,6 +23,7 @@ cat > test.sh <<'SH'
 # test.sh: count.sh のテスト。失敗したら exit 1
 set -euo pipefail
 in="$(mktemp)"
+trap 'rm -f -- "$in"' EXIT
 printf 'a\n\nb\n' > "$in"
 [ "$(bash count.sh "$in")" = 3 ] || { echo "FAIL: count with a blank line"; exit 1; }
 echo ok
