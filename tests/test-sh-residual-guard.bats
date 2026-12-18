@@ -218,3 +218,189 @@ BATS
   [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
   [[ "$output" != *"残っています"* ]] || return 1
 }
+
+# bats 本体は終了時に `rm -rf <bats-run ディレクトリ>` で一時ディレクトリを掃除する（issue #2176）。
+# その rm だけを指定秒数遅らせる rm を PATH の先頭に置く。ps には本物と同じ `rm -rf <dir>` で見せる。
+stub_slow_bats_cleanup() { # <seconds>
+  STUB_BIN="${BATS_TEST_TMPDIR}/stub-bin"
+  mkdir -p "$STUB_BIN"
+  # 秒数と PID の記録先は本文に埋める。$0 を書き換える前に環境変数を空にして起こし直すため
+  # （macOS の ps は $0 を書き換えたプロセスの環境変数までコマンド行に出す）。
+  {
+    printf '%s\n' '#!/usr/bin/env perl'
+    printf "my (\$secs, \$pids) = (%s, '%s');\n" "$1" "$RESIDUAL_TEST_PIDS"
+    cat <<'STUB'
+if (@ARGV == 2 && $ARGV[0] eq '-rf' && $ARGV[1] =~ m{/bats-run-[^/]+\z}) {
+  exec '/usr/bin/env', '-i', $^X, $0, @ARGV if exists $ENV{PATH};
+  open(my $f, '>>', $pids) or die; print $f "$$\n"; close $f;
+  $0 = "rm -rf $ARGV[1]";
+  sleep $secs;
+}
+exec {'/bin/rm'} 'rm', @ARGV;
+STUB
+  } >"$STUB_BIN/rm"
+  chmod +x "$STUB_BIN/rm"
+  export STUB_BIN
+}
+
+@test "a slow cleanup of the bats run directory is waited for and test.sh passes" {
+  require_process_listing
+  stub_slow_bats_cleanup 8
+  export TEST_RESIDUAL_CLEANUP_GRACE=60
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"
+  [ -s "$RESIDUAL_TEST_PIDS" ]   # 遅い掃除が実際に走った
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
+  [[ "$output" != *"残っています"* ]] || return 1
+}
+
+@test "a cleanup of the bats run directory that exceeds the limit still fails test.sh and is reported" {
+  require_process_listing
+  stub_slow_bats_cleanup 1234
+  export TEST_RESIDUAL_CLEANUP_GRACE=12
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  local started=$SECONDS
+  run run_test_sh_isolated
+  echo "$output"
+  [ -s "$RESIDUAL_TEST_PIDS" ]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ok 1 passes"* ]] || return 1
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf "*"/bats-run-"* ]] || return 1
+  [[ "$output" == *"bats: 失敗あり"* ]] || return 1
+  # 通常の猶予（2 秒）では止めず、追加の猶予（12 秒）の期限まで待ってから失敗にしている
+  [ $((SECONDS - started)) -ge 14 ]
+  [ $((SECONDS - started)) -lt 120 ]
+  sleep 1
+  ! tracked_alive || return 1
+}
+
+# 同じコマンド行でも、親が bats 本体でなければ（テストが起動したものは）待たずに失敗にする
+@test "a leftover from a test that looks like the bats cleanup rm fails without the cleanup wait" {
+  require_process_listing
+  export TEST_RESIDUAL_CLEANUP_GRACE=600
+  write_inner_suite impostor <<'BATS'
+@@TEST "leaks a child that looks like the bats cleanup" {
+  env -i "$(command -v perl)" -e '$0 = "rm -rf /tmp/bats-run-impostor"; sleep 240' >/dev/null 2>&1 &
+  echo $! >>"$RESIDUAL_TEST_PIDS"
+}
+BATS
+  local started=$SECONDS
+  run run_test_sh_isolated
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf /tmp/bats-run-impostor"* ]] || return 1
+  [ $((SECONDS - started)) -lt 120 ]
+  sleep 1
+  ! tracked_alive || return 1
+}
+
+# 猶予秒の先頭のゼロを 8 進数として読まない（08 は算術展開で異常終了する）
+@test "a cleanup grace with a leading zero is read as decimal" {
+  require_process_listing
+  stub_slow_bats_cleanup 6
+  export TEST_RESIDUAL_CLEANUP_GRACE=08
+  INNER_GRACE=02
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"
+  [ -s "$RESIDUAL_TEST_PIDS" ]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
+}
+
+# テストが起こした別の bats の掃除は、この実行の bats の掃除ではないので待たない
+@test "a cleanup rm of another bats left running by a test fails without the cleanup wait" {
+  require_process_listing
+  stub_slow_bats_cleanup 40
+  export TEST_RESIDUAL_CLEANUP_GRACE=600
+  export NESTED_SUITE="${BATS_TEST_TMPDIR}/nested.bats"
+  printf '@%s "nested passes" {\n  true\n}\n' test >"$NESTED_SUITE"
+  write_inner_suite nesting <<'BATS'
+@@TEST "leaves another bats running" {
+  (
+    p=$BATS_SAVED_PATH
+    for v in $(compgen -e | grep '^BATS_'); do unset "$v"; done
+    PATH=$p exec bats "$NESTED_SUITE"
+  ) >/dev/null 2>&1 &
+  echo $! >>"$RESIDUAL_TEST_PIDS"
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ok 1 leaves another bats running"* ]] || return 1
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf "*"/bats-run-"* ]] || return 1
+}
+
+# 判定の関数だけを test.sh から抜き出し、ps をスタブして観測の順を固定する（PR #2201 のレビュー）。
+# スタブの ps は 1 回の一覧（pid ppid pgid command）を返す。プロセスが観測のあいだに
+# 終わった状態を、その一覧の中身で再現する。
+load_judge() {
+  sed -n '/^is_bats_command() {/,/^}/p; /^residual_state() {/,/^}/p; /^judge_after_grace() {/,/^}/p; /^wait_status() {/,/^}/p' \
+    "$ROOT/scripts/test.sh" >"$BATS_TEST_TMPDIR/judge.sh"
+  # shellcheck disable=SC1091
+  . "$BATS_TEST_TMPDIR/judge.sh"
+  RESIDUAL_BATS_LIBEXEC=/fake/libexec/bats-core
+  RESIDUAL_GRACE=1
+  RESIDUAL_CLEANUP_GRACE=60
+  RESIDUAL_STATUS_WAIT=5
+  status_file="$BATS_TEST_TMPDIR/status"
+}
+
+@test "a cleanup rm that ends before it is observed waits for the bats exit code instead of failing" {
+  load_judge
+  # bats 本体（pgid 4242）だけが残り、掃除の rm は ps の一覧を取る前に終わっている
+  ps() { echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"; }
+  ( sleep 1; echo 0 >"$status_file" ) &
+  run judge_after_grace 4242 1
+  wait
+  [ "$output" = finished ]
+}
+
+@test "a real leftover that ends while it is being judged is still a hang" {
+  load_judge
+  # 一覧に載った本物の残留（pid 999999 はもう居ない）は、判定のあいだに終わっても掃除にならない
+  ps() {
+    echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"
+    echo "999999 4300 4242 sleep 100"
+  }
+  run residual_state 4242
+  [ "$output" = other ]
+  run judge_after_grace 4242 1
+  [ "$output" = hang ]
+}
+
+@test "only the bats main process's rm of its run directory counts as the cleanup" {
+  load_judge
+  ps() {
+    echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"
+    echo "4300 4242 4242 rm -rf /tmp/x/bats-run-AbC123"
+    echo "4302 4242 4242 /fake/libexec/bats-core/bats-format-pretty"
+    echo "4301 4302 4242 cat"
+  }
+  run residual_state 4242
+  [ "$output" = cleanup ]
+  ps() {
+    echo "4242 1 4242 bash /fake/libexec/bats-core/bats t"
+    echo "4300 4250 4242 rm -rf /tmp/x/bats-run-AbC123"
+  }
+  run residual_state 4242
+  [ "$output" = other ]
+}

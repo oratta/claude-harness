@@ -193,6 +193,8 @@ echo "----------------------------------------"
 #   2. TAP を出す bats-exec-suite が終わったのに bats 本体が RESIDUAL_GRACE 秒以内に
 #      終了しなければ「残留プロセスがパイプを握っている」と判定し、残留を表示して
 #      グループごと SIGKILL、非 0 で終える。
+#      例外は、残留が bats 本体の終了処理 `rm -rf <この実行の bats-run ディレクトリ>` だけのとき。
+#      ディスクが遅いと掃除が猶予を超えるので、RESIDUAL_CLEANUP_GRACE 秒まで余分に待つ（issue #2176）。
 #   3. bats が正常終了したあともグループに生き残りがあれば同様に失敗にする
 #      （fd を閉じていても teardown で回収し忘れた背景プロセスは欠陥）。
 #
@@ -202,6 +204,8 @@ echo "----------------------------------------"
 # （issue #320。取れないまま続けると全件実行を誤検知で SIGKILL してしまう）。
 #
 #   TEST_RESIDUAL_GRACE=<秒>   判定の猶予（6 桁までの非負整数。既定 15。テストからの短縮用）
+#   TEST_RESIDUAL_CLEANUP_GRACE=<秒>   bats 自身の掃除を上の猶予のあと余分に待つ上限
+#                              （6 桁までの非負整数。既定 120。テストからの短縮用）
 # ─────────────────────────────────────────────────────────────
 RESIDUAL_GRACE="${TEST_RESIDUAL_GRACE:-15}"
 # 比較できる非負整数以外は拒否する。[ -ge ] が比較エラーになると猶予超過が永遠に偽になり、
@@ -217,6 +221,23 @@ if [ "${#RESIDUAL_GRACE}" -gt 6 ]; then
   echo "TEST_RESIDUAL_GRACE が大きすぎます（6 桁まで）: '$RESIDUAL_GRACE'" >&2
   exit 1
 fi
+# 先頭のゼロを落とす。残すと下の算術展開が 8 進数として読む（08 は異常終了する）
+RESIDUAL_GRACE=$(printf '%s' "$RESIDUAL_GRACE" | sed 's/^0*//')
+RESIDUAL_GRACE=${RESIDUAL_GRACE:-0}
+RESIDUAL_CLEANUP_GRACE="${TEST_RESIDUAL_CLEANUP_GRACE:-120}"
+case "$RESIDUAL_CLEANUP_GRACE" in
+  ""|*[!0-9]*)
+    echo "TEST_RESIDUAL_CLEANUP_GRACE は非負の整数（秒）で指定してください: '$RESIDUAL_CLEANUP_GRACE'" >&2
+    exit 1 ;;
+esac
+if [ "${#RESIDUAL_CLEANUP_GRACE}" -gt 6 ]; then
+  echo "TEST_RESIDUAL_CLEANUP_GRACE が大きすぎます（6 桁まで）: '$RESIDUAL_CLEANUP_GRACE'" >&2
+  exit 1
+fi
+RESIDUAL_CLEANUP_GRACE=$(printf '%s' "$RESIDUAL_CLEANUP_GRACE" | sed 's/^0*//')
+RESIDUAL_CLEANUP_GRACE=${RESIDUAL_CLEANUP_GRACE:-0}
+# 残留が見えないときに bats の終了コードを待ち直す上限（秒）
+RESIDUAL_STATUS_WAIT=5
 
 # bats 本体の実行ファイルがある libexec ディレクトリ（symlink を解決した実パス）。
 # bin/bats は自分の実パスの ../libexec/bats-core から bats・bats-exec-*・bats-format-* を
@@ -271,6 +292,54 @@ residual_pids() { # <pgid>
     fi
     echo "$p"
   done
+}
+
+# 残留を分類する: none（残留なし）/ cleanup（この実行の bats の掃除だけ）/ other。
+# pid・親 pid・pgid・コマンドを 1 回の ps の一覧から取って分類する。プロセスごとに ps を
+# 呼び分けると、観測のあいだに終わったプロセスで分類が変わる（掃除が none に、本物の残留が
+# 掃除に化ける）ため。掃除は「親がこのガードの起こした bats 本体（perl から exec したので
+# pid = pgid）の `rm -rf <...>/bats-run-<英数字>`」だけ。テストが起動したものは親が違う。
+residual_state() { # <pgid>
+  snapshot=$(ps -ww -A -o pid=,ppid=,pgid=,command= 2>/dev/null)
+  state=none
+  while read -r _ pp g cmd; do
+    [ "$g" = "$1" ] || continue
+    is_bats_command "$cmd" && continue
+    if [ "$cmd" = cat ]; then
+      # bats-format-* の子 cat は bats 自身の一部（親のコマンドも同じ一覧から引く）
+      pcmd=$(printf '%s\n' "$snapshot" | while read -r a _ _ c; do
+        [ "$a" = "$pp" ] && { printf '%s\n' "$c"; break; }
+      done)
+      if is_bats_command "$pcmd"; then
+        case "$name" in bats-format-*) continue ;; esac
+      fi
+    fi
+    case "$cmd" in
+      "rm -rf "*/bats-run-*)
+        case "${cmd##*/bats-run-}" in
+          ""|*[!A-Za-z0-9]*) ;;
+          *) if [ "$pp" = "$1" ]; then state=cleanup; continue; fi ;;
+        esac ;;
+    esac
+    echo other
+    return 0
+  done <<EOF
+$snapshot
+EOF
+  echo "$state"
+}
+
+# 猶予を過ぎたあとの 1 回の判定を wait（掃除を待ち続ける）/ finished（bats が終了コードを書いた）/
+# hang（止まっている）で返す。残留が無ければ、掃除を見ていなくても（観測のあいだに終わった
+# かもしれない）終了コードを短い上限で待ってから決める。本物の残留を見たら待たずに hang。
+judge_after_grace() { # <pgid> <suite が終わってからの秒>
+  if [ "$2" -lt $((RESIDUAL_GRACE + RESIDUAL_CLEANUP_GRACE)) ]; then
+    case $(residual_state "$1") in
+      cleanup) echo wait; return 0 ;;
+      none) wait_status "$RESIDUAL_STATUS_WAIT" ;;
+    esac
+  fi
+  if [ -s "$status_file" ]; then echo finished; else echo hang; fi
 }
 
 # residual_pids を「pid ppid 経過時間 コマンド」で表示する。
@@ -347,6 +416,10 @@ run_bats_guarded() {
     now=$(date +%s)
     [ -n "$suite_gone_since" ] || suite_gone_since=$now
     if [ $((now - suite_gone_since)) -ge "$RESIDUAL_GRACE" ]; then
+      case $(judge_after_grace "$pgid" $((now - suite_gone_since))) in
+        wait) continue ;;
+        finished) break ;;
+      esac
       hang=1
       break
     fi
