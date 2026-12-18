@@ -1,11 +1,11 @@
 nested-entry 13762
 nested-stop 75178
 parent-start 76449
-parent-stopped 183695
+parent-stopped 184182
 nested-delegated 96585
-parent-delegated 205102
-parent-merge-wait 197001
-parent-merge-delegated 218408
+parent-delegated 205589
+parent-merge-wait 197488
+parent-merge-delegated 218895
 parent-multirepo 83542
 parent-subagent 81746
 nested-workers 16727

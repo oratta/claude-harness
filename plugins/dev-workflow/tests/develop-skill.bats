@@ -2316,10 +2316,13 @@ PY
   f="${SKILL_DIR}/references/epic-stop.md"
   p="$(grep -F '**別のエピックの子へ送るとき**: ' "$f")"
   [ -n "$p" ] || return 1
-  printf '%s\n' "$p" | grep -qF '自分のエピックの子でない子には何も送らず `failed <N> no-worktree` を返す' || return 1
+  printf '%s\n' "$p" | grep -qF '指定した子が自分の記録に無ければ何も送らず `failed <N> no-worktree` を返す' || return 1
+  printf '%s\n' "$p" | grep -qF '別のリポジトリの子は `<owner>/<repo>#<N>` で指定する' || return 1
   printf '%s\n' "$p" | grep -qF '頭に `親エピック #<自分のエピック> の判断（主の承認ではない）: ` を付ける' || return 1
   printf '%s\n' "$p" | grep -qF "orca terminal send --terminal <端末> --text '<頭><本文>' --enter" || return 1
   printf '%s\n' "$p" | grep -qF "tmux send-keys -t <ペイン> -l -- '<頭><本文>'" || return 1
-  printf '%s\n' "$p" | grep -qF '画面が入力待ちで許可や選択の確認画面が出ていないときだけ' || return 1
+  printf '%s\n' "$p" | grep -qF '現在の画面が入力待ちで、入力欄に書きかけが無く、許可や選択の確認画面が出ていないときだけ' || return 1
+  printf '%s\n' "$p" | grep -qF '`source` が `screen` であることと入力欄と `draft` が空であること' || return 1
+  printf '%s\n' "$p" | grep -qF 'で入力欄が空であることを確かめてから' || return 1
   printf '%s\n' "$p" | grep -qF '送らず・子を起動せず' || return 1
 }
