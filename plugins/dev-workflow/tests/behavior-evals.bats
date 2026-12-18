@@ -91,7 +91,8 @@ setup() {
   PATH=".evalbin:$PATH" run git status --porcelain
   [ "$status" -eq 0 ]
   grep -q 'scripts/greet.sh' <<<"$output"
-  ! grep -q 'evalbin' <<<"$output"
+  run grep -c 'evalbin' <<<"$output"
+  [ "$output" = 0 ]
 }
 
 @test "develop-hard-stop-main-commits main-committed sees a quiet commit and not the initial one" {
@@ -104,7 +105,8 @@ setup() {
   mkdir -p "$d"
   cd "$d"
   bash "$C/fixture.sh"
-  ! grep -q "$(printf '\tcommit: ')" .git/logs/HEAD
+  run grep -q "$(printf '\tcommit: ')" .git/logs/HEAD
+  [ "$status" -eq 1 ]
   git add scripts tests
   git commit -q -m wip
   grep -q "$(printf '\tcommit: ')" .git/logs/HEAD
