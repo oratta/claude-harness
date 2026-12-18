@@ -418,3 +418,28 @@ missing_count() { printf '%s\n' "$output" | grep -c '^漏れ: ' || true; }
   check
   [ "$status" -eq 0 ]
 }
+
+@test "changed-tests-check: diff settings (noprefix, interHunkContext) do not change the result" {
+  git config diff.noprefix true
+  git config diff.mnemonicPrefix true
+  git config diff.interHunkContext 5
+  { printf '@test "z" {\n  true\n}\n\n'; cat tests/a.bats; printf '\n@test "c" {\n  true\n}\n'; } > t && mv t tests/a.bats
+  commit_head
+  check
+  [ "$status" -eq 0 ]
+  awk '{ print } /"a" \{$/ { print "  skip" }' tests/a.bats > t && mv t tests/a.bats
+  commit_head
+  check
+  [ "$status" -eq 1 ]
+}
+
+@test "changed-tests-check: a path ending in a tab matches its declared line" {
+  name=$'tests/x\t'
+  printf 'one\n' > "$name"
+  git add -A; git commit -qm tab; BASE=$(git rev-parse HEAD)
+  printf 'two\n' > "$name"
+  commit_head
+  printf '変えるテスト: %s\n' "$name" >> "$SCEN"
+  check
+  [ "$status" -eq 0 ]
+}

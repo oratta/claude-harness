@@ -119,9 +119,12 @@ def deleted_files(mb, head, targets):
     # --text --no-ext-diff --no-textconv: .gitattributes の binary 属性・textconv・外部 diff で hunk が隠れないようにする。
     # core.quotePath=false: 非 ASCII のパスを引用符で囲ませない（それでも引用符が付くパスは unquote する）。
     diff = git('-c', 'core.quotePath=false', 'diff', '--no-renames', '--text', '--no-ext-diff', '--no-textconv',
-               '-U0', mb, head)
+               '-U0',
+               # 利用者の git 設定（noprefix・mnemonicPrefix・interHunkContext）で差分の形が変わらないようにする
+               '--src-prefix=a/', '--dst-prefix=b/', '--inter-hunk-context=0', mb, head)
     found = []
     cur = None
+    old_path, old = None, []   # base の本文はファイルごとに 1 回だけ読む
     in_header = False   # diff --git の行から最初の @@ の行までだけ ---/+++ をヘッダとして読む
     lines = diff.split('\n')
     for i, line in enumerate(lines):
@@ -153,7 +156,8 @@ def deleted_files(mb, head, targets):
                         if a.startswith('+'):
                             added.append(a[1:])
                     # -L,0 は base の L 行目の後ろへの追加
-                    old = git('show', '%s:%s' % (mb, cur)).split('\n')
+                    if old_path != cur:
+                        old_path, old = cur, git('show', '%s:%s' % (mb, cur)).split('\n')
                     if inside_block(added, old[int(m.group(1)):]):
                         found.append(cur)
     return found
@@ -193,7 +197,8 @@ def declared(body):
             continue
         rest = line[len(CHANGE_PREFIX):]
         cuts = [i for i in (rest.find('「'), rest.find(' — ')) if i >= 0]
-        path = (rest[:min(cuts)] if cuts else rest).strip()
+        # タブで終わるパスがあるので、行末と区切りの前の空白だけを落とす
+        path = (rest[:min(cuts)] if cuts else rest).strip(' \r\n')
         if path:
             out.add(path)
     return out
