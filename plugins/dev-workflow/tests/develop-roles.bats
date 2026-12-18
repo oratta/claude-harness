@@ -206,6 +206,22 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   echo "$s" | grep -F '手渡しで起こされたら' | grep -qF '編集する前に該当範囲を自分で読んで確かめる'
 }
 
+# 途中で締める W は次に直す箇所を `パス:行` で渡し、手渡された後任は手順書の該当の節だけを読む（#2241）
+@test "worker: a W closing mid-process names the next fix as path:line, and the handed-over W reads only the relevant sections" {
+  s="$(section "$W_COMMON" 'コンテキスト上限と手渡し')"
+  [ -n "$s" ] || { echo "no context cap section in worker/common.md"; return 1; }
+  # 欄の見出しと 1 行の形（パス:行）
+  grep -qF '`次に直す箇所:`' <<<"$s" || { echo "次に直す箇所の欄が無い" >&2; return 1; }
+  grep -qF '<リポジトリ相対パス>:<行> — ' <<<"$s" || { echo "次に直す箇所の書式（パス:行）が無い" >&2; return 1; }
+  # 途中で締める return（工程中断・通知で締めた・トリップワイヤー）に書くこと
+  echo "$s" | grep -F '次に直す箇所' | grep -qF '工程中断:' || { echo "途中で締める return に書く旨が無い" >&2; return 1; }
+  # 手渡しで起こされたときの箇条に、手順書は該当の節だけを読む旨がある
+  echo "$s" | grep -F '手渡しで起こされたら' | grep -qF '該当の節だけを読む' || { echo "該当の節だけを読む旨が無い" >&2; return 1; }
+  # return-declaration.md の通知で締めるときの成果一覧にも欄が入る
+  grep -F '**通知を受けたら**' "${PLUGIN_DIR}/skills/develop/references/return-declaration.md" | grep -qF '次に直す箇所' \
+    || { echo "return-declaration.md の通知で締める成果一覧に次に直す箇所が無い" >&2; return 1; }
+}
+
 @test "worker: (3a) return and the escalation tripwire list include the read-code pointers" {
   a="$(section "$W_IMPL" '(3a) 実装＋verify')"
   t="$(section "$W_COMMON" '昇格トリップワイヤー（W が return で報告する）')"
