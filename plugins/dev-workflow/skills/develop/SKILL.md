@@ -109,8 +109,8 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
       references/roles/spec-reviewer.md に従い仕様レビュー → 結果を記録先にコメント（decider の R1 は本体が代理投稿）
       依頼文には記録先（エピックの子ならエピック）の本文の節 `## 条件の答え` の行を入れる
       REQUEST_CHANGES → W を `段: spec` で再開して仕様シナリオを投稿し直させ → R1 に差分再レビュー
-      2 周目以降に BLOCKER が残った・`条件の問い:`・`後で成り立つ:` があるときは `references/fix-check.md` を Read して続けるかを決める
-      R1 の APPROVE（か理由つきの省略）が記録先に記録されるまで W を実装に進めない（判断の前に作ったコードは捨てることになるため）
+      `条件の問い:`・`後で成り立つ:` は周によらず、BLOCKER は 2 周目以降に残ったら、W の再開の前に `references/fix-check.md` を Read して続けるかを決める
+      R1 の APPROVE（か理由つきの省略）の記録まで W を実装に進めない（判断前のコードは捨てることになるため）
 (3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前に [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応で計測する）
       (3a) `段: implement`。仕様シナリオをテストにしてから実装 → `changed-tests-check.py` → return「工程完了: 実装＋verify」
            （検査コマンドと各 exit code、`changed-tests-check.py` の exit code、`画面確認:` の行）
