@@ -2307,7 +2307,19 @@ PY
 
 @test "parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head" {
   f="${SKILL_DIR}/references/epic-stop.md"
-  grep -qF '別のエピックの親も含め、子へ指示を送るときは頭の印が付く `reply` を使い、子の端末へ手で打ち込まない' "$f" || return 1
+  grep -qF '子へ指示を送るときは頭の印が付く `reply` を使い、子の端末へ手で打ち込まない' "$f" || return 1
   grep -qF '`reply --as parent` は本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする' "$f" || return 1
   grep -qF 'この頭の無い本文は主が子のタブに打ち込んだ入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
+}
+
+@test "parent direct send (#2153): a child of another epic is sent to by hand with the sender's parent head" {
+  f="${SKILL_DIR}/references/epic-stop.md"
+  p="$(grep -F '**別のエピックの子へ送るとき**: ' "$f")"
+  [ -n "$p" ] || return 1
+  printf '%s\n' "$p" | grep -qF '自分のエピックの子でない子には何も送らず `failed <N> no-worktree` を返す' || return 1
+  printf '%s\n' "$p" | grep -qF '頭に `親エピック #<自分のエピック> の判断（主の承認ではない）: ` を付ける' || return 1
+  printf '%s\n' "$p" | grep -qF "orca terminal send --terminal <端末> --text '<頭><本文>' --enter" || return 1
+  printf '%s\n' "$p" | grep -qF "tmux send-keys -t <ペイン> -l -- '<頭><本文>'" || return 1
+  printf '%s\n' "$p" | grep -qF '画面が入力待ちで許可や選択の確認画面が出ていないときだけ' || return 1
+  printf '%s\n' "$p" | grep -qF '送らず・子を起動せず' || return 1
 }
