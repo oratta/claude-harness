@@ -443,9 +443,10 @@ def write(a):
     try:
         body = gh(f"repos/{repo}/issues/{record}").get("body") or ""
         # 行頭の箇条書きの印・行全体を囲む backtick・全角コロンを許す
-        head = r"^\s*(?:[-*]\s+)?"
-        em = re.search(head + r"`?実装の見積もり[:：]\s*([0-9][0-9,]*)\s*行", body, re.M)
-        xm = re.search(head + r"(`?)体験[:：]\s*(.+?)\1\s*$", body, re.M)
+        sp = r"[^\S\r\n]"  # 改行以外の空白。値が空の行が次の行を読まないようにする
+        head = rf"^{sp}*(?:[-*]{sp}+)?"
+        em = re.search(head + rf"`?実装の見積もり[:：]{sp}*([0-9][0-9,]*){sp}*行", body, re.M)
+        xm = re.search(head + rf"(`?)体験[:：]{sp}*(\S.*?)\1[^\S\n]*$", body, re.M)
         if em:
             estimate = int(em.group(1).replace(",", ""))
         if xm:
