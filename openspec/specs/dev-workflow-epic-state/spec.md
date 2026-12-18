@@ -307,6 +307,38 @@ issue #1106（PR #1120）が `launch` に入れる同時に枠を使う子の上
 - **WHEN** `EPIC_DISPATCH_MAX_PARALLEL=1` で、記録の無い Orca のワークツリー（親が今のワークツリー・印なし）が 1 つある状態で `epic-dispatch.sh launch 1122 21` を実行する
 - **THEN** 使用中は 0 件で、stdout は `launched 21` である
 
+#### Scenario: 死んだ子の記録は launch の前に止まった印に直り、枠と重なりの相手から外れる（#2167）
+- **WHEN** `status` が `running`・`stop` が空・issue が open の記録の子について、worktree のディレクトリが有り、その下を cwd に持つプロセス（`lsof -a -d cwd`）も tmux のペインも無く、会話ログの最後の活動が `EPIC_DISPATCH_DONE_IDLE_SEC` 秒より前で、子のブランチに open の PR が無く、`origin/<base>...HEAD` の差分も空の状態で、その子と触るファイルが重なる候補を `epic-dispatch.sh launch` に渡す
+- **THEN** `es_modify` の排他の中で `status == "running"` かつ `stop` が空を確かめ直してから記録に `stop: stopped` と `dead: {at, reason}` が書かれ、stderr に `marked <N> stopped (dead child: <根拠>)` が出て、その子は使用中に数えられず、候補は起動する
+
+#### Scenario: 死んだ子でも open の PR か commit 済みの差分があれば重なりの相手に残る
+- **WHEN** 上の死んだ子のブランチに open の PR が有る、または PR は無いが commit 済みの差分が空でない
+- **THEN** 記録は `stop: stopped` に直り使用中に数えられないが、重なる候補は `deferred <N> overlap` のまま（commit 済みの差分で比べ、issue の計画のファイル一覧では比べない）
+
+#### Scenario: 生きている子・読めない情報がある子・done / waiting の子は書き換えない
+- **WHEN** worktree を cwd に持つプロセスか閾値内の会話ログの活動が有る、または lsof・`gh pr list`・会話ログのどれかを読めない、または記録が `done` / `waiting` である
+- **THEN** 記録は書き換わらず、今までどおりの数え方で使用中と重なりの相手に数えられる
+
+#### Scenario: in-use は死んだ子の記録を書き換えない
+- **WHEN** 死んだ子の記録が有る状態で `epic-dispatch.sh in-use` を実行する
+- **THEN** 記録は書き換わらず、一覧にその子が `#<N>(dead)` と出て、使用中には数えられない
+
+#### Scenario: 死亡印の子が生き返っていれば reply は今の端末へ送り、印を外す
+- **WHEN** `dead` と `stop: stopped` を持つ記録の子について、reply の直前の確かめ直しで worktree を cwd に持つプロセス・tmux のペイン・閾値内の会話ログの活動のどれかが見つかり、`epic-dispatch.sh reply` を実行する
+- **THEN** 起動し直さず今の端末へ送り、送信が `sent` で終わって停止の組（`stop_turn`・`stop_uuid`）が送る前と同じなら、`es_modify` の排他の中で `dead` と止まった印を外して枠と重なりの集計に戻す。`dead` と停止の組は生存確認より前に同じ 1 回の読み取りから控え、生存確認中か送信中に `dead` か停止の組のどちらかが変わっていれば印を外さない。死亡印の有無を読めなければ、起動し直さず送らず `failed <N> state-unreadable` を返す
+
+#### Scenario: 生きている根拠と確認の失敗が併存すれば生きているとみなす
+- **WHEN** 死んだ子の確かめで、プロセスの確認（lsof）・tmux のペイン一覧・会話ログの読み取りのどれかが失敗し、残りの確認のどれかで生きている根拠（worktree を cwd に持つプロセス・ペイン・閾値内の活動）が見つかる
+- **THEN** その子は alive とされる。根拠が 1 つも無く確認に 1 つでも失敗していれば unknown（死亡印を付けず、印のある子への reply は明示 `--relaunch` でも今の端末を閉じずに送り、印は外さない）。tmux のペイン一覧は、tmux が動いているのに一覧を取れないときを確認の失敗とする。全部の確認ができて根拠が無いときだけ dead とする。子の CLI を読めないときは Claude とみなさず unknown
+
+#### Scenario: 死んだ子の PR とローカルの差分が併存すれば和集合で比べる
+- **WHEN** 死亡印の子に open の PR があり、ローカルの commit 済みの差分もある（どちらか一方だけでも同じ）
+- **THEN** 重なりはローカルの差分と、そのブランチの open の PR 全件の変更ファイルとの和集合で比べる。PR 番号が欠けている・PR の一覧か変更ファイルの取得に失敗したときは、比べられない子（unread）として後回しにする
+
+#### Scenario: 死んだ子の差分が空で open の PR があれば PR の変更ファイルと比べる
+- **WHEN** 死んだ子の `origin/<base>...HEAD` の差分が空で、子のブランチに open の PR が有る
+- **THEN** その PR の変更ファイル（`gh api repos/<repo>/pulls/<N>/files`）で重なりを比べる。PR のファイルを読めなければ比べられない子として、重なる可能性のある候補は後回しになる
+
 ### Requirement: launch は別のリポジトリの子のワークツリーを、子のリポジトリの clone に作る
 
 `launch` は、エピックと別のリポジトリの子（`<owner>/<repo>#<N>` で渡され、小文字にそろえた `<owner>/<repo>` がエピックのリポジトリと違う子）について、子のリポジトリのローカル clone を次の順に探し、見つけた clone にワークツリーを作らなければならない（MUST）。各段で、候補ごとに `git -C <候補> remote get-url origin` を読み、要件「エピックの状態は子ごと 1 ファイルのローカルの記録に置く」の 3 つの形で読んだ小文字の `<owner>/<repo>` が子のリポジトリと一致することを確かめ、一致しない候補は無かったことにして次へ進む（MUST）。
