@@ -15,8 +15,8 @@
 #         b. ci.yml の全ジョブに name: がある
 #         c. name: が必須チェックに無いジョブは、必須チェックのジョブの needs: に
 #            ジョブ ID が直接挙がっている（推移的な依存は認めない）
-#       （GitHub Free private は branch protection が使えず、名前一致だけが CI green の
-#       判定根拠。名前がズレると原因不明の停滞に見え、足したジョブを必須チェックにも
+#       （auto-merge も main の branch protection も、CI green をチェック名の一致で
+#       判定する。名前がズレると原因不明の停滞に見え、足したジョブを必須チェックにも
 #       needs: にも入れ忘れると、そのジョブが落ちてもマージされる。どちらも CI で落とす）
 #       読む形は 1 つだけ: jobs: 直下のインデント 2 のキーがジョブ ID、インデント 4 の
 #       name: / needs: がジョブ名と依存、needs: は 1 行（needs: a か needs: [a, b]）。

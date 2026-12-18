@@ -23,11 +23,12 @@
 # - **聖域はこのファイル自身を含む**。判定ルールをエージェントが書き換えて main に
 #   入れる経路を封鎖するのが聖域の最重要の役割なので、`.github/workflows/` は常に
 #   human-merge にする（自己参照的な保護。このファイルの変更は必ず人間がマージする）。
-# - **branch protection は使わない／使えない**。GitHub Free の private リポジトリでは
-#   branch protection が使えないため、CI green の判定は必須チェックの「名前指定」で
-#   本ワークフローが自前検証する。ci.yml のジョブ名を変えたら REQUIRED_CHECKS も直すこと
-#   （名前が一致しないと「green にならない」＝マージされない fail-closed 側に倒れる。
-#   両者の一致は scripts/test-auto-merge-workflow.sh が CI で検証する）。
+# - **main には branch protection が入っている**（PR 必須・必須チェックは REQUIRED_CHECKS と
+#   同じ 2 つ・管理者にも適用・承認 0 人）。CI green の判定は、それとは別に必須チェックの
+#   「名前指定」で本ワークフローも検証する。ci.yml のジョブ名を変えたら REQUIRED_CHECKS と
+#   branch protection の必須チェックの両方を直すこと（どちらも名前が一致しないと
+#   「green にならない」＝マージされない fail-closed 側に倒れる。ci.yml と REQUIRED_CHECKS の
+#   一致は scripts/test-auto-merge-workflow.sh が CI で検証する。branch protection 側は検証しない）。
 # - **素の `pull_request` トリガーは絶対に足さない**（2026-08-03 アドバーサリアルレビューで
 #   critical 指摘）。GitHub Actions の `pull_request` イベントは**PR の head ブランチ側の
 #   ワークフロー定義**で実行される。つまり auto-merge.yml を書き換えた PR が、その改変版の

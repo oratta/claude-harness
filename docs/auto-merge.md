@@ -316,8 +316,8 @@ PAT なしでも判定ログだけ出せる:
 
 ## ci.yml を変えるときの注意（最も踏みやすい落とし穴）
 
-GitHub Free の private リポジトリでは branch protection が使えないため、
-CI green の判定は**チェック名の完全一致**で auto-merge が自前検証している。
+main には branch protection が入っていて、PR を通さない push と、必須チェックが green でないマージを
+GitHub 側が管理者にも拒否する。auto-merge もそれとは別に、CI green を**チェック名の完全一致**で検証している。
 
 必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
 いまは `shellcheck` と `bats suites` の 2 つ。auto-merge が見るのはこの 2 つのチェックだけなので、
@@ -328,7 +328,8 @@ ci.yml のジョブは次のどちらかでなければならない。
 | 必須チェックのジョブ | `name:` が `REQUIRED_CHECKS` の名前と完全に一致する。1 つの名前を名乗るジョブはちょうど 1 つ | `lint`（`name: shellcheck`）、`test-result`（`name: bats suites`） |
 | 必須チェックが待つジョブ | ジョブ ID が、必須チェックのジョブの `needs:` に直接挙がっている | `test`（bats を 4 組に分けた matrix のジョブ。`test-result` が `needs: [test]` で待つ） |
 
-- 必須チェックのジョブの `name:` を変えるときは `REQUIRED_CHECKS` も直す。一致しないと「green にならない」
+- 必須チェックのジョブの `name:` を変えるときは `REQUIRED_CHECKS` と、main の branch protection の必須チェック
+  （GitHub の設定。変えるには主の承認が要る）の両方を直す。どちらかが一致しないと「green にならない」
   ＝マージされない側（fail-closed）に倒れるので危険はないが、原因不明の停滞に見える
 - ジョブを足すときは、`REQUIRED_CHECKS` に名前を入れるか、必須チェックのジョブの `needs:` に直接入れる。
   どちらにも入れないと、そのジョブが落ちてもマージされる。別のジョブを経由した依存（足したジョブを
