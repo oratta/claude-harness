@@ -255,3 +255,12 @@ assert '- **AND** きっかけが `待ち` のときは、区切りの PR をゲ
 PY2
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "wording (#2004): exceptions, stage boundary and spec evidence match the calculator" {
+  grep -qF '依存（段の確認待ちと、まとめると循環する組を除く）' "$REF/epic-granularity.md"
+  grep -qF '段のあいだの実機の確認待ち' "$REF/epic.md"
+  run grep -F '出力の子は `device_check_after`' "$PLUGIN/../../specs/dev-workflow-epic-granularity.md"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *test_historical_fixtures* ]]
+  [[ "$output" != *test_exit_code_and_output_contract* ]]
+}
