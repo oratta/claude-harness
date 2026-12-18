@@ -13768,3 +13768,51 @@ codex_switch_ready() {
   run dispatch pending-owner 11
   [ "$status" -eq 0 ]; [ -z "$output" ]
 }
+
+# 子 11 を Claude の子（child_cli の欄が無い旧記録）として Codex の準備のあるワークツリーに置き、主の返事待ちの止まりを wait で受けた状態にする（#2117）
+claude_switch_ready() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  set_current 1122
+  put_record 11 session=term-a-11
+  set_terms 11 term-a-11
+  git init -q "$CODEX_TEST_WT"
+  local f; f="$(rec_of 1122 11)"
+  jq --arg w "$CODEX_TEST_WT" '.worktree=$w | del(.child_cli)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  LOGDIR="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$LOGDIR"
+  child_wait_turn "$CODEX_TEST_WT" "$LOGDIR/s1.jsonl" s1 '/develop #11 （エピック #1122 の子。親ワークツリー /parent から Orca で起動）' d1 "$(ago 300)"
+  gh_seq 11 open open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+}
+
+@test "reply --cli (#2117): a stopped Claude child is relaunched on Codex with a newly selected account and child-log, wait and pending-owner read the Codex log" {
+  claude_switch_ready
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  # 保存したアカウントの確かめ（cdx preflight）は通らず、launch と同じく選び直す
+  [ "$(calls '^cdx preflight')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 1 ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
+  grep -Fq 'Codex で続けて' "$STUB_CFG/sent_term-11"
+  jq -e --arg home "$CODEX_FIXTURE_HOME" '.child_cli == "codex" and .session == "term-11" and .launch_failed == ""
+    and .codex_account == "fixture" and .codex_home == $home and (.codex_plugin_root | length > 0)
+    and (.codex_plugin_fingerprint | length > 0) and (.codex_thread_id | length > 0)' "$(rec_of 1122 11)"
+  # 起動し直した Codex の子が止まると、wait と child-log は Codex のログを読む
+  codex_fixture_stop "$(rec_get 11 codex_thread_id)"
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  gh_seq 11 open open
+  run dispatch wait --watch-stopped --interval 0 --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]] || { echo "output=$output"; false; }
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .text <<< "$output")" = '状態: 主の返事待ち — 確認' ] || { echo "output=$output"; false; }
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ "$output" = "pending 11 $(rec_get 11 stop_uuid)" ] || { echo "output=$output"; false; }
+}
