@@ -10,6 +10,7 @@
 #   epic-denylist.sh show   [--epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]]（引数なしは子と G。EPIC_DENYLIST_FILE を読む）
 #   epic-denylist.sh check  <項目> [--target <対象>] [--epic <E> [--repo <o>/<r>] [--child <N>|<o>/<r>#<N>]]
 #   epic-denylist.sh post   --epic <E> [--repo <o>/<r>]
+#   epic-denylist.sh notice --epic <E> [--repo <o>/<r>]（親が初回の主への報告の前に呼ぶ。前の委任を引き継いでいない知らせを 1 回だけ出す）
 #   epic-denylist.sh copy   --epic <E> [--repo <o>/<r>] --child <N>|<o>/<r>#<N>   （epic-dispatch.sh が子の起動の前に呼ぶ）
 #
 # 置き場: ${EPIC_STATE_ROOT:-~/.claude/epic-state}/<o>.<r>-<E>/denylist/。リポジトリの中には作らない。
@@ -18,6 +19,7 @@
 #   <o>.<r>-<N>.allow 子ごとの許し（<項目><TAB><対象>。対象が空なら項目ごと）
 #   <o>.<r>-<N>.txt   子のコピー（子は起動時の EPIC_DENYLIST_FILE で読む）。親の一覧からその子の項目ごとの許しを除き、
 #                     対象を限った許しを `+<項目><TAB><対象>` の行で持つ
+#   notice-pending    init が default で一覧を作ったが、知らせをまだ確かめていない印（notice が消す）
 #   preset / comment-url  今のプリセットの名前と、最後に投稿した `禁止の一覧` のコメントの URL（引数なしの show はコピーと同じ
 #                     置き場の comment-url を読む）
 # --repo を省くと、エピックのリポジトリは今の作業ツリーの origin から読む。子の番号だけならエピックと同じリポジトリ。
@@ -51,12 +53,12 @@ STANDING_FIXED="production money external irreversible owner-only sanctuary gran
 die() { echo "epic-denylist: $1" >&2; exit "${2:-1}"; }
 usage_err() { die "$1" 2; }
 
-[ $# -ge 1 ] || usage_err "usage: epic-denylist.sh <init|preset|allow|deny|show|check|post|copy> ..."
+[ $# -ge 1 ] || usage_err "usage: epic-denylist.sh <init|preset|allow|deny|show|check|post|copy|notice> ..."
 cmd="$1"; shift
 item=""
 case "$cmd" in
   preset|allow|deny|check) [ $# -ge 1 ] && [ "${1#--}" = "$1" ] || usage_err "$cmd needs an argument"; item="$1"; shift ;;
-  init|show|post|copy) ;;
+  init|show|post|copy|notice) ;;
   *) usage_err "unknown command: $cmd" ;;
 esac
 
@@ -231,6 +233,8 @@ case "$cmd" in
     mkdir -p "$DL" || die "cannot create $DL"
     if [ -f "$DL/epic.txt" ]; then echo "exists $DL/epic.txt"; copy_all; exit 0; fi
     set_preset "${preset_opt:-default}"
+    # 一覧を作ったこのときだけ印を置く。最初の init は epic-dispatch.sh が呼び出力を捨てるので、知らせは notice で出す
+    [ "${preset_opt:-default}" != default ] || : > "$DL/notice-pending" || die "cannot write $DL/notice-pending"
     copy_all
     post "init ${preset_opt:-default}"
     ;;
@@ -276,6 +280,23 @@ case "$cmd" in
     fi
     copy_all
     post "deny $item${child:+ --child $child_label}"
+    ;;
+  notice)
+    # 開いているエピックに前の仕組みの `主の委任:` のコメントがあれば、引き継いでいないことを 1 回だけ出す（一覧は変えない）
+    need_list
+    [ -f "$DL/notice-pending" ] || exit 0
+    if [ "$(cat "$DL/preset" 2>/dev/null)" = default ]; then
+      last="$(gh issue view "$epic" -R "$repo" --json state,comments --jq '
+        if .state == "OPEN" then
+          [.comments[] | select(.authorAssociation | . == "OWNER" or . == "MEMBER" or . == "COLLABORATOR")
+            | .body | select(startswith("主の委任:")) | split("\n")[0]] | last // ""
+        else "" end' 2>/dev/null)" || die "cannot read the comments of #$epic. retry: epic-denylist.sh notice --epic $epic --repo $repo"
+      case "$last" in
+        ""|"主の委任: 取り消し"*) ;;
+        *) echo "前の委任は引き継いでいない。任せるなら「このエピックは任せる」と打つ" ;;
+      esac
+    fi
+    rm -f "$DL/notice-pending"
     ;;
   copy)
     [ -n "$child" ] || usage_err "copy needs --child"
