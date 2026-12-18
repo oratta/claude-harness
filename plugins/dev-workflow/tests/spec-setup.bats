@@ -55,6 +55,25 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   [ "$(areas)" = '- app — app/' ]
 }
 
+@test "spec-setup: top-level directories without any source file are not areas (#2057)" {
+  track "$ROOT" package.json src/a.ts public/logo.png public/favicon.ico _longruns/notes.md scripts/build.mjs
+  run "$SCRIPT" "$ROOT"
+  [ "$status" -eq 0 ]
+  [ "$(areas)" = "$(printf -- '- scripts — scripts/\n- src — src/')" ]
+}
+
+@test "spec-setup: a source file in a nested directory makes the top-level directory an area (#2057)" {
+  track "$ROOT" app/deep/er/x.py assets/a.svg
+  "$SCRIPT" "$ROOT"
+  [ "$(areas)" = '- app — app/' ]
+}
+
+@test "spec-setup: source files under nested test or doc directories do not make an area (#2057)" {
+  track "$ROOT" notes/docs/examples/guide.py verification/tests/t.py src/a.py
+  "$SCRIPT" "$ROOT"
+  [ "$(areas)" = '- src — src/' ]
+}
+
 @test "spec-setup: existing files are left as they are and not pointed to" {
   track "$ROOT" openspec/specs/foo/spec.md specs/api.md docs/spec.md src/a.py
   ( cd "$ROOT" && shasum openspec/specs/foo/spec.md specs/api.md docs/spec.md src/a.py ) > "$BATS_TEST_TMPDIR/before"
