@@ -94,11 +94,11 @@ no_flow_rule() {
   f="$REF/roles/spec-reviewer.md"
   has "$f" '最新の `仕様シナリオ` のコメント'
   has "$f" '書き換える前の本文'
-  has "$f" '## レビュー観点（6 つ'
+  has "$f" '## レビュー観点（5 つ'
   has "$f" '5. **変えるテストの要否**'
   has "$f" '受け入れ条件から書き換えが必要と言えるか'
   has "$f" '既存との食い違いは探さない'
-  for k in '7. **変えるテストの要否**' '7. **' '観点 2）と artifact の相互整合（観点 5）は当てない' 'シナリオの流れのとき'; do
+  for k in '7. **変えるテストの要否**' '6. **' '観点 2）と artifact の相互整合（観点 5）は当てない' 'シナリオの流れのとき'; do
     if grep -qF -- "$k" "$f"; then echo "spec-reviewer.md still has: $k"; return 1; fi
   done
 }

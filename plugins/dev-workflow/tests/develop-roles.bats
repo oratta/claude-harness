@@ -248,7 +248,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
 @test "reviewer (#287): coverage criterion is in the review criteria section, limited to input-checking requirements, missing one is REQUEST_CHANGES" {
   s="$(section "$REVIEWER" 'レビュー観点')"
   [ -n "$s" ] || { echo "no review criteria section in spec-reviewer.md"; return 1; }
-  grep -qF '## レビュー観点（6 つ' <<<"$s"
+  grep -qF '## レビュー観点（5 つ' <<<"$s"
   grep -q '守備範囲' <<<"$s"
   grep -qF '入力を検査・判定する要件' <<<"$s"
   # 段落に改行が入っても節内の共起として検査できるよう、節を 1 行に潰してから grep する（#389）
