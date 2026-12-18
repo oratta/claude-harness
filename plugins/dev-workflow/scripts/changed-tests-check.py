@@ -118,9 +118,9 @@ def deleted_files(mb, head, targets):
     テストファイルの既存のブロックの中への追加も、書き換えとして含める。"""
     # --text --no-ext-diff --no-textconv: .gitattributes の binary 属性・textconv・外部 diff で hunk が隠れないようにする。
     # core.quotePath=false: 非 ASCII のパスを引用符で囲ませない（それでも引用符が付くパスは unquote する）。
-    diff = git('-c', 'core.quotePath=false', 'diff', '--no-renames', '--text', '--no-ext-diff', '--no-textconv',
+    diff = git('-c', 'core.quotePath=false', '-c', 'diff.relative=false', 'diff', '--no-renames', '--text', '--no-ext-diff', '--no-textconv',
                '-U0',
-               # 利用者の git 設定（noprefix・mnemonicPrefix・interHunkContext・color）で差分の形が変わらないようにする
+               # 利用者の git 設定（noprefix・mnemonicPrefix・interHunkContext・color・relative）で差分の形が変わらないようにする
                '--src-prefix=a/', '--dst-prefix=b/', '--inter-hunk-context=0', '--no-color', mb, head)
     found = []
     cur = None
