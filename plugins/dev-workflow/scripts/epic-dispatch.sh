@@ -487,6 +487,8 @@ child_record() { es_pick "$(es_find_for_parent "$1" "$2")"; }
 PARENT_TOP=""
 # reply --cli で切り替える先の CLI（#2117）。空なら記録の CLI のまま。deliver_reply が読む
 REPLY_CLI=""
+# reply --cli が止まりの確かめに使う記録の写しの置き場（cmd_reply が作り、終わるときに消す）
+REPLY_PROBE_DIR=""
 need_parent() {
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
   PARENT_TOP="$(toplevel)" && [ -n "$PARENT_TOP" ] \
@@ -1570,6 +1572,13 @@ deliver_reply() {
   [ -z "$REPLY_CLI" ] || [ "$REPLY_CLI" = "$child_cli" ] || switching=1
   path="$(es_get "$rec" worktree)"
   [ -n "$path" ] || { echo "failed $n no-worktree"; return 1; }
+  # Codex から切り替えるときは、止まりの確かめを記録の写し（cmd_reply が作る REPLY_PROBE_DIR）で行い、
+  # 止まっていなくて skipped を返す子の記録を書き換えない。止まっていれば確かめのあとで記録そのものを同期する（#2117）
+  local live_rec="$rec"
+  if [ "$switching" = 1 ] && [ "$from_cli" = codex ]; then
+    { [ -n "$REPLY_PROBE_DIR" ] && cp "$rec" "$REPLY_PROBE_DIR/record.json"; } || { echo "failed $n state-unreadable"; return 1; }
+    rec="$REPLY_PROBE_DIR/record.json"
+  fi
   sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
   # 送る直前に、子がまだ止まっているかを確かめる（主が子のタブで答えて再開済みなら、重ねて送らない）。
   # 止まっていなければ送らず `skipped <child> not-stopped` を出して 2 を返す
@@ -1579,8 +1588,9 @@ deliver_reply() {
     *) if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi ;;
   esac
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
-  # stop_turn の無い旧記録と --as owner は今までどおり。
-  if [ -z "$expected" ] && [ "$as" = parent ]; then
+  # stop_turn の無い旧記録と、切り替えない --as owner は今までどおり。CLI を切り替えるときは送り手によらず確かめる
+  # （主が子のタブで答えて入力だけが記録された子の端末を閉じない。#2117）
+  if [ -z "$expected" ] && { [ "$as" = parent ] || [ "$switching" = 1 ]; }; then
     expected="$(es_read "$rec" 2>/dev/null | jq -ce '.stop_turn | select(type == "object")' 2>/dev/null)" || expected=""
     if [ -n "$expected" ]; then
       if ! wait_received "$rec" "$expected" >/dev/null; then
@@ -1606,6 +1616,10 @@ deliver_reply() {
   fi
   # 切り替えは止まっている子にだけ行う。止まっていない子には今の端末へも送らない（#2117）
   if [ "$switching" = 1 ] && [ "$not_stopped" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
+  if [ "$rec" != "$live_rec" ]; then
+    rec="$live_rec"
+    sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
+  fi
   # ここから先は切り替え先の CLI で起動し直す（止まりの確かめまでは記録の CLI のログを読んだ）
   [ "$switching" = 0 ] || child_cli="$REPLY_CLI"
   if [ "$relaunch" = auto ]; then
@@ -1669,7 +1683,19 @@ deliver_reply() {
       res="$(launcher deliver "$path" 0 "$msg" "$agent_cmd" "$prompt")"
     fi
   else
+    local switch_before=""
+    if [ "$switching" = 1 ]; then
+      # Claude の入力フックは記録の CLI が claude の子の入力だけを記録するので、端末に送る前に記録の CLI を claude にし
+      # Codex 専用の欄を外す（送信の最中に走る初回の入力を記録させる）。起動し直しに失敗したら呼ぶ前の記録に戻す（#2117）
+      switch_before="$(es_read "$rec")" || { echo "failed $n state-unreadable"; return 1; }
+      es_modify "$rec" '.child_cli = "claude" | with_entries(select(.key | startswith("codex_") | not))' >/dev/null \
+        || { echo "failed $n state-save"; return 1; }
+    fi
     res="$(launcher deliver "$path" "$relaunch" "$msg" "$agent_cmd" "$prompt")"
+    if [ -n "$switch_before" ] && [[ "$res" != "relaunched "* ]]; then
+      es_modify "$rec" '$old' --argjson old "$switch_before" >/dev/null \
+        || echo "could not restore the state record before the switch: $rec" >&2
+    fi
   fi
   case "$res" in
     sent) echo "sent $n"; return 0 ;;
@@ -1708,17 +1734,18 @@ cmd_reply() {
     case "$1" in
       --relaunch) relaunch=1; shift ;;
       --as) [ "$#" -ge 2 ] || usage; as="$2"; shift 2 ;;
-      --cli) [ "$#" -ge 2 ] || usage; REPLY_CLI="$2"; shift 2 ;;
+      --cli)
+        # 空文字も省略と区別して使い方の誤りにする（値は claude か codex だけ）
+        [ "$#" -ge 2 ] || usage
+        case "$2" in claude|codex) ;; *) echo "--cli must be claude or codex" >&2; usage ;; esac
+        REPLY_CLI="$2"; shift 2 ;;
       --*) usage ;;
       *) break ;;
     esac
   done
   case "$as" in parent|owner) ;; *) echo "--as must be parent or owner" >&2; usage ;; esac
   # --cli は起動し直すときだけ、子の CLI を切り替える（#2117）。記録と同じ CLI なら --relaunch と同じ
-  if [ -n "$REPLY_CLI" ]; then
-    case "$REPLY_CLI" in claude|codex) ;; *) echo "--cli must be claude or codex" >&2; usage ;; esac
-    [ "$relaunch" -eq 1 ] || { echo "--cli needs --relaunch" >&2; usage; }
-  fi
+  [ -z "$REPLY_CLI" ] || [ "$relaunch" -eq 1 ] || { echo "--cli needs --relaunch" >&2; usage; }
   [ "$#" -eq 3 ] || usage
   is_num "$1" || { echo "not an issue number: $1" >&2; usage; }
   check_children "$2"
@@ -1731,6 +1758,10 @@ cmd_reply() {
     relaunch=auto
   fi
   launchers_gate "$2"
+  if [ -n "$REPLY_CLI" ]; then
+    REPLY_PROBE_DIR="$(mktemp -d)" || { echo "could not create a temporary directory" >&2; exit 1; }
+    trap 'rm -rf "$REPLY_PROBE_DIR"' EXIT
+  fi
   # 止まっていない子（主が子のタブで答えて再開済み・owner-away の子を含む）にも捨てずに今の端末へ送る（closed_notify と同じ経路）
   deliver_reply "$relaunch" "$as" "$1" "$2" "$3" "" 1
   case $? in 0|2) exit 0 ;; *) exit 1 ;; esac

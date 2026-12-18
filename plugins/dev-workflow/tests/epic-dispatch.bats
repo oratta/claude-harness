@@ -13873,6 +13873,80 @@ claude_switch_ready() {
   grep -qF -- "'reply' '--relaunch' '--cli' 'codex'" "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; false; }
 }
 
+@test "reply --cli (#2117): the first Claude input submitted while the terminal is sent is recorded, so wait reads the new Claude turn" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/run-codex-command"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  export SWITCH_HOOK="$PLUGIN_DIR/scripts/epic-child-state.sh" SWITCH_WT="$CODEX_TEST_WT" SWITCH_PATH="$PATH"
+  export SWITCH_LOG="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')/s2.jsonl"
+  mkdir -p "$(dirname "$SWITCH_LOG")"
+  git init -q "$CODEX_TEST_WT"
+  # 端末への初回送信の最中に、起動した Claude の入力フックが走る
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+jq -cn --arg w "$SWITCH_WT" --arg l "$SWITCH_LOG" --arg p "$(cat "$STUB_CFG/sent_term-11")" \
+  '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s2",transcript_path:$l,prompt:$p}' |
+  PATH="$SWITCH_PATH" "$SWITCH_HOOK"
+SH
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  jq -e '.child_cli == "claude" and .turn_input.session_id == "s2" and .turn_input.sender == "startup"
+    and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  local answer='状態: 主の返事待ち — 確認'
+  chat_line assistant "$(ago 1)" "$answer" '{"uuid":"d2"}' >> "$SWITCH_LOG"
+  jq -cn --arg w "$CODEX_TEST_WT" --arg l "$SWITCH_LOG" --arg t "$answer" \
+    '{hook_event_name:"Stop",cwd:$w,session_id:"s2",transcript_path:$l,last_assistant_message:$t}' |
+    "$SWITCH_HOOK"
+  gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; jq -c . "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): an empty --cli is a usage error that sends nothing and keeps the record" {
+  child_wait_ready
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli '' --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ] || { echo "status=$status output=$output"; false; }
+  grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca ')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a Codex child whose next turn is running is skipped without writing the record" {
+  codex_switch_ready
+  # 主の次の入力のターンが Codex のログで進行中（受領済みの止まりより新しい）
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-12345678-1234-1234-1234-123456789abc.jsonl"
+  jq -c 'select(.payload.type == "task_started") | .payload.turn_id = "owner-turn"' "$rollout" > "$rollout.new"
+  [ -s "$rollout.new" ] || { cat "$rollout"; false; }
+  cat "$rollout.new" >> "$rollout"
+  jq -cn --arg a "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    {type:"event_msg",timestamp:$a,payload:{type:"item_completed",turn_id:"owner-turn",
+    item:{type:"UserMessage",id:"owner-input",content:[{type:"text",text:"続けて"}]}}}' >> "$rollout"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as owner 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): --as owner does not switch a Claude child whose new input is recorded before its transcript advances" {
+  claude_switch_ready
+  # 主が子のタブで答え、入力フックが新しい入力を記録したが、会話ログの末尾はまだ前の止まりの発言
+  jq -cn --arg w "$CODEX_TEST_WT" --arg l "$LOGDIR/s1.jsonl" \
+    '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s1",transcript_path:$l,prompt:"続けて"}' |
+    "$PLUGIN_DIR/scripts/epic-child-state.sh"
+  jq -e '.turn_input.sender == "owner" and .turn_input.generation > .stop_turn.generation
+    and .turn_state == null and .stop == "stopped-seen"' "$(rec_of 1122 11)"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as owner 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
 @test "reply --cli (#2117): --help and the usage line show --cli for reply" {
   "$SCRIPT" --help | grep -qF 'reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>'
   run dispatch reply
