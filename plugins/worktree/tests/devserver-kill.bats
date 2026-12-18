@@ -362,7 +362,9 @@ STUBS
   for shell in bash zsh; do
     command -v "$shell" >/dev/null 2>&1 || continue
     : >"$calls"
-    run "$shell" -c ". '$snippet'; detect_active_procs_under '$BATS_TEST_TMPDIR'"
+    # 呼び出し側は標準出力だけを ACTIVE_PROCS に取る。`run` は標準エラーも混ぜるので使わない
+    run "$shell" -c ". '$snippet'; active=\$(detect_active_procs_under '$BATS_TEST_TMPDIR' 2>/dev/null) || exit 1; printf '%s' \"\$active\""
+    [ "$status" -eq 0 ]
     [[ "$output" == *"proc_comm 未定義"* ]] || return 1
     run "$shell" -c ". '$snippet'; kill_devserver_under '$BATS_TEST_TMPDIR'"
     [ "$status" -ne 0 ]
