@@ -321,7 +321,7 @@ GitHub 側が管理者にも拒否する。auto-merge もそれとは別に必�
 GitHub は結果が skipped・neutral でも満たしたものとして扱うが、auto-merge は**チェック名が完全に一致し、
 最新の結果が `success`** のときだけ通す。
 
-必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
+auto-merge が見る必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
 いまは `shellcheck` と `bats suites` の 2 つ。auto-merge が見るのはこの 2 つのチェックだけなので、
 ci.yml のジョブは次のどちらかでなければならない。
 
@@ -337,8 +337,8 @@ ci.yml のジョブは次のどちらかでなければならない。
   - branch protection に古い名前が残る: GitHub が人のマージも auto-merge のマージも拒否する。CI の検査では分からない
   - branch protection に足し忘れる: そのチェックが落ちていても、GitHub は人のマージを止めない
 - ジョブを足すときは、必須チェックにする（上の 2 か所に名前を入れる）か、必須チェックのジョブの `needs:` に
-  直接入れる（一覧は変えない）。どちらもしないと、そのジョブが落ちてもマージされる。別のジョブを経由した依存（足したジョブを
-  `test` が待ち、`test` を `test-result` が待つ、など）は「待っている」と見なさない
+  直接入れる（一覧は変えない）。どちらもしないと、そのジョブが落ちてもマージされる。
+  別のジョブを経由した依存（足したジョブを `test` が待ち、`test` を `test-result` が待つ、など）は「待っている」と見なさない
 - bats のジョブは `scripts/test.sh` の `TEST_SHARD=k/N` で全スイートを分けて同時に走らせている。
   分けたジョブは必須チェックに入れず、`bats suites` のジョブが `if: always()` で必ず走って
   `needs.*.result` の全部が `success` のときだけ成功する。この判定をジョブ ID を 1 つずつ書く形に
