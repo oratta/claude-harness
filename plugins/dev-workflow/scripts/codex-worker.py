@@ -282,20 +282,23 @@ def updated_version_note(reason):
     name = 'dev-workflow@' + marketplace
     try:
         registry = plugin.parents[3]
-        entry, = json.loads((registry/'installed_plugins.json').read_text())['plugins'][name]
+        entries = json.loads((registry/'installed_plugins.json').read_text())['plugins'][name]
         known = json.loads((registry/'known_marketplaces.json').read_text())
-        registered, revision = str(entry['version']), str(entry['gitCommitSha'])
+        # One plugin can be registered per scope; prefer the entries for the running cache.
+        running = [e for e in entries if Path(e['installPath']).resolve() == plugin.resolve()]
+        revisions = {str(e['gitCommitSha']) for e in running or entries}
+        registered = ', '.join(sorted({str(e['version']) for e in running or entries}))
         head = subprocess.check_output(
             ['git', '-C', known[marketplace]['installLocation'], 'rev-parse', 'HEAD'],
             env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
             stderr=subprocess.DEVNULL, timeout=10).decode().strip()
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         return ''
-    if head != revision:
+    if head not in revisions:
         return (': dev-workflow の版が更新された途中の状態（marketplace の checkout は ' + head[:12]
                 + '、登録の版は ' + registered + '）。取り直し方: `claude plugin update ' + name
                 + '` を実行し、セッションを起動し直してから、もう一度起こす')
-    if registered != plugin.name:
+    if not running:
         return (': dev-workflow の版が更新された（実行中 ' + plugin.name + '、登録 ' + registered
                 + '）。取り直し方: セッションを起動し直して登録の版を読み込み、request からやり直す')
     return ''

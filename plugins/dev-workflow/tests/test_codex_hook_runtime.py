@@ -136,6 +136,11 @@ class RuntimeTests(unittest.TestCase):
         write_registries([newer])
         assert_reason('^hook_runtime_dependency_source_unverified: .*版が更新された'
                       '.*' + entry['version'] + '.*' + 'f'*12 + '.*セッションを起動し直し')
+        # Another scope registers the same plugin; the running version is in neither entry.
+        other = dict(entry, version='e'*12, installPath=str(cache.with_name('e'*12)))
+        write_registries([newer, other])
+        assert_reason('^hook_runtime_dependency_source_unverified: .*版が更新された'
+                      '.*' + 'e'*12 + ', ' + 'f'*12 + '.*セッションを起動し直し')
         write_registries([entry])
         # The marketplace checkout moved on but the registration has not caught up.
         revision = entry['gitCommitSha']
@@ -146,6 +151,10 @@ class RuntimeTests(unittest.TestCase):
         assert_reason('^hook_runtime_dependency_version_mismatch: ' + behind)
         write_registries([newer])
         assert_reason('^hook_runtime_dependency_source_unverified: ' + behind)
+        write_registries([newer, other])
+        assert_reason('^hook_runtime_dependency_source_unverified: ' + behind)
+        write_registries([entry, other])
+        assert_reason('^hook_runtime_dependency_version_mismatch: ' + behind)
         write_registries([entry])
         git('reset', '--soft', revision)
         worker.hook_runtime_module().guard_environment()
