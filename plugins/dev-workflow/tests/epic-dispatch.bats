@@ -13720,3 +13720,389 @@ child_wait_ready() {
   [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d2 ]
 }
+
+# 子 11 を Codex で起動し、起動時のターンを止まりにして wait で受けた状態にする（#2117 の切り替えの前提）
+codex_switch_ready() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ] || { echo "launch: $output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  codex_fixture_stop 12345678-1234-1234-1234-123456789abc
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+}
+
+@test "reply --cli (#2117): a stopped Codex child is relaunched on Claude, the codex fields are dropped and child-log, wait and pending-owner read the Claude log" {
+  codex_switch_ready
+  # Codex の起動の下準備は通らない（preflight が失敗する設定でも起動し直せる）
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  : > "$STUB_LOG"
+  EPIC_TEST_PREFLIGHT_EXIT=1 run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  [ "$(calls '^cdx preflight')" -eq 0 ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = claude ]
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: Claude で続けて' ]
+  jq -e '.child_cli == "claude" and .session == "term-11" and .launch_failed == ""
+    and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  # 起動し直した Claude の子が新しいログで止まると、wait・child-log・pending-owner は Claude のログを読む
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  local logdir="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$logdir"
+  git init -q "$CODEX_TEST_WT"
+  child_wait_turn "$CODEX_TEST_WT" "$logdir/s2.jsonl" s2 "$(cat "$STUB_CFG/sent_term-11")" d2 "$(ago 1)"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(rec_get 11 stop_uuid)" = d2 ]
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .uuid <<< "$output")" = d2 ]
+  [ "$(jq -r .text <<< "$output")" = "$(printf '確認したい。\n状態: 主の返事待ち — A と B のどちらにするか')" ]
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ "$output" = 'pending 11 d2' ]
+  chat_line assistant "$(ago 0)" '進めます' '{"uuid":"d3"}' >> "$logdir/s2.jsonl"
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+}
+
+# 子 11 を Claude の子（child_cli の欄が無い旧記録）として Codex の準備のあるワークツリーに置き、主の返事待ちの止まりを wait で受けた状態にする（#2117）
+claude_switch_ready() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  set_current 1122
+  put_record 11 session=term-a-11
+  set_terms 11 term-a-11
+  git init -q "$CODEX_TEST_WT"
+  local f; f="$(rec_of 1122 11)"
+  jq --arg w "$CODEX_TEST_WT" '.worktree=$w | del(.child_cli)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  LOGDIR="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$LOGDIR"
+  child_wait_turn "$CODEX_TEST_WT" "$LOGDIR/s1.jsonl" s1 '/develop #11 （エピック #1122 の子。親ワークツリー /parent から Orca で起動）' d1 "$(ago 300)"
+  gh_seq 11 open open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+}
+
+@test "reply --cli (#2117): a stopped Claude child is relaunched on Codex with a newly selected account and child-log, wait and pending-owner read the Codex log" {
+  claude_switch_ready
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  # 保存したアカウントの確かめ（cdx preflight）は通らず、launch と同じく選び直す
+  [ "$(calls '^cdx preflight')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 1 ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
+  grep -Fq 'Codex で続けて' "$STUB_CFG/sent_term-11"
+  jq -e --arg home "$CODEX_FIXTURE_HOME" '.child_cli == "codex" and .session == "term-11" and .launch_failed == ""
+    and .codex_account == "fixture" and .codex_home == $home and (.codex_plugin_root | length > 0)
+    and (.codex_plugin_fingerprint | length > 0) and (.codex_thread_id | length > 0)' "$(rec_of 1122 11)"
+  # 起動し直した Codex の子が止まると、wait と child-log は Codex のログを読む
+  codex_fixture_stop "$(rec_get 11 codex_thread_id)"
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  gh_seq 11 open open
+  run dispatch wait --watch-stopped --interval 0 --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]] || { echo "output=$output"; false; }
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .text <<< "$output")" = '状態: 主の返事待ち — 確認' ] || { echo "output=$output"; false; }
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ "$output" = "pending 11 $(rec_get 11 stop_uuid)" ] || { echo "output=$output"; false; }
+}
+
+@test "reply --cli (#2117): the same CLI as the record behaves as reply --relaunch and keeps the CLI fields" {
+  child_wait_ready
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'A で通す'
+  [ "$output" = "relaunched 11" ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: A で通す' ]
+  jq -e '(has("child_cli") | not) and .session == "term-11"' "$(rec_of 1122 11)"
+}
+
+@test "reply --cli (#2117): --cli without --relaunch or with an unknown CLI is a usage error that sends nothing" {
+  child_wait_ready
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --cli codex --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ]; grep -qF -- '--cli needs --relaunch' "$BATS_TEST_TMPDIR/stderr"
+  run dispatch reply --relaunch --cli gemini --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ]; grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  run dispatch reply --relaunch --as parent --cli 1122 11 'A で通す'
+  [ "$status" -eq 1 ]
+  [ "$(calls '^orca ')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a child that is not stopped is not switched, not sent to and not closed" {
+  make_stub orca
+  set_current 1122
+  put_record 11 stop=resumed session=term-a-11
+  set_terms 11 term-a-11
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as owner 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a failed relaunch to Claude keeps the Codex record so the same command can be retried" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  touch "$STUB_CFG/tcreate_fail_11"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 1 ]; [[ "$output" == 'failed 11 '* ]] || { echo "output=$output"; false; }
+  jq -e --argjson b "$before" '.child_cli == "codex" and .codex_thread_id == $b.codex_thread_id
+    and .codex_account == $b.codex_account and .codex_home == $b.codex_home' "$(rec_of 1122 11)"
+}
+
+@test "reply --cli (#2117): a failed relaunch to Codex keeps the Claude record without codex fields" {
+  claude_switch_ready
+  touch "$STUB_CFG/tcreate_fail_11"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 1 ]; [[ "$output" == 'failed 11 '* ]] || { echo "output=$output"; false; }
+  jq -e '(.child_cli // "claude") == "claude" and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  # 打ち直しのコマンドは同じ切り替え（--cli codex）を持つ
+  grep -qF -- "'reply' '--relaunch' '--cli' 'codex'" "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; false; }
+}
+
+@test "reply --cli (#2117): the first Claude input submitted while the terminal is sent is recorded, so wait reads the new Claude turn" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/run-codex-command"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  export SWITCH_HOOK="$PLUGIN_DIR/scripts/epic-child-state.sh" SWITCH_WT="$CODEX_TEST_WT" SWITCH_PATH="$PATH"
+  export SWITCH_LOG="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')/s2.jsonl"
+  mkdir -p "$(dirname "$SWITCH_LOG")"
+  git init -q "$CODEX_TEST_WT"
+  # 端末への初回送信の最中に、起動した Claude の入力フックが走る
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+jq -cn --arg w "$SWITCH_WT" --arg l "$SWITCH_LOG" --arg p "$(cat "$STUB_CFG/sent_term-11")" \
+  '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s2",transcript_path:$l,prompt:$p}' |
+  PATH="$SWITCH_PATH" "$SWITCH_HOOK"
+SH
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  jq -e '.child_cli == "claude" and .turn_input.session_id == "s2" and .turn_input.sender == "startup"
+    and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  local answer='状態: 主の返事待ち — 確認'
+  chat_line assistant "$(ago 1)" "$answer" '{"uuid":"d2"}' >> "$SWITCH_LOG"
+  jq -cn --arg w "$CODEX_TEST_WT" --arg l "$SWITCH_LOG" --arg t "$answer" \
+    '{hook_event_name:"Stop",cwd:$w,session_id:"s2",transcript_path:$l,last_assistant_message:$t}' |
+    "$SWITCH_HOOK"
+  gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; jq -c . "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): an empty --cli is a usage error that sends nothing and keeps the record" {
+  child_wait_ready
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli '' --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ] || { echo "status=$status output=$output"; false; }
+  grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca ')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a Codex child whose next turn is running is skipped without writing the record" {
+  codex_switch_ready
+  # 主の次の入力のターンが Codex のログで進行中（受領済みの止まりより新しい）
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-12345678-1234-1234-1234-123456789abc.jsonl"
+  jq -c 'select(.payload.type == "task_started") | .payload.turn_id = "owner-turn"' "$rollout" > "$rollout.new"
+  [ -s "$rollout.new" ] || { cat "$rollout"; false; }
+  cat "$rollout.new" >> "$rollout"
+  jq -cn --arg a "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    {type:"event_msg",timestamp:$a,payload:{type:"item_completed",turn_id:"owner-turn",
+    item:{type:"UserMessage",id:"owner-input",content:[{type:"text",text:"続けて"}]}}}' >> "$rollout"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as owner 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): --as owner does not switch a Claude child whose new input is recorded before its transcript advances" {
+  claude_switch_ready
+  # 主が子のタブで答え、入力フックが新しい入力を記録したが、会話ログの末尾はまだ前の止まりの発言
+  jq -cn --arg w "$CODEX_TEST_WT" --arg l "$LOGDIR/s1.jsonl" \
+    '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s1",transcript_path:$l,prompt:"続けて"}' |
+    "$PLUGIN_DIR/scripts/epic-child-state.sh"
+  jq -e '.turn_input.sender == "owner" and .turn_input.generation > .stop_turn.generation
+    and .turn_state == null and .stop == "stopped-seen"' "$(rec_of 1122 11)"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as owner 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+# 切り替えの最中の競合を再現する（#2117）。python3 の <種類> の呼び出しの <K> 回目が返ったあとに、
+# $STUB_CFG/race-action を 1 回だけ実行する。種類は read（child-log-read.py --codex。Codex のログの読み）・
+# sync（epic-child-state.sh の --sync-codex）・preflight（codex-hook-runtime.py --preflight。Codex の起動の下準備）
+switch_race() {
+  export REAL_PYTHON_FOR_RACE="$(command -v python3)" SWITCH_RACE_KIND="$1" SWITCH_RACE_AT="$2"
+  rm -f "$BATS_TEST_TMPDIR/race-read" "$BATS_TEST_TMPDIR/race-sync" "$BATS_TEST_TMPDIR/race-preflight" \
+    "$BATS_TEST_TMPDIR/race-fired"
+  cat > "$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+kind=""
+if [[ "${1-}" == */child-log-read.py && "${2-}" == --codex ]]; then kind=read
+elif [[ "${1-}" == -I && "${2-}" == -c && "${4-}" == sync-codex ]]; then kind=sync
+elif [[ "${2-}" == */codex-hook-runtime.py && "${3-}" == --preflight ]]; then kind=preflight
+fi
+[ -n "$kind" ] && [ "$kind" = "$SWITCH_RACE_KIND" ] || exec "$REAL_PYTHON_FOR_RACE" "$@"
+count="$BATS_TEST_TMPDIR/race-$kind"
+n=$(( $(cat "$count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$count"
+"$REAL_PYTHON_FOR_RACE" "$@"
+rc=$?
+if [ "$n" -eq "$SWITCH_RACE_AT" ]; then
+  bash "$STUB_CFG/race-action" >&2
+  touch "$BATS_TEST_TMPDIR/race-fired"
+fi
+exit "$rc"
+SH
+  chmod +x "$STUB_BIN/python3"
+}
+
+# race-action を、Codex の子 11 のログに主の次の入力のターン（進行中）を足す操作にする
+switch_codex_next_turn() {
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-12345678-1234-1234-1234-123456789abc.jsonl"
+  jq -c 'select(.payload.type == "task_started") | .payload.turn_id = "owner-turn"' "$rollout" > "$STUB_CFG/next-turn"
+  [ -s "$STUB_CFG/next-turn" ] || { cat "$rollout"; return 1; }
+  jq -cn --arg a "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    {type:"event_msg",timestamp:$a,payload:{type:"item_completed",turn_id:"owner-turn",
+    item:{type:"UserMessage",id:"owner-input",content:[{type:"text",text:"続けて"}]}}}' >> "$STUB_CFG/next-turn"
+  printf 'cat %q >> %q\n' "$STUB_CFG/next-turn" "$rollout" > "$STUB_CFG/race-action"
+}
+
+# race-action を、Claude の子 11 のタブで主が入力した操作（入力フックが新しい入力を記録し、会話ログは進めない）にする
+switch_claude_owner_input() {
+  local payload
+  payload="$(jq -cn --arg w "$CODEX_TEST_WT" --arg l "$LOGDIR/s1.jsonl" \
+    '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s1",transcript_path:$l,prompt:"続けて"}')"
+  # 入力フックは jq を使うので、dispatch の狭い PATH ではなくテストの PATH で走らせる
+  printf 'printf %%s %q | PATH=%q %q\n' "$payload" "$PATH" "$PLUGIN_DIR/scripts/epic-child-state.sh" > "$STUB_CFG/race-action"
+}
+
+# 競合した切り替えの共通の結果: exit 0 で skipped を 1 行だけ出し、端末を作らず閉じず送らない
+assert_switch_skipped() {
+  [ "$status" -eq 0 ] && [ "$output" = 'skipped 11 not-stopped' ] || {
+    echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  [ -f "$BATS_TEST_TMPDIR/race-fired" ] || { echo 'the race was not reproduced'; return 1; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ] || { cat "$STUB_LOG"; return 1; }
+}
+
+@test "reply --cli (#2117): Codex input arriving after the first stop check leaves the live record unchanged" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  switch_codex_next_turn
+  # 最初の止まりの確かめは Codex のログを 2 回読む（会話ログの進みと turn_ended）。その直後、同期し直す前に次のターンが始まる
+  switch_race read 2
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): Codex input during Claude launch preparation prevents the CLI switch" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  switch_codex_next_turn
+  # 最初の確かめの同期のあと、2 回目の同期（Claude への一時変更の前の同期）が返った直後に次のターンが始まる
+  switch_race sync 2
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): a concurrent record update prevents the provisional Claude switch" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  local f; f="$(rec_of 1122 11)"
+  # 最後の確かめ（3 回目の Codex のログの読み）が返ったあと、記録を書き換える前に、別の書き手が実記録の入力世代を進める
+  printf 'jq %q %q > %q && mv %q %q\n' '.turn_input.generation += 1 | .turn_state = null' "$f" "$f.race" "$f.race" "$f" \
+    > "$STUB_CFG/race-action"
+  switch_race read 3
+  local before; before="$(cat "$f")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  jq -e --argjson b "$before" '.child_cli == "codex" and .turn_input.generation == $b.turn_input.generation + 1
+    and .turn_state == null and .session == $b.session and .codex_thread_id == $b.codex_thread_id
+    and .stop == $b.stop and .stop_turn == $b.stop_turn' "$f" || { cat "$f"; false; }
+}
+
+@test "reply --cli (#2117): Claude input during Codex preparation prevents terminal delivery" {
+  claude_switch_ready
+  local f as before; f="$(rec_of 1122 11)"
+  before="$(cat "$f")"
+  switch_claude_owner_input
+  for as in owner parent; do
+    printf '%s\n' "$before" > "$f"
+    switch_race preflight 1
+    : > "$STUB_LOG"
+    run dispatch reply --relaunch --cli codex --as "$as" 1122 11 'Codex で続けて'
+    assert_switch_skipped || { echo "as=$as"; false; }
+    jq -e '(.child_cli // "claude") == "claude" and ([keys[] | select(startswith("codex_"))] == [])
+      and .turn_input.sender == "owner" and .turn_input.generation > .stop_turn.generation
+      and .session == "term-a-11" and .stop == "stopped-seen"' "$f" || { echo "as=$as"; cat "$f"; false; }
+  done
+}
+
+@test "reply --cli (#2117): Claude transcript progress during Codex preparation prevents terminal delivery" {
+  claude_switch_ready
+  local f; f="$(rec_of 1122 11)"
+  # 記録の世代はそのままで、子の会話ログだけが止まりの発言より先へ進む
+  chat_line assistant "$(ago 0)" '進めます' '{"uuid":"d9"}' > "$STUB_CFG/progress-line"
+  printf 'cat %q >> %q\n' "$STUB_CFG/progress-line" "$LOGDIR/s1.jsonl" > "$STUB_CFG/race-action"
+  switch_race preflight 1
+  local before; before="$(cat "$f")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  assert_switch_skipped
+  [ "$(cat "$f")" = "$before" ] || { echo "before=$before"; cat "$f"; false; }
+}
+
+@test "reply --cli (#2117): a legacy stop without stop_turn is rechecked before switching" {
+  claude_switch_ready
+  local f legacy; f="$(rec_of 1122 11)"
+  legacy="$(jq -c 'del(.stop_turn)' "$f")"
+  printf '%s\n' "$legacy" > "$f"
+  # 受領した組の無い旧記録の子が、Codex の起動の下準備の最中に主の入力で再開する
+  switch_claude_owner_input
+  switch_race preflight 1
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  assert_switch_skipped
+  jq -e '(.child_cli // "claude") == "claude" and (has("stop_turn") | not) and .turn_input.sender == "owner"
+    and ([keys[] | select(startswith("codex_"))] == [])' "$f" || { cat "$f"; false; }
+  # 変化の無い旧記録は今までどおり切り替わる
+  printf '%s\n' "$legacy" > "$f"
+  rm -f "$STUB_BIN/python3"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ] && [ "$output" = 'relaunched 11' ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  jq -e '.child_cli == "codex" and .session == "term-11" and (.codex_thread_id | length > 0)' "$f"
+}
+
+@test "reply --cli (#2117): --help and the usage line show --cli for reply" {
+  "$SCRIPT" --help | grep -qF 'reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>'
+  run dispatch reply
+  [ "$status" -eq 1 ]
+  grep -qF 'reply [--relaunch [--cli <claude|codex>]]' "$BATS_TEST_TMPDIR/stderr"
+}
