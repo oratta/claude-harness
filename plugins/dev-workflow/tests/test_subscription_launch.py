@@ -128,6 +128,11 @@ with open(os.environ['CALLS'], 'a') as out:
         'home': os.environ.get('CODEX_HOME'), 'secure': os.environ.get('CLAUDE_SECURESTORAGE_CONFIG_DIR'),
         'config': os.environ.get('CLAUDE_CONFIG_DIR')}) + '\\n')
 if kind == 'inventory':
+    slow = Path(os.environ['CODEX_HOME']) / 'slow-inventory'
+    if slow.exists() and int(slow.read_text()) > 0:
+        slow.write_text(str(int(slow.read_text()) - 1))
+        import time
+        time.sleep(30)
     print((Path(os.environ['CODEX_HOME']) / 'plugin-list.json').read_text())
 elif kind == 'quota':
     value = json.loads((Path(os.environ['CODEX_HOME']) / 'quota.json').read_text())
@@ -225,6 +230,39 @@ else:
 
     def reset_calls(self):
         self.calls.unlink(missing_ok=True)
+
+    def run_with_short_probe_timeout(self):
+        """Run cdx in-process so that the 90 second probe timeout can be shortened."""
+        spec = importlib.util.spec_from_file_location('subscription_launch',
+                                                      SCRIPTS / 'subscription-launch.py')
+        launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launcher)
+        codex_module = launcher.headroom._codex_module()
+        codex_module.USAGE_PROBE_TIMEOUT = 3
+        self.registry.write_text(json.dumps(self.doc))
+        stderr = io.StringIO()
+        env = dict(self.env, EPIC_CODEX_PREFLIGHT='1')
+        with patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(stderr), \
+                patch.object(launcher.headroom, '_codex_module', return_value=codex_module):
+            status = launcher.main(['cdx'])
+        return status, stderr.getvalue()
+
+    def test_plugin_list_timeout_is_retried_once(self):
+        home = self.codex()
+        (home / 'slow-inventory').write_text('1')
+        status, stderr = self.run_with_short_probe_timeout()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn('selected=codex:work', stderr)
+        self.assertEqual(len(self.recorded('inventory')), 2)
+
+    def test_repeated_plugin_list_timeout_has_its_own_reason(self):
+        home = self.codex()
+        (home / 'slow-inventory').write_text('2')
+        status, stderr = self.run_with_short_probe_timeout()
+        self.assertEqual(status, 1, stderr)
+        self.assertIn('codex:work=procedure-list-timeout', stderr)
+        self.assertNotIn('procedure-unavailable', stderr)
+        self.assertEqual(len(self.recorded('inventory')), 2)
 
     def test_epic_selection_records_the_checked_cache_before_exec(self):
         home = self.codex()
