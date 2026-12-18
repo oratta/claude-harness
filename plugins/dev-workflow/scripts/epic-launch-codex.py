@@ -61,7 +61,9 @@ def screen_reason(mode, raw, expected=None):
         controls = [line for _, line in rows[start:composer_row]]
         continuation_row = visible[status_index][0] + 1
         for row_index, _, line in visible[status_index + 1:-1]:
-            if row_index == continuation_row and line.startswith(" "):
+            # Every row contiguous with the status line is its wrap, whatever its
+            # indent: a title may wrap into words that look like a dialog.
+            if row_index == continuation_row:
                 status_tail.append(line)
                 continuation_row += 1
             else:
