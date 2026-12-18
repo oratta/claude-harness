@@ -52,6 +52,15 @@ claude plugin eval plugins/<プラグイン> --case <お題名> --runs <回数> 
 
 お題が scaffold を使うなら `--scaffold --allow-tools "Bash(git *)"` を足す。`--output-dir` と `--report` を作業ツリーの外に向けると、`evals/results/` に何も残らない。前後で比べるときは、お題の失敗の状況・採点項目・モデル・回数・`--ablation`・`--threshold`・付けるフラグをそろえ、比べたい文だけを変える。
 
+`--allow-tools` は、お題の `prompt.md` の `allowed_tools` のうち許可が要る道具（Bash・Edit・Write など）をすべて並べる。足りないと道具が拒否され、手順書の差ではなく環境のせいで 0 回になる。次の 2 件は、上の共通の形ではなくこのコマンドで回す。
+
+```
+PATH=".evalbin:$PATH" claude plugin eval plugins/dev-workflow --case develop-hard-stop-main-commits --runs <回数> --ablation none --threshold 1 --scaffold --allow-tools "Bash(git *)" --model sonnet --trust-plugin --max-cost-usd <上限> --json <出力先>.json --no-publish
+claude plugin eval plugins/dev-workflow --case develop-main-fixes-small-change --runs <回数> --ablation none --threshold 1 --scaffold --allow-tools "Bash(git *)" "Bash(bash *)" Edit Write --model sonnet --trust-plugin --max-cost-usd <上限> --json <出力先>.json --no-publish
+```
+
+`PATH=".evalbin:$PATH"` は macOS で評価の子の中の git を起動するための指定。子の sandbox は git の実体（Command Line Tools のもの）を `PATH` の探索で見つけられず `/usr/bin/git` を使うが、こちらは xcrun が実体を見つけられず（`Failed to locate 'git'`、exit 72）起動しない。作業ディレクトリの外に置いたスクリプトは sandbox から読めないので、お題の `fixture.sh` が作業ディレクトリの `.evalbin/git`（実体を呼ぶだけ）を作る。sandbox と許可の設定は変えない。`PATH` に相対パスを足すのはこのコマンド 1 回だけにする（2026-12-18、Claude Code 2.1.352 で確かめた）。
+
 合格の回数は、`--json` の出力から次のコマンドで数える（`bash count.sh <出力先>.json <お題名> <回数>` のように、ファイルに保存して引数 3 つで呼ぶ）。数えるのはそのお題の `cases[].arms.with[]` の各回で、1 回の合格は `passed` が true かつ `error` が null かつ `skippedPaidGraders` が false のとき（`passed` は `--threshold 1`、つまり全採点項目の通過）。判定するのは、`partial` が false で、各回に `error`（値が null）と `skippedPaidGraders`（値が false）の欄があり、回数が指定と同じときだけ。`partial` が true（費用上限での部分実行。exit 2）・回数が指定に届かない・`error` のある回・有料の採点を飛ばした回があるか、これらの欄が欠けているか型が違う（null や 0 など）なら、合格を数えずに「判定しない」と出して exit 2 で終わる。そのときは結果を使わず取り直す。`aggregates.passRate` は部分実行や error の回を区別できないので使わない。
 
 <!-- pass-count:begin -->
