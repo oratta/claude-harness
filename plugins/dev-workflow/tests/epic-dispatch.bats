@@ -4673,14 +4673,15 @@ infer_ready() {
 
 @test "skill: Orca route parent statements follow the canonical first-line rule" {
   r="$(run_section)"
-  l="$(printf '%s\n' "$r" | grep -F '主がすること: なし' | grep -v '^8\. ' | head -1)"
+  l="$(section '主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md" | grep -F '両方式の報告')"
+  printf '%s\n' "$l" | grep -qF '確認が要らず操作・判断が不要なら 1 行目は `主がすること: なし`'
   [ -n "$l" ]
   printf '%s\n' "$l" | grep -qF '両方式の報告'
-  printf '%s\n' "$l" | grep -qF '`~/.claude/output-styles/readable.md` の節 3'
+  printf '%s\n' "$l" | grep -qF '`~/.claude/output-styles/readable.md` 節 3'
   printf '%s\n' "$l" | grep -qF '判断・確認・操作を求めるなら'
-  printf '%s\n' "$l" | grep -qF '依頼形の題名'
+  printf '%s\n' "$l" | grep -qF '1 行目は依頼形の題名'
   printf '%s\n' "$l" | grep -qF '2 行目の `アクション:` に画面や入力欄と操作を書く'
-  printf '%s\n' "$l" | grep -qF '主がこのセッションで次にすること:'
+  printf '%s\n' "$l" | grep -qF '`主がこのセッションで次にすること:` は子のタブ向け'
   ! printf '%s\n' "$l" | grep -qF '<どの画面・入力欄で> <何を打つ・押す>' || return 1
   # 書き分けは loop の正本で一度規定し、各場面は処理前にそこを読む。
   grep -qF '## 主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md"
@@ -4692,7 +4693,7 @@ infer_ready() {
   printf '%s\n' "$s8" | grep -F 'アクションの行' | grep -qF '親のタブ'
   printf '%s\n' "$s8" | grep -qF '`failed <N> <段>` なら主に報告する（主の操作が要れば依頼の形（題名とアクションの行）にし、要らなければ 1 行目を `主がすること: なし` にする）'
   printf '%s\n' "$r" | grep -qF '両方式の報告は `~/.claude/output-styles/readable.md` 節 3 に従い'
-  epic_step 2 | grep -qF '同じターンの問い（手順 4〜6・8）があれば題名と `アクション:` を再掲し、問いを上書きしない'
+  epic_step 2 | grep -qF '同じターンの問い（手順 4〜6・8）があれば 1 行目に題名、2 行目に `アクション:` を再掲し、問いを上書きしない'
   # 旧い書き分けの語が残らない
   run grep -nE '最後の答え方|1 行目と最後の行|問いの質問|答え方の行' <<<"$r"; [ "$status" -eq 1 ]
 }
@@ -4991,7 +4992,7 @@ orca_cmd_scripts() {
 @test "skill: Orca route waits with --watch-stopped and reports stopped children without dropping them" {
   r="$(run_section)"
   printf '%s\n' "$r" | grep -F -- '--watch-done' | grep -qF -- '--watch-stopped <動いている子>...'
-  printf '%s\n' "$r" | grep -F '- `wait`: 複数行はすべて処理する' | grep -qF '`stopped` は手順 8'
+  printf '%s\n' "$r" | grep -F -- '- `wait`: 複数行はすべて処理する' | grep -qF '`stopped` は手順 8'
   p="$(printf '%s\n' "$r" | grep -E '^8\. ')"
   printf '%s\n' "$p" | grep -qF '`stopped <N>...` で起こされたら'
   printf '%s\n' "$p" | grep -qF '`子の停止: 主の返事待ち`'
@@ -9173,19 +9174,22 @@ unanswered_ready() {
 # spec: dev-workflow-develop（エピックの親は主への報告の最後に、全部の子と親自身の状態表を付ける）
 
 @test "epic.md: the status table is specified with its columns, placement, channel rule and the conversation-log check" {
-  e="$EPIC"
-  grep -qF 'issue 番号・内容・ステータス・確認内容・推奨・答え方' "$e"
-  grep -qF '報告の区切りより下に置く' "$e"
-  grep -qF '両方式の報告は `~/.claude/output-styles/readable.md` 節 3 に従い' "$e"
-  grep -qF '区切りより上の依頼は最優先の 1 件' "$e"
-  grep -qF '依頼が無ければ `アクション:` は書かない' "$e"
-  ! grep -qF '区切りより上の本文の最後の行' "$e" || return 1
-  grep -qF '前回の報告から片付いたもの' "$e"
-  grep -qF '`scripts/epic-dispatch.sh child-log <子>...` を読む' "$e"
-  grep -qF '会話ログを優先する' "$e"
-  grep -qF '`確かめられなかった`' "$e"
-  grep -qF 'チャンネル以外の画面やタブは書かない' "$e"
-  ! grep -qF 'MUST NOT 置き換え' "$e" || return 1
+  e="$(section '主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md")"
+  local table
+  table="$(printf '%s\n' "$e" | grep -F '**状態表**:')"
+  grep -qF '主に聞くことがあるか、子の状態が前回から変わった報告にだけ付ける' <<<"$table"
+  grep -qF 'issue 番号・内容・ステータス・確認内容・推奨・答え方' <<<"$e"
+  grep -qF '報告の区切りより下に置く' <<<"$table"
+  grep -qF '両方式の報告は `~/.claude/output-styles/readable.md` 節 3 に従い' <<<"$e"
+  grep -qF '区切りより上の依頼は最優先の 1 件' <<<"$table"
+  grep -qF '依頼が無ければ `アクション:` は書かない' <<<"$table"
+  ! grep -qF '区切りより上の本文の最後の行' <<<"$e" || return 1
+  grep -qF '前回の報告から片付いたもの' <<<"$e"
+  grep -qF '`scripts/epic-dispatch.sh child-log <子>...` で会話ログ末尾を読む' <<<"$e"
+  grep -qF '会話ログを優先する' <<<"$e"
+  grep -qF '`確かめられなかった`' <<<"$e"
+  grep -qF 'チャンネル以外の画面やタブは書かない' <<<"$e"
+  ! grep -qF 'MUST NOT 置き換え' <<<"$e" || return 1
 }
 
 @test "epic.md: not-yet-launched children are not passed to child-log, URLs below the table are limited, and child-log takes owner/repo#N" {

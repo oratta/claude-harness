@@ -1521,10 +1521,9 @@ xrepo_block() { cat "$SKILL_DIR/references/epic-multirepo.md" | awk '/^\*\*別�
 @test "skill (cross-repo): step 6 sends failed children in another repository to multirepo, which reports the new reasons and stops; step 1 warns about --base across repositories" {
   loop="$SKILL_DIR/references/epic-loop.md"
   multi="$SKILL_DIR/references/epic-multirepo.md"
-  s6="$(grep -F '6. `wait` の' "$loop")"
-  [ "$(printf '%s\n' "$s6" | grep -c .)" = 1 ]
-  printf '%s\n' "$s6" | grep -qF '`failed` の子をサブエージェント方式にも別の部品にも自動で振り替えない'
-  printf '%s\n' "$s6" | grep -qF '別のリポジトリの子の `failed` は、`references/epic-multirepo.md` の「epic-loop.md 手順６の読み替え」を読んで扱う'
+  s6="$(epic_step 6)"
+  printf '%s\n' "$s6" | grep -F '`failed <N>` は報告して止まる' | grep -qF 'サブエージェント方式や別の部品へ自動で振り替えない'
+  printf '%s\n' "$s6" | grep -qF '別リポジトリの `failed` は `references/epic-multirepo.md`「epic-loop.md 手順６の読み替え」'
   x6="$(awk '/^## epic-loop\.md 手順６の読み替え$/{f=1; next} /^## /{f=0} f' "$multi")"
   [ -n "$x6" ]
   for r in no-clone ambiguous-clone not-in-orca no-push permission-lookup-failed base-lookup-failed; do
@@ -1534,8 +1533,8 @@ xrepo_block() { cat "$SKILL_DIR/references/epic-multirepo.md" | awk '/^\*\*別�
   printf '%s\n' "$x6" | grep -qF '主に報告して止まる（サブエージェント方式に自動で振り替えない）'
   printf '%s\n' "$x6" | grep -qF '`EPIC_DISPATCH_CLONES` の設定か `git clone` を主に頼む'
   printf '%s\n' "$x6" | grep -qF 'stderr の `gh` の認証アカウントと子のリポジトリを添える'
-  s1="$(grep -F '1. `scripts/epic-dispatch.sh launch' "$loop")"
-  printf '%s\n' "$s1" | grep -qF '1 回の `launch` の全部の子に掛かる'
+  s1="$(epic_step 1)"
+  printf '%s\n' "$s1" | grep -qF '1 回の `launch` の全子に掛かる'
   printf '%s\n' "$s1" | grep -qF 'epic-multirepo.md'
   grep -qF '`launch` をリポジトリごとに分ける' "$multi"
 }
@@ -1661,7 +1660,9 @@ epic_step() {
   r="$(loop_paragraph "経路の決め方")"
   printf '%s\n' "$r" | grep -qF '`launch`・`adopt` に `EPIC_DISPATCH_LAUNCHER=<そのコメントの部品名'
   printf '%s\n' "$r" | grep -qF '混在を避けるため振り替えずに止まる'
-  printf '%s\n' "$r" | grep -qF '部品名を渡さない'
+  printf '%s\n' "$r" | grep -F '`reply`・`notify-closed`・`reap`・`wait --resolve`' | grep -qF '記録の `launcher` を使うので部品名は渡さない'
+  printf '%s\n' "$r" | grep -qF '`回し方:` で始まる最新コメントを引き継ぎ、記録が無い場合だけ `route`'
+  printf '%s\n' "$r" | grep -F '`launch`・`adopt` が部品を使えず exit 1' | grep -qF 'stderr を添えて主に報告'
   p="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p" | grep -qF '`回し方: tmux`'
   printf '%s\n' "$p" | grep -qF 'EPIC_DISPATCH_LAUNCHER=<部品名>'
@@ -1679,9 +1680,8 @@ epic_step() {
 }
 
 @test "launcher parts: a tmux epic is not told to reopen in the Orca parent worktree" {
-  r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF 'tmux の部品では出ない'
-  printf '%s\n' "$r" | grep -qF '開き直しを案内しない'
+  epic_step 6 | grep -F 'not in an Orca-managed worktree' | grep -qF '（tmux では出ない）'
+  loop_paragraph '部品ごとの欄' | awk -F'|' '/^\| 設定の誤りの報告/{print $4}' | grep -qF '開き直しを案内しない'
 }
 
 @test "launcher parts: the prerequisite table names orca or tmux for starting child sessions" {
@@ -1796,11 +1796,11 @@ stop_cond() { loop_paragraph "待ちをやめてよい条件"; }
 }
 
 @test "short rewait (#1324): the child-epic check runs only when woken by closed" {
-  line="$(grep -F '後で別に起動するエピック: #N' "$EPIC" | grep -F 'で起こされたときの確認では')"
+  line="$(grep -E '^`closed` のときは' "$SKILL_DIR/references/epic-loop.md")"
   [ "$(printf '%s\n' "$line" | grep -c .)" -eq 1 ]
-  printf '%s\n' "$line" | grep -qE '^`closed` で起こされたときの確認では'
+  printf '%s\n' "$line" | grep -F '親 issue に `後で別に起動するエピック: #N` の行がある子' | grep -qF '動いている子から外す'
   ! printf '%s\n' "$line" | grep -qF 'timeout' || return 1
-  row="$(grep -E '^\| エピックへのコメント `後で別に起動するエピック: #N`' "$EPIC")"
+  row="$(grep -E '^\| エピックへのコメント `後で別に起動するエピック: #N`' "$SKILL_DIR/references/epic-multirepo.md")"
   printf '%s\n' "$row" | grep -qF '（手順 2・`closed` の確認）'
 }
 
@@ -1905,7 +1905,12 @@ stop_cond() { loop_paragraph "待ちをやめてよい条件"; }
     printf '%s\n' "$p" | grep -qF "$word" || return 1
   done
   p7="$(epic_step 7)"
-  for word in '保存した元セッション ID・uuid と最新の停止記録 URL を手順 8 で照合' '返事→通知→純粋な timeout' '引き継ぎコメントの写しだけ' 'pending-owner' '停止記録 URL' '再送しない' '条件 (d)' '終了直前の確認' '新たな 6 時間待ち'; do
+  local reply
+  reply="$(printf '%s\n' "$p7" | grep -F '未処理の主の返事は')"
+  for word in '保存した元セッション ID・発言 uuid で元発言を' '手順 8 の停止 uuid（空なら最新の停止記録 URL）で対象を照合' '主本人の原文と一致した返事→通知→純粋な timeout' '引き継ぎコメントの写しだけで許容とせず' '旧親への打ち直しは求めない' '同じ uuid（空なら同じ停止記録 URL）への送信済みの判断は再送しない'; do
+    printf '%s\n' "$reply" | grep -qF "$word" || return 1
+  done
+  for word in 'pending-owner' '停止記録 URL' '条件 (d)' '終了直前の確認' '新たな 6 時間待ち'; do
     printf '%s\n' "$p7" | grep -qF "$word" || return 1
   done
   l="$(section '主への報告' "$SKILL_DIR/references/epic-loop.md")"
@@ -2005,13 +2010,12 @@ stop_cond() { loop_paragraph "待ちをやめてよい条件"; }
   p7="$(epic_step 7; cat "$SKILL_DIR/references/epic-stop.md")"
   printf '%s\n' "$p7" | grep -qF '報告を出し直した子には、待ちに入る前に手順 8 と同じく `scripts/epic-dispatch.sh told <N> <止まりの uuid>` を呼ぶ。'
   p5="$(epic_step 5)"
-  printf '%s\n' "$p5" | grep -qF '`EPIC_DISPATCH_OWNER_WAIT_SEC`（秒。既定 43200＝12 時間）たつと `expired <N>...` で返る'
+  printf '%s\n' "$p5" | grep -F '全員伝え済み' | grep -F 'その後に再開も新たな停止も無い' | grep -F '`EPIC_DISPATCH_OWNER_WAIT_SEC`（秒、既定 43200＝12 時間）' | grep -qF '`expired <N>...`（手順 9）を返す'
   p9="$(epic_step 9)"
   printf '%s\n' "$p9" | grep -qF '`wait` を掛けない'
   printf '%s\n' "$p9" | grep -qF '`/develop <エピック番号>` で親を再開する'
   printf '%s\n' "$p9" | grep -qF '`reply-after-idle.md`「親への適用」の項目で再開の記録（起床理由は `expired <N>...`）をエピックに追記'
-  grep -F '**待ちをやめてよい条件**' "$EPIC" \
-    | grep -qF '(f) `wait` が `expired <N>...` で返り、手順 9 を済ませたとき（伝え済みの止まりだけが残っているので、下のやめる直前の (1)(2) の確認は要らない）'
+  stop_cond | grep -F -- '- (f) `expired <N>...` で手順 9 を完了' | grep -qF '終了前確認は不要'
 }
 
 # spec: dev-workflow-escalation-tripwires（失敗ループのラダーは格と --failure の値で書く。#424）
@@ -2122,9 +2126,9 @@ stop_cond() { loop_paragraph "待ちをやめてよい条件"; }
 
 @test "startup reads: epic-loop applies the rules to the parent and exempts parent-merge-inputs.sh (#1902)" {
   head="$(sed -n 1,6p "${SKILL_DIR}/references/epic-loop.md")"
-  printf '%s\n' "$head" | grep -qF '親エピックの本体にも'
-  printf '%s\n' "$head" | grep -qF '子の W かサブエージェント'
-  printf '%s\n' "$head" | grep -qF 'parent-merge-inputs.sh'
+  printf '%s\n' "$head" | grep -qF '親にも SKILL.md の 4 つの規則を当て'
+  printf '%s\n' "$head" | grep -qF '子の PR の差分・コードの調査は子の W かサブエージェントに任せる'
+  printf '%s\n' "$head" | grep -qF '`parent-merge-inputs.sh` の出力を貼る手順は対象外'
 }
 
 # --- 触るファイルの欄と重なりの後回し（#1877） ---
@@ -2135,18 +2139,18 @@ stop_cond() { loop_paragraph "待ちをやめてよい条件"; }
   printf '%s\n' "$make" | grep -F '`## 触るファイル`' | grep -F '必須' | grep -qF 'repo 相対の実パス'
   printf '%s\n' "$make" | grep -F '`## 触るファイル`' | grep -qF '`<番号>` のような置き換えの印を使わず番号を入れて'
   step1="$(epic_step 1)"
-  printf '%s\n' "$step1" | grep -qF '欄を書き足してから `launch` に渡す'
-  printf '%s\n' "$step1" | grep -qF '直接の依存を張ってから渡し直す'
-  printf '%s\n' "$step1" | grep -F 'could not diff the worktree of' | grep -qF '欄では解けないので、パスを添えて主に報告する'
-  printf '%s\n' "$step1" | grep -F 'the worktree of <相手> is gone' | grep -F 'reap <owner>/<repo>#<番号>' | grep -qF '欄の書き足しも主への報告もせず'
-  printf '%s\n' "$step1" | grep -qF '欄の無い相手は差分だけで比べられるので、予定のファイルまで比べたいときに書き足す'
+  printf '%s\n' "$step1" | grep -qF '候補の `## 触るファイル` が無いか読めなければ補ってから `launch`'
+  printf '%s\n' "$step1" | grep -F '相手が候補を間接的に待つなら' | grep -qF '相手から候補へ直接依存を張って渡し直す'
+  printf '%s\n' "$step1" | grep -F 'could not diff the worktree of' | grep -qF '欄では解けないのでパスつきで主に報告する'
+  printf '%s\n' "$step1" | grep -F 'the worktree of <相手> is gone' | grep -F 'reap <owner>/<repo>#<番号>' | grep -qF '追記・報告はせず'
+  printf '%s\n' "$step1" | grep -qF '相手の欄も無いか読めず、差分に加え予定を比べるなら補う'
   printf '%s\n' "$step1" | grep -F 'overlap between running children' | grep -qF '子を止めない'
   grep -qF '`未起動（#N と <ファイル> が重なる）`' "$R/epic-loop.md"
   grep -qF '主の返事待ちのときだけ括弧の中の末尾に `。#N は主の返事待ち`' "$R/epic-loop.md"
   grep -qF '依存待ちのときだけ `。#N は依存待ち`' "$R/epic-loop.md"
   step2="$(epic_step 2)"
-  printf '%s\n' "$step2" | grep -qF '理由の付いた `deferred` の行'
-  printf '%s\n' "$step2" | grep -qF '報告は出したうえで見張りを続ける'
+  printf '%s\n' "$step2" | grep -qF '理由つきの `deferred`'
+  printf '%s\n' "$step2" | grep -qF '依存の前提を見張り中なら報告後も続ける'
 }
 
 @test "epic-worker-slots: parallel Ws get the same overlap check before they start (#1877)" {
@@ -2261,7 +2265,7 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
 
 @test "split merged (#2011): the parent sends the go-on to the child on split-merged" {
   f="${SKILL_DIR}/references/epic-loop.md"
-  grep -F '| `wait` |' "$f" | grep -qF '`split-merged`（手順 10）'
+  grep -F -- '- `wait`:' "$f" | grep -qF '`split-merged` は手順 10 へ'
   l="$(grep -F '10. `split-merged <N>...` で起こされたら' "$f")"
   printf '%s' "$l" | grep -qF "\`scripts/epic-dispatch.sh reply --as parent <エピック番号> <N> '<区切りの PR の URL> がマージされた。handover.md の区切りの PR のマージの分岐から続ける'\`"
   printf '%s' "$l" | grep -qF '`wait` の stderr の `split-merged <N> <PR の URL>` の行'
@@ -2278,10 +2282,10 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
 }
 
 @test "pr split epic (#1958): a split PR merge is not counted as the child done" {
-  l="$(grep -F '子の PR のマージ通知・主の「マージした」' "${SKILL_DIR}/references/epic-loop.md")"
-  printf '%s' "$l" | grep -qF '`子 #N マージ → 残り k 件` を書かない'
-  printf '%s' "$l" | grep -qF 'issue の closed（completed）で 1 回だけ数える'
-  grep -F '`closed <N>...` で起こされたら' "${SKILL_DIR}/references/epic-loop.md" | grep -qF '子の区切りの PR のマージではこの行を書かない'
+  local line
+  line="$(epic_step 4 | grep -F '`子 #N マージ → 残り k 件`')"
+  printf '%s\n' "$line" | grep -F '`completed` の issue の `closed` で 1 回だけ' \
+    | grep -qF '本文の最初の参照が `Refs` の区切りの PR は完了・進捗に数えず、この行も書かない'
 }
 
 @test "ci-watch.md references under skills resolve from the document location (#1917)" {
