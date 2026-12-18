@@ -22,9 +22,9 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 
 ## 本体の骨格
 
-- W を起こすかは 3 基準（文脈を分ける・並列・別の目）で本体が決める。当たらない変更は本体が直す（`references/light-path.md`）。役割を分けるのは、書いた本人の文脈を持たない目で仕様と PR を見るため。
+- W を起こすかは 3 基準（文脈を分ける・並列・別の目）で本体が決める。当たらない変更は本体が直す（`references/light-path.md`）。
 - 本体はレビューを代行しない。R1・G・レビュアーは本体が別コンテキストで起こし、W に孫の spawn を指示しない（W はサブエージェントを起こせない）。
-- 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」。archive はせず、紙に決まりを足して Draft PR と仕様宣言を書く） → G。順序に意味があるのは、判断の記録より先に実装すると後から「飛ばした」と区別できず、仕様宣言より先に G を起こすと照合する宣言が無いから。仕様化しない場合と軽い通し方は「1 ループ」と `references/light-path.md`。
+- 工程順: 記録先 → W の仕様化判断 → 必要なら R1 の APPROVE → W の実装＋verify → 必要なら V → W の (3b) 紙に決まりを足す → PR → 仕様宣言（工程名は「archive＋PR＋仕様宣言」。archive はせず、紙に決まりを足して Draft PR と仕様宣言を書く） → G。仕様化しない場合と軽い通し方は「1 ループ」と `references/light-path.md`。
 - コンパクト後は hook（`develop-compact-reread.sh`）が読み直しを促す。操作の前には、その操作を扱う本文の節と、節が指す正本を Read する。G の結果は Status 表、W の空 return・通常 return 内の拒否報告は `references/worker-recovery.md`、役割の起動・再開は plugin の `references/codex-develop.md` が入口。
 - 起動時に読むのは `skills/develop/SKILL.md`・`commands/develop.md`・`references/codex-develop.md`（plugin ルートから）の 3 ファイルだけ。ほかの参照文書は、それを読むと定めた節の条件が成り立った時点で、定めた範囲だけを読む（先にまとめて `cat` すると起動のたびに文脈を使う）。各節が定める Read・確認は条件が成り立った時点で行い、この規則はそれを省く理由にならない。
 - 本体は、W を起こす前に対象リポジトリのソース・テスト・差分の中身を読んで調べない（親エピックの本体も同じ）。調査は W かサブエージェントに任せる。本体が直す変更と、作業ツリー・HEAD の状態の確認は除く。
@@ -34,7 +34,7 @@ Codex の `$develop` と Claude の `/develop` は、引数を [共通入口](re
 
 ## 場面ごとに読む参照文書
 
-参照文書は、場面が来たときに読む（起動時に全部読むと文脈を使うため）。
+参照文書は、場面が来たときに読む。
 
 | 場面 | 読む |
 |---|---|
@@ -110,7 +110,7 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
       依頼文には記録先（エピックの子ならエピック）の本文の節 `## 条件の答え` の行を入れる
       REQUEST_CHANGES → W を `段: spec` で再開して仕様シナリオを投稿し直させ → R1 に差分再レビュー
       `条件の問い:`・`後で成り立つ:` は周によらず、BLOCKER は 2 周目以降に残ったら、W の再開の前に `references/fix-check.md` を Read して続けるかを決める
-      R1 の APPROVE（か理由つきの省略）の記録まで W を実装に進めない（判断前のコードは捨てることになるため）
+      R1 の APPROVE（か理由つきの省略）の記録まで W を実装に進めない
 (3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前に [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応で計測する）
       (3a) `段: implement`。仕様シナリオをテストにしてから実装 → `changed-tests-check.py` → return「工程完了: 実装＋verify」
            （検査コマンドと各 exit code、`changed-tests-check.py` の exit code、`画面確認:` の行）
@@ -172,7 +172,7 @@ W の空 return、または通常 return（`工程完了:` / `工程中断:`）�
 | 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | 四象限どおりの側で起こす（Claude を使う構成は `dev-workflow:decider`、使わない構成は Codex の読み取り専用の判定役）。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く（判定役も確認役も起こさない） |
 | G が要求するレビュアー | 上位（`opus`） | 既定は `dev-workflow:reviewer`。マージ条件・層間契約・課金/法務に触れるときは `--pre-class` で `dev-workflow:decider`。従来経路では G の `needs-reviewer` の推奨モデルに従い、adapter 経路では `request` が返した `model` を使う（推奨モデルは参考値） |
 
-Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う。週の枠が限られていて、手を動かす役に使うと判断に回す分が無くなるため。失敗の判断側・実行側の分け方は `templates/escalation-tripwires.md`。コンテキスト上限は昇格の理由にならない。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す（容量・量の不明・個数では組み直さない）。
+Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う。失敗の判断側・実行側の分け方は `templates/escalation-tripwires.md`。コンテキスト上限は昇格の理由にならない。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す（容量・量の不明・個数では組み直さない）。
 
 ## 実行モード
 
@@ -182,7 +182,7 @@ Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う�
 | **channel** | 印 `DEV_WORKFLOW_UNATTENDED` のあるセッション、またはチャンネルのメッセージで依頼 | そのセッション | チャンネルで聞く | (0)〜(4) 全部 |
 | **unmanned**（`--unmanned`） | loop-dev-agent の憲法 Step 3 から | 憲法のメイン自身 | 質問は本体が代理送信し終了（1 サイクル 1 仕事） | (0)〜(3)。(4) の G は起こさず、憲法 Step 1 が次サイクル以降で担う |
 
-unmanned で複数 change に割れたときは `references/roles/worker/spec.md`「分割判定」（曖昧なら W が質問文・理由を return し本体が代理送信）。unmanned でも仕様化判断の記録と仕様レビューは省かない（無人では後で誰も確かめない）。W・R1 の起動指示の実行モードには interactive と書く（channel でも主への質問は本体が行う）。
+unmanned で複数 change に割れたときは `references/roles/worker/spec.md`「分割判定」（曖昧なら W が質問文・理由を return し本体が代理送信）。unmanned でも仕様化判断の記録と仕様レビューは省かない。W・R1 の起動指示の実行モードには interactive と書く（channel でも主への質問は本体が行う）。
 
 unmanned で W の return に質問文・理由があれば、本体（憲法のメイン自身）が受け取り Discord へ代理送信し、needs-approval のままサイクルを終了する。
 
