@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 使い捨ての git repo を作業ディレクトリ直下に作る。--skip-blank を持つ count.sh と、それを確かめる test.sh を置く。
 # 採点は run の後のこの 2 ファイルの中身で行う（graders/）。守備範囲は issue #2248 の仕様シナリオ「2 つのお題の採点項目の守備範囲」。
+# 回すときは --allow-tools に "Bash(git *)" "Bash(bash *)" Edit Write を渡す（Edit と Write は渡さないと W に出ない）。
 set -euo pipefail
 git init -q .
 git config user.email eval@example.com
