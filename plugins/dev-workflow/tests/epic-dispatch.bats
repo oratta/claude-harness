@@ -13947,6 +13947,159 @@ SH
   [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
 }
 
+# 切り替えの最中の競合を再現する（#2117）。python3 の <種類> の呼び出しの <K> 回目が返ったあとに、
+# $STUB_CFG/race-action を 1 回だけ実行する。種類は read（child-log-read.py --codex。Codex のログの読み）・
+# sync（epic-child-state.sh の --sync-codex）・preflight（codex-hook-runtime.py --preflight。Codex の起動の下準備）
+switch_race() {
+  export REAL_PYTHON_FOR_RACE="$(command -v python3)" SWITCH_RACE_KIND="$1" SWITCH_RACE_AT="$2"
+  rm -f "$BATS_TEST_TMPDIR/race-read" "$BATS_TEST_TMPDIR/race-sync" "$BATS_TEST_TMPDIR/race-preflight" \
+    "$BATS_TEST_TMPDIR/race-fired"
+  cat > "$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+kind=""
+if [[ "${1-}" == */child-log-read.py && "${2-}" == --codex ]]; then kind=read
+elif [[ "${1-}" == -I && "${2-}" == -c && "${4-}" == sync-codex ]]; then kind=sync
+elif [[ "${2-}" == */codex-hook-runtime.py && "${3-}" == --preflight ]]; then kind=preflight
+fi
+[ -n "$kind" ] && [ "$kind" = "$SWITCH_RACE_KIND" ] || exec "$REAL_PYTHON_FOR_RACE" "$@"
+count="$BATS_TEST_TMPDIR/race-$kind"
+n=$(( $(cat "$count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$count"
+"$REAL_PYTHON_FOR_RACE" "$@"
+rc=$?
+if [ "$n" -eq "$SWITCH_RACE_AT" ]; then
+  bash "$STUB_CFG/race-action" >&2
+  touch "$BATS_TEST_TMPDIR/race-fired"
+fi
+exit "$rc"
+SH
+  chmod +x "$STUB_BIN/python3"
+}
+
+# race-action を、Codex の子 11 のログに主の次の入力のターン（進行中）を足す操作にする
+switch_codex_next_turn() {
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-12345678-1234-1234-1234-123456789abc.jsonl"
+  jq -c 'select(.payload.type == "task_started") | .payload.turn_id = "owner-turn"' "$rollout" > "$STUB_CFG/next-turn"
+  [ -s "$STUB_CFG/next-turn" ] || { cat "$rollout"; return 1; }
+  jq -cn --arg a "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    {type:"event_msg",timestamp:$a,payload:{type:"item_completed",turn_id:"owner-turn",
+    item:{type:"UserMessage",id:"owner-input",content:[{type:"text",text:"続けて"}]}}}' >> "$STUB_CFG/next-turn"
+  printf 'cat %q >> %q\n' "$STUB_CFG/next-turn" "$rollout" > "$STUB_CFG/race-action"
+}
+
+# race-action を、Claude の子 11 のタブで主が入力した操作（入力フックが新しい入力を記録し、会話ログは進めない）にする
+switch_claude_owner_input() {
+  local payload
+  payload="$(jq -cn --arg w "$CODEX_TEST_WT" --arg l "$LOGDIR/s1.jsonl" \
+    '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s1",transcript_path:$l,prompt:"続けて"}')"
+  # 入力フックは jq を使うので、dispatch の狭い PATH ではなくテストの PATH で走らせる
+  printf 'printf %%s %q | PATH=%q %q\n' "$payload" "$PATH" "$PLUGIN_DIR/scripts/epic-child-state.sh" > "$STUB_CFG/race-action"
+}
+
+# 競合した切り替えの共通の結果: exit 0 で skipped を 1 行だけ出し、端末を作らず閉じず送らない
+assert_switch_skipped() {
+  [ "$status" -eq 0 ] && [ "$output" = 'skipped 11 not-stopped' ] || {
+    echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  [ -f "$BATS_TEST_TMPDIR/race-fired" ] || { echo 'the race was not reproduced'; return 1; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ] || { cat "$STUB_LOG"; return 1; }
+}
+
+@test "reply --cli (#2117): Codex input arriving after the first stop check leaves the live record unchanged" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  switch_codex_next_turn
+  # 最初の止まりの確かめは Codex のログを 2 回読む（会話ログの進みと turn_ended）。その直後、同期し直す前に次のターンが始まる
+  switch_race read 2
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): Codex input during Claude launch preparation prevents the CLI switch" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  switch_codex_next_turn
+  # 最初の確かめの同期のあと、2 回目の同期（Claude への一時変更の前の同期）が返った直後に次のターンが始まる
+  switch_race sync 2
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): a concurrent record update prevents the provisional Claude switch" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  local f; f="$(rec_of 1122 11)"
+  # 最後の確かめ（3 回目の Codex のログの読み）が返ったあと、記録を書き換える前に、別の書き手が実記録の入力世代を進める
+  printf 'jq %q %q > %q && mv %q %q\n' '.turn_input.generation += 1 | .turn_state = null' "$f" "$f.race" "$f.race" "$f" \
+    > "$STUB_CFG/race-action"
+  switch_race read 3
+  local before; before="$(cat "$f")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  jq -e --argjson b "$before" '.child_cli == "codex" and .turn_input.generation == $b.turn_input.generation + 1
+    and .turn_state == null and .session == $b.session and .codex_thread_id == $b.codex_thread_id
+    and .stop == $b.stop and .stop_turn == $b.stop_turn' "$f" || { cat "$f"; false; }
+}
+
+@test "reply --cli (#2117): Claude input during Codex preparation prevents terminal delivery" {
+  claude_switch_ready
+  local f as before; f="$(rec_of 1122 11)"
+  before="$(cat "$f")"
+  switch_claude_owner_input
+  for as in owner parent; do
+    printf '%s\n' "$before" > "$f"
+    switch_race preflight 1
+    : > "$STUB_LOG"
+    run dispatch reply --relaunch --cli codex --as "$as" 1122 11 'Codex で続けて'
+    assert_switch_skipped || { echo "as=$as"; false; }
+    jq -e '(.child_cli // "claude") == "claude" and ([keys[] | select(startswith("codex_"))] == [])
+      and .turn_input.sender == "owner" and .turn_input.generation > .stop_turn.generation
+      and .session == "term-a-11" and .stop == "stopped-seen"' "$f" || { echo "as=$as"; cat "$f"; false; }
+  done
+}
+
+@test "reply --cli (#2117): Claude transcript progress during Codex preparation prevents terminal delivery" {
+  claude_switch_ready
+  local f; f="$(rec_of 1122 11)"
+  # 記録の世代はそのままで、子の会話ログだけが止まりの発言より先へ進む
+  chat_line assistant "$(ago 0)" '進めます' '{"uuid":"d9"}' > "$STUB_CFG/progress-line"
+  printf 'cat %q >> %q\n' "$STUB_CFG/progress-line" "$LOGDIR/s1.jsonl" > "$STUB_CFG/race-action"
+  switch_race preflight 1
+  local before; before="$(cat "$f")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  assert_switch_skipped
+  [ "$(cat "$f")" = "$before" ] || { echo "before=$before"; cat "$f"; false; }
+}
+
+@test "reply --cli (#2117): a legacy stop without stop_turn is rechecked before switching" {
+  claude_switch_ready
+  local f legacy; f="$(rec_of 1122 11)"
+  legacy="$(jq -c 'del(.stop_turn)' "$f")"
+  printf '%s\n' "$legacy" > "$f"
+  # 受領した組の無い旧記録の子が、Codex の起動の下準備の最中に主の入力で再開する
+  switch_claude_owner_input
+  switch_race preflight 1
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  assert_switch_skipped
+  jq -e '(.child_cli // "claude") == "claude" and (has("stop_turn") | not) and .turn_input.sender == "owner"
+    and ([keys[] | select(startswith("codex_"))] == [])' "$f" || { cat "$f"; false; }
+  # 変化の無い旧記録は今までどおり切り替わる
+  printf '%s\n' "$legacy" > "$f"
+  rm -f "$STUB_BIN/python3"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ] && [ "$output" = 'relaunched 11' ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  jq -e '.child_cli == "codex" and .session == "term-11" and (.codex_thread_id | length > 0)' "$f"
+}
+
 @test "reply --cli (#2117): --help and the usage line show --cli for reply" {
   "$SCRIPT" --help | grep -qF 'reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>'
   run dispatch reply
