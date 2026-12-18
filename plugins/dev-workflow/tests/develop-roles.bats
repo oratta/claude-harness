@@ -1257,6 +1257,12 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
   grep -F 'return-declaration.md' "$GATE" | grep -qF '読' || return 1
 }
 
+@test "gate-runner (#166): the pass stage row and the Status-field index both name the 4-2 failed" {
+  g="$(cat "$GATE")"
+  grep -E '^\| 合格処理 \|' "$GATE" | grep -qF 'failed（確かめ方の非 0、手順 4-2 の食い違い、または'
+  grep -F 'Status ごとの欄の書式は各段の' "$GATE" | grep -qF '`failed`（手順 4-2 の説明の食い違い）が `stages/pass.md`'
+}
+
 # spec: split-pr-on-growth（区切りの PR は Refs で issue を閉じず、archive しない）
 @test "worker/finish.md branches on the split PR line: no archive, Refs body, split-PR declaration" {
   F="${ROLES}/worker/finish.md"
