@@ -5,7 +5,7 @@
 #   epic-dispatch.sh route <child>...
 #   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
 #   epic-dispatch.sh retry-start <epic> <child> <original-prompt>
-#   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+#   epic-dispatch.sh reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
 #   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
 #   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
 #   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
@@ -193,6 +193,9 @@
 #   （送り直しか作り直しのコマンドを stderr に出す）。引数の誤りは orca を呼ばずに使い方を出して exit 1。
 #   子が止まっていない（主が子のタブで答えて再開済み・owner-away を含む）ときも捨てず、起動し直さずに今の端末へ送る
 #   （notify-closed と同じ。送る段が失敗したら `skipped <child> busy` で exit 0。答え済みの返事は子が無視する）
+#   --cli <claude|codex>（--relaunch と一緒にだけ。#2117）は止まっている子をその CLI で起動し直し、成功したときだけ記録の
+#   child_cli を変えて前の CLI 専用の欄を外す（Codex へは launch --cli codex と同じくアカウントを選び直す）。止まっていない
+#   子には今の端末へも送らず `skipped <child> not-stopped` で exit 0。記録と同じ CLI なら --cli なしと同じ
 # notify-closed: 子 issue の state が closed でなければ `skipped <child> not-closed`、state_reason が completed で
 #   なければ `skipped <child> not-completed`（gh の失敗は `failed <child> issue`）。今のワークツリーを parent_worktree に
 #   持つ <child> の記録が 0 件なら `skipped <child> no-worktree`、2 件以上は `failed <child> ambiguous-worktree`、
@@ -305,7 +308,7 @@ usage:
   epic-dispatch.sh retry-start <epic> <child> <original-prompt>
   epic-dispatch.sh route <child>...
   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
-  epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+  epic-dispatch.sh reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
@@ -357,8 +360,10 @@ launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>..
   同時上限: 環境変数 EPIC_DISPATCH_MAX_PARALLEL（1 以上の整数）。無ければ物理メモリの GiB を 4 で割って切り捨てた値
   （最小 1。メモリ量を読めなければ 2）。実際の値は max-parallel が出す。
 
-reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
   子の端末に返事を届ける。1 行。exit 0、failed なら 1。
+  --cli は --relaunch と一緒にだけ使い、止まっている子をその CLI に切り替えて起動し直す。起動し直せたときだけ記録の
+  child_cli を変え、前の CLI 専用の欄（codex_ で始まる欄）を外す。止まっていない子は切り替えず skipped <N> not-stopped
   sent <N>          子のセッションへ送った
   relaunched <N>    明示 --relaunch・reply の自動判定・端末なしで起動し直した
   skipped <N> busy  止まっていない子に送ろうとして送る段が失敗した（ターンが終われば届く）

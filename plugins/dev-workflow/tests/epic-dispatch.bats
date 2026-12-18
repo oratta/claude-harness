@@ -13816,3 +13816,66 @@ claude_switch_ready() {
   run dispatch pending-owner 11
   [ "$status" -eq 0 ]; [ "$output" = "pending 11 $(rec_get 11 stop_uuid)" ] || { echo "output=$output"; false; }
 }
+
+@test "reply --cli (#2117): the same CLI as the record behaves as reply --relaunch and keeps the CLI fields" {
+  child_wait_ready
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'A で通す'
+  [ "$output" = "relaunched 11" ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: A で通す' ]
+  jq -e '(has("child_cli") | not) and .session == "term-11"' "$(rec_of 1122 11)"
+}
+
+@test "reply --cli (#2117): --cli without --relaunch or with an unknown CLI is a usage error that sends nothing" {
+  child_wait_ready
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --cli codex --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ]; grep -qF -- '--cli needs --relaunch' "$BATS_TEST_TMPDIR/stderr"
+  run dispatch reply --relaunch --cli gemini --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ]; grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  run dispatch reply --relaunch --as parent --cli 1122 11 'A で通す'
+  [ "$status" -eq 1 ]
+  [ "$(calls '^orca ')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a child that is not stopped is not switched, not sent to and not closed" {
+  make_stub orca
+  set_current 1122
+  put_record 11 stop=resumed session=term-a-11
+  set_terms 11 term-a-11
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as owner 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a failed relaunch to Claude keeps the Codex record so the same command can be retried" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  touch "$STUB_CFG/tcreate_fail_11"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 1 ]; [[ "$output" == 'failed 11 '* ]] || { echo "output=$output"; false; }
+  jq -e --argjson b "$before" '.child_cli == "codex" and .codex_thread_id == $b.codex_thread_id
+    and .codex_account == $b.codex_account and .codex_home == $b.codex_home' "$(rec_of 1122 11)"
+}
+
+@test "reply --cli (#2117): a failed relaunch to Codex keeps the Claude record without codex fields" {
+  claude_switch_ready
+  touch "$STUB_CFG/tcreate_fail_11"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 1 ]; [[ "$output" == 'failed 11 '* ]] || { echo "output=$output"; false; }
+  jq -e '(.child_cli // "claude") == "claude" and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  # 打ち直しのコマンドは同じ切り替え（--cli codex）を持つ
+  grep -qF -- "'reply' '--relaunch' '--cli' 'codex'" "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; false; }
+}
+
+@test "reply --cli (#2117): --help and the usage line show --cli for reply" {
+  "$SCRIPT" --help | grep -qF 'reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>'
+  run dispatch reply
+  [ "$status" -eq 1 ]
+  grep -qF 'reply [--relaunch [--cli <claude|codex>]]' "$BATS_TEST_TMPDIR/stderr"
+}
