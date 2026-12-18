@@ -386,6 +386,53 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
                 self.assertIn('claude CLI is unavailable', result['error'])
                 self.assertFalse(self.out.exists())
 
+    # #1891: a mixed explicit profile whose entry for the exception's role is Claude needs the
+    # Claude CLI; when it is absent the request is blocked before launch (exit-2 contract).
+    def test_mixed_explicit_profile_without_claude_cli_blocks_claude_exceptions(self):
+        self.write_mixed_profile()
+        for kind, phase in (('visual-check', 'implement'),
+                            ('carryover-judge', 'decider'), ('no-point-check', 'decider')):
+            with self.subTest(kind=kind, phase=phase), patch('shutil.which', return_value=None):
+                result = self.call_profile('custom', '--request-kind', kind,
+                                           '--coordinator', 'cli', phase=phase,
+                                           profile_file=self.profile_file)
+                # a mixed profile is a Claude configuration for every exception, V included
+                self.assertEqual((result['status'], result['launchable'], result['request_kind']),
+                                 ('blocked', False, kind))
+                self.assertEqual(result['error'], kind + ': claude CLI is unavailable on PATH')
+                self.assertFalse(self.out.exists())
+            self.out.unlink(missing_ok=True)
+
+    def test_mixed_explicit_profile_without_claude_cli_keeps_claude_roles_blocked_for_temp_write_review(self):
+        # temp-write-review is a normal review: its review entry is Claude here, so no CLI blocks it.
+        self.write_mixed_profile()
+        with patch('shutil.which', return_value=None):
+            result = self.call_profile('custom', '--request-kind', 'temp-write-review',
+                                       '--coordinator', 'cli', phase='review',
+                                       profile_file=self.profile_file)
+        self.assertEqual(result['status'], 'blocked')
+        self.assertIn('claude CLI is unavailable', result['error'])
+        self.assertFalse(self.out.exists())
+
+    def test_legacy_account_model_never_launches_claude_for_the_four_exceptions(self):
+        # Legacy form (--account/--model) is Codex-only: with no Claude CLI all four exceptions
+        # write a Codex request and none asks the caller to start a Claude agent or is blocked.
+        for kind, phase in (('visual-check', 'implement'), ('carryover-judge', 'decider'),
+                            ('no-point-check', 'decider'), ('temp-write-review', 'review')):
+            with self.subTest(kind=kind):
+                args = [str(SCRIPT), 'request', '--phase', phase, '--input', str(self.input),
+                        '--cwd', str(self.cwd), '--model', 'legacy-model', '--account', 'mapped',
+                        '--account-home', 'mapped=' + str(self.home), '--request-kind', kind,
+                        '--coordinator', 'cli', '--out', str(self.out)]
+                with patch.object(sys, 'argv', args), patch('shutil.which', return_value=None):
+                    result = m.main()
+                self.assertEqual((result['status'], result['executor'], result['account'],
+                                  result['model']),
+                                 ('request-written', 'codex', 'mapped', 'legacy-model'))
+                self.assertNotEqual(result['status'], 'agent-required')
+                self.assertTrue(self.out.exists())
+                self.out.unlink()
+
     def test_exceptions_keep_the_claude_route_when_the_configuration_allows_it(self):
         for profile in ('hybrid-standard', 'claude-write-codex-review', 'claude-default'):
             for kind, phase in self.EXCEPTIONS.items():
