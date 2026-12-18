@@ -428,6 +428,8 @@ missing_count() { printf '%s\n' "$output" | grep -c '^漏れ: ' || true; }
   git config diff.algorithm patience
   git config diff.indentHeuristic false
   git config diff.submodule log
+  git config diff.ignoreSubmodules all
+  export GIT_DIFF_OPTS=--unified=3
   { printf '@test "z" {\n  true\n}\n\n'; cat tests/a.bats; printf '\n@test "c" {\n  true\n}\n'; } > t && mv t tests/a.bats
   commit_head
   check
