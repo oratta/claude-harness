@@ -221,7 +221,7 @@ NO_ASK の印がある主への `permissionDecisionReason` は、当たった種
 
 ### Requirement: 逃げ道と fail-open
 
-**守備範囲**: 入力元は Claude Code の PreToolUse payload（`tool_name` / `tool_input.command` / `agent_id`）、hook の起動環境（`DEVELOP_ROLE` / `DEV_WORKFLOW_GIT_GUARD`）、python3 の利用可否である。拾う誤りは、役への明示 off を適用して検出対象を通すことと、読めない入力や非 Bash 入力で hook が実行を妨げることである。通してよい例は、python3 欠落・不正 JSON・非文字列 command の役呼び出し（無出力・exit 0）、印のない主と実在 subagent の明示 off、既存検出範囲外の別スクリプト経由の操作である。主へ印が誤継承された場合は役扱いを許容する。fail-open を deny の証拠にせず、入力や検出器の穴の完全封鎖を完了条件にしない。
+**守備範囲**: 入力元は Claude Code の PreToolUse payload（`tool_name` / `tool_input.command` / `agent_id`）、hook の起動環境（`DEVELOP_ROLE` / `DEV_WORKFLOW_GIT_GUARD`）、python3 の利用可否である。拾う誤りは、役への明示 off を適用して検出対象を通すことと、読めない入力や非 Bash 入力で hook が実行を妨げることである。通してよい例は、python3 欠落・不正 JSON・非文字列 command の役呼び出し（無出力・exit 0）、印のない主と実在 subagent の明示 off、既存検出範囲外の別スクリプト経由の操作である。主へ印が誤継承された場合は役扱いを許容する。fail-open を deny の証拠にせず、入力や検出器の穴の完全封鎖を完了条件にしてはならない（MUST NOT）。
 
 マーカー付き役以外で `DEV_WORKFLOW_GIT_GUARD=off` のときは何も出さずに exit 0 としなければならない（MUST）。`tool_name` が `Bash` でない、`tool_input.command` が文字列でない、stdin が JSON として読めない、python3 が無いときは fail-open（exit 0・無出力）としなければならない（MUST）。`shlex` が引用符の不整合で字句に分けられないときは、空白で割った字句に同じ判定をかけなければならない（MUST。判定を諦めて素通りにしない）。
 
