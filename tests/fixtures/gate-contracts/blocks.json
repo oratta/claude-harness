@@ -114,7 +114,7 @@
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
       "line": 35,
-      "text": "   ```bash\n   ISSUE=$(gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | grep -oE '[0-9]+')\n   if [ -n \"$ISSUE\" ]; then gh api repos/$R/issues/$ISSUE --jq '.body'; else gh api repos/$R/pulls/$N --jq '.body'; fi\n   ```"
+      "text": "   ```bash\n   (\n     BODY=$(gh api \"repos/$R/pulls/$N\" --jq '.body // \"\"') || exit \"$?\"\n     ISSUE=$(printf '%s\\n' \"$BODY\" | grep -oiE '(closes|fixes|refs) #[0-9]+' | sed -n '1s/.* #//p') || ISSUE=\n     if [ -n \"$ISSUE\" ]; then\n       BODY=$(gh api \"repos/$R/issues/$ISSUE\" --jq '.body // \"\"') || exit \"$?\"\n     fi\n     printf '%s\\n' \"$BODY\" | python3 -c \\\n       'import sys; body = sys.stdin.buffer.read(); body.decode(\"utf-8\").strip() or sys.exit(\"受け入れ条件なし → agent-review:failed\"); sys.stdout.buffer.write(body)'\n   )\n   ```"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
