@@ -31,19 +31,23 @@
      if [ "$(gh api repos/$R/pulls/$N --jq .draft)" = false ]; then gh pr ready --undo $N --repo $R; fi   # 非 Draft なら Draft に戻す
    fi
    ```
-3. 判定の根拠は記録先の**受け入れ条件**。PR 本文の最初の `Closes #N` / `Fixes #N` / `Refs #N`（大小文字不問）の issue 本文を使い、issue 参照が無ければ PR 本文を使う。
-   本文が空・`null`・空白のみならコマンドが非ゼロで終わる。**`agent-review:failed` にして終了し**、条件を追記してから手順 1 をやり直す。
+3. **受け入れ条件**は PR 本文の最初の `Closes #N` / `Fixes #N` / `Refs #N`（大小文字不問）の issue 本文から取る。issue 参照が無ければ PR 本文を使う。
+   取得失敗は取得時の終了コードを返す。本文が空・`null`・空白のみなら **`agent-review:failed` にして終了し**、条件追記後に手順 1 をやり直す。
    ```bash
-   ISSUE=$(gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | grep -oE '[0-9]+')
-   RECORD="pulls/$N"
-   if [ -n "$ISSUE" ]; then RECORD="issues/$ISSUE"; fi
-   BODY=$(gh api "repos/$R/$RECORD" --jq '.body // ""')
-   if [ -z "$(printf '%s' "$BODY" | tr -d '[:space:]')" ]; then
-     echo '受け入れ条件なし → agent-review:failed' >&2
-     false
-   else
-     printf '%s\n' "$BODY"
-   fi
+   (
+     BODY=$(gh api "repos/$R/pulls/$N" --jq '.body // ""') || exit "$?"
+     ISSUE=$(printf '%s\n' "$BODY" | grep -oiE '(closes|fixes|refs) #[0-9]+' | sed -n '1s/.* #//p') || ISSUE=
+     if [ -n "$ISSUE" ]; then
+       BODY=$(gh api "repos/$R/issues/$ISSUE" --jq '.body // ""') || exit "$?"
+     fi
+     printf '%s\n' "$BODY" | python3 -c '
+   import sys
+   body = sys.stdin.buffer.read()
+   if not body.decode("utf-8").strip():
+       sys.exit("受け入れ条件なし → agent-review:failed")
+   sys.stdout.buffer.write(body)
+   '
+   )
    ```
    **区切りの PR**（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR）は、節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する。節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする。最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する。
 4. `git fetch origin` → `origin/main` をブランチへマージ（rebase + force-push は禁止）。コンフリクトが実装判断を要する規模なら `agent-review:failed` にして終了。

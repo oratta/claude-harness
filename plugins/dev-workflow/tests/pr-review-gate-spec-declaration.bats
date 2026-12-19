@@ -154,6 +154,10 @@ for a in "$@"; do case "$a" in repos/*) path="$a" ;; esac; done
 # .body の値を --jq 式に応じて印字する（jq の挙動を模す）: 本文が JSON の null のとき、
 # '.body' は文字列 null を印字し、'.body // ""' は空を印字する。それ以外はそのまま
 jq_body() {
+  if [ "$path" = "${MOCK_BODY_FAIL_PATH:-}" ]; then
+    echo "gh: Server Error (HTTP 502)" >&2
+    exit 17
+  fi
   if [ "$1" = null ] && [[ "$ARGS" == *'.body // ""'* ]]; then echo ""; else printf '%s\n' "$1"; fi
 }
 jqexpr=""; prev=""
@@ -219,8 +223,8 @@ run_step_cmds() {  # $1 = step 関数名, $2 = PR 本文, $3 = issue 本文（�
 run_step1_rejecting() {  # $1 = PR 本文, [$2 = issue 本文]
   install_fake_gh
   run --separate-stderr run_step_cmds step1 "$@"
-  [ "$status" -ne 0 ]
-  [ -z "$output" ]
+  [ "$status" -ne 0 ] || return 1
+  [ -z "$output" ] || return 1
   printf '%s\n' "$stderr" | grep -q 'agent-review:failed'
 }
 
@@ -245,6 +249,33 @@ run_step1_rejecting() {  # $1 = PR 本文, [$2 = issue 本文]
 
 @test "step 1 (#220): whitespace-only issue body (Closes #N) is rejected" {
   run_step1_rejecting 'fix it. Closes #7' $'\n   \n'
+}
+
+@test "step 1 (#220): Unicode whitespace-only PR body is rejected in the C locale" {
+  LC_ALL=C run_step1_rejecting $'\xe3\x80\x80' || return 1
+  LC_ALL=C run_step1_rejecting $'\xc2\xa0'
+}
+
+@test "step 1 (#220): Unicode whitespace-only issue body is rejected in the C locale" {
+  LC_ALL=C run_step1_rejecting 'Closes #7' $'\xe3\x80\x80' || return 1
+  LC_ALL=C run_step1_rejecting 'Closes #7' $'\xc2\xa0'
+}
+
+assert_step1_fetch_failure() {
+  install_fake_gh
+  export MOCK_BODY_FAIL_PATH="$1"
+  run --separate-stderr run_step_cmds step1 "$2"
+  [ "$status" -eq 17 ] || return 1
+  [ -z "$output" ] || return 1
+  [ "$stderr" = 'gh: Server Error (HTTP 502)' ]
+}
+
+@test "step 1 (#220): PR body fetch failure preserves the API exit and diagnostic" {
+  assert_step1_fetch_failure repos/o/r/pulls/42 'Draft PR'
+}
+
+@test "step 1 (#220): issue body fetch failure preserves the API exit and diagnostic" {
+  assert_step1_fetch_failure repos/o/r/issues/7 'Closes #7'
 }
 
 @test "step 1 (#220): prose says an empty body cannot proceed to the pass path" {

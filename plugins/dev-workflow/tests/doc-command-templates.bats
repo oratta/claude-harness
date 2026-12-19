@@ -200,10 +200,9 @@ install_fixture() {
   GH_MODE=no-issue run bash "$SNIP"
   [ "$status" -eq 0 ]
   [ "$output" = 'PR acceptance criteria' ]
-  grep -qx 'api repos/fixture/repo/pulls/42 --jq .body' "$CALLS"
-  [ "$(grep -Fxc 'api repos/fixture/repo/pulls/42 --jq .body' "$CALLS")" -eq 2 ]
-  grep -Fqx 'api repos/fixture/repo/issues/558 --jq .body // ""' "$CALLS"
-  grep -Fqx 'api repos/fixture/repo/pulls/42 --jq .body // ""' "$CALLS"
+  [ "$(cat "$CALLS")" = 'api repos/fixture/repo/pulls/42 --jq .body // ""
+api repos/fixture/repo/issues/558 --jq .body // ""
+api repos/fixture/repo/pulls/42 --jq .body // ""' ]
 }
 
 @test "prepare head block captures the fixed review SHA" {
