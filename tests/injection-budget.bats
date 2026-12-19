@@ -1395,7 +1395,10 @@ read_first_byte_fixtures() {
   [[ "$output" == *"/.claude/commands/opsx/explore.md"* ]] || return 1
   [[ "$output" == *"/.claude/skills/openspec-explore/SKILL.md"* ]] || return 1
   [[ "$output" == *"/.agents/skills/openspec-explore/SKILL.md"* ]] || return 1
-  local rel="${output//"$REPO_ROOT"/}"
+  local line rel
+  rel=$(while IFS= read -r line; do
+    printf '%s\n' "${line#"$REPO_ROOT"}"
+  done <<< "$output")
   run grep -q '^/plugins/.*/references/' <<< "$rel"
   [ "$status" -eq 1 ] || return 1
 }
