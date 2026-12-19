@@ -1395,8 +1395,9 @@ read_first_byte_fixtures() {
   [[ "$output" == *"/.claude/commands/opsx/explore.md"* ]] || return 1
   [[ "$output" == *"/.claude/skills/openspec-explore/SKILL.md"* ]] || return 1
   [[ "$output" == *"/.agents/skills/openspec-explore/SKILL.md"* ]] || return 1
-  rel="${output//$REPO_ROOT/}"
-  ! grep -q '^/plugins/.*/references/' <<< "$rel"
+  local rel="${output//$REPO_ROOT/}"
+  run grep -q '^/plugins/.*/references/' <<< "$rel"
+  [ "$status" -eq 1 ] || return 1
 }
 
 @test "rules carry no yoku-kangae phrase (issue 712 acceptance)" {
