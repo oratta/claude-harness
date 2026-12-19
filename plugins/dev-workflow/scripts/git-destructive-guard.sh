@@ -31,8 +31,16 @@
 #   子が同じ session_id・agent_id・cwd・コマンドで打ち直したときだけ allow を返す（回数は数えない）。allow の前に
 #   使う時点の一時領域の判定（行き先がそのセッションの scratchpad の中か）をかけ直し、満たさなければ deny。
 #   許可を書いた・使った・捨てたは <base>/permit-log.jsonl に残る。子が git-guard-permit.sh を自分で呼んだら deny。
+#   ただし読むか表示するだけのコマンド（READ_ONLY）だけでできたコマンドの中の名前では止めない。
 #   key の計算・一時領域の判定・記録の追記は共通ファイル git-guard-scratchpad.py にあり、子の破壊的操作を
 #   見つけたときだけ読む。読めなければ許可を探さず、記録も書かずに deny だけを返す。
+#   子のコマンドに許可の置き場所の 2 つの名前（STORE_NAMES）が両方あれば permit-store で deny し、記録を書かず許可も使わない。
+#   ほかの種類に当たらなければ回数も数えない。子の Write / Edit / NotebookEdit は git-guard-base-write-guard.sh が止める。
+#   主の呼び出しで DEV_WORKFLOW_GIT_GUARD_NO_ASK（起動側が付ける git ガード専用の印）があれば、
+#   permission_mode と FORCE によらず deny。前後の空白を除いて空か 0 なら印なし、それ以外は印あり。
+#   理由文はコマンドの全文・対象・なぜ要るか・止まった理由を書いてオーナーに承認を求め、ターンを終えるよう
+#   案内する。承認後もオーナーが自分で実行する。確認画面・!・チャンネルの案内は出さず、回数は数えない。
+#   NO_ASK は UNATTENDED より先に決める。develop の実行モードは変えない。
 #   主の呼び出しで、環境変数 DEV_WORKFLOW_UNATTENDED（画面を見ている人のいないセッションの印。起動する側が
 #   claude の環境に入れる。前後の空白を除いて空か 0 なら印なし、それ以外は印あり）があれば、permission_mode
 #   にも DEV_WORKFLOW_GIT_GUARD_FORCE にもよらず deny（確認画面は誰にも押されず、セッションが止まるため）。
@@ -42,12 +50,44 @@
 #   （対話セッションでは確認画面が出て主が承認できる。claude -p では確認できず実行されない。どちらも実機で
 #   確認済み）、それ以外（dontAsk・auto・未知・欠落）は deny。DEV_WORKFLOW_GIT_GUARD_FORCE=ask|deny は
 #   実機確認と bats のための上書き（恒久設定にしない。子には効かない）。
-# DEV_WORKFLOW_GIT_GUARD=off で全許可（セッションの起動時の環境に入れる。コマンドの前置きでは効かない）。
+# マーカー付き役以外は DEV_WORKFLOW_GIT_GUARD=off で全許可（セッションの起動時の環境に入れる。コマンドの前置きでは効かない）。
+#
+# ジョブに渡したリポジトリ（#2015。flatmate の job-run.sh start-child が子セッションの起動時に入れる）:
+#   DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS（ASCII の空白 1 つ区切りの owner/name。形に合わない要素は捨てる）と
+#   DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR（絶対パス 1 つ。realpath にする）が両方あれば、9 種のうち
+#   --no-verify・--no-gpg-sign を除く 7 種だけでできたコマンドを、操作ごとに次をすべて満たすときに限り、何も出さずに
+#   通す: 作業ツリーの根（payload の cwd に -C を順に重ねる）と git rev-parse --git-common-dir の realpath が置き場より
+#   下にある・手元の操作は origin、push は書いた remote 名の get-url --push --all の全部か書いた URL を正規化した
+#   名前が一覧にある。正規化は小文字にし、https://github.com/ ・git@github.com: ・ssh://git@github.com/ の後ろから
+#   末尾の / と .git を除く（flatmate の task-store・start-child と同じ）。github.com 以外は当たらない。
+#   決められないとき（cwd が無い・-C 以外の大域オプション・代入や wrapper を前に置いた git・bash -c / eval / 置換の中・
+#   cd / pushd・remote を書かない push と --repo・URL への push で insteadOf がある・同じコマンドに git remote / config /
+#   clone / init / worktree / submodule がある・同じ行に export / declare / typeset / set / source / . / readonly /
+#   local / unset か代入だけの単純コマンドがある・hook の環境に行き先を変えうる GIT_* がある（GIT_EDITOR /
+#   GIT_SEQUENCE_EDITOR / GIT_PAGER / GIT_TERMINAL_PROMPT は除く）・出力のリダイレクトがある（行き先が数字か - だけの
+#   複製と /dev/null への捨ては除く）・予約語（{ if then do ! など）や関数定義のあとに上の止める語がある・trap がある・-C の値か push の行き先に $・先頭の ~・* ? [ {・バッククォートがある・
+#   読み切れない）は通さず、今までの判定に進む。判定はマーカー付き役の
+#   deny のあと、子の分岐（許可の使用・回数・記録）と NO_ASK・UNATTENDED・FORCE の前に置く。git は GIT_* を外して呼ぶ。
+#   2 つが揃わなければ git を起動せず、振る舞いは今までと変わらない。
+#   force の付く push（#2056）はさらに、force の付く refspec（--force / -f / --force-with-lease があればすべて、
+#   無ければ + の付いたもの）の行き先が main・master・既定のブランチ（手元の git symbolic-ref refs/remotes/<remote>/HEAD
+#   だけで決め、ネットワークは使わない）なら通さない。行き先は書いた名前と、先頭の refs/heads/・heads/ を外した名前で
+#   比べ、HEAD は git symbolic-ref --short HEAD の今のブランチ名にする。行き先を決められない force push も通さない:
+#   refspec が無い（引数なしの --tags を含む）・--all / --mirror / --branches・* を含む・detached の HEAD・行き先が
+#   HEAD か空・コロンの無い元が @ ~ ^ { } を含む式・URL への push・既定のブランチが取れない・remote.<名前>.push が
+#   ある・push.default が upstream / tracking（元だけで書いたブランチ名の行き先が upstream に読み替わりうる）・
+#   --recurse-submodules が no 以外・push.recurseSubmodules が no 以外・submodule.recurse が true（push.recurseSubmodules
+#   の値によらない）・force の付く push で、push 用の URL の全部が fetch 用の URL（remote の 1 つ目の url）と同じ
+#   リポジトリを指さない。force の付かない push ではこれらの設定と URL の比較を調べない。省略した長いオプション
+#   （--force-w）と、設定の + で force になる push は force と見ない（守らないもの）。
 #
 # fail-open: python3 が無い・payload が読めない・Bash 以外・command が文字列でないときは何も出さず exit 0。
 set -uo pipefail
 
-[ "${DEV_WORKFLOW_GIT_GUARD:-on}" = "off" ] && exit 0
+# 独立した役は off でも対象。実在する子の off は Python の識別後に保つ。
+if [ "${DEV_WORKFLOW_GIT_GUARD:-on}" = "off" ] && [ -z "${DEVELOP_ROLE:-}" ]; then
+  exit 0
+fi
 command -v python3 >/dev/null 2>&1 || exit 0
 
 # Bash 呼び出しの大多数は git を含まないので、python3 の起動コストを課さない。payload 全体の文字列で
@@ -92,6 +132,8 @@ LABELS = {
     "no-gpg": "`--no-gpg-sign`",
     # 子が許可を書くスクリプトを自分で呼ぶもの（決定 5）。子への理由に出るので、スクリプトの名前は書かない
     "permit-self": "許可を書くスクリプトの子からの呼び出し（許可を書くのは親の役目）",
+    # 子が許可の置き場所を名指しするもの（STORE_NAMES）。子への理由に出るので、2 つの名前は書かない
+    "permit-store": "許可の置き場所を名指しするコマンド（許可を書くのは親の役目）",
 }
 ORDER = list(LABELS)
 
@@ -103,9 +145,17 @@ WRAPPERS = {"command", "env", "sudo", "nohup", "time", "exec", "builtin"}
 ENV_SHORT_ARG = set("uCPa")
 ENV_LONG_ARG = {"--unset", "--chdir", "--argv0"}
 SHELLS = {"bash", "sh", "zsh"}
-# 許可を書くスクリプトの名前。子の呼び出しのコマンド文字列のどこかにあれば、書き方を読み分けずに permit-self とする
-# （シェルの書き方を 1 つずつ読み分けると、塞ぐたびに別の書き方が出る。子がこのスクリプトを読む用事も無い）
+# 許可を書くスクリプトの名前。子の呼び出しのコマンド文字列のどこかにあれば permit-self とする。例外は、コマンドの
+# すべての単純コマンドの先頭の語が READ_ONLY のどれかのときだけ（名前は引数・本文・リダイレクトの行き先にしか無い）。
+# 実行される書き方を数え上げて止めるのではなく、通す側を小さく数え上げる（シェルの書き方を 1 つずつ読み分けると、
+# 塞ぐたびに別の書き方が出る。通す側に入らない書き方は、どんな新しい書き方でも止まる側に落ちる）
 PERMIT_NAME = "git-guard-permit"
+# 読むか表示するだけのコマンド。引数・オプション・設定からほかのプログラムを起動せず、シェルの変数も設定しないもの
+# だけを入れる（sed・awk・rg・find・xargs・git・less・printf は入れない）。字句読みのあとの語とちょうど一致するときだけ当たる
+READ_ONLY = {"grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "echo"}
+# 許可の置き場所（<base> の名前と、その下の許可のディレクトリ名）。子のコマンド文字列に両方があれば、書き方を読み分けずに
+# permit-store とする（部分文字列・大文字小文字を区別する）。<base> の名前だけでは止めない（拒否の記録を読む用事がある）
+STORE_NAMES = ("dev-workflow-git-guard", "permits")
 GIT_OPTS_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
                      "--super-prefix", "--config-env", "--exec-path"}
 MAIN_REFS = {"main", "master", "refs/heads/main", "refs/heads/master"}
@@ -163,9 +213,18 @@ HEREDOCS = [0]  # 読んだヒアドキュメントの数（置換の中にヒ�
 
 
 def charge(count):
+    # 加算の直後に上限を見る（入れ子の複写のように 1 回の加算が大きい形で、次の加算まで気づかずに進まない）
+    WORK[0] += count
     if WORK[0] > WORK_LIMIT:
         raise TooMuch()
-    WORK[0] += count
+
+
+# 文字列の複写の分の仕事量。複写は字句読みの 1 文字あたりの仕事より 2 桁以上軽い（字句読みは 1 秒に約 300 万
+# 文字、複写は 1 秒に数 GB）ので、1/1024 で数える。入れ子の段ごとに外側の置換の全体を語へ複写する形（$( を
+# 10 万重）は、複写の合計が長さの 2 乗に比例する。数えないと 10 秒かかっても上限に届かない（#872）。
+# 数えても、数千重までの入れ子の判定は上限に届かない。
+def charge_copy(count):
+    charge(count >> 10)
 
 
 # 字句読み（spec destructive-git-hook「コマンド文字列をシェルと同じ単位で読む」）。
@@ -262,6 +321,7 @@ def double_quoted(s, i, subs, cmds, term='"', memo=None):
             end, plain = yield subst(s, i, subs, cmds, memo)
             if plain:
                 spans.append((pos, pos + end - i))
+            charge_copy(end - i)  # 二重引用符の中の置換を文字列に複写する分
             out.append(s[i:end])
             pos += end - i
             i = end
@@ -343,6 +403,7 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
         if not st["has"]:
             return
         w = "".join(word)
+        charge_copy(len(w))  # 語を 1 つの文字列につなぐ分の複写
         word.clear()
         if spans:
             w = Word(w)
@@ -397,6 +458,7 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
             end, plain = yield subst(s, i, subs, cmds, memo)
             if plain:
                 spans.append((st["len"], st["len"] + end - i))
+            charge_copy(end - i)  # 置換の文字列を語に複写する分（入れ子の段ごとに外側の長さ分の複写が起きる）
             add(s[i:end])
             i = end
             continue
@@ -747,38 +809,79 @@ except TooMuch:
 # FORCE より先に見る: FORCE=ask が残ったセッションで子が起きても確認画面で止めないため。
 agent_id = payload.get("agent_id")
 is_child = isinstance(agent_id, str) and agent_id != ""
-# 子のコマンド文字列に許可を書くスクリプトの名前があれば、書き方（シェル経由・-c の中・BASH_ENV の設定・cat など）を
-# 問わず permit-self として止め、許可も使わない。主の呼び出しは止めない
-self_permit = is_child and PERMIT_NAME in command
+is_role = not is_child and bool(os.environ.get("DEVELOP_ROLE"))
+if not is_role and os.environ.get("DEV_WORKFLOW_GIT_GUARD") == "off":
+    sys.exit(0)
+class Heads:
+    """字句読みが読み終えた単純コマンドの先頭の語が、すべて READ_ONLY に入るかだけを持つ。"""
+
+    def __init__(self):
+        self.ok = True
+
+    def append(self, cmd):
+        if cmd[0] not in READ_ONLY:
+            self.ok = False
+
+
+def read_only(s, depth=0):
+    """s のすべての単純コマンド（$(...) の中・ヒアドキュメントの引用されていない本文の中の $(...) を含む。
+    バッククォートの中身は読み直す）の先頭の語が READ_ONLY に入るか。読み切れない（引用符が閉じていない・
+    入れ子が深すぎる）なら偽。仕事量は judge と共有し、上限を超えたら TooMuch が上がる。"""
+    if depth > 8:
+        return False
+    s = str(s)  # 読み済みの置換の控えは使わない（控えで飛ばすと、中の単純コマンドを見ない）
+    charge(len(s))
+    heads = Heads()
+    try:
+        _, subs, _, _ = run(lex(s, cmds=heads))
+    except Unclosed:
+        return False
+    return heads.ok and all(read_only(inner, depth + 1) for inner in subs)
+
+
+# 子のコマンド文字列に許可を書くスクリプトの名前があれば、書き方（シェル経由・-c の中・BASH_ENV の設定など）を
+# 問わず permit-self として止め、許可も使わない。ただしコマンドが読むか表示するだけのコマンドだけでできていれば
+# 止めない（読み切れなければ止める側）。主の呼び出しは止めない
+# 字句読みが bash と違う読み方をする構文（$'..' の中の \' ・算術 $((..)) / ((..)) / for ((..)) / $[..] の中の << ・
+# ${..} の中の引用と置換）を含むコマンドには例外をかけない。読み違えると、実行される位置の名前を引用符の中や本文と読み、
+# 例外で通してしまう（字句読みの関数は変えない）。(( は $(( を含む。ここに並べるのは、食い違うと分かっていて、ふつうの
+# 作業でも出やすい構文だけ（extglob・case・[[ などは並べない。この判定はセキュリティの境界ではなく、差を突く子は今の規則
+# でも名前を引用符で割れば届く）
+LEX_DIFFERS = ("$'", "((", "$[", "${")
+self_permit = (is_child or is_role) and PERMIT_NAME in command
+if self_permit and kinds is not None and not any(t in command for t in LEX_DIFFERS):
+    try:
+        self_permit = not read_only(command)
+    except TooMuch:
+        pass  # 判定しきれなかった。止める側に倒す
 if self_permit and kinds is not None:
     kinds.add("permit-self")
+# 子のコマンド文字列に許可の置き場所の 2 つの名前が両方あれば permit-store として止める。kinds が None（判定しきれなかった）
+# でも当たったことを覚えておき、拒否の記録を書かず許可も使わない。主の呼び出しは止めない
+permit_store = (is_child or is_role) and all(n in command for n in STORE_NAMES)
+if permit_store and kinds is not None:
+    kinds.add("permit-store")
+# permit-store のほかに当たった種類（破壊的 git 操作・判定しきれなかったもの・permit-self）があるか。無ければ回数を数えない
+other_kinds = kinds is None or bool(kinds - {"permit-store"})
 if kinds is not None and not kinds:
     sys.exit(0)
 
 
-def count_child_deny(agent_id):
-    """この子（session_id と agent_id の組）への拒否の回数を 1 足して返す。数えられなければ 1。"""
+def count_child_deny(common, base, agent_id):
+    """この子（session_id と agent_id の組）への拒否の回数を 1 足して返す。数えられなければ 1。
+    base は確かめを満たした <base>。回数のファイルは共通ファイルの関数で symlink を辿らずに読み、一時ファイルからの
+    rename で置く（symlink なら読めないものとして 1 回目に扱い、先を書き換えない）。<base> は作らない。"""
     session_id = payload.get("session_id")
     if not isinstance(session_id, str):
         session_id = ""
-    # tempfile の一時ディレクトリ探しは書き込めない TMPDIR を黙って飛ばして別の候補に書くので使わない
-    base = os.environ.get("TMPDIR") or "/tmp"
-    d = os.path.join(base, "dev-workflow-git-guard")
-    name = hashlib.sha256((session_id + "\0" + agent_id).encode("utf-8", "surrogatepass")).hexdigest()
-    f = os.path.join(d, name)
-    n = 0
+    f = os.path.join(base, hashlib.sha256((session_id + "\0" + agent_id).encode("utf-8", "surrogatepass")).hexdigest())
     try:
-        with open(f) as fh:
-            n = int(fh.read().strip())
-        if n < 0:
-            n = 0
+        n = max(common["read_int_nofollow"](f), 0)
     except Exception:
         n = 0
     n += 1
     try:
-        os.makedirs(d, exist_ok=True)
-        with open(f, "w") as fh:
-            fh.write(str(n))
+        common["write_text_atomic"](f, str(n))
     except Exception:
         return 1
     return n
@@ -797,7 +900,8 @@ def load_common():
             src = fh.read()
         ns = {"__name__": "git_guard_scratchpad"}
         exec(compile(src, path, "exec"), ns)
-        for name in ("key_of", "check", "append_log", "write_json_atomic"):
+        for name in ("key_of", "check", "append_log", "write_json_atomic", "check_base", "read_json_nofollow",
+                     "read_int_nofollow", "write_text_atomic"):
             if not callable(ns.get(name)):
                 return None
         return ns
@@ -822,8 +926,7 @@ def use_permit(common, base, key):
     except OSError:
         return None
     try:
-        with open(taken, encoding="utf-8") as fh:
-            p = json.load(fh)
+        p = common["read_json_nofollow"](taken)  # symlink なら読めないものとして消す（先は読まない）
     except Exception:
         p = None
     finally:
@@ -867,23 +970,410 @@ def write_record(common, base, key):
 session_id, cwd = str_field("session_id"), str_field("cwd")
 guard_base = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-git-guard")
 
+# --- ジョブに渡したリポジトリへの操作を通す（#2015。flatmate の job-run.sh start-child と共有する取り決め） ---
+# DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS（空白 1 つ区切りの owner/name）と _GRANTED_WORKDIR（絶対パス 1 つ）が
+# 両方あり、見つかった破壊的操作がすべて GRANT_KINDS に入り、操作ごとに作業ツリーの根と共通の git ディレクトリの
+# realpath が置き場より下にあり、origin（push は行き先の全 URL）を正規化した名前が一覧にあるときだけ、何も出さずに
+# 通す（allow は返さず、ふつうの権限判定に任せる）。1 つでも決められなければ通さず、今までの判定に進む。
+# マーカー付き役には効かせない。NO_ASK・UNATTENDED・FORCE・子の拒否（許可の使用・回数・記録）より先に決める。
+GRANT_KINDS = {"checkout", "restore", "reset", "clean", "push-main", "push-force", "branch"}
+# 行き先のブランチを refspec から決められない push の旗（#2056）
+GRANT_PUSH_WHOLE = {"--all", "--mirror", "--branches"}
+# 同じコマンドにあると、判定の時点と実行の時点で行き先や作業ツリーがずれうる git のサブコマンド
+GRANT_REWRITE_SUBS = {"remote", "config", "clone", "init", "worktree", "submodule"}
+# 入れ子（置換・バッククォート・プロセス置換）の中の操作は決められないものとして扱う。
+# $'…' は字句読みがエスケープを解かないので、字面とシェルの展開がずれる（$'\x2e\x2e/v' は ../v）
+GRANT_NESTED = ("$(", "`", "<(", ">(", "$'")
+# 作業ディレクトリを変える語（chdir は zsh の cd と同じ組み込み）。単純コマンドのどこにあっても止める
+# （zsh の repeat 1 cd /x・noglob cd /x・{ true } always { cd /x }・if [[ … ]] cd /x のように先頭以外に来る）
+GRANT_CWD_CMDS = {"cd", "pushd", "popd", "chdir"}
+# 単純コマンドのどこにあっても止める語（中身を読めない eval・trap と、後ろの語を数で読み分けられない zsh の構文）
+GRANT_STOP_WORDS = {"eval", "trap", "repeat", "always", "function"}
+# 同じコマンド行でシェルの環境を書き換えるもの（export GIT_DIR=… のあとの git は、判定した作業ツリーと違う所で動く）
+# 変数に値を読み込む組み込み（read HOME・printf -v HOME・zsh の integer HOME=1 など）も同じ扱いにする
+GRANT_ENV_CMDS = {"export", "declare", "typeset", "set", "source", ".", "readonly", "local", "unset",
+                  "read", "mapfile", "readarray", "getopts", "let", "vared", "zparseopts", "integer", "float",
+                  # 後の git の解決や挙動を変える組み込み（alias git=…・hash -p /x git・setopt autocd など）
+                  "alias", "unalias", "hash", "setopt", "unsetopt", "shopt", "emulate", "enable", "disable",
+                  "functions", "autoload", "zmodload"}
+# -v で変数に書き込む出力の組み込み（bash の printf -v、zsh の print -v / printf -v）
+GRANT_PRINT_CMDS = {"printf", "print"}
+# hook 自身の環境にあっても行き先・設定を変えない git の変数。これ以外の GIT_* があれば決められないとして止める
+# （外して判定すると、同じ環境で動く実行の時点の行き先とずれる）
+GRANT_SAFE_GIT_ENV = {"GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT"}
+# -C の値と push の行き先の語に、実行の時点でシェルが展開しうる文字があれば、字面で判定した行き先とずれる
+GRANT_EXPAND_CHARS = set("$*?[{`")
+# 出力のリダイレクト。記述子の複製（2>&1）と /dev/null への捨ては除いて数える
+# 複製は行き先の語全体が数字か - のときだけ（>&1x や 2>&1.git はファイルへの書き込みになる。>>& は bash の文法に無い）
+GRANT_REDIRECT_OK = re.compile(r"[0-9]*>&(?:[0-9]+|-)(?=$|[\s;&|)])|[0-9]*>>?\s*/dev/null(?=$|[\s;&|)])")
+# 単純コマンドの先頭に来る予約語。読み飛ばしてから先頭の語を見る（{ cd /x; } や then cd /x の cd を見落とさない）
+GRANT_RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until", "case", "esac",
+                  "for", "select", "in",
+                  # zsh の予約語と前置きの修飾子
+                  "repeat", "always", "foreach", "end", "coproc", "noglob", "nocorrect", "-"}
+# 予約語のうち、続く語を変数に代入するもの（for HOME in /x・coproc HOME { … }）。読み飛ばさずに止める
+GRANT_LOOP_WORDS = {"for", "select", "foreach", "coproc"}
+# 許可の経路だけの代入の判定。+= も代入にする（HOME+=/x）。判定本体の ASSIGN は変えない
+GRANT_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+# 引用の外に書いてよい文字。これ以外（$ ` \ ( ) [ ] * ? < > ' " と単独でない { } !）が 1 つでもあれば止める。
+# 危ない書き方を数え上げずに通す側を小さく数え上げる（zsh の {cd /x}・&!cd・*(e:…:)・$[…] などを個別に追わない）
+GRANT_SAFE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \t\n_./:@%+,-=~^#;&|")
+# { } ! は単独の語（予約語）のときと、git の @{…}（HEAD@{1}・@{-1}・@{upstream}）のときだけ通す
+# （, と .. は波括弧の展開になるので入れない）
+GRANT_REFLOG = re.compile(r"@\{(?:[A-Za-z0-9_:+-]|\.(?!\.))*\}")
+GRANT_WORD_SPLIT = re.compile(r"[ \t\n;&|]+")
+REPO_NAME = re.compile(r"^[a-z0-9-]+/[a-z0-9._-]+$")
+GITHUB_PREFIXES = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
+
+
+class Undecided(Exception):
+    """通すかを決められない。今までの判定に進む。"""
+
+
+def normalize_repo(url):
+    """github.com の URL を owner/name にする。当たらなければ None。"""
+    u = url.strip().lower()
+    for prefix in GITHUB_PREFIXES:
+        if u.startswith(prefix):
+            rest = u[len(prefix):]
+            break
+    else:
+        return None
+    if rest.endswith("/"):
+        rest = rest[:-1]
+    if rest.endswith(".git"):
+        rest = rest[:-4]
+    return rest if REPO_NAME.match(rest) else None
+
+
+def grant_git(d, *args):
+    """git の行き先と設定を変える環境変数を外して git -C d を呼ぶ。(終了コード, 行の並び)。起動できなければ Undecided。"""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        p = subprocess.run(["git", "-C", d] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, env=env, timeout=10, universal_newlines=True)
+    except Exception:
+        raise Undecided()
+    return p.returncode, [line for line in p.stdout.splitlines() if line]
+
+
+class GrantOps:
+    """字句読みが読み終えた単純コマンドから、破壊的 git 操作を (種類, -C の並び, サブコマンド, 残りの引数) で集める。"""
+
+    def __init__(self):
+        self.ops = []
+        # 読んだ単純コマンドごとの git のサブコマンド（git 以外のコマンドとサブコマンドの無い git は None）。
+        # force の付く push は、行の単純コマンドがすべて git push のときだけ通す（#2056）
+        self.subs = []
+
+    def append(self, cmd):
+        # cd 系・eval・trap は単純コマンドのどこにあっても止める（zsh の構文では先頭以外に来る）。
+        # zsh の repeat・always・function も語があれば止める。後ろの語のどれが先頭の語かを読み分けない
+        # （repeat N の回数・function -T f のオプションと名前・function f g の 2 つ目以降の名前・} のあとの always）
+        if any(w in GRANT_CWD_CMDS or w in GRANT_STOP_WORDS for w in cmd):
+            raise Undecided()
+        i = 0
+        while i < len(cmd) and GRANT_ASSIGN.match(cmd[i]):
+            i += 1
+        if i >= len(cmd):
+            if i > 0:
+                raise Undecided()  # 代入だけの単純コマンド（GIT_DIR=/x; git …）
+            return
+        while i < len(cmd) and (cmd[i] in GRANT_RESERVED or cmd[i].endswith("()")):
+            if cmd[i] in GRANT_LOOP_WORDS:
+                raise Undecided()  # ループの変数・coproc の名前への代入（for HOME in /x）
+            i += 1
+        if i < len(cmd) and cmd[i] == "()":
+            i += 1
+        if i >= len(cmd):
+            return
+        if all(GRANT_ASSIGN.match(w) for w in cmd[i:]):
+            raise Undecided()  # 予約語や関数定義のあとの代入だけの単純コマンド（{ HOME=/x; }）
+        # 判定する語の後ろに波括弧があれば止める。zsh の if { true } git …・while { true } { export … } のように、
+        # 波括弧の後ろに別のコマンドが続く（語にくっついた {true} や true} は grant_safe_chars が先に止める）
+        if any(w in ("{", "}") for w in cmd[i + 1:]):
+            raise Undecided()
+        head = cmd[i]
+        base = os.path.basename(head)
+        # trap は今のシェルで後からコードを走らせる（trap 'cd /x' DEBUG）。eval と同じく中身を読めない
+        if (head in WRAPPERS or base in SHELLS or head in ("eval", "trap") or head in GRANT_CWD_CMDS
+                or head in GRANT_ENV_CMDS
+                or (base in GRANT_PRINT_CMDS and any(w.startswith("-") and not w.startswith("--") and "v" in w
+                                                     for w in cmd[i + 1:]))):
+            raise Undecided()
+        if base != "git":
+            self.subs.append(None)
+            return
+        if i > 0:
+            raise Undecided()  # GIT_DIR= などの代入を前に置いた git
+        args = cmd[i + 1:]
+        dirs, j = [], 0
+        while j < len(args) and args[j].startswith("-"):
+            if args[j] == "-C" and j + 1 < len(args):
+                if grant_expands(args[j + 1]):
+                    raise Undecided()
+                dirs.append(args[j + 1])
+                j += 2
+                continue
+            raise Undecided()  # -C 以外の大域オプション
+        if j >= len(args):
+            self.subs.append(None)
+            return
+        sub = args[j]
+        self.subs.append(sub)
+        if sub in GRANT_REWRITE_SUBS:
+            raise Undecided()
+        k = judge_git(args)
+        if not k:
+            return
+        if not k <= GRANT_KINDS:
+            raise Undecided()
+        self.ops.append((k, dirs, sub, args[j + 1:]))
+
+
+def grant_expands(word):
+    """実行の時点でシェルが展開しうる語か（$・先頭の ~・* ? [ {・バッククォート）。"""
+    return word.startswith("~") or any(ch in GRANT_EXPAND_CHARS for ch in word)
+
+
+def grant_under(wd, p):
+    return p != wd and os.path.commonpath([wd, p]) == wd
+
+
+def grant_urls(root, sub, rest):
+    """操作の行き先の URL の並び。手元の操作は origin、push は書いた remote 名か URL。"""
+    if sub != "push":
+        rc, out = grant_git(root, "remote", "get-url", "origin")
+        if rc != 0:
+            raise Undecided()
+        return out
+    longs, _, positional = parse_opts("push", rest)
+    if "--repo" in longs or not positional:
+        raise Undecided()
+    target = positional[0]
+    if grant_expands(target):
+        raise Undecided()
+    rc, remotes = grant_git(root, "remote")
+    if rc != 0:
+        raise Undecided()
+    if target in remotes:
+        # mirror の remote への push は、force の旗や + の有無によらず全部の ref を強制で揃える（#2056）
+        rc, mirror = grant_git(root, "config", "--get", "--type=bool", "remote." + target + ".mirror")
+        if rc not in (0, 1) or (mirror and mirror[-1] != "false"):
+            raise Undecided()
+        rc, out = grant_git(root, "remote", "get-url", "--push", "--all", target)
+        if rc != 0:
+            raise Undecided()
+        return out
+    # URL を直接書いた push。insteadOf で書き換わるなら行き先を決められない
+    rc, out = grant_git(root, "config", "--get-regexp", r"^url\..*\.(push)?insteadof$")
+    if rc != 1:
+        raise Undecided()
+    return [target]
+
+
+def grant_force_ok(root, rest):
+    """force の付く push を通してよいか（#2056）。force の付く refspec の行き先が main・master・既定のブランチなら偽、
+    行き先を決められなければ Undecided。既定のブランチは手元の refs/remotes/<remote>/HEAD だけで決める。"""
+    longs, short_set, positional = parse_opts("push", rest)
+    if longs & GRANT_PUSH_WHOLE or len(positional) < 2:
+        raise Undecided()  # --all / --mirror / --branches、refspec を書かない push（引数なしの --tags を含む）
+    remote, refs = positional[0], positional[1:]
+    rc, remotes = grant_git(root, "remote")
+    if rc != 0 or remote not in remotes:
+        raise Undecided()  # URL への push
+    # サブモジュールの push（行き先がこのコマンドの語から見えない）。コマンドは最後の指定が効く
+    opt_end = rest.index("--") if "--" in rest else len(rest)
+    recurse = None
+    for a in rest[:opt_end]:
+        name = a.split("=", 1)[0]
+        if name == "--no-recurse-submodules":
+            recurse = "no"
+        elif len(name) >= len("--recu") and "--recurse-submodules".startswith(name):
+            recurse = a.split("=", 1)[1].lower() if "=" in a else ""
+    if recurse is not None and recurse != "no":
+        raise Undecided()
+    for key in ("push.recurseSubmodules", "push.default"):
+        rc, out = grant_git(root, "config", "--get", key)
+        if rc not in (0, 1):
+            raise Undecided()
+        value = out[-1].lower() if out else ""
+        if key == "push.recurseSubmodules" and value not in ("", "no"):
+            raise Undecided()
+        if key == "push.default" and value in ("upstream", "tracking"):
+            raise Undecided()  # 元だけで書いたブランチ名の行き先が upstream に読み替わりうる
+    rc, out = grant_git(root, "config", "--get", "--type=bool", "submodule.recurse")
+    if rc not in (0, 1) or (out and out[-1] == "true"):
+        raise Undecided()
+    rc, _ = grant_git(root, "config", "--get-all", "remote." + remote + ".push")
+    if rc != 1:
+        raise Undecided()  # remote.<名前>.push は元だけの refspec の行き先を読み替える
+    # push 用の URL の全部が、fetch 用の URL（remote の 1 つ目の url）と同じリポジトリを指すこと
+    rc, fetch = grant_git(root, "remote", "get-url", remote)
+    rc2, pushes = grant_git(root, "remote", "get-url", "--push", "--all", remote)
+    if rc != 0 or rc2 != 0 or not fetch or not pushes:
+        raise Undecided()
+    name = normalize_repo(fetch[0])
+    if name is None or any(normalize_repo(u) != name for u in pushes):
+        raise Undecided()
+    rc, out = grant_git(root, "symbolic-ref", "refs/remotes/" + remote + "/HEAD")
+    prefix = "refs/remotes/" + remote + "/"
+    if rc != 0 or len(out) != 1 or not out[0].startswith(prefix) or out[0] == prefix:
+        raise Undecided()
+    protected = {"main", "master", out[0][len(prefix):]}
+    all_force = "--force" in longs or "--force-with-lease" in longs or "f" in short_set
+    for ref in refs:
+        plus = ref.startswith("+")
+        if not (all_force or plus):
+            continue
+        if plus:
+            ref = ref[1:]
+        resolved = None
+        if "*" in ref:
+            raise Undecided()
+        if ":" in ref:
+            src, dst = ref.split(":", 1)
+            if not dst or dst == "HEAD" or ":" in dst:
+                raise Undecided()
+        elif ref == "HEAD":
+            rc, out = grant_git(root, "symbolic-ref", "--short", "HEAD")
+            if rc != 0 or len(out) != 1:
+                raise Undecided()  # detached HEAD
+            dst = out[0]
+        elif not ref or ref == "@" or any(c in ref for c in "@~^{}"):
+            raise Undecided()  # 元が式で、行き先の名前を決められない
+        else:
+            dst = ref
+            # 元だけの名前が symbolic ref なら git は読み替えた先を行き先にする（refs/heads/alias -> main、
+            # refs/remotes/foo/HEAD、大小を区別しない FS の head）。読み替えた先の名前でも比べる
+            rc, out = grant_git(root, "rev-parse", "--symbolic-full-name", ref)
+            if rc == 0 and len(out) == 1 and out[0].startswith("refs/"):
+                resolved = out[0]
+        names = {dst}
+        if resolved:
+            names.add(resolved)
+        for strip in ("refs/heads/", "heads/"):
+            names |= {n[len(strip):] for n in names if n.startswith(strip)}
+        if names & protected:
+            return False
+    return True
+
+
+def grant_safe_chars(s):
+    """引用の外に安全な文字しか無いか。単一引用は除き、二重引用は中に $ ` \\ が無いときだけ除く（除いた所は英字 1 文字に
+    する。{"cd" を {q にして、波括弧が語にくっついていることを失わない）。リダイレクトの複製と /dev/null への捨ては除いて見る。"""
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch in "'\"":
+            j = s.find(ch, i + 1)
+            if j < 0:
+                return False
+            if ch == '"' and any(c in s[i + 1:j] for c in "$`\\"):
+                return False
+            out.append("q")
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    rest = GRANT_REDIRECT_OK.sub(" ", "".join(out))
+    for word in GRANT_WORD_SPLIT.split(rest):
+        if word in ("{", "}", "!"):
+            continue
+        if any(c not in GRANT_SAFE_CHARS for c in GRANT_REFLOG.sub("@", word)):
+            return False
+    return True
+
+
+def granted():
+    raw_repos = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS") or ""
+    raw_wd = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR") or ""
+    if not raw_repos or not raw_wd:
+        return False
+    if is_role or kinds is None or not kinds or not kinds <= GRANT_KINDS:
+        return False
+    repos = {e for e in raw_repos.split(" ") if REPO_NAME.match(e)}
+    if not repos or not os.path.isabs(raw_wd) or not os.path.isdir(raw_wd):
+        return False
+    if not cwd or not os.path.isabs(cwd) or any(t in command for t in GRANT_NESTED):
+        return False
+    if any(k.startswith("GIT_") and k not in GRANT_SAFE_GIT_ENV for k in os.environ):
+        return False
+    if ">" in GRANT_REDIRECT_OK.sub("", command):
+        return False  # 出力のリダイレクト（.git/config などを同じ行で書き換えうる）。引用の中の > でも止める側に倒す
+    if not grant_safe_chars(command):
+        return False
+    wd = os.path.realpath(raw_wd)
+    try:
+        collector = GrantOps()
+        run(lex(command, cmds=collector))
+        found = set()
+        for k, _, _, _ in collector.ops:
+            found |= k
+        if found != kinds:
+            return False  # 読んだ操作と判定した種類が食い違う
+        if "push-force" in found and any(x != "push" for x in collector.subs):
+            # git push 以外のコマンドが同じ行にあれば、HEAD・ブランチ・ref や .git の下を判定の後に書き換えうるので、
+            # force の行き先を決められない（git の他のサブコマンド・git 以外のコマンド・git- で始まるものを数え上げない）
+            return False
+        for k, dirs, sub, rest in collector.ops:
+            d = cwd
+            for x in dirs:
+                d = os.path.join(d, x)
+            rc, out = grant_git(d, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+            if rc != 0 or len(out) != 2:
+                return False
+            root, common_dir = os.path.realpath(out[0]), os.path.realpath(out[1])
+            if not grant_under(wd, root) or not grant_under(wd, common_dir):
+                return False
+            urls = grant_urls(root, sub, rest)
+            if not urls or any(normalize_repo(u) not in repos for u in urls):
+                return False
+            if sub == "push" and "push-force" in k and not grant_force_ok(root, rest):
+                return False
+    except (Undecided, Unclosed, TooMuch):
+        return False
+    return True
+
+
+if granted():
+    sys.exit(0)
+
 # 画面を見ている人のいないセッションの印（spec「確認画面が出るモードでだけ ask を返す」）。子の判定のあと、
-# FORCE より先に見る: FORCE=ask が残った住人のセッションで確認画面を出して止まらないため。
+# NO_ASK を UNATTENDED より先に、両方とも FORCE より先に見る: FORCE=ask が残った住人のセッションで確認画面を出して止まらないため。
 # 空か 0 以外はすべて印ありにする（付け損ねた値で確認画面に戻らず、止めすぎる向きにだけ外れる）。
+no_ask_mark = (os.environ.get("DEV_WORKFLOW_GIT_GUARD_NO_ASK") or "").strip()
+is_no_ask = not is_child and no_ask_mark not in ("", "0")
 unattended_mark = (os.environ.get("DEV_WORKFLOW_UNATTENDED") or "").strip()
 is_unattended = not is_child and unattended_mark not in ("", "0")
 
 deny_count = 0
 record_path = None
 unverified = None
-if is_child:
+base_err = None
+if is_role:
+    decision = "deny"
+elif is_child and permit_store and not other_kinds:
+    # 許可の置き場所を名指ししただけの拒否は、共通ファイルを読まず、<base> を作りも確かめもせず、回数も記録も触らない
+    # （ルールを読み飛ばした子を 1 回で打ち切らない。記録があると親がこのコマンドの許可を書けてしまう）
+    decision = "deny"
+elif is_child:
     decision = "deny"
     # 共通ファイルは子の破壊的操作を見つけたときだけ読む（主の呼び出しと、破壊的操作の無い呼び出しでは読まない）。
-    # 読めなければ key を出せないので、許可を探さず、拒否の記録も書かずに deny だけを返す
+    # 読めなければ key を出せず <base> も確かめられないので、許可を探さず、拒否の記録も書かず、回数も数えずに deny だけを返す
     common = load_common()
     key = common["key_of"](session_id, agent_id, cwd, command) if common else None
+    # <base> は許可を使う前に確かめる。満たさなければ許可を探さず、記録も回数も書かない（spec「<base> を確かめられない
+    # 子の呼び出しには deny だけを返す」）。主の呼び出しはここを通らないので <base> を作りも確かめもしない
+    if common:
+        try:
+            base_err = common["check_base"](guard_base)
+        except Exception as e:
+            base_err = "確かめが失敗した（%s）" % e
+    usable = bool(common) and not base_err
     used = None
-    if key and not self_permit:
+    if key and usable and not self_permit and not permit_store:
         used = use_permit(common, guard_base, key)
     if used and used[0] == "allow":
         print(json.dumps({"hookSpecificOutput": {
@@ -893,10 +1383,11 @@ if is_child:
         sys.exit(0)
     if used:
         unverified = used[1]
-    deny_count = count_child_deny(agent_id)
-    if key:
-        record_path = write_record(common, guard_base, key)
-elif is_unattended:
+    if usable:
+        deny_count = count_child_deny(common, guard_base, agent_id)
+        if key and not permit_store:
+            record_path = write_record(common, guard_base, key)
+elif is_no_ask or is_unattended:
     decision = "deny"
 else:
     forced = (os.environ.get("DEV_WORKFLOW_GIT_GUARD_FORCE") or "").strip()
@@ -913,7 +1404,11 @@ else:
     found = "、".join(LABELS[k] for k in ORDER if k in kinds)
     head = ("[dev-workflow git-destructive-guard] 破壊的 git 操作を検出した: " + found + "。"
             "規範の正本は rules/destructive-git-guard.md（破壊的操作は例外なく事前承認）。")
-if is_child:
+if is_role:
+    body = ("このコマンドは実行されない。打ち直さず、別の書き方も試さないこと。"
+            "コマンド全文・対象のパス・必要な理由を本体に返す。承認後は主が実行する。"
+            "この役に許可を渡して再実行させない。")
+elif is_child:
     # 子には主向けの案内（確認画面・! を付けて打つ）を書かない。主に上げるのは親の役目
     body = ("このコマンドは実行されない。打ち直さず、別の書き方も試さないこと。scratchpad の検証用 repo を"
             "戻したいだけなら、git で戻さず作り直す。それ以外は作業を止め、報告に、打ちたかったコマンドの全文・"
@@ -922,10 +1417,28 @@ if is_child:
     if unverified:
         body = ("親が書いた許可はあるが行き先を確かめられないので、許可を使わずに捨てた（" + unverified + "）。"
                 + body)
+    if permit_store:
+        # 2 つの名前を並べない（子が理由文を報告用のコマンドに写したとき、そのコマンドが止まらないようにする）
+        body += ("このコマンドは許可の置き場所を名指しするコマンドなので、拒否の記録を作らない（親もこのコマンドの許可を"
+                 "書けない）。親に返す報告にコマンドの全文を書く。")
     if record_path:
         body += "拒否の記録: " + record_path + " 。親に返す報告にこのパスを書く。"
+    elif base_err:
+        if permit_store:
+            # 許可のフォルダのパスには 2 つの名前が並ぶので、言い換えてから理由文に入れる
+            store_dir = os.path.join(guard_base, STORE_NAMES[1])
+            for p in sorted({store_dir, os.path.realpath(store_dir)}, key=len, reverse=True):
+                base_err = base_err.replace(p, "置き場所の下の許可のフォルダ")
+        body += ("拒否の記録を作れなかった（拒否の記録の置き場所 " + guard_base + " を確かめられない: " + base_err
+                 + "）。親に返す報告にコマンドの全文を書き、この置き場所の問題も書く。")
+    elif not permit_store:
+        body += "拒否の記録を作れなかった。親に返す報告にコマンドの全文を書く。"
     if deny_count >= 2:
         body += "この子への拒否は 2 回目以降なので、直ちに作業を終えて親に返す。"
+elif is_no_ask:
+    body = ("このコマンドは実行していない。コマンドの全文・対象のパス・なぜ要るか・止まった理由を書いて"
+            "オーナーに承認を求め、ターンを終えること。承認されたらオーナーが自分で実行する"
+            "（承認後もこのセッションでは実行しない）。")
 elif is_unattended:
     # 画面を見ている人がいないので、画面の操作や入力欄の ! の話を書かない。オーナーに届く経路はチャンネルだけ
     body = ("このコマンドは実行していない。このセッションの画面を見ている人はいないので、何を・なぜ・いつ実行するかを"

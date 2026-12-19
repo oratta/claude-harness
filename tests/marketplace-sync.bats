@@ -11,7 +11,10 @@
 #
 # Constraints: jq / git / find のみ。他プラグインのテストヘルパに依存しない。
 
+load lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   MARKETPLACE="${REPO_ROOT}/.claude-plugin/marketplace.json"
 }

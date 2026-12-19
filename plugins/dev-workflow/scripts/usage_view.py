@@ -3,7 +3,10 @@
 
 The rules are specified in openspec/specs/usage-session-records ("記録と snapshot から実効値を
 求める"). Every dev-workflow reader (select-account.sh, session-tripwires.sh,
-agent-model-guard.sh, codex-develop.py) uses this one implementation.
+agent-model-guard.sh, codex-develop.py) uses this one implementation. budget_mode_details()
+turns those values into the budget modes and is the only place of that formula;
+session-tripwires.sh shows its result, agent-model-guard.sh decides fork with its shared mode
+and budget_modes() gives codex-develop.py the modes.
 
   usage_view.py --json [--now EPOCH]   print {"now", "active", "accounts"} as one JSON line
   usage_view.py --codex-enabled        print "on" or "off" (registry "codex"."enabled"), exit 0
@@ -25,6 +28,8 @@ ID_RE = re.compile(r"[A-Za-z0-9-]{1,32}\Z")
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 WEEK_SECONDS = 7 * 24 * 60 * 60
 SAME_WINDOW_SECONDS = 3600
+FABLE_MODES = ("abundant", "conserve", "reserve", "exhausted")
+SHARED_MODES = ("ok", "throttled", "depleted")
 
 
 def config_dir():
@@ -115,6 +120,46 @@ def read_codex_enabled(path):
     """
     codex = (_read_json(path) or {}).get("codex")
     return not (isinstance(codex, dict) and codex.get("enabled") is False)
+
+
+def codex_entry_error(entry):
+    """Structural validity shared by launch readers and individual toggles."""
+    if not isinstance(entry, dict):
+        return "invalid id"
+    sid, home = entry.get("id"), entry.get("home")
+    if not isinstance(sid, str) or not ID_RE.fullmatch(sid):
+        return "invalid id"
+    if not isinstance(home, str) or not os.path.isabs(home) or CTRL_RE.search(home):
+        return "invalid home"
+    return None
+
+
+def read_codex_accounts(path):
+    """Explicit launch accounts in declaration order; never synthesize current.
+
+    Keep off entries for diagnostics. Only JSON false disables an account, with
+    the provider-wide switch taking precedence. Other readers retain current.
+    """
+    codex = (_read_json(path) or {}).get("codex")
+    if not isinstance(codex, dict):
+        return []
+    entries = codex.get("accounts", [])
+    if not isinstance(entries, list):
+        sys.stderr.write("codex registry: accounts must be an array\n")
+        return []
+    rows, seen = [], set()
+    for index, entry in enumerate(entries):
+        reason = codex_entry_error(entry)
+        if reason is None and entry['id'] in seen:
+            reason = "duplicate id"
+        if reason:
+            sys.stderr.write(f"codex registry: excluded entry {index + 1}: {reason}\n")
+            continue
+        sid = entry['id']
+        seen.add(sid)
+        rows.append(dict(entry, enabled=(codex.get("enabled") is not False
+                                        and entry.get("enabled") is not False)))
+    return rows
 
 
 def read_snapshot(path):
@@ -241,6 +286,64 @@ def active_slot(slots, snapshot, active_secure):
     if snapshot.get("active") in ids:
         return snapshot["active"]
     return ids[0]
+
+
+def elapsed_pct(resets_epoch, now):
+    """How far (0..100) into the week ending at resets_epoch now is, or None without a reset."""
+    if not resets_epoch:
+        return None
+    return max(0.0, min(100.0, (WEEK_SECONDS - (int(resets_epoch) - now)) / WEEK_SECONDS * 100.0))
+
+
+SOURCE_EXPLICIT = "明示 env"
+SOURCE_NO_DATA = "既定（usage データなし）"
+SOURCE_DERIVED = "自動導出"
+
+
+def _detail(mode, shown, source):
+    return {"mode": mode, "shown": shown, "source": source}
+
+
+def budget_mode_details(slot, now, environ=None):
+    """FABLE_BUDGET_MODE and SHARED_BUDGET_MODE of one slot's effective values, with their source.
+
+    The only place of the formula (openspec dev-workflow-escalation-tripwires "SessionStart で残量
+    モードを自動導出注入"): explicit env first, then no data, then the weekly thresholds. Each
+    mode is {"mode", "shown", "source"}: "mode" is normalized (unknown explicit values read as
+    the safe side, conserve / throttled), "shown" is the explicit value as written.
+    """
+    environ = os.environ if environ is None else environ
+    slot = slot if isinstance(slot, dict) else {}
+    pct, all_pct = slot.get("fable_weekly_pct"), slot.get("weekly_all_pct")
+    fable = (environ.get("FABLE_BUDGET_MODE") or "").strip()
+    if fable:
+        fable = _detail(fable if fable in FABLE_MODES else "conserve", fable, SOURCE_EXPLICIT)
+    elif pct is None:
+        fable = _detail("conserve", "conserve", SOURCE_NO_DATA)
+    elif pct > 90:
+        fable = _detail("exhausted", "exhausted", SOURCE_DERIVED)
+    else:
+        elapsed = elapsed_pct(slot.get("fable_resets_epoch"), now)
+        mode = "abundant" if elapsed is not None and pct <= elapsed else "conserve"
+        fable = _detail(mode, mode, SOURCE_DERIVED)
+    shared = (environ.get("SHARED_BUDGET_MODE") or "").strip()
+    if shared:
+        shared = _detail(shared if shared in SHARED_MODES else "throttled", shared, SOURCE_EXPLICIT)
+    elif all_pct is None:
+        shared = _detail("ok", "ok", SOURCE_NO_DATA)
+    elif all_pct > 90:
+        shared = _detail("depleted", "depleted", SOURCE_DERIVED)
+    else:
+        elapsed = elapsed_pct(slot.get("weekly_resets_epoch"), now)
+        mode = "throttled" if elapsed is not None and all_pct > elapsed else "ok"
+        shared = _detail(mode, mode, SOURCE_DERIVED)
+    return {"fable": fable, "shared": shared}
+
+
+def budget_modes(slot, now, environ=None):
+    """The normalized modes of budget_mode_details: {"fable", "shared"} (codex-develop.py)."""
+    details = budget_mode_details(slot, now, environ)
+    return {"fable": details["fable"]["mode"], "shared": details["shared"]["mode"]}
 
 
 def build_view(accounts_file=None, sessions_dir=None, snapshot_path=None, now=None,

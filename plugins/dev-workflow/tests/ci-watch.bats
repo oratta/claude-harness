@@ -15,6 +15,9 @@ LOST='The self-hosted runner lost communication with the server.'
 TIMED_OUT='The job running on runner mac-1 has exceeded the maximum execution time of 40 minutes.'
 CANCELED='The operation was canceled.'
 
+load lib/develop-docs
+load lib/gate-docs
+
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/ci-watch.sh"
@@ -27,7 +30,7 @@ setup() {
   WORK="$(cd "$(mktemp -d)" && pwd -P)"
   GH_LOG="${WORK}/gh.log"
   STATE_DIR="${WORK}/state"
-  mkdir -p "${WORK}/bin" "${WORK}/view" "${WORK}/ann"
+  mkdir -p "${WORK}/bin" "${WORK}/view" "${WORK}/ann" "${WORK}/runs"
   # gh の偽物: 呼び出しを記録する。pr view は呼ばれた回数 n ごとに view/<n>.json を返し、無ければ
   # 最後に返したものを返す。view/fail があれば非 0 で終わる。check-runs/<job>/annotations には
   # ann/<job>.json（無ければ []）を返す。それ以外の呼び出しは記録だけして 0 で終わる
@@ -42,6 +45,14 @@ if [ "\$1 \$2" = "pr view" ]; then
   cat "${WORK}/view/last.json"
   exit 0
 fi
+if [ "\$1 \$2" = "run list" ]; then
+  [ -e "${WORK}/runs/fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+  n=\$(( \$(cat "${WORK}/runs/count" 2>/dev/null || echo 0) + 1 ))
+  echo "\$n" > "${WORK}/runs/count"
+  [ -e "${WORK}/runs/\${n}.json" ] && cp "${WORK}/runs/\${n}.json" "${WORK}/runs/last.json"
+  cat "${WORK}/runs/last.json" 2>/dev/null || echo '[]'
+  exit 0
+fi
 job="\$(printf '%s' "\$*" | sed -nE 's#.*check-runs/([0-9]+)/annotations.*#\1#p')"
 if [ -n "\$job" ]; then
   cat "${WORK}/ann/\${job}.json" 2>/dev/null || echo '[]'
@@ -53,6 +64,7 @@ EOF
   export DEV_WORKFLOW_PR_STATE_DIR="$STATE_DIR"
   export DEV_WORKFLOW_CI_WATCH_INTERVAL=1
   export DEV_WORKFLOW_CI_WATCH_TIMEOUT=30
+  gate_test_docs
 }
 
 teardown() {
@@ -161,7 +173,7 @@ pr_view_calls() {
   put_view 1 OPEN MERGEABLE "[$(actions_check build SUCCESS 11 77)]" h1
   put_view 2 OPEN MERGEABLE "[$(actions_check build FAILURE 12 78)]" h1
   jq -cn --arg m "$LOST" '[{message: $m}]' > "${WORK}/ann/78.json"
-  DEV_WORKFLOW_CI_WATCH_TIMEOUT=10 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=13 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
   [ "$status" -eq 0 ]
   [ "$(jq -r .result <<<"$output")" = settled ]
   [ "$(jq -r .obs.state <<<"$output")" = ci-fail ]
@@ -173,7 +185,7 @@ pr_view_calls() {
 @test "wait: --until-merged settles on conflict after ready without waiting for the timeout" {  # ready のあとの競合は settled
   put_view 1 OPEN MERGEABLE "[$(actions_check build SUCCESS 11 77)]" h1
   put_view 2 OPEN CONFLICTING "[$(actions_check build SUCCESS 11 77)]" h1
-  DEV_WORKFLOW_CI_WATCH_TIMEOUT=10 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=13 run --separate-stderr "$SCRIPT" wait o/r 5 --until-merged
   [ "$status" -eq 0 ]
   [ "$(jq -r .result <<<"$output")" = settled ]
   [ "$(jq -r .obs.state <<<"$output")" = conflict ]
@@ -263,6 +275,34 @@ pr_view_calls() {
   [ "$(jq -r '.obs.checks[0].cause' <<<"$output")" = job-timeout ]
   [ "$(jq -r .raised "$(state_file)")" = true ]
   [ "$(jq -r .fixes "$(state_file)")" = null ]
+}
+
+@test "next: the same timed-out job after rerun is none and preserves the previous state" {
+  mkdir -p "$STATE_DIR"
+  local previous='{"state":"wait","head":"h1","reran_head":"h1","reran_jobs":["77"]}'
+  echo "$previous" > "$(state_file)"
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77)]" h1
+  jq -cn --arg m "$TIMED_OUT" '[{message: $m}]' > "${WORK}/ann/77.json"
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = none ]
+  [ "$(jq -r .obs.state <<<"$output")" = ci-fail ]
+  [ "$(jq -r .next.state <<<"$output")" = wait ]
+  [ "$(jq -c .next <<<"$output")" = "$previous" ]
+  [ "$(cat "$(state_file)")" = "$previous" ]
+}
+
+@test "next: a different timed-out job after rerun escalates without counting a fix" {
+  mkdir -p "$STATE_DIR"
+  echo '{"state":"wait","head":"h1","reran_head":"h1","reran_jobs":["76"]}' > "$(state_file)"
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77)]" h1
+  jq -cn --arg m "$TIMED_OUT" '[{message: $m}]' > "${WORK}/ann/77.json"
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = escalate ]
+  [ "$(jq -r .next.raised <<<"$output")" = true ]
+  [ "$(jq -r .raised "$(state_file)")" = true ]
+  jq -e 'has("fixes") | not' "$(state_file)"
 }
 
 @test "next: a cancel without the time-limit annotation is fix as before" {  # 上限時間の annotation が無い取り消しは直しに回る
@@ -359,6 +399,13 @@ pr_view_calls() {
   grep -q 'これらの穴を塞ぎ切ることはこの要件の完了条件にしない' "$REF"
 }
 
+@test "reference: next none/rerun-failure judgement has a scope paragraph" {
+  grep -q '守備範囲: この判断（`next.state` が `wait` の `none`' "$REF"
+  grep -qF '`gh run rerun` の終了コードの 2 つ' "$REF"
+  grep -qF 'GitHub の反映遅れで実際は進行中なのに連続 3 回' "$REF"
+  grep -q 'これらの穴を塞ぎ切ることはこの手順の完了条件にしない' "$REF"
+}
+
 @test "reference: ready checks the four merge-blocking labels and until-merged timeout asks for the merge" {
   for l in human-merge needs-human-merge human-only needs-approval; do
     grep -qF -- "\`$l\`" "$REF" || { echo "missing label: $l"; return 1; }
@@ -367,9 +414,24 @@ pr_view_calls() {
   grep -q '`--until-merged` を付けて起動した `wait` なら、マージされなかったとして' "$REF"
 }
 
-@test "reference: none restarts wait only when obs.state is wait" {  # none で起動し直すのは wait のときだけ
-  grep -q '`obs.state` が `wait` のときだけ `wait` を起動し直す' "$REF"
+@test "reference: none restarts wait for pending CI or a stale rerun failure with a caller limit" {
+  local row
+  row="$(grep -F '| `none` |' "$REF")"
+  grep -qF '`obs.state` が `wait` のときは `wait` を起動し直す' <<<"$row"
+  grep -qF '`obs.state` が `ci-fail` でも `next.state`（状態ファイルの `state`）が `wait`' <<<"$row"
+  grep -qF '続けて 3 回この `none` で `wait` を起動し直しても決着しなければ' <<<"$row"
+  grep -qF '呼び出し側' <<<"$row"
+  grep -qF '状態ファイルや `pr-state.sh` の判定は増やさない' <<<"$row"
   grep -q 'それ以外の `none`.*見張りを終え、PR の URL を添えてオーナーに' "$REF"
+}
+
+@test "reference: rerun errors comment and escalate including the epic child stop" {
+  local row
+  row="$(grep -F '| `rerun` |' "$REF")"
+  grep -qF 'やり直しに失敗したら、`wait` を起動し直さず' <<<"$row"
+  grep -qF 'PR にコメントして `needs-approval` を付け' <<<"$row"
+  grep -qF 'オーナーに上げて見張りを終える' <<<"$row"
+  grep -qF 'エピックの子の止まり方も `escalate` と同じ' <<<"$row"
 }
 
 @test "reference: one session per PR via start/end comments, clearing raised, and no re-check after a fix" {
@@ -419,9 +481,97 @@ pr_view_calls() {
   grep -qF '実装者に直しを頼まない' <<<"$row"
 }
 
+@test "reference: escalate points an epic child to the stop record without copying the HEAD rule" {  # エピックの子は停止の記録の正本を指すだけ
+  local row
+  row="$(grep -F '| `escalate` |' "$REF")"
+  [ -n "$row" ]
+  grep -qF 'エピックの子' <<<"$row"
+  grep -qF '`skills/develop/references/epic-child-stop.md` の手順どおり最後の発言の末尾に `止まった理由:` の行を書いて止まる' <<<"$row"
+  ! grep -qF '先頭 7 文字' <<<"$row" || return 1
+  ! grep -qF 'obs.head' <<<"$row" || return 1
+  ! grep -qF 'headRefOid' <<<"$row" || return 1
+}
+
+@test "reference: a non-wait none points an epic child to the stop record without copying the HEAD rule" {  # 同じ HEAD で再び落ちた none でも停止の記録を残す
+  local row
+  row="$(grep -F '| `none` |' "$REF")"
+  [ -n "$row" ]
+  grep -qF 'エピックの子' <<<"$row"
+  grep -qF '`skills/develop/references/epic-child-stop.md` の手順どおり最後の発言の末尾に `止まった理由:` の行を書いて止まる' <<<"$row"
+  ! grep -qF '先頭 7 文字' <<<"$row" || return 1
+  ! grep -qF 'obs.head' <<<"$row" || return 1
+  ! grep -qF 'headRefOid' <<<"$row" || return 1
+}
+
 @test "reference: job-timeout is outside the --unrelated judgement and differs from the wait timeout" {  # --unrelated の対象外・見張りの timeout とは別
   grep -qF '`job-timeout`（ジョブが上限時間で打ち切られた）のチェックはこの判断の対象でない' "$REF"
   grep -qF '`job-timeout` は CI のジョブが自分の上限時間で打ち切られたことで、4 の表の `timeout`（見張りの上限時間内に決着を見られなかった）とは別の出来事' "$REF"
+}
+
+# 節の外に同じ語があっても再開の契約の証拠にはしない。
+resume_section() {
+  sed -n '/^## 9\./,/^## 10\./p' "$REF" | sed '/^## 10\./d'
+}
+
+@test "reference: resume section identifies its own wait notification and excludes TaskStop" {
+  local section word
+  section="$(resume_section)"
+  [ -n "$section" ]
+  for word in stopped killed run_in_background 'ci-watch.sh wait' '--until-merged' \
+              'task id' 'tool-use id' '自分の会話' 'TaskStop' '対象外'; do
+    grep -qF -- "$word" <<<"$section" || { echo "missing: $word"; return 1; }
+  done
+}
+
+@test "reference: resume runs next without asking on the first turn from any input" {
+  local section word
+  section="$(resume_section)"
+  for word in '主やオーナーに' '聞き返さず' '最初のターン' '通知そのもの' '親の返事' '主の入力' \
+              'ci-watch.sh next <owner/repo> <PR番号>' '`--unrelated` なし' '6 の表' '#1084'; do
+    grep -qF -- "$word" <<<"$section" || { echo "missing: $word"; return 1; }
+  done
+}
+
+@test "reference: resume checks all comment pages and ends settled watches" {
+  local section word
+  section="$(resume_section)"
+  for word in 'gh pr view' 'gh api --paginate' '全ページ' '1 行目' '最新の' \
+              'CI 見張り開始:' 'CI 見張り終了:' 'open' '無いときだけ再開' \
+              '終了のコメントがあれば何もしない' 'merged' 'closed' '投稿' '終えた理由' 'マージを報告'; do
+    grep -qF -- "$word" <<<"$section" || { echo "missing: $word"; return 1; }
+  done
+}
+
+@test "reference: resume states the inputs errors and accepted gaps of its decision" {
+  local scope word
+  scope="$(resume_section | sed -n '/^守備範囲:/p')"
+  [ -n "$scope" ]
+  for word in '通知' 'PR の状態' '全ページ' '3 つ' '二重の修正' '数え落とし' '放置' \
+              '別のセッション' '重なる' '消したり書き換えたり' '通知が届かない' '/clear' \
+              '通ることを許す' '完了条件にしない'; do
+    grep -qF -- "$word" <<<"$scope" || { echo "missing: $word"; return 1; }
+  done
+}
+
+@test "reference: resume continues the same watch and section 2 points to section 9" {
+  local section start
+  section="$(resume_section)"
+  grep -qF '2 の開始の判定も開始のコメントもしない' <<<"$section"
+  grep -qF '同じ見張りの続き' <<<"$section"
+  start="$(sed -n '/^## 2\./,/^## 3\./p' "$REF")"
+  grep -q '通知を受けていない別のセッション' <<<"$start"
+  grep -q 'stopped.*killed.*9 に従う.*オーナーの指示を待たない' <<<"$start"
+}
+
+@test "develop skill: resume notification points to section 9 without copying the decision" {
+  local row
+  body="$(develop_procedures)"
+  row="$(grep 'stopped.*killed' <<<"$body")"
+  [ "$(printf '%s\n' "$row" | wc -l | tr -d ' ')" -eq 1 ]
+  grep -qF 'references/ci-watch.md' <<<"$row"
+  grep -qF '全文を必ず Read' <<<"$row"
+  grep -q 'stopped.*killed.*9 に従う' "$REF"
+  ! grep -qE 'CI 見張り終了:|gh pr view|--paginate|ci-watch.sh next' "$DEVELOP" || return 1
 }
 
 # ── pr-review-gate / develop / gate-runner ────────────────
@@ -434,7 +584,7 @@ pr_view_calls() {
   after="$(grep -n '最後の実測確認は次の' "$PASS_STAGE" | head -1 | cut -d: -f1)"
   before="$(grep -n '^## G として動くとき' "$PASS_STAGE" | head -1 | cut -d: -f1)"
   [ -n "$after" ] && [ -n "$before" ]
-  lines="$(grep -n 'run_in_background' "$PASS_STAGE" | cut -d: -f1)"
+  lines="$(grep -n 'op:role-wait.*背景起動' "$PASS_STAGE" | cut -d: -f1)"
   [ -n "$lines" ]
   for l in $lines; do
     [ "$l" -gt "$after" ] && [ "$l" -lt "$before" ] || { echo "line $l out of range ($after, $before)"; return 1; }
@@ -449,13 +599,188 @@ pr_view_calls() {
 }
 
 @test "develop skill: (4) hands passed to the main session's watch and loops fix through W and G" {
-  grep -qF 'references/ci-watch.md' "$DEVELOP"
-  grep -q 'passed → 本体が .*ci-watch.md.*見張りを始める' "$DEVELOP"
-  grep -q '`fix` なら W に直させ' "$DEVELOP"
-  grep -q 'W が push したら.*passed を外したまま.*`wait` → `next` を続け' "$DEVELOP"
-  grep -q '`ready` になってから前提確認と重さ判定の G を新しく起こして.*取り直させ' "$DEVELOP"
+  body="$(develop_procedures)"
+  grep -q 'passed → 本体が .*ci-watch.md.*見張りを始める' <<<"$body"
+  grep -q 'ci-watch\.md.* 全文を必ず Read' <<<"$body"
+  grep -qF 'CI 見張りの fix からの戻し方' <<<"$body"
+  # 手順本体は既存正本へ集約。push 後は passed を外したまま wait/next、ready 後に再ゲート。
+  grep -q 'push したら.*`agent-review:passed` を外したまま.*`wait`' "$REF"
+  grep -q '`wait` → `next` を続け.*`ready` になってからゲートを取り直す' "$REF"
+  grep -qF '通常経路のゲート取り直しは前提確認と重さ判定の新しい G から' <<<"$body"
+
 }
 
 @test "gate-runner: G returns passed without starting the CI watch" {
   grep -q 'G は CI の見張りを始めずに `passed` を return する' "$PASS_STAGE"
+}
+
+# ── Ready 化直後: 同じ HEAD の run が終わるまで ready にしない（#1580）──────────
+
+# gh run list の n 回目の応答を置く: $1=n $2..=run の status（以降の回は最後のものを返す）
+put_runs() {
+  local n="$1"
+  shift
+  jq -cn '[$ARGS.positional[] | {status: .}]' --args "$@" > "${WORK}/runs/${n}.json"
+}
+
+@test "next: only skipped checks and a queued run on the same HEAD is not ready" {  # skipping だけ＋queued の run
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 completed queued
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = none ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+  grep -q '^run list --repo o/r --commit h1 ' "$GH_LOG"
+}
+
+@test "next: only skipped checks and every run completed is ready" {  # 全 run が決着済みなら従来どおり
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 completed completed
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = ready ]
+}
+
+@test "next: a run list failure exits non-zero and leaves the state file unchanged" {  # run 一覧を取れなければ非 0
+  mkdir -p "$STATE_DIR"
+  echo '{"state":"wait","head":"h0"}' > "$(state_file)"
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ "$(cat "$(state_file)")" = '{"state":"wait","head":"h0"}' ]
+}
+
+@test "wait: keeps waiting while a run on the HEAD is queued and settles once it completes" {  # run が終わってから決着
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 queued
+  put_runs 2 in_progress
+  put_runs 3 completed
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .obs.state <<<"$output")" = ready ]
+  [ "$(cat "${WORK}/runs/count")" -eq 3 ]
+}
+
+@test "wait: times out with a wait observation while a run stays queued" {  # queued のままなら timeout
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  put_runs 1 queued
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=2 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}
+
+@test "wait: five consecutive run list failures print error, not ready" {  # run 一覧の連続失敗は error
+  put_view 1 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"result":"error","obs":null}' ]
+}
+
+@test "wait: run list failures that alternate with healthy observations do not add up to error" {  # 断続した失敗は 5 回でも error にならない
+  # 奇数回は run 照会が要る候補（SKIPPED だけ）で一覧の取得に失敗し、偶数回は実行中で照会しない正常な観測
+  local i
+  for i in 1 3 5 7 9 11 13 15 17 19; do
+    put_view "$i" OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" h1
+    put_view "$((i + 1))" OPEN MERGEABLE "[$(actions_check build '' 11 77)]" h1
+  done
+  touch "${WORK}/runs/fail"
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=13 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+}
+
+@test "wait: a run list failure does not replace the last observation reported on timeout" {  # 取れなかった回は最後の観測を潰さない
+  put_view 1 OPEN MERGEABLE "[$(actions_check build '' 11 77)]" hA
+  put_view 2 OPEN MERGEABLE "[$(actions_check test SKIPPED 11 77)]" hB
+  touch "${WORK}/runs/fail"
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=3 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.head <<<"$output")" = hA ]
+}
+
+# ── 同じ HEAD に古い run の行が残っているときは新しい run で判定する（#1595）──────────
+
+# run 11 と 12 が同じ workflow の run である、という gh run list の応答
+put_same_workflow_runs() {
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1},{"status":"completed","databaseId":12,"workflowDatabaseId":1}]' > "${WORK}/runs/1.json"
+}
+
+@test "next: an old cancelled run next to a newer successful run of the same check is ready" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test SUCCESS 12 78)]" h1
+  put_same_workflow_runs
+  run --separate-stderr "$SCRIPT" next o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .act <<<"$output")" = ready ]
+}
+
+@test "wait: an old cancelled run does not settle while the newer run of the same check is running" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  put_view 2 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test SUCCESS 12 78)]" h1
+  put_same_workflow_runs
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = settled ]
+  [ "$(jq -r .obs.state <<<"$output")" = ready ]
+  [ "$(pr_view_calls)" -eq 2 ]
+}
+
+@test "wait: an old failed run does not settle while the newer run of the same check is running" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test FAILURE 11 77),$(actions_check test '' 12 78)]" h1
+  put_same_workflow_runs
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=2 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}
+
+@test "wait: an old cancelled or failed run does not settle while the newer run of the same check is queued" {
+  local c
+  for c in CANCELLED FAILURE; do
+    put_view 1 OPEN MERGEABLE "[$(actions_check test "$c" 11 77),$(actions_check test '' 12 78 | jq -c '.status = "QUEUED"')]" h1
+    put_same_workflow_runs
+    DEV_WORKFLOW_CI_WATCH_TIMEOUT=2 run --separate-stderr "$SCRIPT" wait o/r 5
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .result <<<"$output")" = timeout ]
+    [ "$(jq -r .obs.state <<<"$output")" = wait ]
+  done
+}
+
+@test "next: a run list failure with the same check in two runs does not rerun the old run" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5 --unrelated test
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ ! -e "$(state_file)" ]
+}
+
+@test "wait: a run list failure with the same check in two runs does not settle as ci-fail" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"result":"error","obs":null}' ]
+}
+
+@test "wait: a newer run that appears between the two run lists does not settle" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78)]" h1
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1}]' > "${WORK}/runs/1.json"
+  echo '[{"status":"completed","databaseId":11,"workflowDatabaseId":1},{"status":"queued","databaseId":12,"workflowDatabaseId":1}]' > "${WORK}/runs/2.json"
+  DEV_WORKFLOW_CI_WATCH_TIMEOUT=3 run --separate-stderr "$SCRIPT" wait o/r 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .result <<<"$output")" = timeout ]
+  [ "$(jq -r .obs.state <<<"$output")" = wait ]
+}
+
+@test "next: a run list failure does not rerun the old run when the newer check carries targetUrl" {
+  put_view 1 OPEN MERGEABLE "[$(actions_check test CANCELLED 11 77),$(actions_check test '' 12 78 | jq -c '.targetUrl = .detailsUrl | del(.detailsUrl)')]" h1
+  touch "${WORK}/runs/fail"
+  run --separate-stderr "$SCRIPT" next o/r 5 --unrelated test
+  [ "$status" -ne 0 ]
+  [ ! -e "$(state_file)" ]
 }

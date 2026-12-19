@@ -7,7 +7,7 @@
 # flatmate の scripts/test-pending-pr-merge-wait.sh の (K)(N) から移したケースは、
 # テスト名の先頭に元のケース名を書く（移し方は tasks.md 2.1）。
 #
-# spec: openspec/changes/pr-state-classifier（dev-workflow-pr-state）
+# spec: openspec/specs/dev-workflow-pr-state/spec.md（dev-workflow-pr-state）
 
 LOST='The self-hosted runner lost communication with the server.'
 # ジョブが上限時間（timeout-minutes）で打ち切られたときに GitHub が付ける annotation
@@ -181,6 +181,11 @@ no_gh_called() {
   [ "$(jq -c '[.checks[0].cause, .retry]' <<<"$output")" = '["unrelated",true]' ]
 }
 
+@test "observe: --unrelated with a comma in the name matches the normalized check name" {  # observe: カンマ入りの --unrelated はチェック名と同じ置き換えで一致する
+  run observe_of "$(view MERGEABLE "[$(actions_check 'test (ubuntu, 3.11)' FAILURE 700 5)]" h)" --unrelated 'test (ubuntu, 3.11)'
+  [ "$(jq -c '[.checks[0].cause, .retry]' <<<"$output")" = '["unrelated",true]' ]
+}
+
 @test "observe: --unrelated can be given more than once" {  # observe: --unrelated は複数回指定できる
   run observe_of "$(view MERGEABLE "[$(actions_check e2e FAILURE 700 5),$(actions_check smoke FAILURE 701 6)]" h)" --unrelated e2e --unrelated smoke
   [ "$(jq -c '[.checks[].cause, .retry]' <<<"$output")" = '["unrelated","unrelated",true]' ]
@@ -254,6 +259,28 @@ no_gh_called() {
   [ "$status" -ne 0 ]
 }
 
+@test "observe: a malformed --hints file is rejected with a hints message, not the stdin one" {  # observe: 形の崩れた --hints は stdin のメッセージでなく hints のメッセージで弾く
+  printf '{"annotations_by_job": []}' > "${WORK}/h1.json"
+  printf '[1]' > "${WORK}/h2.json"
+  printf '{}\n{}\n' > "${WORK}/h3.json"
+  printf '{"annotations_by_job":{"77":"x"}}' > "${WORK}/h4.json"
+  for f in h1 h2 h3 h4; do
+    run observe_of "$(view MERGEABLE '[]' h)" --hints "${WORK}/${f}.json"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"pr-state.sh: cannot read --hints file"* ]] || return 1
+    [[ "$output" != *"gh pr view JSON from stdin"* ]] || return 1
+  done
+}
+
+@test "observe: empty-object hints are still accepted" {  # observe: 空のオブジェクトの hints は従来どおり通る
+  printf '{}' > "${WORK}/ok1.json"
+  printf '{"annotations_by_job":{}}' > "${WORK}/ok2.json"
+  run observe_of "$(view MERGEABLE '[]' h)" --hints "${WORK}/ok1.json"
+  [ "$status" -eq 0 ]
+  run observe_of "$(view MERGEABLE '[]' h)" --hints "${WORK}/ok2.json"
+  [ "$status" -eq 0 ]
+}
+
 # ── decide: flatmate (N) から移す ───────────────────────────────
 
 @test "Na1-Na3: conflict is fix and the same state again is none with fixes still 1" {  # Na1〜Na3: コンフリクトは fix、同じ状態の 2 回目は none で fixes は 1 のまま
@@ -300,10 +327,11 @@ no_gh_called() {
 @test "Ne1-Ne2 (runner-lost hint): rerun first, then fix on the same head" {  # Ne1・Ne2（通信切れの手がかりつき）: 1 回目は rerun、同じ HEAD でまた落ちたら fix
   local v
   v="$(view MERGEABLE "[$(actions_check test FAILURE 555 1)]" e1)"
-  jq -cn --arg m "$LOST" '{annotations_by_job: {"1": [$m]}}' > "${WORK}/hints.json"
+  jq -cn --arg m "$LOST" '{annotations_by_job: {"1": [$m], "2": [$m]}}' > "${WORK}/hints.json"
   watch "$v" --hints "${WORK}/hints.json"
   [ "$ACT" = rerun ]
-  watch "$v" --hints "${WORK}/hints.json"
+  # やり直しの結果は新しいジョブ ID で返る
+  watch "$(view MERGEABLE "[$(actions_check test FAILURE 555 2)]" e1)" --hints "${WORK}/hints.json"
   [ "$ACT" = fix ]
   [ "$(jq -r .fixes <<<"$PREV")" = 1 ]
 }
@@ -345,6 +373,24 @@ no_gh_called() {
 
 # ── decide: 足すケース ────────────────────────────────────────
 
+@test "decide: rerun takes priority over escalate when fixes is 2" {  # decide: 修正回数が 2 でも escalate よりやり直しを優先
+  PREV='{"fixes":2}'
+  step "$(obs ci-fail x1 true)"
+  [ "$ACT" = rerun ]
+  [ "$(jq -r .reran_head <<<"$PREV")" = x1 ]
+  [ "$(jq -r .fixes <<<"$PREV")" = 2 ]
+  [ "$(jq '.raised == null or .raised == false' <<<"$PREV")" = true ]
+}
+
+@test "decide: rerun, then wait on the same head, then ci-fail is fix" {  # decide: やり直し後に同じ HEAD で待ってから落ちたら fix
+  step "$(obs ci-fail e1 true)"
+  [ "$ACT" = rerun ]
+  step "$(obs wait e1)"
+  step "$(obs ci-fail e1 true)"
+  [ "$ACT" = fix ]
+  [ "$(jq -r .fixes <<<"$PREV")" = 1 ]
+}
+
 @test "decide: two failures on the same head rerun only once" {  # decide: 同じ HEAD で 2 回落ちてもやり直しは 1 回
   step "$(obs ci-fail e1 true)"
   [ "$ACT" = rerun ]
@@ -384,11 +430,12 @@ no_gh_called() {
 @test "decide: job-timeout reruns once, then escalates on the same head without counting a fix" {  # decide: 打ち切りは 1 回やり直し、使い切った HEAD ではオーナーに上げる
   local v
   v="$(view MERGEABLE "[$(actions_check test CANCELLED 555 1)]" t1)"
-  jq -cn --arg m "$TIMED_OUT" '{annotations_by_job: {"1": [$m]}}' > "${WORK}/hints.json"
+  jq -cn --arg m "$TIMED_OUT" '{annotations_by_job: {"1": [$m], "2": [$m]}}' > "${WORK}/hints.json"
   watch "$v" --hints "${WORK}/hints.json"
   [ "$ACT" = rerun ]
   [ "$(jq -r .reran_head <<<"$PREV")" = t1 ]
-  watch "$v" --hints "${WORK}/hints.json"
+  # やり直しの結果は新しいジョブ ID で返る
+  watch "$(view MERGEABLE "[$(actions_check test CANCELLED 555 2)]" t1)" --hints "${WORK}/hints.json"
   [ "$ACT" = escalate ]
   [ "$(jq -r .raised <<<"$PREV")" = true ]
   [ "$(jq -r 'has("fixes")' <<<"$PREV")" = false ]
@@ -425,9 +472,43 @@ no_gh_called() {
   v="$(view MERGEABLE "[$(actions_check test CANCELLED 555 1)]" t1)"
   watch "$v" --unrelated test
   [ "$ACT" = rerun ]
-  jq -cn --arg m "$TIMED_OUT" '{annotations_by_job: {"1": [$m]}}' > "${WORK}/hints.json"
-  watch "$v" --hints "${WORK}/hints.json"
+  jq -cn --arg m "$TIMED_OUT" '{annotations_by_job: {"2": [$m]}}' > "${WORK}/hints.json"
+  watch "$(view MERGEABLE "[$(actions_check test CANCELLED 555 2)]" t1)" --hints "${WORK}/hints.json"
   [ "$ACT" = escalate ]
+}
+
+@test "decide: right after a rerun, a stale failure with the same job ids is none" {  # decide: やり直した直後に同じジョブ ID の古い失敗を読んでも none
+  watch "$(view MERGEABLE "[$(actions_check test FAILURE 555 1)]" e1)" --unrelated test
+  [ "$ACT" = rerun ]
+  [ "$(jq -c .reran_jobs <<<"$PREV")" = '["1"]' ]
+  local before="$PREV"
+  watch "$(view MERGEABLE "[$(actions_check test FAILURE 555 1)]" e1)" --unrelated test
+  [ "$ACT" = none ]
+  [ "$PREV" = "$before" ]
+  no_gh_called
+}
+
+@test "decide: after a rerun, a failure with a new job id is still fixed" {  # decide: やり直し後に別のジョブ ID で再び落ちたら従来どおり fix
+  watch "$(view MERGEABLE "[$(actions_check test FAILURE 555 1)]" e1)" --unrelated test
+  [ "$ACT" = rerun ]
+  watch "$(view MERGEABLE "[$(actions_check test FAILURE 555 2)]" e1)" --unrelated test
+  [ "$ACT" = fix ]
+  [ "$(jq -r .fixes <<<"$PREV")" = 1 ]
+}
+
+@test "decide: after rerunning two jobs, a failure left on only one of the old job ids is none" {  # decide: 2 件やり直した後に古いジョブ ID 1 件だけ残っても none
+  watch "$(view MERGEABLE "[$(actions_check test FAILURE 555 1),$(actions_check lint FAILURE 556 2)]" e1)" --unrelated test --unrelated lint
+  [ "$ACT" = rerun ]
+  local before="$PREV"
+  watch "$(view MERGEABLE "[$(actions_check lint FAILURE 556 2)]" e1)" --unrelated test --unrelated lint
+  [ "$ACT" = none ]
+  [ "$PREV" = "$before" ]
+}
+
+@test "decide: a non-array reran_jobs is ignored instead of failing" {  # decide: reran_jobs が配列でなくても落ちず従来の判定
+  PREV='{"state":"wait","head":"t1","reran_head":"t1","reran_jobs":"2"}'
+  step "$(obs ci-fail t1 true)"
+  [ "$ACT" = fix ]
 }
 
 @test "decide: a retryable observation without checks still ends in fix on the same head" {  # decide: checks の無い・空の観測は今までどおり fix
@@ -443,6 +524,25 @@ no_gh_called() {
   local acts=''
   for s in conflict wait conflict wait conflict; do
     step "$(obs "$s" h1)"
+    acts="${acts}${ACT} "
+  done
+  [ "$acts" = "fix none none none none " ]
+  [ "$(jq -r .fixes <<<"$PREV")" = 1 ]
+  [ "$(jq -r .state <<<"$PREV")" = conflict ]
+}
+
+@test "observe: UNKNOWN mergeable is wait even with a failed check (#1849)" {  # observe: UNKNOWN は落ちたチェックがあっても wait（#1849）
+  run observe_of "$(view UNKNOWN '[{"name":"test","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/555/job/9"}]' h)"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.state, .retry, .failed, .runs, (.checks | length)]' <<<"$output")" = '["wait",false,["test"],["555"],1]' ]
+}
+
+@test "decide: CONFLICTING and UNKNOWN alternating with a failed check keeps fixes at 1 (#1849)" {  # decide: 落ちたチェックを残したまま UNKNOWN を挟んでも修正回数が進まない（#1849）
+  local acts='' m
+  for m in CONFLICTING UNKNOWN CONFLICTING UNKNOWN CONFLICTING; do
+    run observe_of "$(view "$m" '[{"name":"test","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/555/job/9"}]' h1)"
+    [ "$status" -eq 0 ]
+    step "$output"
     acts="${acts}${ACT} "
   done
   [ "$acts" = "fix none none none none " ]
@@ -526,4 +626,110 @@ no_gh_called() {
   printf '%s' "$v" | "$SCRIPT" annotations o/r > "${WORK}/hints.json"
   run observe_of "$v" --hints "${WORK}/hints.json"
   [ "$(jq -c '[.checks[0].cause, .retry]' <<<"$output")" = '["runner-lost",true]' ]
+}
+
+# ── observe --runs: 同じ HEAD の run が終わるまで ready にしない（#1580）────────
+
+runs_file() {
+  jq -cn '[$ARGS.positional[] | {status: .}]' --args "$@" > "${WORK}/runs.json"
+  printf '%s' "${WORK}/runs.json"
+}
+
+@test "observe --runs: skipped checks with one queued run is wait" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file completed queued)"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .state <<<"$output")" = wait ]
+}
+
+@test "observe --runs: skipped checks with an in_progress run is wait" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file in_progress)"
+  [ "$(jq -r .state <<<"$output")" = wait ]
+}
+
+@test "observe --runs: all runs completed or no runs is ready" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file completed completed)"
+  [ "$(jq -r .state <<<"$output")" = ready ]
+  run observe_of "$(view MERGEABLE '[{"conclusion":"SKIPPED"}]' h)" --runs "$(runs_file)"
+  [ "$(jq -r .state <<<"$output")" = ready ]
+}
+
+@test "observe --runs: ci-fail and conflict do not wait for a queued run" {
+  run observe_of "$(view MERGEABLE '[{"conclusion":"FAILURE"}]' h)" --runs "$(runs_file queued)"
+  [ "$(jq -r .state <<<"$output")" = ci-fail ]
+  run observe_of "$(view CONFLICTING '[]' h)" --runs "$(runs_file queued)"
+  [ "$(jq -r .state <<<"$output")" = conflict ]
+}
+
+@test "observe --runs: an unreadable runs file exits non-zero" {
+  echo 'nope' > "${WORK}/runs.json"
+  run observe_of "$(view MERGEABLE '[]' h)" --runs "${WORK}/runs.json"
+  [ "$status" -ne 0 ]
+}
+
+# ── 同名チェックが複数の run にあるとき、新しい run の結果で判定する（#1595）──────────
+
+# Actions のチェック（conclusion が空なら実行中）: $1=名前 $2=conclusion $3=run $4=job
+wf_check() {
+  jq -cn --arg n "$1" --arg c "$2" --arg u "https://github.com/o/r/actions/runs/$3/job/$4" \
+    '{name: $n, workflowName: "CI", conclusion: $c, detailsUrl: $u,
+      status: (if $c == "" then "IN_PROGRESS" else "COMPLETED" end)}'
+}
+
+# view（MERGEABLE、チェックは $2）を、run と workflow の対応 $1（"run:workflow" の空白区切り）つきで observe する
+observe_runs_of() {
+  jq -cn --arg p "$1" '[$p | split(" ")[] | select(. != "") | split(":")
+    | {status: "completed", databaseId: (.[0] | tonumber), workflowDatabaseId: (.[1] | tonumber)}]' > "${WORK}/runs.json"
+  observe_of "$(view MERGEABLE "$2" h1)" --runs "${WORK}/runs.json"
+}
+
+@test "observe: an old cancelled or failed run is replaced by a newer successful run of the same check" {
+  local c
+  for c in CANCELLED FAILURE; do
+    out="$(observe_runs_of '11:1 12:1' "[$(wf_check test "$c" 11 77),$(wf_check test SUCCESS 12 78)]")"
+    [ "$(jq -r .state <<<"$out")" = ready ]
+    [ "$(jq -c .failed <<<"$out")" = '[]' ]
+  done
+}
+
+@test "observe: an old failure with a newer run of the same check still running is wait" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test CANCELLED 11 77),$(wf_check test '' 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = wait ]
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test '' 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = wait ]
+}
+
+@test "observe: newness is the run ID, not the order of the rows" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test SUCCESS 12 78),$(wf_check test FAILURE 11 77)]")"
+  [ "$(jq -r .state <<<"$out")" = ready ]
+  out="$(observe_runs_of '99:1 100:1' "[$(wf_check test FAILURE 100 77),$(wf_check test SUCCESS 99 78)]")"
+  [ "$(jq -c .runs <<<"$out")" = '["100"]' ]
+}
+
+@test "observe: a newer skipped check does not hide an older failure" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SKIPPED 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: a same-named check of another workflow with the same display name does not hide a failure" {
+  out="$(observe_runs_of '11:1 12:2' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: a check with another name, or one differing only in separators, does not hide a failure" {
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check test FAILURE 11 77),$(wf_check lint SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+  out="$(observe_runs_of '11:1 12:1' "[$(wf_check 'build,linux' FAILURE 11 77),$(wf_check 'build linux' SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: a run whose workflow is unknown is not replaced" {
+  out="$(observe_runs_of '12:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+  out="$(observe_of "$(view MERGEABLE "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 12 78)]" h1)")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
+}
+
+@test "observe: two same-named jobs in the same run are both counted" {
+  out="$(observe_runs_of '11:1' "[$(wf_check test FAILURE 11 77),$(wf_check test SUCCESS 11 78)]")"
+  [ "$(jq -r .state <<<"$out")" = ci-fail ]
 }

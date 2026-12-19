@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: epic-loop-added-children
+context:
+  scaffold_script: fixture.sh

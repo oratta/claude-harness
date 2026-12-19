@@ -7,6 +7,8 @@
 # reference は実行コードではないため、規定の記述が存在することを grep で検証する。
 # テスト名は ASCII のみ。
 
+load lib/develop-docs
+
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
@@ -138,6 +140,12 @@ setup() {
   grep -q 'Build Contract' "$WFEXEC"
 }
 
+@test "workflow-execution does not use escalation tripwire 1 as its entry (#1912)" {
+  ! grep -qE 'トリップワイヤー 1(（規模超過）)?が発火' "$WFEXEC" || return 1
+  ! grep -qF 'トリップワイヤーの発火' "$WFEXEC" || return 1
+  grep -qF '本体がエピック化では足りないと判断した場合' "$WFEXEC"
+}
+
 @test "workflow-execution keeps the verifier posture with thresholds and schema reports" {
   grep -q '100%' "$WFEXEC"
   grep -q '80%' "$WFEXEC"
@@ -157,10 +165,23 @@ setup() {
   ! grep -q 'plan.md' "$WFEXEC" || return 1
 }
 
-@test "tripwires and develop SKILL.md route large work to workflow-execution instead of /lr:e" {
+@test "tripwires mention workflow-execution, and neither tripwires nor develop SKILL.md route to /lr:e" {
   grep -q 'workflow-execution.md' "$TRIPWIRES"
-  grep -q 'workflow-execution.md' "$SKILL"
   ! grep -qF '/lr:' "$TRIPWIRES" || return 1
   ! grep -qF '/lr:' "$SKILL" || return 1
   ! grep -q 'longrun' "$SKILL" || return 1
+}
+
+# #1736: 起動時の本文を分けたときに消えた --executor の扱い
+@test "explicit adapter doc defines --executor: codex alias, required form, unknown refused, not passed to request" {
+  local f="${REFS}/codex-develop-explicit.md"
+  grep -qF '`--executor codex` は後方互換の別名' "$f" || return 1
+  grep -qF 'profile 形式か旧形式のどちらかを必須' "$f" || return 1
+  grep -qF '`codex` 以外の値' "$f" || return 1
+  grep -qF '依頼本文から分離し' "$f" || return 1
+  grep -qF '`request` には渡さない' "$f" || return 1
+}
+
+@test "codex-develop.md sends any --executor value to the explicit rules" {
+  grep -qF '`--executor`・明示入力は [explicit](codex-develop-explicit.md)' "${REFS}/codex-develop.md"
 }

@@ -24,7 +24,7 @@ catalog_version: 1
 | 定期監査 | cron で状態を観点付きで見回る | （予約。現時点で割当なし） |
 | 注入しない | 移譲不能。主に上げるのが正しい | — |
 | 起票・選定時 | issue の起票・着手選定の時点で観点を効かせる | burn-select 論点ゲート・issueify |
-| 設計時 | plan・企画・仕様化の時点で観点を効かせる | `/opsx:explore` の壁打ち・opsx proposal（develop の W） |
+| 設計時 | plan・企画・仕様化の時点で観点を効かせる | （予約。現時点で割当なし） |
 
 ## 14観点の注入マップ
 
@@ -35,7 +35,7 @@ catalog_version: 1
 | 法的・規制 | PR 時レンズ＋アクション直前ゲート | レビューレンズ（コード上の規約違反: API 使用法・レート・データ保持。#125）＋直前ゲート（成果物上の違反。#126） | `policies/regulation.md`（必要な業種のみ） |
 | 財務・コスト | 論点相談＋アクション直前ゲート | 観点スペシャリスト（#127）＋課金操作の直前ゲート（#126）。rate-guard は使用量側の部分実装 | `policies/budget.md` |
 | 信用・レピュテーション | アクション直前ゲート | sns-safety-reviewer（SNS 投稿のみ実装済み）。公開ページ・対外連絡への拡大は #126 | `policies/brand.md` |
-| 情報セキュリティ・プライバシー | 常時 | secret-guard hook（user レベル PreToolUse。transcript へのシークレット露出検査のみの部分実装・fail-open）。個人情報の移動・外部送信・保持は未配線（#126 の設計論点に含める） | — |
+| 情報セキュリティ・プライバシー | 常時 | secret-guard hook（`plugins/capability-registry/` の PreToolUse。transcript へのシークレット露出検査のみの部分実装・fail-open）。個人情報の移動・外部送信・保持は未配線（#126 の設計論点に含める） | — |
 | 資産・回復可能性 | 常時＋PR 時レンズ | destructive-git-guard rule＋auto-merge の SACRED 判定＋レビューでの聖域接触確認（脅威モデルの明文化は #119） | 聖域リスト（正本は auto-merge workflow の SACRED 定義） |
 | 報告の正確性 | 常時 | 報告系 rules＋pr-review-gate の証拠必須（exit code・実測） | — |
 | 事業方向性・戦略整合 | 毎ターンの配役判定 | casting 5手順。フェーズ宣言文の整備後の注入先は設計時 | `policies/phase.md`（既存 PHASE.md がある repo は stub 参照） |
@@ -43,11 +43,11 @@ catalog_version: 1
 | 開発スピード・機会損失 | 注入しない | —（担い手・移譲方針は catalog.md） | — |
 | 運用工数・維持 | PR 時レンズ | 維持コスト観点のレビューレンズ（#125） | `policies/maintenance.md` |
 | 技術設計・品質 | PR 時レンズ | pr-review-gate 本体 | テックスタック方針（repo の CLAUDE.md / docs） |
-| ユーザー価値・市場 | 設計時 | `/opsx:explore` の壁打ちと proposal 作成時のリサーチ（develop の W が担う） | — |
+| ユーザー価値・市場 | 設計時 | （予約。現時点で割当なし） | — |
 | 美意識・ブランド感覚 | 注入しない | —（担い手・移譲方針は catalog.md） | — |
 | 感情的受容度 | 注入しない | —（担い手・移譲方針は catalog.md） | — |
 
-定期監査はどの観点にも割り当てていない（候補: 財務・コストの使用量見回り、運用工数・維持の棚卸し。実運用の必要が出た時点で割当と実装 issue を起こす）。
+定期監査はどの観点にも割り当てていない（候補: 財務・コストの使用量見回り、運用工数・維持の棚卸し。実運用の必要が出た時点で割当と実装 issue を起こす）。設計時も同じで、実在する注入先が無いため予約にしている（develop は上流の壁打ちを呼ばず、W の仕様作成の手順書にも観点を注入する記述が無い）。注入先を決めて配線するときは、W の手順書にその記述を足してから、表の予約を実在パスに書き換える。
 
 論点相談は、エージェント移譲済みの**全観点に共通の受け皿**でもある。表の行に書くのは各観点に特化したチェックポイントだけで、行に論点相談が無い観点（例: 法的・規制）でも、チェックポイント外でメインが主に上げたくなった論点は、論点相談で該当スペシャリストに相談する。発火はこの「エスカレーション直前」に限る（移譲済み観点の全論点を無条件で相談に回すゲートではない）。担い手が主の観点が1つでも絡む論点は相談・仲裁に入らず主へ上げる（catalog.md の担い手判定が常に先）。相談済み論点を再相談しない終端条件は #127 で定める。
 
@@ -71,17 +71,17 @@ catalog_version: 1
 | 配線 | タイミング | 実在場所 |
 |---|---|---|
 | 返信前チェック5手順 | 毎ターンの配役判定 | `rules/perspective-casting.md` |
-| secret-guard hook | 常時 | user レベル hooks（`~/.claude/settings.json` の PreToolUse → `~/.claude/hooks/secret-guard.py`）。Bash/Read 系の transcript 露出検査のみの部分実装（fail-open） |
+| secret-guard hook | 常時 | capability-registry プラグインの hook（`plugins/capability-registry/hooks/hooks.json` の PreToolUse → `plugins/capability-registry/scripts/secret-guard.sh`）。Bash/Read 系の transcript 露出検査のみの部分実装（fail-open） |
 | destructive-git-guard | 常時 | `rules/destructive-git-guard.md` |
 | 聖域（SACRED）判定 | 常時（マージ時に機械判定） | `.github/workflows/auto-merge.yml` の SACRED 定義（テンプレ正本: `plugins/dev-workflow/templates/auto-merge/`） |
 | 報告系規約 | 常時 | `rules/`＋pr-review-gate の証拠必須手順 |
 | レビューゲート | PR 時レンズ | `plugins/dev-workflow/skills/pr-review-gate/SKILL.md` |
 | SNS 投稿前ゲート | アクション直前ゲート | SNS 運用のプラグインの投稿前レビュー agent（導入先にあれば） |
 | 起票・選定の論点ゲート | 起票・選定時 | 導入先の選定スクリプト（burn-select など。導入先にあれば） |
-| plan 時リサーチ | 設計時 | `/opsx:explore`・opsx proposal 作成時のリサーチ（develop の W） |
 
 ## 未実装の配線（実装 issue）
 
+- 設計時の注入（plan・企画・仕様化の時点で観点を効かせる。注入先は未定。決まったら W の仕様作成の手順書に配線を書く）: 実装 issue 未起票
 - PR 時レンズの汎用化（repo 固有の方針文書をレビューレンズとして自動注入）: oratta/claude-harness#125
 - アクション直前ゲートの汎用化（外に出る・不可逆・課金の直前に観点付きサブエージェント確認）: oratta/claude-harness#126
 - 論点相談・仲裁プロトコル（観点スペシャリスト・人格規約・仲裁エージェント・事後報告）: oratta/claude-harness#127

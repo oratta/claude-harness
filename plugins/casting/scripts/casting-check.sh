@@ -192,15 +192,16 @@ strip_html_comments() {
   local line rest in_comment=0
   local in_fence=0 fence_char='' fence_len=0 fence_run
   local fence_open_re='^[ ]{0,3}(`{3,}|~{3,})'
+  local fence_trail_re=$'[ \t]*'
   : > "$out"
   while IFS= read -r line || [ -n "$line" ]; do
     if [ "$in_fence" -eq 1 ]; then
       # 閉じフェンス行の末尾に許すのは CommonMark 同様スペースとタブのみ（#307）。
       # [[:space:]] は POSIX ロケールでもフォームフィード・垂直タブ・キャリッジ
-      # リターンを含むため使わない。[[:blank:]] はスペースとタブだけを指す
-      # （bracket expression 内では \t がエスケープとして働かないので `[ \t]` とは
-      #  書けない。`[[:blank:]]` が `[ \t]*` 相当の正しい書き方）。
-      if [[ "$line" =~ ^[\ ]{0,3}(${fence_char}{3,})[[:blank:]]*$ ]] \
+      # リターンを含むため使わない。[[:blank:]] もロケール依存の文字クラスで、
+      # ロケール次第で全角スペース等まで含みうる（#383）ので、スペースとタブを
+      # 変数に入れて明示する（bracket expression 内では \t が効かないため変数展開を使う）。
+      if [[ "$line" =~ ^[\ ]{0,3}(${fence_char}{3,})${fence_trail_re}$ ]] \
         && [ "${#BASH_REMATCH[1]}" -ge "$fence_len" ]; then
         in_fence=0
       fi
@@ -272,9 +273,14 @@ pipe_count() {
 # front_matter <file> — front matter 本体（--- と --- の間）を出力する。
 # 1行目が --- でない・閉じの --- が無いファイルは front matter 無しとして何も出力しない
 front_matter() {
-  head -1 "$1" | LC_ALL=C grep -qx -- '---' || return 0
-  tail -n +2 "$1" | LC_ALL=C grep -qx -- '---' || return 0
-  sed -n '2,/^---$/p' "$1" | sed '$d'
+  # パイプにしない: 読み手が先に終わると書き手が SIGPIPE を受け、pipefail 下で失敗になる。
+  # ファイルはリダイレクトで渡す（引数で渡すと a=b の形のパスを awk が代入として読む）
+  LC_ALL=C awk '
+    NR == 1 { if ($0 != "---") exit; next }
+    $0 == "---" { closed = 1; exit }
+    { body = body $0 "\n" }
+    END { if (closed) printf "%s", body }
+  ' < "$1" || return 0
 }
 
 # field_value <label> <front-matter-text> — "label: value" 行から value を取り出す。

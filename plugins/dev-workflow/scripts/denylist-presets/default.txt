@@ -1,0 +1,14 @@
+# エピックの禁止の一覧のプリセット。1 行 1 項目で <項目 ID>（中身は plugins/casting/catalog/prohibitions.md）。# で始まる行は読まない。
+# default: 主が目の前にいる日（禁止事項の 7 項目にエピックの 5 項目を足したもの）。エピック開始時の既定
+production
+money
+external
+irreversible
+owner-only
+sanctuary
+grant
+pr-risk
+pr-merge
+review-narrow
+policy
+add-child

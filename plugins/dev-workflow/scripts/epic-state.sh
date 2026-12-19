@@ -4,7 +4,9 @@
 # 記録は ${EPIC_STATE_ROOT:-$HOME/.claude/epic-state}/<エピックの owner>.<repo>-<エピック番号>/<子の owner>.<repo>-<子の番号>.json
 # に子ごと 1 ファイル。項目は schema(1)・epic・child・repo・number・launcher・parent_worktree・worktree・branch・
 # base・session・launch_failed・status(running|waiting|done)・stop(""|stopped|stopped-seen|resumed)・
-# created_at・updated_at。親の wait --watch-done が完了を推定したときだけ done_inferred_at・
+# created_at・updated_at。親の wait が止まりとして受けた発言を stop_uuid・stop_at に書く（任意。無い記録は空として読む）。
+# 親の wait が止まった子への声かけを判定したときは、その結果を keepalive（`<UTC の時刻> <結果>`。任意）に書く。
+# 親の wait --watch-done が完了を推定したときだけ done_inferred_at・
 # done_inferred_last_activity を足す（schema は 1 のまま）。知らない項目は残す。書き込みは同じディレクトリの一時ファイルから mv で置き換え、
 # 読んで書き換えるときは <記録>.lock を mkdir して排他する。残ったロックは消さない。
 # このファイルは起動部品の名前を書かない（起動部品のコマンドを呼ぶのは epic-dispatch.sh だけ）。
@@ -85,7 +87,11 @@ ES_VALID='type == "object" and .schema == 1
   and ((.stop | type) == "string") and (.stop == "" or .stop == "stopped" or .stop == "stopped-seen" or .stop == "resumed")
   and ((.epic | type) == "string") and ((.child | type) == "string") and ((.repo | type) == "string")
   and ((.launcher | type) == "string") and (.launcher == "orca" or .launcher == "tmux")
-  and ((.number | type) == "number") and ((.parent_worktree | type) == "string") and ((.worktree | type) == "string")'
+  and ((.number | type) == "number") and ((.parent_worktree | type) == "string") and ((.worktree | type) == "string")
+  and ((has("child_cli") | not) or (.child_cli == "claude" or .child_cli == "codex"))
+  and ((has("stop_uuid") | not) or (.stop_uuid | type) == "string")
+  and ((has("stop_at") | not) or (.stop_at | type) == "string")
+  and ((has("keepalive") | not) or (.keepalive | type) == "string")'
 
 # 記録を読んで 1 行の JSON で出す。読めない記録（JSON でない・schema が 1 でない・表に無い値・必須の項目が無い）は 1
 es_read() {
@@ -143,14 +149,14 @@ es_modify() {
 }
 
 # 新しい記録の JSON を組み立てる（<epic の repo> <epic 番号> <子の repo> <子の番号> <launcher> <親のパス>
-# <子のパス> <branch> <base> <status> <stop>）
+# <子のパス> <branch> <base> <status> <stop> [<child CLI>]）
 es_new_record() {
   local now; now="$(es_now)"
   jq -cn --arg er "$1" --arg e "$2" --arg cr "$3" --arg n "$4" --arg l "$5" --arg pw "$6" --arg w "$7" \
-    --arg b "$8" --arg base "$9" --arg st "${10}" --arg sp "${11}" --arg now "$now" \
+    --arg b "$8" --arg base "$9" --arg st "${10}" --arg sp "${11}" --arg cli "${12-}" --arg now "$now" \
     '{schema: 1, epic: "\($er)#\($e)", child: "\($cr)#\($n)", repo: $cr, number: ($n | tonumber), launcher: $l,
       parent_worktree: $pw, worktree: $w, branch: $b, base: $base, session: "", launch_failed: "",
-      status: $st, stop: $sp, created_at: $now, updated_at: $now}'
+      status: $st, stop: $sp, created_at: $now, updated_at: $now} | if $cli == "" then . else .child_cli = $cli end'
 }
 
 # 今のワークツリー（<パス>）を worktree に持つ読める記録のパスを、全エピックのディレクトリから 1 行ずつ出す。
@@ -223,3 +229,6 @@ es_pick() {
 
 # 記録の項目を 1 つ出す（<パス> <項目>）。読めなければ空
 es_get() { es_read "$1" 2>/dev/null | jq -r --arg k "$2" '.[$k] // empty | tostring' 2>/dev/null; }
+
+# CLI 欄の無い旧記録では従来の Claude を使う。
+es_child_cli() { es_read "$1" | jq -r '.child_cli // "claude"'; }

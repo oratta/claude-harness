@@ -2,7 +2,7 @@
 #
 # statusline-prompt-cache:
 #   statusline.sh の 2 行目に出すプロンプトキャッシュの区画（Cache <N>% と miss:<原因>）の契約。
-#   仕様: openspec/changes/statusline-prompt-cache-segment/specs/
+#   仕様: openspec/specs/statusline-prompt-cache-segment/
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -87,6 +87,24 @@ withcause() {
 @test "cache: comes first when Context is absent" {  # Context が無ければ先頭に出る
   l="$(mk '{"hit_ratio":0.82}' 0 | bash "$SL" | strip_ansi | sed -n 2p)"
   [[ "$l" == "Cache 82%"* ]] || return 1
+}
+
+# $1=context_window の部分 JSON（先頭のカンマ込み。空なら入れない） → 会話ログつきの入力の ANSI を除いた 2 行目
+line2_with_transcript() {
+  printf '{"type":"assistant","isSidechain":false,"message":{"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":250000,"output_tokens":5}}}\n' > "$WORK/t.jsonl"
+  printf '{"workspace":{"current_dir":"%s"},"model":{"display_name":"Opus 5"},"transcript_path":"%s/t.jsonl"%s,"prompt_cache":{"hit_ratio":0.82}}' "$WORK" "$WORK" "$1" \
+    | env -u STATUSLINE_RESTART_BREAKEVEN -u STATUSLINE_RESTART_LINE_TOKENS -u STATUSLINE_RESTART_LINE_EXPIRED_TOKENS STATUSLINE_SESSION_COST=0 bash "$SL" | strip_ansi | sed -n 2p
+}
+
+@test "cache: follows the cost limit line when it is shown" {  # cost limit の線が出るときは、そのうしろに並ぶ
+  l="$(line2_with_transcript ',"context_window":{"remaining_percentage":20}')"
+  [ "$l" = 'Context 20%（cost limit 36%）  │  Cache 82%' ]
+}
+
+@test "cache: comes first without Context even if a transcript is given" {  # 会話ログがあっても Context が無ければ先頭
+  l="$(line2_with_transcript '')"
+  [[ "$l" == "Cache 82%"* ]] || return 1
+  [[ "$l" != *"cost limit"* ]] || return 1
 }
 
 @test "cache: color does not depend on the value" {  # 値が違っても色は同じ

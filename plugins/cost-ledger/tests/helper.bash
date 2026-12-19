@@ -5,7 +5,11 @@
 # CLAUDE_CONFIG_DIR を一時ディレクトリに向けて合成ログだけを読ませる。実環境の
 # ~/.claude は一切読まない。
 
+source "$(dirname "${BASH_SOURCE[0]}")/../../../tests/lib/git-isolate.bash"
+
 cl_setup() {
+  # テストが作る git リポジトリに、実行者の署名の強制と hook を持ち込まない（#147）
+  git_isolate_config
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "$PLUGIN_DIR/../.." && pwd)"
   CL="$PLUGIN_DIR/scripts/cost_ledger.py"
@@ -129,4 +133,9 @@ print(json.dumps({
                                              "ephemeral_1h_input_tokens": 0}}}},
     ensure_ascii=False))
 PY
+}
+
+# cl_row と同じ形で、モデルが料金表に無い claude-nope-9 の行を組み立てる（未知モデルの検査用）
+cl_row_unknown() {  # 引数は cl_row と同じ
+  cl_row "$@" | sed 's/claude-haiku-4-5/claude-nope-9/'
 }
