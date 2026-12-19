@@ -2,7 +2,7 @@
 
 一時書き込みレビュー・V・引き継ぎ判定・論点なし確認を処理するときに読む。
 
-- 一時書き込みが必要な関連テスト（bats、`mktemp` を使う bash、`TMPDIR` / `BATS_TMPDIR`、pytest 等）も通常の PR レビューで自己再実行する。`request --phase review --request-kind temp-write-review` は互換入力で、通常 review と同じ role/executor/model/effort/account を解決する。開始時の指定を保持し、Claude 固定へ切り替えない。Codex の review / impl-review は砂場なしで親の一時領域を使い、対象編集・commit/push/GitHub 投稿は禁止する。自己再実行不能は理由付きの未完了として返し、CI/W の結果では代用しない。
+- 一時書き込みが必要な関連テスト（bats、`mktemp` を使う bash、`TMPDIR` / `BATS_TMPDIR`、pytest 等）も通常の PR レビューで自己再実行する。`request --phase review --request-kind temp-write-review` は互換入力で、通常 review と同じ role/executor/model/effort/account を解決する。開始時の指定を保持し、Claude 固定へ切り替えない。Codex の review / impl-review は砂場なしで親の一時領域を使い、対象編集・commit/push/GitHub 投稿は禁止する。自己再実行不能は理由付きの未完了として返し、CI/W の結果では代用しない。返ってきたら切り替えるかどうかを `references/review-switch-claude.md` の条件表で決める。
 - 残る 3 例外は V の `--phase implement --request-kind visual-check` と、判定の `--phase decider --request-kind carryover-judge` / `--request-kind no-point-check`。開始時の指定を保持して request を通し、`status: blocked` / `launchable: false`（exit 2）なら起こさず、dispatch に phase・request_kind・role・理由（error）・selection と構成/hash を記録する。Claude 不使用の構成では、V はその構成の implement の entry の Codex で、判定役の 2 つは decider の entry の Codex（読み取り専用の判定役）で起こす（Claude を使う構成では Claude で起こす）。未実行を合格にしない。
 
 V が起動不可（claude が使えない Claude の構成、上限で止まった V の回し直し先が無いとき）なら本体は「実行不能」と request の error を (3b) の W に渡す。画面証拠を作らず既存の動作確認の保留へ進む。

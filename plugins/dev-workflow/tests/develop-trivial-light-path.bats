@@ -104,6 +104,33 @@ light_ci_worker() {
     printf '%s\n' "$unrelated" | grep -qF "$phrase"
   done
 }
+# #1602: 複数のチェックが同時に落ちたときの返し方。全件無関係と、関係ありとの混在。
+@test "ci fix: all real failures unrelated returns every check name" {
+  unrelated="$(light_ci_worker | grep '差分と無関係と判断できた場合')"
+  for phrase in '`cause` が `real` の落ちたチェックのすべてが' '2 条件を満たし' '判断できた場合だけ' '該当するすべてのチェック名と根拠を本体へ返す' '返されたチェック名ごとに `--unrelated` を並べ'; do
+    printf '%s\n' "$unrelated" | grep -qF "$phrase"
+  done
+  step="$(sed -n '/^## 7\. 直し方/,/^## 8\./p' "$PLUGIN_DIR/references/ci-watch.md" | grep '^2\.')"
+  for phrase in '`cause` が `real` の落ちたチェックのすべてを' '判断したときだけ' '該当するチェック名をすべて呼び出し側へ返し' '返されたチェック名ごとに `--unrelated` を並べ'; do
+    printf '%s\n' "$step" | grep -qF "$phrase"
+  done
+}
+@test "ci fix: one related or undecidable failure among unrelated ones takes the normal return" {
+  normal="$(light_ci_worker | grep '実装前に同じ記録先')"
+  for phrase in '関係がある、または無関係と判断できない' 'チェックが 1 つでもあれば' 'ほかのチェックが無関係でも無関係返却をせず' '仕様化判断を投稿し直す'; do
+    printf '%s\n' "$normal" | grep -qF "$phrase"
+  done
+  step="$(sed -n '/^## 7\. 直し方/,/^## 8\./p' "$PLUGIN_DIR/references/ci-watch.md" | grep '^2\.')"
+  for phrase in 'チェックが 1 つでもあれば' 'ほかのチェックが無関係でも返さずに修正へ進む'; do
+    printf '%s\n' "$step" | grep -qF "$phrase"
+  done
+}
+@test "ci fix: main specs and callers state the all-checks condition" {
+  for f in openspec/specs/dev-workflow-develop/spec.md openspec/specs/dev-workflow-ci-watch/spec.md plugins/dev-workflow/commands/ci-watch.md plugins/dev-workflow/skills/develop/references/roles/worker/spec.md; do
+    grep -qF '`cause` が `real` の落ちたチェックの' "$BATS_TEST_DIRNAME/../../../$f"
+  done
+  grep -qF '0 件のとき' "$PLUGIN_DIR/references/ci-watch.md"
+}
 @test "ci fix: spec entry exits unrelated branch before general decision recording" {
   spec="$PLUGIN_DIR/skills/develop/references/roles/worker/spec.md"
   entry="$(sed '/^## 仕様化判断（opsx /,$d' "$spec")"
@@ -449,7 +476,7 @@ printf 'SELECTED=%s\n' \"\$DEC\""
 @test "ci handover entry: unrelated completion renews permission before next without push" {
   section="$(ci_handover | LC_ALL=C awk '/^### /{exit} {print}')"
   printf '%s\n' "$section" | grep '修正後の待ちへ戻る前' | grep '今回の W' | grep '無関係' | grep 'push せず工程完了' | grep -qF 'next --unrelated'
-  printf '%s\n' "$section" | grep 'next --unrelated' | grep '前' | grep '今回の工程完了' | grep -qF '新しい手渡し可'
+  printf '%s\n' "$section" | grep 'next --unrelated' | grep -qF 'next の前に今回の工程完了を根拠とする新しい手渡し可'
 }
 
 @test "loop: a change outside the 3 criteria without a record gets a Draft PR from main and never resumes a missing W" {

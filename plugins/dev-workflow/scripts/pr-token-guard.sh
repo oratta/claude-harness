@@ -12,7 +12,7 @@
 #   - 無ければ repo は `gh repo view --json nameWithOwner --jq .nameWithOwner`、集計は description の全番号、
 #     上限は `(#N)` の N、番号が 1 つならその番号、括弧なしで 2 つ以上なら上限のコメントのある番号の最新値の最小
 #   - 上限は読み先の記録先の、投稿者が OWNER・MEMBER・COLLABORATOR の最新の `PR トークン上限: <値>` を --cap で渡す
-#     （epic-cap-raise.sh と同じ絞り方）。無ければ --cap を省く
+#     （投稿者で絞る）。無ければ --cap を省く
 #     （pr-token-budget.sh が DEV_WORKFLOW_PR_TOKEN_CAP → モデル別の既定の順で解決する）
 #   - pr-token-measure.sh が exit 2 → この hook も exit 2（stderr の理由が本体に返り、起動・再開が止まる）
 #   - 入力ファイルの numbers に record が無ければ record を足して測る。repo が owner/name の形でなければ測れない扱い

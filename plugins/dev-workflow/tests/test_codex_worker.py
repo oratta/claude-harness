@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from git_isolate import setUpModule  # noqa: E402,F401
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/codex-worker.py'
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEVELOP = SCRIPT.parent / 'codex-develop.py'
 spec = importlib.util.spec_from_file_location('codex_worker', SCRIPT)
 worker_module = importlib.util.module_from_spec(spec)
@@ -581,6 +582,41 @@ class ForegroundTest(unittest.TestCase):
                 self.assertEqual(result['status'], 'failed')
                 self.assertEqual(result['error_kind'], 'turn_failed: ' + ' '.join(message.splitlines())[:200])
 
+    def assert_failed_turn_kinds(self, cases):
+        for job, turn_error, notified, expected in cases:
+            with self.subTest(job=job):
+                self.config(job, completed_turn={'status': 'failed', 'error': turn_error},
+                            errors=[{'error': error} for error in notified])
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['status'], 'failed')
+                self.assertEqual(result['error_kind'], expected)
+
+    def test_failed_turn_tolerates_non_dict_error_values(self):
+        self.assert_failed_turn_kinds((
+            ('notification-string', None, ['boom'], 'turn_failed'),
+            ('notification-list', None, [['boom']], 'turn_failed'),
+            ('turn-error-string', 'boom', [], 'turn_failed'),
+            ('turn-error-list', ['boom'], [], 'turn_failed'),
+            ('turn-error-string-with-notification', 'boom', [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('later-notification-string', None, [{'message': 'earlier'}, 'boom'], 'turn_failed: earlier'),
+        ))
+
+    def test_failed_turn_keeps_notification_message_when_later_values_have_none(self):
+        self.assert_failed_turn_kinds((
+            ('turn-error-without-message', {'codexErrorInfo': 'other'}, [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('turn-error-non-string-message', {'message': 7}, [{'message': 'earlier'}], 'turn_failed: earlier'),
+            ('later-notification-without-message', None, [{'message': 'earlier'}, {}], 'turn_failed: earlier'),
+            ('later-notification-newline-only', None, [{'message': 'earlier'}, {'message': '\n\n'}], 'turn_failed: earlier'),
+        ))
+
+    def test_failed_turn_blank_message_leaves_no_trailing_space(self):
+        self.assert_failed_turn_kinds((
+            ('turn-error-newlines', {'message': '\n\n'}, [], 'turn_failed'),
+            ('notification-newlines', None, [{'message': '\r\n\n'}], 'turn_failed'),
+            ('message-trailing-newlines', {'message': 'boom\n\n'}, [], 'turn_failed: boom'),
+            ('message-space-at-bound', {'message': 'a' * 199 + ' b'}, [], 'turn_failed: ' + 'a' * 199),
+        ))
+
     def test_multiple_finals_are_not_review_evidence(self):
         self.config(items=[{'type':'agentMessage','phase':'final_answer','text':'仕様レビュー: APPROVE'},
                            {'type':'agentMessage','phase':'final_answer','text':'仕様レビュー: REQUEST_CHANGES'}])
@@ -809,6 +845,33 @@ class ForegroundTest(unittest.TestCase):
                 else:
                     agents.write_text(text)
                 job = 'missing'+str(i)
+                result = self.run_cli(job, code=2)
+                self.assertEqual(result['error_kind'], 'shared_instructions_sync_required')
+                self.assertEqual(self.calls(job), [])
+
+    def real_block(self):
+        # The block the harness really distributes, not a hand-written stand-in.
+        spec = importlib.util.spec_from_file_location(
+            'shared_generator', REPO_ROOT/'scripts/codex-shared-instructions.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.generate(REPO_ROOT)
+
+    def test_real_generated_block_is_accepted_and_one_sided_marker_change_rejected(self):
+        block = self.real_block()
+        (self.home/'AGENTS.md').write_bytes(block+'区画外の一時指示\n'.encode())
+        result = self.run_cli('real')
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(self.calls('real')[0]['runtimeAgents'], block.decode())
+        begin, end = block.split(b'\n', 1)[0], b'<!-- END claude-harness shared instructions -->'
+        self.assertTrue(block.rstrip(b'\n').endswith(end))
+        for i, (old, new) in enumerate(((begin, b'<!-- BEGIN claude-harness shared instruction -->'),
+                                        (end, b'<!-- END claude-harness shared instruction -->'))):
+            with self.subTest(changed=old):
+                broken = block.replace(old, new)
+                self.assertNotEqual(broken, block)
+                (self.home/'AGENTS.md').write_bytes(broken)
+                job = 'oneside'+str(i)
                 result = self.run_cli(job, code=2)
                 self.assertEqual(result['error_kind'], 'shared_instructions_sync_required')
                 self.assertEqual(self.calls(job), [])

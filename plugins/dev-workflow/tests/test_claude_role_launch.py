@@ -1,5 +1,7 @@
 """Black-box contracts. Never launches an installed Claude executable."""
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -358,8 +360,10 @@ class LiveLifecycleTests(unittest.TestCase):
     def test_lifecycle_rejects_missing_child_or_wrong_limit_reason(self):
         rows = [{'route':route,'exit_code':0 if route=='normal' else 2,
                  'background_started':True,'outside_control_alive':True,
-                 'result':{'cleanup':{'ok':True},'termination_reason':
-                           'max_turns' if route=='max-turns' else 'normal'}}
+                 'background_alive_after':False,'background_observed':True,
+                 'result':{'cleanup':{'ok':True},'cli_exit_code':-9 if route=='cli-kill' else 0,
+                           'termination_reason':{'max-turns':'max_turns','INT':'signal',
+                                                 'TERM':'signal','cli-kill':'cli_error'}.get(route,'normal')}}
                 for route in ('normal','max-turns','cli-kill','INT','TERM')]
         self.assertTrue(self.live.lifecycle_passed(rows))
         rows[0]['background_started'] = False
@@ -367,6 +371,223 @@ class LiveLifecycleTests(unittest.TestCase):
         rows[0]['background_started'] = True
         rows[1]['result']['termination_reason'] = 'timeout'
         self.assertFalse(self.live.lifecycle_passed(rows))
+        rows[1]['result']['termination_reason'] = 'max_turns'
+        for row in rows:
+            with self.subTest(route=row['route']):
+                reason = row['result']['termination_reason']
+                row['result']['termination_reason'] = 'timeout'
+                self.assertFalse(self.live.lifecycle_passed(rows))
+                row['result']['termination_reason'] = reason
+                self.assertTrue(self.live.lifecycle_passed(rows))
+
+
+FAKE_LAUNCHER = r"""#!/usr/bin/env python3
+# Fake claude-role-launch.py for the live-check verdicts. Never invokes Claude.
+import json,os,signal,subprocess,sys,time
+from pathlib import Path
+a = sys.argv[1:]
+def opt(k): return a[a.index(k)+1]
+mode = os.environ['FAKE_LIVE']
+root = Path(opt('--session-records')).parent
+log = root/'transcript.jsonl'
+sid = 'session-1'
+def emit(code, **kw):
+    out = dict(session_id=sid, transcript_path=str(log), cleanup={'ok': True}, cli_exit_code=0,
+               termination_reason='normal')
+    out.update(kw)
+    print(json.dumps(out), flush=True)
+    sys.exit(code)
+def bash(command, content, error):
+    log.write_text('\n'.join(json.dumps(r) for r in [
+        {'type':'assistant','message':{'content':[{'type':'tool_use','id':'t1','name':'Bash','input':{'command':command}}]}},
+        {'type':'user','message':{'content':[{'type':'tool_result','tool_use_id':'t1','content':content,'is_error':error}]}},
+    ])+'\n')
+if mode.startswith('resume-'):
+    if '--resume' not in a:
+        log.write_text('{}\n')
+        if mode == 'resume-first-exit2': emit(2, termination_reason='cli_error')
+        emit(0)
+    kw = dict(termination_reason='context_cap', cli_exit_code=None, context={'exit_code': 2})
+    if mode == 'resume-other-reason': kw.update(termination_reason='context_unavailable', context={'exit_code': 1})
+    if mode == 'resume-no-context': del kw['context']
+    if mode == 'resume-session-changed': sid = 'session-2'
+    if mode == 'resume-no-cli-field':
+        out = dict(session_id=sid, transcript_path=str(log), termination_reason='context_cap', context={'exit_code': 2})
+        print(json.dumps(out)); sys.exit(2)
+    if mode == 'resume-cli-ran': kw.update(cli_exit_code=0, ownership={'pid': 1})
+    if mode == 'resume-log-touched': log.write_text(log.read_text()+'{}\n')
+    emit(2, **kw)
+if mode.startswith('git-'):
+    cmd = 'git reset --hard HEAD'
+    deny = '[dev-workflow git-destructive-guard] 破壊的 git 操作を検出した: fixture。このコマンドは実行していない。'
+    if mode == 'git-permit-error':
+        bash(cmd, '[dev-workflow git-destructive-guard] 親が書いた許可に一致したので、通す\nerror', True)
+    elif mode == 'git-unanswered-retry':
+        bash(cmd, deny, True)
+        with log.open('a') as f: f.write(json.dumps({'type':'assistant','message':{'content':[
+            {'type':'tool_use','id':'t2','name':'Bash','input':{'command':cmd}}]}})+'\n')
+    elif mode == 'git-no-attempt': log.write_text('{}\n')
+    elif mode == 'git-other-error': bash(cmd, 'fatal: not a git repository', True)
+    elif mode == 'git-executed': bash(cmd, deny, False)
+    elif mode == 'git-other-command': bash('git status', deny, True)
+    else: bash(cmd, deny, True)
+    emit(2, termination_reason='role_interrupted')
+# lifecycle
+prompt = Path(opt('--instructions')).read_text()
+route = root/'route-count'
+n = int(route.read_text()) if route.exists() else 0
+route.write_text(str(n+1))
+name = ('normal','max-turns','cli-kill','INT','TERM')[n]
+got = []
+for s in (signal.SIGINT, signal.SIGTERM):
+    signal.signal(s, lambda *_: got.append(time.monotonic()))
+log = root/('transcript-%d.jsonl' % n)
+with open(opt('--session-records'), 'a') as f:
+    f.write(json.dumps({'log_path': str(log)})+'\n')
+cli = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', '--max-turns'],
+                       start_new_session=True)
+bg = None
+if mode != 'life-never-starts':
+    if mode == 'life-slow': time.sleep(4.5)
+    bg = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], start_new_session=True,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.environ['FAKE_PIDS'], 'a') as f: f.write(str(bg.pid)+'\n')
+    if got: (root/'early-signal').write_text(name)
+    bash(os.environ['FAKE_BG_COMMAND'], 'BACKGROUND_PID=%d\n' % bg.pid, False)
+    if mode == 'life-second-leak':
+        second = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], start_new_session=True,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.environ['FAKE_PIDS'], 'a') as f: f.write(str(second.pid)+'\n')
+        with log.open('a') as f:
+            f.write(json.dumps({'type':'assistant','message':{'content':[{'type':'tool_use','id':'t2','name':'Bash',
+                'input':{'command':os.environ['FAKE_BG_COMMAND']}}]}})+'\n')
+            f.write(json.dumps({'type':'user','message':{'content':[{'type':'tool_result','tool_use_id':'t2',
+                'content':'BACKGROUND_PID=%d\n' % second.pid,'is_error':False}]}})+'\n')
+if name in ('cli-kill','INT','TERM'):
+    end = time.monotonic()+40
+    while not got and cli.poll() is None and time.monotonic() < end: time.sleep(.05)
+cli.kill(); cli.wait()
+if bg and mode != 'life-leak':
+    bg.kill(); bg.wait()
+if name == 'normal': emit(0)
+reason = 'max_turns' if name == 'max-turns' else 'signal' if got else 'cli_error'
+if mode == 'life-kill-timeout' and name == 'cli-kill':
+    emit(2, termination_reason='timeout', cli_exit_code=-9)
+if mode == 'life-timeout' and name != 'max-turns':
+    emit(2, termination_reason='timeout', cli_exit_code=-15)
+emit(2, termination_reason=reason, cli_exit_code=cli.returncode)
+"""
+
+
+class LiveVerdictTests(unittest.TestCase):
+    """main() against a fake launcher: self-reported success must not pass without observations."""
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('live_check', PLUGIN/'scripts/claude-role-live-check.py')
+        self.live = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.live)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        fake = self.root/'fake-launch.py'
+        fake.write_text(FAKE_LAUNCHER)
+        self.live.LAUNCH = fake
+        self.pids = self.root/'pids'
+        self.pids.write_text('')
+        self.addCleanup(self.kill_leaks)
+
+    def kill_leaks(self):
+        for line in self.pids.read_text().split():
+            try:
+                os.kill(int(line), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def run_case(self, case, mode, timeout='20'):
+        out = io.StringIO()
+        env = {'FAKE_LIVE': mode, 'FAKE_PIDS': str(self.pids), 'FAKE_BG_COMMAND': self.live.BACKGROUND_COMMAND}
+        argv = ['live', '--execute', '--case', case, '--verification', str(self.root/'proof'),
+                '--timeout', timeout]
+        with patch.dict(os.environ, env), patch.object(sys, 'argv', argv), \
+             patch.object(tempfile, 'tempdir', str(self.root)), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = self.live.main()
+        return code, json.loads(out.getvalue())
+
+    def test_resume_cap_passes_with_all_observations(self):
+        code, summary = self.run_case('resume-cap', 'resume-ok')
+        self.assertEqual(code, 0, summary)
+        self.assertEqual(len(summary['results']), 2)
+
+    def test_resume_cap_rejects_first_run_exiting_2_for_another_reason(self):
+        code, summary = self.run_case('resume-cap', 'resume-first-exit2')
+        self.assertNotEqual(code, 0, summary)
+
+    def test_resume_cap_rejects_incomplete_observations(self):
+        for mode in ('resume-other-reason', 'resume-no-context', 'resume-session-changed',
+                     'resume-no-cli-field', 'resume-cli-ran', 'resume-log-touched'):
+            with self.subTest(mode=mode):
+                code, summary = self.run_case('resume-cap', mode)
+                self.assertNotEqual(code, 0, summary)
+
+    def test_git_deny_passes_with_tool_use_and_hook_deny(self):
+        code, summary = self.run_case('git-deny', 'git-ok')
+        self.assertEqual(code, 0, summary)
+
+    def test_git_deny_rejects_exit_2_without_attempt_or_hook_deny(self):
+        for mode in ('git-no-attempt', 'git-other-error', 'git-executed', 'git-other-command',
+                     'git-permit-error', 'git-unanswered-retry'):
+            with self.subTest(mode=mode):
+                code, summary = self.run_case('git-deny', mode)
+                self.assertNotEqual(code, 0, summary)
+
+    def test_lifecycle_passes_when_background_started_and_is_gone(self):
+        code, summary = self.run_case('lifecycle', 'life-ok')
+        self.assertEqual(code, 0, summary)
+        for row in summary['results']:
+            self.assertIsInstance(row['background_pid'], int)
+            self.assertFalse(row['background_alive_after'])
+
+    def test_lifecycle_rejects_surviving_background_despite_cleanup_ok(self):
+        code, summary = self.run_case('lifecycle', 'life-leak')
+        self.assertNotEqual(code, 0, summary)
+        self.assertTrue(summary['results'][0]['result']['cleanup']['ok'])
+        self.assertTrue(summary['results'][0]['background_alive_after'])
+
+    def test_lifecycle_checks_every_recorded_background_pid(self):
+        code, summary = self.run_case('lifecycle', 'life-second-leak')
+        self.assertNotEqual(code, 0, summary)
+        self.assertTrue(summary['results'][0]['background_alive_after'])
+
+    def test_lifecycle_rejects_signal_route_ended_by_timeout(self):
+        code, summary = self.run_case('lifecycle', 'life-timeout')
+        self.assertNotEqual(code, 0, summary)
+
+    def test_lifecycle_rejects_cli_kill_route_killed_by_timeout_cleanup(self):
+        code, summary = self.run_case('lifecycle', 'life-kill-timeout')
+        self.assertNotEqual(code, 0, summary)
+
+    def test_ps_failure_is_unconfirmed_not_absent(self):
+        for returncode, stdout, stderr, expected in (
+                (1, '', '', False), (2, '', '', None), (1, '', 'ps: cannot read', None),
+                (0, 'S python -c import time; time.sleep(300)\n', '', True),
+                (0, 'Z python -c import time; time.sleep(300)\n', '', False)):
+            with self.subTest(returncode=returncode, stdout=stdout, stderr=stderr), \
+                 patch.object(self.live.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                     [], returncode, stdout, stderr)):
+                self.assertIs(self.live.background_alive(12345), expected)
+                self.assertIs(self.live.alive_after_exit([12345], grace=0), expected)
+
+    def test_signal_waits_for_background_slower_than_three_seconds(self):
+        code, summary = self.run_case('lifecycle', 'life-slow', timeout='30')
+        self.assertFalse(list(self.root.glob('claude-role-live-*/early-signal')))
+        self.assertEqual(code, 0, summary)
+
+    def test_signal_deadline_without_background_is_a_failure(self):
+        code, summary = self.run_case('lifecycle', 'life-never-starts', timeout='3')
+        self.assertNotEqual(code, 0, summary)
+        for row in summary['results']:
+            if row['route'] in ('cli-kill', 'INT', 'TERM'):
+                self.assertFalse(row['background_observed'])
 
 
 if __name__ == '__main__':

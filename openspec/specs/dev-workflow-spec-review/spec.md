@@ -73,7 +73,7 @@ develop スキルは、仕様化経路で、W が openspec CLI（`openspec new c
 
 2 周目以降の周の終わりに BLOCKER が残ったら（R1 の結果が `REQUEST_CHANGES`）、本体は主に聞く前に、決める役（`subagent_type: dev-workflow:decider`）に残った BLOCKER の直し方の判定を依頼しなければならない（MUST。判定役・入力・返答の 1 行目・判定の記録と事後報告の書式は `dev-workflow-develop` の「レビューの 2 周目以降の周の終わりは直し方の判定を通して続ける」Requirement が正本）。判定が「決まっている」で、PR トークン上限の計測が exit 2 でなければ、本体は主に聞かずに W を再開して artifact を直させ、R1 に次の周の差分再レビューをさせる（MUST）。interactive と unmanned で同じに扱う（MUST）。
 
-主に聞くのは次の 2 つのときだけとする（MUST）: ①直し方の判定が「選び直しが要る」（設計の選択肢が複数ある・記録先の範囲を変える・前の周で「決まっている」とした直し方で閉じなかった。入力不足で判定が出なかったときも含む） ②PR トークン上限の計測が exit 2（`scripts/pr-token-budget.sh` が上限超を返した）。①のときは記録先に `needs-approval` ラベルを付けて経緯をコメントし（MUST）、interactive モードでは本体が AskUserQuestion で判断を仰ぎ、unmanned モードではそのサイクルを終了する（MUST）。②のときは `skills/develop/references/pr-token-budget.md` の exit 2 の手順に従う（MUST）。この 2 つは方針を主に聞くときの数で、指摘の条件を聞く問い（`dev-workflow-develop` の「仕様レビューの残った指摘は直し方の判定の前に条件を確かめる」Requirement）は数えない（SHALL）。
+主に聞くのは次の 2 つのときだけとする（MUST）: ①直し方の判定が「選び直しが要る」（設計の選択肢が複数ある・記録先の範囲を変える・前の周で「決まっている」とした直し方で閉じなかった。入力不足で判定が出なかったときも含む） ②エピックの外の子が実装の差分の上限を超えて区切れない（`scripts/pr-token-budget.sh` が上限超を返し、`pr-split-check.sh` の `triggers` に `impl_lines` がある）。上限超のそのほかは、基準で決める。①のときは記録先に `needs-approval` ラベルを付けて経緯をコメントし（MUST）、interactive モードでは本体が AskUserQuestion で判断を仰ぎ、unmanned モードではそのサイクルを終了する（MUST）。②のときは `skills/develop/references/pr-token-budget.md` の exit 2 の手順に従う（MUST）。この 2 つは方針を主に聞くときの数で、指摘の条件を聞く問い（`dev-workflow-develop` の「仕様レビューの残った指摘は直し方の判定の前に条件を確かめる」Requirement）は数えない（SHALL）。
 
 判定結果は記録先のコメントとして記録しなければならず（MUST）、その書式は `references/roles/spec-reviewer.md` に置く（SHALL）。コメントの 1 行目は正規表現 `^仕様レビュー: (APPROVE|REQUEST_CHANGES)$` に完全一致し、2 行目以降に周回数・レビュアーのモデル・残課題を書く（MUST）。
 
@@ -81,7 +81,7 @@ develop スキルは、仕様化経路で、W が openspec CLI（`openspec new c
 
 #### Scenario: 2 周の既定と直し方の判定による続行が書かれている
 - **WHEN** SKILL.md または `references/roles/spec-reviewer.md` を読む
-- **THEN** 既定 2 周・差分限定の再レビュー・2 周目以降の周の終わりに BLOCKER が残れば決める役の直し方の判定を通すこと・残った BLOCKER がすべて直し方の決まったもので PR トークン上限の内側なら主に聞かず次の周を回すこと・主に聞くのは「方針の選び直しが要る」と「PR トークン上限を超える（`pr-token-budget.sh` が exit 2）」の 2 つだけであることが書かれ、「3 周目の例外は設けない」の文は無い
+- **THEN** 既定 2 周・差分限定の再レビュー・2 周目以降の周の終わりに BLOCKER が残れば決める役の直し方の判定を通すこと・残った BLOCKER がすべて直し方の決まったもので PR トークン上限の内側なら主に聞かず次の周を回すこと・主に聞くのは「方針の選び直しが要る」と「エピックの外の子が実装の差分の上限を超えて区切れない」の 2 つだけであることが書かれ、「3 周目の例外は設けない」の文は無い
 
 #### Scenario: 直し方が決まっている BLOCKER だけが残る
 - **WHEN** 2 周目の R1 の結果が `REQUEST_CHANGES` で、決める役の返答の 1 行目が `裁定: 可` で、PR トークン上限の計測が exit 0
@@ -93,7 +93,7 @@ develop スキルは、仕様化経路で、W が openspec CLI（`openspec new c
 
 #### Scenario: 続行の前にトークン上限を超えている
 - **WHEN** 直し方の判定が「決まっている」だったが、W を再開する前の PR トークン上限の計測が exit 2
-- **THEN** 本体は W を再開せず、PR トークン上限の exit 2 の手順で主に「続けるか、範囲外として閉じるか」を問う
+- **THEN** 本体は W を再開せず、PR トークン上限の exit 2 の手順で上限の判断基準に照らして続けるか閉じるかを決める（実装の差分の上限で区切れないエピックの外の子だけ主に問う）
 
 #### Scenario: 結果コメントの書式と投稿手順が spec-reviewer.md にある
 - **WHEN** `references/roles/spec-reviewer.md` を読む

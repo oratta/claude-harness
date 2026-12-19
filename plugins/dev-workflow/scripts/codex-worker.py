@@ -267,11 +267,48 @@ def hook_runtime_module():
     return module
 
 
+def updated_version_note(reason):
+    """Explain a source refusal caused by a plugin update under a running Claude session.
+
+    Words the refusal only: it runs after the check has failed and never changes the verdict.
+    """
+    if reason not in ('hook_runtime_dependency_source_unverified',
+                      'hook_runtime_dependency_version_mismatch'):
+        return ''
+    plugin = Path(os.path.abspath(__file__)).parents[1]
+    if len(plugin.parents) <= 4 or plugin.parents[2].name != 'cache':
+        return ''
+    marketplace = plugin.parent.parent.name
+    name = 'dev-workflow@' + marketplace
+    try:
+        registry = plugin.parents[3]
+        entries = json.loads((registry/'installed_plugins.json').read_text())['plugins'][name]
+        known = json.loads((registry/'known_marketplaces.json').read_text())
+        # One plugin can be registered per scope; prefer the entries for the running cache.
+        running = [e for e in entries if Path(e['installPath']).resolve() == plugin.resolve()]
+        revisions = {str(e['gitCommitSha']) for e in running or entries}
+        registered = ', '.join(sorted({str(e['version']) for e in running or entries}))
+        head = subprocess.check_output(
+            ['git', '-C', known[marketplace]['installLocation'], 'rev-parse', 'HEAD'],
+            env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
+            stderr=subprocess.DEVNULL, timeout=10).decode().strip()
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return ''
+    if head not in revisions:
+        return (': dev-workflow の版が更新された途中の状態（marketplace の checkout は ' + head[:12]
+                + '、登録の版は ' + registered + '）。取り直し方: `claude plugin update ' + name
+                + '` を実行し、セッションを起動し直してから、もう一度起こす')
+    if not running:
+        return (': dev-workflow の版が更新された（実行中 ' + plugin.name + '、登録 ' + registered
+                + '）。取り直し方: セッションを起動し直して登録の版を読み込み、request からやり直す')
+    return ''
+
+
 def prepare_hooks(runtime):
     try:
         return hook_runtime_module().prepare(runtime)
     except ValueError as error:
-        raise Rejected(str(error)) from None
+        raise Rejected(str(error) + updated_version_note(str(error))) from None
     except OSError:
         raise Rejected('hook_runtime_source_unavailable') from None
 
@@ -643,6 +680,14 @@ class TurnState:
         self.usage = None
 
 
+def server_message(error):
+    """One bounded line from a server error object, or None when it carries no usable message."""
+    message = error.get('message') if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        return None
+    return ' '.join(message.splitlines())[:200].rstrip() or None
+
+
 def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
     # One app-server turn, from handshake to terminal status. Returns
     # (status, text, error_kind); text is None when it must not be set.
@@ -728,7 +773,7 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
             continue
         if params.get('turnId') == turn:
             if msg.get('method') == 'error':
-                turn_error_message = (params.get('error') or {}).get('message')
+                turn_error_message = server_message(params.get('error')) or turn_error_message
             if msg.get('method') == 'thread/tokenUsage/updated':
                 state.usage = params.get('tokenUsage')
                 recorder.record_usage(state.usage)
@@ -755,12 +800,9 @@ def run_turn(rpc, recorder, payload, account, runtime, cwd, state):
             if status == 'failed' and error_kind is None:
                 error_kind = 'turn_failed'
                 # Only server messages are safe here; exception text can contain credentials.
-                message = (params['turn']['error'].get('message')
-                           if params['turn'].get('error') else turn_error_message)
-                if isinstance(message, str):
-                    detail = ' '.join(message.splitlines())[:200]
-                    if detail:
-                        error_kind += ': ' + detail
+                detail = server_message(params['turn'].get('error')) or turn_error_message
+                if detail:
+                    error_kind += ': ' + detail
             return (status, text, error_kind)
 
 

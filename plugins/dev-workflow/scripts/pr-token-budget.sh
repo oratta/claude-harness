@@ -155,6 +155,7 @@ for meta_path in sorted(glob.glob(os.path.join(projects, "*", "*", "subagents", 
                     continue
                 if d.get("type") != "assistant":
                     continue
+                if d.get("isApiErrorMessage") or d.get("error") is not None: continue
                 msg = d.get("message")
                 u = msg.get("usage") if isinstance(msg, dict) else None
                 if not isinstance(u, dict):
@@ -288,6 +289,9 @@ for (sid, path), row in explicit_claude.items():
                 msg = d.get("message")
                 u = msg.get("usage") if isinstance(msg, dict) else None
                 if d.get("type") != "assistant" or not isinstance(u, dict):
+                    continue
+                # API エラーの合成レコード（サブエージェント側と同じ判定）。飛ばさないと同じ requestId の実リクエストを 0 で上書きし、<synthetic> がモデルに入る
+                if d.get("isApiErrorMessage") or d.get("error") is not None:
                     continue
                 if not any(isinstance(u.get(k), (int, float)) and not isinstance(u.get(k), bool)
                            for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")):

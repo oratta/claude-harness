@@ -31,7 +31,7 @@ issue が記録先のときはこの節は不要（PR は (3) で作る）。
 
 ## CI fix から起きた場合の先行確認
 
-軽い通し方の `ci-fail` による fix から起きた新しい W は、次節へ入る前に `skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」に従い、仕様化判断の再投稿より先に共有手順の関係確認を行う。無関係なら次節の判断記録の一般手順へ進まず、チェック名と根拠を本体へ返す。関係がある／無関係と判断できない場合や `conflict` は、正本どおり次節から通常復帰する。
+軽い通し方の `ci-fail` による fix から起きた新しい W は、次節へ入る前に `skills/develop/references/light-path.md`「CI 見張りの fix からの戻し方」に従い、仕様化判断の再投稿より先に共有手順の関係確認を行う。`cause` が `real` の落ちたチェックのすべてが無関係なら、次節の判断記録の一般手順へ進まず、該当するすべてのチェック名と根拠を本体へ返す。1 つでも関係がある／無関係と判断できない場合（ほかが無関係でも）や `conflict` は、正本どおり次節から通常復帰する。
 
 ## 仕様化判断（opsx / openspec の要否）と記録
 
@@ -60,11 +60,11 @@ bash <plugin>/scripts/spec-setup.sh   # 「する」のとき。目次があれ�
 
 ## 分割判定（単一 change か複数 change か）
 
-仕様化すると判定した場合、`skills/develop/references/spec-decision.md` Step C と `references/epic-granularity.md` に従い作業を粒度計算に通し、入力・出力を記録する。個数や容量で分けず、計画の group と依存順を使う。
+仕様化すると判定した場合、`skills/develop/references/spec-decision.md` Step C と `references/epic-granularity.md` に従い作業を粒度計算に通し、入力・出力を記録する。個数や容量で分けず、計画の group と依存順を使う。600 行超の見込みは Step C。
 
 複数 change に割れた場合の振る舞いはモードで分かれる:
 
-- **interactive**: change 候補（名前・範囲・依存順）を return し、本体が change ごとに 1 ループを回す（本体はエピック化も選べる）。本体から「この change を進めよ」と再開されたら、その 1 change について以下を続ける
+- **interactive**: change 候補（名前・範囲・依存順）を return し、本体が change ごとに 1 ループを回す（エピック化も選べ、600 行超はエピック）。本体から「この change を進めよ」と再開されたら、その 1 change について以下を続ける
 - **unmanned（1 サイクル 1 仕事）**: その場で全部やらず、**change 単位で子 issue を作成**する。各子 issue は自然言語でも「それ単体で実装可能」な記述（受け入れ条件付き）にし、`gh` の依存関係で順序を付ける:
   ```bash
   gh api -X POST repos/<owner>/<repo>/issues/<後続>/dependencies/blocked_by -F issue_id=<前提の issue id>

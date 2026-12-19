@@ -123,6 +123,42 @@ class RuntimeTests(unittest.TestCase):
     def test_cache_uses_only_the_registered_matching_marketplace(self):
         self.check_registered_cache(codex=False)
 
+    def check_updated_version_reason(self, cache, entry, write_registries, git):
+        worker = load(cache/'scripts/codex-worker.py')
+
+        def assert_reason(pattern):
+            with self.assertRaisesRegex(worker.Rejected, pattern):
+                worker.prepare_hooks(self.target)
+            self.assertEqual(list(self.target.iterdir()), [])
+
+        # The plugin was updated during the session: the running version left the registry.
+        newer = dict(entry, version='f'*12, installPath=str(cache.with_name('f'*12)))
+        write_registries([newer])
+        assert_reason('^hook_runtime_dependency_source_unverified: .*版が更新された'
+                      '.*' + entry['version'] + '.*' + 'f'*12 + '.*セッションを起動し直し')
+        # Another scope registers the same plugin; the running version is in neither entry.
+        other = dict(entry, version='e'*12, installPath=str(cache.with_name('e'*12)))
+        write_registries([newer, other])
+        assert_reason('^hook_runtime_dependency_source_unverified: .*版が更新された'
+                      '.*' + 'e'*12 + ', ' + 'f'*12 + '.*セッションを起動し直し')
+        write_registries([entry])
+        # The marketplace checkout moved on but the registration has not caught up.
+        revision = entry['gitCommitSha']
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+            'commit', '--allow-empty', '-m', 'next')
+        behind = '.*版が更新された.*claude plugin update dev-workflow@oratta-claude-harness.*起動し直し'
+        assert_reason('^hook_runtime_dependency_version_mismatch: ' + behind)
+        write_registries([newer])
+        assert_reason('^hook_runtime_dependency_source_unverified: ' + behind)
+        write_registries([newer, other])
+        assert_reason('^hook_runtime_dependency_source_unverified: ' + behind)
+        write_registries([entry, other])
+        assert_reason('^hook_runtime_dependency_version_mismatch: ' + behind)
+        write_registries([entry])
+        git('reset', '--soft', revision)
+        worker.hook_runtime_module().guard_environment()
+
     def check_registered_cache(self, codex, codex_git=False):
         home = self.root/('codex' if codex else 'claude')
         registry = home/'plugins'
@@ -316,6 +352,7 @@ class RuntimeTests(unittest.TestCase):
             write_registries([dict(entry, gitCommitSha='0'*40)])
             assert_stopped()
             write_registries([entry])
+            self.check_updated_version_reason(cache, entry, write_registries, git)
             other_registry = self.root/'other-home/plugins'
             other_registry.mkdir(parents=True)
             for registration_file in (known, installed):

@@ -28,6 +28,8 @@ setup() {
   export USAGE_SNAPSHOT="${WORK}/snapshot.json"
   export USAGE_PROBE_RESPONSE_FILE="${WORK}/nonexistent.json"
   unset CLAUDE_SECURESTORAGE_CONFIG_DIR FABLE_BUDGET_MODE SHARED_BUDGET_MODE TRIPWIRES_SCOPE
+  # session-tripwires.sh は DEVELOP_ROLE が空でないと session ではなく subagent-budget の出力に切り替わるので、作業役・レビュー役から直接回しても同じ分岐に入るよう外す
+  unset DEVELOP_ROLE
   unset DEV_WORKFLOW_CONTEXT_CAP DEV_WORKFLOW_CONTEXT_HARD_CAP DEV_WORKFLOW_CONTEXT_TRIPWIRE
   unset PYTHONPATH CAPABILITY_REGISTRY_SECRET_GUARD
 
@@ -220,7 +222,7 @@ body_hook_payload() {
 }
 
 @test "#847: the hooks that pass their body with -c do not load json.py from the cwd or PYTHONPATH" {
-  unset DEV_WORKFLOW_GIT_GUARD DEV_WORKFLOW_GIT_GUARD_FORCE DEV_WORKFLOW_MODEL_GUARD DEV_WORKFLOW_UNATTENDED DEV_WORKFLOW_OWNER_NUMBER_CHECK
+  unset DEV_WORKFLOW_GIT_GUARD DEV_WORKFLOW_GIT_GUARD_FORCE DEV_WORKFLOW_GIT_GUARD_NO_ASK DEV_WORKFLOW_MODEL_GUARD DEV_WORKFLOW_UNATTENDED DEV_WORKFLOW_OWNER_NUMBER_CHECK DEVELOP_ROLE
   local h copy
   for h in git-destructive-guard agent-model-guard context-tripwire subagent-stop-guard model-switch-recache-notice owner-message-number-check; do
     body_hook_payload "$h" > "${WORK}/payload.json"

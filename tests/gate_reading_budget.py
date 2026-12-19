@@ -17,7 +17,15 @@ from pathlib import Path
 PLUGIN = Path('plugins/dev-workflow')
 GATE = 'skills/pr-review-gate/'
 # Paths outside the gate, relative to the plugin root. A path into another plugin starts with '../'.
-EXTERNAL = ['skills/develop/references/epic-delegation.md', '../casting/catalog/prohibitions.md']
+DENYLIST = ['skills/develop/references/epic-delegation.md', '../casting/catalog/prohibitions.md']
+# Shared contract that gate text was moved into; hold-resume and reviewer-brief require it for a pending temp-write review.
+EXCEPTIONS = 'references/codex-develop-exceptions.md'
+# Opened before the conventional route launches Codex, and after a main-session gate passes.
+WAITING = 'references/subagent-waiting.md'
+CI_WATCH = 'references/ci-watch.md'
+# The split and merge criteria applied when a finding is placed in an epic.
+GRANULARITY = 'skills/develop/references/epic-granularity.md'
+EXTERNAL = [*DENYLIST, EXCEPTIONS, WAITING, CI_WATCH, GRANULARITY]
 COMMON = ['skills/develop/references/roles/gate-runner.md',
           'skills/develop/references/return-declaration.md',
           'references/develop-operations.md']
@@ -38,6 +46,7 @@ CONDITIONS = {
     'review': {
         'fallback': ['prepare-reviewer'], 'partitions': ['prepare-partitions'],
         'summary': ['gate-triage'], 'comments': ['gate-triage', 'comment-parts'],
+        'temp-write-resume': [EXCEPTIONS],
     },
     'triage': {
         'summary': ['gate-triage'],
@@ -46,7 +55,7 @@ CONDITIONS = {
         'comments': ['gate-triage', 'comment-parts'],
         'row3': ['triage-row3', 'prepare'],
         'nonblocking': ['triage-nonblocking'],
-        'epic': ['triage-nonblocking', 'triage-epic'],
+        'epic': ['triage-nonblocking', 'triage-epic', GRANULARITY],
         'convergence': ['triage-convergence'], 'failed': ['triage-escalation'],
     },
     'pass': {
@@ -57,14 +66,15 @@ CONDITIONS = {
         'risk-link': ['hold', 'authenticity'],
         'risk-conversation': ['hold', 'authenticity', 'authenticity-conversation'],
         # The denylist form (an epic child's pr-risk check) reads the shared develop source and the item meanings in prohibitions.md.
-        'risk-denylist': ['hold', *EXTERNAL],
+        'risk-denylist': ['hold', *DENYLIST],
     },
     'hold': {
         'carryover': ['carryover', 'authenticity'],
         'judge': ['carryover', 'carryover-judge', 'authenticity'],
         'no-point': ['no-point-check'], 'resume': ['hold-resume'],
         'categories': ['hold-categories'],
-        'split': ['hold-resume', 'triage-nonblocking', 'triage-epic'],
+        'split': ['hold-resume', 'triage-nonblocking', 'triage-epic', GRANULARITY],
+        'temp-write-resume': ['hold-resume', EXCEPTIONS],
     },
 }
 # The unsuffixed route is the ordinary GitHub-link answer. Other formats
@@ -118,6 +128,8 @@ def plans():
         result[stage + '-max'] = sorted(set(p for key, paths in result.items()
             if key == stage or key.startswith(stage + '-') for p in paths))
     result['legacy-all'] = [GATE + p for p in LEGACY]
+    result['legacy-codex-launch'] = result['legacy-all'] + [WAITING]
+    result['legacy-ci-watch'] = result['legacy-all'] + [CI_WATCH]
     all_details = sorted(set(p for paths in result.values() for p in paths))
     result['legacy-all-max'] = all_details
     # The legacy caller can encounter each conditional path as well.
@@ -141,6 +153,10 @@ def validate_inventory(root, plan):
         if reference.startswith('../'):
             # Another plugin's file is referenced by its marketplace path, which ends in plugins/<name>/...
             assert 'plugins/' + reference.removeprefix('../') + '`' in refs, ('unreferenced detail', path)
+        elif reference in (EXCEPTIONS, WAITING, CI_WATCH):
+            # Gate stages name these by repository path or by a relative link.
+            assert ('`' + str(PLUGIN / reference) + '`' in refs
+                    or '](../../../' + reference + ')' in refs), ('unreferenced detail', path)
         else:
             assert '`' + reference + '`' in refs, ('unreferenced detail', path)
     gate = (root / PLUGIN / COMMON[0]).read_text()
@@ -309,6 +325,44 @@ def fixtures(root):
                         limit = len(initial_formats[key].encode())
                         must_fail(lambda: check({key: grown_formats[key]}, {key: limit}))
             target.write_bytes(body)
+        # Only the routes that really open a shared file count it.
+        for name, wanted in {
+            'hold-temp-write-resume': ['references/codex-develop-exceptions.md'],
+            'review-temp-write-resume': ['references/codex-develop-exceptions.md'],
+            'legacy-codex-launch': ['references/subagent-waiting.md'],
+            'legacy-ci-watch': ['references/ci-watch.md'],
+            'triage-epic': ['skills/develop/references/epic-granularity.md'],
+            'hold-split': ['skills/develop/references/epic-granularity.md'],
+        }.items():
+            assert name in plan and set(wanted) <= set(plan[name]), ('uncounted required read', name)
+        for name in ['hold-resume', 'hold-split']:
+            assert 'references/codex-develop-exceptions.md' not in plan[name], ('counted unread file', name)
+        # Moving text from a gate stage into the shared file must not shrink the routes that read both.
+        for stage_file, shared_file in [
+            ('hold-resume', 'references/codex-develop-exceptions.md'),
+            ('review-run', 'references/subagent-waiting.md'),
+        ]:
+            caller = fixture / PLUGIN / GATE / 'stages' / (stage_file + '.md')
+            shared = fixture / PLUGIN / shared_file
+            caller_body, shared_body = caller.read_bytes(), shared.read_bytes()
+            before_move = measure(fixture, adapter)
+            # Keep the reference itself in the caller: move only the tail after the last line break.
+            head, sep, tail = caller_body.rstrip(b'\n').rpartition(b'\n')
+            assert sep and tail
+            caller.write_bytes(head)
+            shared.write_bytes(shared_body + sep + tail + caller_body[len(caller_body.rstrip(b'\n')):])
+            after_move = measure(fixture, adapter)
+            moved_routes = [key for key, paths in plan.items()
+                            if {GATE + 'stages/' + stage_file + '.md', shared_file} <= set(paths)]
+            assert moved_routes
+            for key in moved_routes:
+                # Codex review injects reviewer-brief only; review-run is a caller-side file there.
+                for provider in ['claude/', 'codex/']:
+                    old = len(before_move[provider + key].encode())
+                    new = len(after_move[provider + key].encode())
+                    assert new == old, ('moved text left the budget', provider + key, old, new)
+            caller.write_bytes(caller_body)
+            shared.write_bytes(shared_body)
         # The denylist form reads a shared develop source, once per conditional union.
         delegation = 'skills/develop/references/epic-delegation.md'
         affected = {'pass-risk-denylist', 'pass-max',

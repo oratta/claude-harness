@@ -334,3 +334,103 @@ row() { grep -E "^#$1 " <<<"$output"; }
   printf '%s\n' "$line" | grep -qF '処理を終えたら' || return 1
   printf '%s\n' "$line" | grep -qF '全体の状況' || return 1
 }
+
+# #1952: macOS の /bin/bash（3.2）は連想配列を持たない。CI の bash 4 以降では stderr に出ないので宣言も見る
+@test "runs on /bin/bash without associative arrays and prints nothing on stderr" {
+  ! grep -qE '(declare|local|typeset) +-[a-zA-Z]*A' "$SCRIPT" || return 1
+  issue 7 open; issue 8 open; issue 9 open
+  run --separate-stderr /bin/bash "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$(grep -cE '^#(7|8|9) ' <<<"$output")" -eq 3 ]
+}
+
+# #1952: 番号を配列の添字にすると、先頭の 0 が八進数として読まれる
+@test "a child number with a leading zero does not cut the list short" {
+  issue 1 open '- [ ] 子 #7 #08 #9'
+  issue 7 open; issue 08 open; issue 9 open
+  run /bin/bash "$SCRIPT" 1
+  [ -n "$(row 7)" ]
+  [ -n "$(row 08)" ]
+  [ -n "$(row 9)" ]
+  [[ "$output" != *"value too great for base"* ]] || return 1
+}
+
+@test "an unreadable record numbered 010 does not mark child 8 as unknown" {
+  issue 8 open
+  issue 1 open '- [ ] 子 #8'
+  echo '{broken' > "$EPIC_STATE_ROOT/o.r-1/o.r-010.json"
+  run /bin/bash "$SCRIPT" 1
+  [ "$status" -eq 2 ]
+  [[ "$(row 8)" == *"作業中"* ]] || return 1
+  [[ "$(row 010)" == *"読めない記録"* ]] || return 1
+}
+
+# #2193: 同じ workflow の同名チェックは新しい run で判定する（規則は pr-state.sh。gh run list もスタブする）
+# rerun_checks <新しい run の行の status> <新しい run の行の conclusion>
+rerun_checks() {
+  jq -cn --arg s "$1" --arg c "$2" '[
+    {name:"test", status:"COMPLETED", conclusion:"CANCELLED", detailsUrl:"https://github.com/o/r/actions/runs/100/job/1"},
+    {name:"test", status:$s, conclusion:$c, detailsUrl:"https://github.com/o/r/actions/runs/200/job/2"}]'
+}
+# runs_stub [<run 100 の workflow> <run 200 の workflow>] — 引数なしは run 一覧の取得失敗
+runs_stub() {
+  local body='exit 1'
+  [ $# -eq 0 ] || body="echo '[{\"status\":\"completed\",\"databaseId\":100,\"workflowDatabaseId\":$1},{\"status\":\"completed\",\"databaseId\":200,\"workflowDatabaseId\":$2}]'; exit 0"
+  local gh="$BATS_TEST_TMPDIR/bin/gh"
+  { echo '#!/usr/bin/env bash'
+    echo "if [ \"\$1\" = run ] && [ \"\$2\" = list ]; then $body; fi"
+    tail -n +2 "$gh"; } > "$gh.new" && mv "$gh.new" "$gh" && chmod +x "$gh"
+}
+one_child() {
+  issue 1 open '- [ ] 子 #7'; issue 7 open
+  pr 7 OPEN "agent-review:passed" "$1"
+  jq -c 'map(.headRefOid = "abc")' "$FIX/prs.json" > "$FIX/p.tmp" && mv "$FIX/p.tmp" "$FIX/prs.json"
+}
+
+@test "same workflow same check: an old CANCELLED run is replaced by a newer SUCCESS" {
+  one_child "$(rerun_checks COMPLETED SUCCESS)"; runs_stub 5 5
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$(row 7)" == *"親"*"マージ判断"* ]] || return 1
+  [[ "$output" != *"チェックが失敗している"* ]] || return 1
+  grep -q 'headRefOid' "$FIX/calls"
+}
+
+@test "same workflow same check: a newer run still in progress is running" {
+  one_child "$(rerun_checks IN_PROGRESS "")"; runs_stub 5 5
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$(row 7)" == *"CI"*"チェックが実行中"* ]] || return 1
+}
+
+@test "same check name in different workflows is not replaced" {
+  one_child "$(rerun_checks COMPLETED SUCCESS)"; runs_stub 5 6
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$(row 7)" == *"CI"*"チェックが失敗している"* ]] || return 1
+}
+
+@test "run list failure with a check name on several runs decides neither failure nor success" {
+  one_child "$(rerun_checks COMPLETED SUCCESS)"; runs_stub
+  run "$SCRIPT" 1
+  [ "$status" -eq 2 ]
+  [[ "$(row 7)" == *"CI"*"チェックの run 一覧を取得できない"* ]] || return 1
+  [[ "$output" != *"マージ判断"* ]] || return 1
+}
+
+@test "run list failure with a failed check on a single run stays failed" {
+  one_child '[{"name":"test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/100/job/1"}]'; runs_stub
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$(row 7)" == *"CI"*"チェックが失敗している"* ]] || return 1
+}
+
+@test "run list failure: an external status URL that only resembles a run URL is not another run" {
+  one_child '[
+    {"name":"test","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://github.com/o/r/actions/runs/100/job/1"},
+    {"context":"test","state":"SUCCESS","targetUrl":"https://ci.example.com/actions/runs/200-summary"}]'; runs_stub
+  run "$SCRIPT" 1
+  [ "$status" -eq 0 ]
+  [[ "$(row 7)" == *"CI"*"チェックが失敗している"* ]] || return 1
+}

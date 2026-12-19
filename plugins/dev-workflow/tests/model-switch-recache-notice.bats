@@ -315,39 +315,98 @@ assert "claude[31m-opus-5" in m, m
   rec="${BATS_TEST_TMPDIR}/rec"
   shim="${BATS_TEST_TMPDIR}/pyshim"
   mkdir -p "$shim"
-  printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s.args"\nenv > "%s.env"\nexec "%s" "$@"\n' "$rec" "$rec" "$real_py" > "${shim}/python3"
+  # 環境変数は値を保存せず、読んだ行数と目印に当たった行数だけを呼び出しごとに 1 行残す
+  cat > "${shim}/python3" <<EOF
+#!/bin/bash
+printf '%s\n' "\$@" >> "${rec}.args"
+env | awk '/abc123/ || /1.1396/ { hits++ } END { print NR, hits + 0 }' >> "${rec}.envcount"
+exec "${real_py}" "\$@"
+EOF
   chmod +x "${shim}/python3"
   run --separate-stderr env PATH="${shim}:${PATH}" bash -c "'$SCRIPT' < '$PAYLOAD'"
   M="$(msg_of)"
   [ -s "${rec}.args" ]
+  # 環境変数を丸ごと保存しない（実行した人のトークンが一時ファイルに残る）
+  [ ! -e "${rec}.env" ]
   # 基準の入力の目印（session_id の値・estimated_cache_write_usd の値）が引数にも環境変数にも無い
-  run grep -c -e 'abc123' -e '1.1396' "${rec}.args" "${rec}.env"
+  run grep -c -e 'abc123' -e '1.1396' "${rec}.args"
   [ "$status" -eq 1 ]
+  [ -s "${rec}.envcount" ]
+  run awk '$1 < 1 || $2 != 0 { print; bad = 1 } END { exit bad }' "${rec}.envcount"
+  [ "$status" -eq 0 ]
+}
+
+# system_python_usable <パス> — そのパスの python3 を使ってよいか。
+# Command Line Tools 未導入の macOS の /usr/bin/python3 は実行権のあるスタブなので、実際に動くかまで見る。
+system_python_usable() {
+  [ -x "$1" ] && "$1" -c '' >/dev/null 2>&1
 }
 
 @test "fail-open: macOS system python3 (3.9) still prints the notice with PATH=/usr/bin:/bin" {
   mk
-  if [ -x /usr/bin/python3 ]; then
+  if system_python_usable /usr/bin/python3; then
     echo "using /usr/bin/python3: $(/usr/bin/python3 -V 2>&1)" >&3
     run --separate-stderr env PATH=/usr/bin:/bin /bin/bash -c "'$SCRIPT' < '$PAYLOAD'"
   else
-    echo "reason: /usr/bin/python3 is absent here, so the default python3 is used instead" >&3
+    echo "reason: /usr/bin/python3 is absent or cannot run here, so the default python3 is used instead" >&3
     run_hook
   fi
   M="$(msg_of)"
   has "$M" "モデル切替"
 }
 
+@test "harness: an executable python3 that cannot run is not used as the system python3" {
+  stub="${BATS_TEST_TMPDIR}/python3-stub"
+  printf '#!/bin/sh\nexit 1\n' > "$stub"
+  chmod +x "$stub"
+  run system_python_usable "$stub"
+  [ "$status" -ne 0 ] || { echo "stub was treated as usable" >&2; return 1; }
+}
+
+# run_under_ulimit0 <スクリプト> — ulimit -f 0 の下でスクリプトを実行する。標準エラーは $STDERR_FILE に入る。
+# run --separate-stderr は標準エラーを通常ファイルへ書くので、そのままでは ulimit -f 0 で書き込みが失敗して空に見える。
+# スクリプトの標準エラーはパイプで、制限の外にいる cat に渡す。終了コードは pipefail でスクリプトのものを返す。
+# $stderr ではなくファイルに受けるのは、bats が $stderr に読み込むとき末尾の改行を落とし、改行だけの出力が空に見えるため。
+run_under_ulimit0() {
+  STDERR_FILE="${BATS_TEST_TMPDIR}/stderr-under-ulimit0"
+  run bash -c "set -o pipefail; { ( ulimit -f 0; exec bash '$1' < '$PAYLOAD' ) 2>&1 1>&3 3>&- | cat > '$STDERR_FILE'; } 3>&1"
+}
+
+# assert_no_stderr_under_ulimit0 — 直前の run_under_ulimit0 で標準エラーに何も出ていないこと
+assert_no_stderr_under_ulimit0() {
+  [ -f "$STDERR_FILE" ] || { echo "stderr was not captured" >&2; return 1; }
+  [ ! -s "$STDERR_FILE" ] || { echo "stderr=$(cat "$STDERR_FILE")" >&2; return 1; }
+}
+
 @test "fail-open: a failing body read (ulimit -f 0) is silent with exit 0 and empty stderr" {
   mk
-  run --separate-stderr bash -c "ulimit -f 0; bash '$SCRIPT' < '$PAYLOAD'"
+  run_under_ulimit0 "$SCRIPT"
   # 受け入れ条件は exit 0・標準エラー空。標準出力は OS の bash で変わる: ヒアドキュメントを一時ファイルで渡す bash
   # （macOS の 3.2）は書き込みに失敗して無出力、パイプで渡す bash（Linux の 5.x）は失敗せず通知を出す。どちらも許す。
+  # このため PATH の bash が 5.x の環境では、スクリプトから書き込み失敗への備え（trap）を外してもこのテストは通る。
   [ "$status" -eq 0 ] || { echo "status=$status" >&2; return 1; }
-  [ -z "$stderr" ] || { echo "stderr=$stderr" >&2; return 1; }
+  assert_no_stderr_under_ulimit0
   if [ -n "$output" ]; then
     has "$output" "モデル切替"
   fi
+}
+
+@test "harness: a newline-only stderr under ulimit -f 0 is not treated as empty" {
+  mk
+  noisy="${BATS_TEST_TMPDIR}/newline.sh"
+  printf 'echo >&2\n' > "$noisy"
+  run_under_ulimit0 "$noisy"
+  run assert_no_stderr_under_ulimit0
+  [ "$status" -ne 0 ] || { echo "newline-only stderr was treated as empty" >&2; return 1; }
+}
+
+@test "harness: stderr written under ulimit -f 0 is captured" {
+  mk
+  noisy="${BATS_TEST_TMPDIR}/noisy.sh"
+  printf 'echo noisy-stderr >&2\n' > "$noisy"
+  run_under_ulimit0 "$noisy"
+  got="$(cat "$STDERR_FILE")"
+  [ "$got" = "noisy-stderr" ] || { echo "status=$status stderr=$got" >&2; return 1; }
 }
 
 # ---------- 5. hooks.json と権限 ----------

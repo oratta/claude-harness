@@ -1,7 +1,7 @@
 ---
 name: wt-clean
 description: Git worktree の安全なクリーンアップ（自動処理 → 判断バッチのみ対話の 2 パス）。`wt-clean [<path|branch>…] [--keep] [--no-sync] [--unattended] [--repo <path>]`。「worktree整理」「ワークツリークリーン」「worktree削除」「worktree再利用」「PRマージ後の整理」「プルリク後の片付け」「未マージworktreeのマージ」「worktree消したのにdevサーバーが残っている」「worktreeが溜まっている」「worktreeの定期掃除」で起動。
-version: 3.7.1
+version: 3.7.2
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 ---
 
@@ -182,6 +182,26 @@ abs_path() {
 
   parent_abs=$(abs_path "$parent") || return 1
   printf '%s/%s\n' "${parent_abs%/}" "$leaf"
+}
+
+# pid のコマンド名を、除外リスト（bash|zsh|sh|...）と突き合わせられる形に正規化して返す。
+# macOS の ps -o comm= は argv[0] を返すため、ログインシェルは "-/bin/zsh" のように
+# 先頭が `-` になる。`basename -/bin/zsh` はハイフンをオプションと解釈して失敗し、
+# comm が空文字に潰れる → 除外リストに一致せず、対象 worktree に cd しているだけの
+# ターミナルのタブが停止対象になる（2026-08-27 実例: ログインシェル 2 個を SIGKILL した）。
+# 先頭の `-` を落としてから basename 相当を行う。外部 basename は使わない
+# （最小 PATH の非対話シェルで command not found になる実績あり。classify_dirty と同じ理由）。
+# 引けなければ空文字を返す（検出側の「空文字 = 既に死んでいる」判定がこれに依存する）。
+# ⚠️ 検出側 detect_active_procs_under と停止側 kill_devserver_under は、コマンド名の取り出しを
+#    **必ずこの関数だけで行う**（SHALL）。片側にだけ独自の取り出しや後処理（`.exe` 落とし等）を
+#    書いてはならない（SHALL NOT）—— かつて basename の失敗が片側だけ直り、生きた端末を
+#    「死んだプロセス」と誤認した。正規化を変えるときはここ 1 箇所を変える。
+proc_comm() {
+  local pid="$1" comm
+  comm=$(ps -o comm= -p "$pid" 2>/dev/null)
+  comm=${comm#-}
+  comm=${comm##*/}
+  printf '%s' "$comm"
 }
 ```
 
@@ -398,7 +418,7 @@ echo "[$i/$N] $WT をチェック中…"
 
 **遅延診断**（この対象についてのみ実行）:
 
-> ℹ️ 以下で使う `classify_dirty` / `detect_active_procs_under` / `detect_recent_session_log` は後述の「Step B-共通」節で定義している（`kill_devserver_under` と同じ扱い）。**Pass 1 のループに入る前にまとめて定義しておくこと。**
+> ℹ️ 以下で使う `classify_dirty` / `detect_active_procs_under` / `detect_recent_session_log` は後述の「Step B-共通」節で定義している（`kill_devserver_under` と同じ扱い）。両者が依存する `abs_path` / `proc_comm` は Step -1 で定義済みであること。**Pass 1 のループに入る前にまとめて定義しておくこと。**
 
 ```bash
 # 1. マージ済みか（SHA ベース。普通の merge / ff のみ検出できる）
@@ -657,6 +677,12 @@ detect_active_procs_under() {
     echo "プロセス検査不能: パスを解決できない（安全のため稼働扱い）"
     return 0
   fi
+  # proc_comm（Step -1）が無いと comm が常に空になり、全プロセスを「既に死んでいる」と
+  # 見なして稼働シグナルを取りこぼす（削除許可側に倒れる）。定義されていなければ検査不能扱い。
+  if ! command -v proc_comm >/dev/null 2>&1; then
+    echo "プロセス検査不能: proc_comm 未定義（Step -1 のヘルパ未読込。安全のため稼働扱い）"
+    return 0
+  fi
 
   # 居残り除外の前提（条件 2）。ヘルパが無い・検査不能なら stale_ok=0 のまま（fail-closed）
   if command -v detect_recent_session_log >/dev/null 2>&1; then
@@ -681,21 +707,15 @@ detect_active_procs_under() {
   #    while read + here-string なら bash / zsh のどちらでも行ごとに回る。
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
-    # macOS の ps -o comm= は argv[0] を返すため、ログインシェルは "-/bin/zsh" のように
-    # 先頭が `-` になる。`basename -/bin/zsh` はハイフンをオプションと解釈して失敗し、
-    # comm が空文字に潰れる → 除外リストに一致せず、対象 worktree に cd しているだけの
-    # ターミナルのタブが停止対象になる（2026-08-27 実例: ログインシェル 2 個を SIGKILL した）。
-    # 先頭の `-` を落としてから basename 相当を行う。外部 basename は使わない
-    # （最小 PATH の非対話シェルで command not found になる実績あり。classify_dirty と同じ理由）。
-    comm=$(ps -o comm= -p "$pid" 2>/dev/null)
-    comm=${comm#-}
-    comm=${comm##*/}
+    # コマンド名の取り出しは Step -1 の proc_comm に一本化（kill_devserver_under と同じ関数）。
+    # ここで独自に取り出したり結果を加工してはならない（proc_comm の注記を参照）。
+    comm=$(proc_comm "$pid")
     # comm が引けない = lsof と ps の間に終了した短命プロセス。既に居ないので稼働シグナルにしない。
     # （kill 側にこの分岐は無い。あちらは「消えた PID に空振りの kill を撃つ」だけで無害だが、
     #   こちらで拾うと全 worktree が毎回 Pass 2 送りになり、ガードが形骸化する）
-    # ⚠️ この「空文字 = 既に死んでいる」という前提は、上の comm 取り出しが生きたプロセスに対して
-    #    失敗しないことに依存する。取り出しを変えるときは、両側とも同じ形のまま変えること
-    #    （かつて basename がログインシェルで失敗し、生きた端末を「死んだプロセス」と誤認した）。
+    # ⚠️ この「空文字 = 既に死んでいる」という前提は、proc_comm が生きたプロセスに対して
+    #    失敗しないことに依存する（かつて basename がログインシェルで失敗し、生きた端末を
+    #    「死んだプロセス」と誤認した）。
     [ -n "$comm" ] || continue
     # kill_devserver_under と同じ除外リスト（対話用シェル/エディタは稼働シグナルにしない）
     case "$comm" in
@@ -724,7 +744,7 @@ detect_active_procs_under() {
 # slug の候補を広く取る理由が 2 つある。どちらも**取りこぼし＝作業中 worktree の誤削除**に
 # 直結するため、候補は多すぎるくらいでちょうどよい（誤検出の最悪は Pass 2 で 1 問増えるだけ）。
 #   1. projects ディレクトリの slug 規則は Claude Code のバージョンで揺れる
-#      （`.` を `-` に置換する版としない版が混在する）
+#      （`.` を `-` に置換する版としない版が混在する。現行版は `_` も `-` に置換する）
 #   2. **symlink 経由のパスと物理パスで slug が変わる**。abs_path は物理パスを返すが、
 #      Claude Code 側の projects ディレクトリはセッションが見ていた論理パスで作られている
 #      ことがある（macOS の /var → /private/var、Dropbox 配下の symlink 等）。
@@ -743,14 +763,17 @@ detect_recent_session_log() {
   esac
 
   # 各ベースパスについて 候補A: `/` と空白のみ `-` に置換（旧形式・`.` を残す）
-  #                   候補B: 候補A に加えて `.` も `-` に置換（新形式）
-  local base slug_a slug_b slugs=""
+  #                   候補B: 候補A に加えて `.` も `-` に置換
+  #                   候補C: 候補B に加えて `_` も `-` に置換（現行版）
+  local base slug_a slug_b slug_c slugs=""
   for base in "$abs" "$logical"; do
     [ -n "$base" ] || continue
     slug_a=$(printf '%s' "$base" | sed 's/[/ ]/-/g')
     slug_b=$(printf '%s' "$slug_a" | sed 's/\./-/g')
+    slug_c=$(printf '%s' "$slug_b" | sed 's/_/-/g')
     slugs="$slugs$slug_a
 $slug_b
+$slug_c
 "
   done
 
@@ -826,11 +849,24 @@ detect_worktree_lock() {
 
 `git worktree remove` を呼ぶ**全ての分岐**（🟢 / 🟡 / Pass 2 の 🔴 破棄削除・🟡 dirty 破棄・🔴 マージ後削除）は、実行前に必ず以下の `kill_devserver_under` を呼び、削除対象パス配下で稼働中のプロセスを停止する。`git worktree remove --force` は参照先ソースが消えた状態でプロセスだけ生き残ることがあり（issue #39: `next dev` プロセスツリーが worktree 削除後も2日以上残留し再ビルドループで CPU 165〜210%・swap 98% に達したインシデントの実例）、削除の**前に**必ず停止する。停止結果（PID・コマンド名、または「プロセスなし」）は無音にせず必ず表示する（無音削除の禁止と同じ思想）。
 
+**`kill_devserver_under` が失敗（非 0）したら `git worktree remove` に進んではならない**（SHALL NOT）。非 0 は停止の処理を実行できなかったこと（`abs_path` が解決できない・`proc_comm` が未定義）を表す。呼び出しは必ず `kill_devserver_under "$WT" || exit 1` の形で書き、止まったら Step -1 のヘルパを読み込み直してからやり直す。
+
 ```bash
 kill_devserver_under() {
   local target="$1"
   local abs
-  abs=$(abs_path "$target")
+  if ! abs=$(abs_path "$target"); then
+    echo "  ⚠️ パスを解決できないため、プロセス停止を実行できません"
+    return 1
+  fi
+
+  # proc_comm（Step -1）が無いと comm が常に空になり、除外リストに何も一致せず
+  # 対象 worktree に cd しているだけのシェルまで停止する。定義されていなければ停止しない
+  # （dev サーバーの残留 < 生きた端末の SIGKILL。何もしなかったことは表示して残す）。
+  if ! command -v proc_comm >/dev/null 2>&1; then
+    echo "  ⚠️ proc_comm 未定義（Step -1 のヘルパが読み込まれていない）。プロセス停止をスキップします"
+    return 1
+  fi
 
   # 検出: lsof +D は対象パス配下に実際にオープンファイル/cwdを持つプロセスのみを返す
   # （pgrep -f はコマンドライン文字列の部分一致のため誤検出しうる。lsof 不在時のみフォールバック）
@@ -856,15 +892,9 @@ kill_devserver_under() {
   #    「1件も止められないのに成功したように見える」状態になる。
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
-    # macOS の ps -o comm= は argv[0] を返すため、ログインシェルは "-/bin/zsh" のように
-    # 先頭が `-` になる。`basename -/bin/zsh` はハイフンをオプションと解釈して失敗し、
-    # comm が空文字に潰れる → 除外リストに一致せず、対象 worktree に cd しているだけの
-    # ターミナルのタブが停止対象になる（2026-08-27 実例: ログインシェル 2 個を SIGKILL した）。
-    # 先頭の `-` を落としてから basename 相当を行う。外部 basename は使わない
-    # （最小 PATH の非対話シェルで command not found になる実績あり。classify_dirty と同じ理由）。
-    comm=$(ps -o comm= -p "$pid" 2>/dev/null)
-    comm=${comm#-}
-    comm=${comm##*/}
+    # コマンド名の取り出しは Step -1 の proc_comm に一本化（detect_active_procs_under と同じ関数）。
+    # ここで独自に取り出したり結果を加工してはならない（proc_comm の注記を参照）。
+    comm=$(proc_comm "$pid")
     # 対話用のシェル/エディタ（対象 worktree に cd しているだけのセッション）は誤 kill を避けるため除外。
     # 除外リストに無いコマンドは全て停止対象にする（false negative より false positive を避ける設計）。
     case "$comm" in
@@ -914,7 +944,7 @@ AskUserQuestion は行わない。Step A で TARGETS に含めたことを承認
 ```bash
 # HARMLESS_DIRTY が非空なら「なぜ dirty なのに削除してよいのか」の根拠をここに必ず出す
 echo "  🟢 Safe: merged=${MERGED:+branch--merged}${SQUASHED:+$SQUASHED} / ${HARMLESS_DIRTY:-clean} / LLMなし / 稼働シグナルなし → 削除します"
-kill_devserver_under "$WT"
+kill_devserver_under "$WT" || exit 1
 git -C "$MAIN_REPO" worktree remove "$WT" --force
 git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"    # SQUASHED のときは -D（元 SHA が main の祖先にならないため）
 PROCESSED+=("$BRANCH_NAME (🟢 削除)")
@@ -962,7 +992,7 @@ done
 - **検証成功（`OK_COUNT == SRC_COUNT`）** → 診断根拠と退避結果を表示して確認なしで削除:
   ```bash
   echo "  🟡 Recoverable: merged / ${HARMLESS_DIRTY:-clean} / 稼働シグナルなし / LLM ${SRC_COUNT}files → 退避検証OK → 削除します"
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove "$WT" --force   # LLM/ は gitignore 対象のため --force が必要
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"        # SQUASHED のときは -D
   PROCESSED+=("$BRANCH_NAME (🟡 LLM退避→削除)")
@@ -1055,7 +1085,7 @@ unlock_if_locked() {
 - **スキップ** → 状態維持。`SKIPPED+=("$BRANCH_NAME")`
 - **破棄削除 (force)**（🔴） →
   ```bash
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   unlock_if_locked "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove --force "$WT"
   git -C "$MAIN_REPO" branch -D "$BRANCH_NAME"
@@ -1063,7 +1093,7 @@ unlock_if_locked() {
   ```
 - **変更を破棄して削除**（🟡 dirty あり） →
   ```bash
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   unlock_if_locked "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove --force "$WT"
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"    # SQUASHED のときは -D
@@ -1071,7 +1101,7 @@ unlock_if_locked() {
   ```
 - **削除する**（🟡 稼働シグナルあり・dirty なし） →
   ```bash
-  kill_devserver_under "$WT"        # ここで初めて稼働中プロセスを停止する（ユーザーが承認済み）
+  kill_devserver_under "$WT" || exit 1        # ここで初めて稼働中プロセスを停止する（ユーザーが承認済み）
   unlock_if_locked "$WT" || exit 1   # 状態確認・解除に失敗したら remove に進まない
   git -C "$MAIN_REPO" worktree remove "$WT" --force
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"      # SQUASHED のときは -D
@@ -1141,7 +1171,7 @@ cd "$MAIN_REPO"
 
 - **全 PASS（またはテスト未検出）** → 通常削除（`--keep` 指定でもマージを伴うため**通常削除**にフォールバック）:
   ```bash
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove "$WT" --force
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"
   PROCESSED+=("$BRANCH_NAME (🔴 マージ→削除, N commits)")
@@ -1283,7 +1313,7 @@ Step B Pass 2 で「破棄削除 (force)」を選んだ場合のみ:
 
 1. 未マージコミットのログ・未コミット変更の diff は判断バッチの提示時点で表示済みであること（未表示なら実行前に表示する）
 2. LLM ファイルがあればコピーし、退避検証（絶対禁則 5）を行う
-3. `kill_devserver_under "$WT"` で削除対象パス配下の稼働中プロセス（devサーバー等）を停止する
+3. `kill_devserver_under "$WT"` で削除対象パス配下の稼働中プロセス（devサーバー等）を停止する（失敗したら削除に進まず中断する）
 4. `git worktree remove --force` + `git branch -D`（大文字 D = 強制削除）
 
 判断バッチでの「破棄削除」回答がユーザーの最終確認である。追加の「本当に削除しますか？」は挟まない（判断材料は回答前に提示済みであることが前提）。ただし回答が曖昧（どの対象か特定できない・選択肢外の自由入力）な場合は実行せず確認し直す。

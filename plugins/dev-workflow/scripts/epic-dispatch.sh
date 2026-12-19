@@ -5,7 +5,7 @@
 #   epic-dispatch.sh route <child>...
 #   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
 #   epic-dispatch.sh retry-start <epic> <child> <original-prompt>
-#   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+#   epic-dispatch.sh reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
 #   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
 #   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
 #   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
@@ -22,6 +22,7 @@
 #   epic-dispatch.sh adopt <epic> <child>...
 #   epic-dispatch.sh clear <epic>
 #   epic-dispatch.sh max-parallel
+#   epic-dispatch.sh in-use
 #
 # Orca のコマンドはこのスクリプトから直接呼ばず、同じディレクトリの起動部品 epic-launch-orca.sh の
 #   サブコマンドを別のプロセスとして呼ぶ（develop の手順書には orca のコマンドを書かない）。下の各コマンドの説明に
@@ -192,6 +193,9 @@
 #   （送り直しか作り直しのコマンドを stderr に出す）。引数の誤りは orca を呼ばずに使い方を出して exit 1。
 #   子が止まっていない（主が子のタブで答えて再開済み・owner-away を含む）ときも捨てず、起動し直さずに今の端末へ送る
 #   （notify-closed と同じ。送る段が失敗したら `skipped <child> busy` で exit 0。答え済みの返事は子が無視する）
+#   --cli <claude|codex>（--relaunch と一緒にだけ。#2117）は止まっている子をその CLI で起動し直し、成功したときだけ記録の
+#   child_cli を変えて前の CLI 専用の欄を外す（Codex へは launch --cli codex と同じくアカウントを選び直す）。止まっていない
+#   子には今の端末へも送らず `skipped <child> not-stopped` で exit 0。記録と同じ CLI なら --cli なしと同じ
 # notify-closed: 子 issue の state が closed でなければ `skipped <child> not-closed`、state_reason が completed で
 #   なければ `skipped <child> not-completed`（gh の失敗は `failed <child> issue`）。今のワークツリーを parent_worktree に
 #   持つ <child> の記録が 0 件なら `skipped <child> no-worktree`、2 件以上は `failed <child> ambiguous-worktree`、
@@ -304,7 +308,7 @@ usage:
   epic-dispatch.sh retry-start <epic> <child> <original-prompt>
   epic-dispatch.sh route <child>...
   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
-  epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+  epic-dispatch.sh reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
@@ -317,6 +321,7 @@ usage:
   epic-dispatch.sh adopt <epic> <child>...
   epic-dispatch.sh clear <epic>
   epic-dispatch.sh max-parallel
+  epic-dispatch.sh in-use
 EOF
   exit 1
 }
@@ -355,8 +360,10 @@ launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>..
   同時上限: 環境変数 EPIC_DISPATCH_MAX_PARALLEL（1 以上の整数）。無ければ物理メモリの GiB を 4 で割って切り捨てた値
   （最小 1。メモリ量を読めなければ 2）。実際の値は max-parallel が出す。
 
-reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
   子の端末に返事を届ける。1 行。exit 0、failed なら 1。
+  --cli は --relaunch と一緒にだけ使い、止まっている子をその CLI に切り替えて起動し直す。起動し直せたときだけ記録の
+  child_cli を変え、前の CLI 専用の欄（codex_ で始まる欄）を外す。止まっていない子は切り替えず skipped <N> not-stopped
   sent <N>          子のセッションへ送った
   relaunched <N>    明示 --relaunch・reply の自動判定・端末なしで起動し直した
   skipped <N> busy  止まっていない子に送ろうとして送る段が失敗した（ターンが終われば届く）
@@ -441,6 +448,9 @@ clear <epic>
 max-parallel
   同時に動く子の上限（整数 1 行）を出す。exit 0。
 
+in-use
+  launch と同じ数え方で、同じ親ワークツリーの全エピックの子の枠の使用数と空きを 1 行で出す。exit 0。
+
 子の起動コマンド（launch・reply が組み立てる）:
   [CLD_DEFAULT_ARGS=...] <コマンド> --settings '{"idleCompaction":false}' --model '<model>'
   コマンド: 環境変数 EPIC_DISPATCH_CLAUDE_CMD（既定は bin/cld の絶対パス。クォートせずそのまま置くので引数付きも可）
@@ -475,6 +485,10 @@ child_record() { es_pick "$(es_find_for_parent "$1" "$2")"; }
 
 # 親の側の前提: jq と今のワークツリーの最上位のパス（PARENT_TOP に入れる）。無ければ stderr に理由を出して exit 1
 PARENT_TOP=""
+# reply --cli で切り替える先の CLI（#2117）。空なら記録の CLI のまま。deliver_reply が読む
+REPLY_CLI=""
+# reply --cli が止まりの確かめに使う記録の写しの置き場（cmd_reply が作り、終わるときに消す）
+REPLY_PROBE_DIR=""
 need_parent() {
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
   PARENT_TOP="$(toplevel)" && [ -n "$PARENT_TOP" ] \
@@ -847,22 +861,29 @@ codex_dispatch_hint() {
 }
 
 codex_relaunch() (
-  local codex_attempt="" codex_line codex_retry codex_trial_fields="" rc
+  local codex_attempt="" codex_line codex_retry codex_trial_fields="" rc codex_from_cli="${9:-codex}" select=deliver
   codex_trial_preflight || { echo 'failed launch-config'; return 1; }
   trap codex_cleanup_attempt EXIT
-  codex_prepare_attempt "$1" deliver
+  # Claude からの切り替え（#2117）には保存したアカウントが無いので、launch と同じく選び直す
+  [ "$codex_from_cli" = codex ] || select=start
+  codex_prepare_attempt "$1" "$select"
   rc=$?
   case "$rc" in
     0) ;;
     2) echo 'failed saved-account'; return 1 ;;
     *) echo 'failed launch-config'; return 1 ;;
   esac
-  codex_retry="$(codex_dispatch_hint reply --relaunch --as "$5" "$6" "$7" "$8")"
-  codex_launch_attempt "$1" "$2" deliver "$3" "$4"
+  if [ "$codex_from_cli" = codex ]; then
+    codex_retry="$(codex_dispatch_hint reply --relaunch --as "$5" "$6" "$7" "$8")"
+  else
+    codex_retry="$(codex_dispatch_hint reply --relaunch --cli codex --as "$5" "$6" "$7" "$8")"
+  fi
+  # Claude からの切り替えは、端末を閉じる直前に元の Claude の記録で止まりを確かめ直す（#2117）
+  codex_launch_attempt "$1" "$2" deliver "$3" "$4" "${10-}" "${11-}"
 )
 
 codex_launch_attempt() {
-  local rec="$1" wt="$2" mode="$3" text="$4" prompt="$5"
+  local rec="$1" wt="$2" mode="$3" text="$4" prompt="$5" recheck_key="${6-}" recheck_expected="${7-}"
   local result handle record rc saved_account=""
   if [ -n "${codex_trial_fields:-}" ]; then
     local repo number suffix
@@ -877,6 +898,14 @@ codex_launch_attempt() {
     result="$(launcher start "$wt" "$codex_line" "$text" "$prompt")"
     rc=$?
   else
+    if [ -n "$recheck_key" ]; then
+      switch_recheck "$rec" "$recheck_key" "$recheck_expected"
+      case $? in
+        0) ;;
+        2) echo 'skipped not-stopped'; return 2 ;;
+        *) echo 'failed state-unreadable'; return 1 ;;
+      esac
+    fi
     result="$(launcher deliver "$wt" 1 "$text" "$codex_line" "$prompt")"
     rc=$?
   fi
@@ -897,10 +926,12 @@ codex_launch_attempt() {
     | {codex_account:$s.account, codex_home:$s.home, codex_plugin_root:$s.plugin_root,
        codex_plugin_fingerprint:$s.fingerprint, codex_thread_id:$d.thread}' \
     "$codex_attempt/selection.json" "$codex_attempt/delivery.json")" || { echo "failed launch-identity $handle"; return 1; }
-  es_modify "$rec" 'select(.worktree == $wt and .child_cli == "codex"
+  # 記録の CLI は起動前の CLI で確かめ、起動し直せたときだけ codex に書き換える（Claude からの切り替え。#2117）
+  es_modify "$rec" 'select(.worktree == $wt and (.child_cli // "claude") == $from
     and (.session // "") == $old and (.codex_thread_id // "") == $thread)
-    | . + $identity | .session = $handle | .worktree = $real_wt | .launch_failed = ""' \
+    | . + $identity | .child_cli = "codex" | .session = $handle | .worktree = $real_wt | .launch_failed = ""' \
     --argjson identity "$record" --arg wt "$wt" --arg real_wt "$real_wt" --arg handle "$handle" \
+    --arg from "${codex_from_cli:-codex}" \
     --arg old "${codex_handle-}" --arg thread "${codex_thread-}" >/dev/null \
     || { echo "failed state-save $handle"; return 1; }
   printf '%s\n' "$result"
@@ -1063,9 +1094,11 @@ EOF
 # --- launch: 触るファイルの重なり ---
 # spec: dev-workflow-develop「launch は触る予定のファイルが重なる子を後回しにする」とそこから指す要件
 
-# 子 issue の本文（標準入力）の「触るファイル」「触る範囲」の欄から、触る予定のパスを 1 行 1 件で出す
+# 子 issue の本文（標準入力）の「触るファイル」「触る範囲」の欄から、触る予定のパスを 1 行 1 件で出す。
+# <子の issue 番号>。<番号>・<N>・<issue 番号>・<issue番号> はこの番号に置き換える（changes/<番号>.md を丸めると、
+# 子ごとに別のファイルなのに全部の子と重なる）。`<issue 番号>` は空白を含むので語に分ける前に置き換える
 ov_paths() {
-  jq -Rrs '
+  jq -Rrs --arg num "$1" '
     def section: gsub("\r"; "") | split("\n")
       | reduce .[] as $l ({level: 0, out: []};
           (($l | capture("^(?<h>#{1,6})[ \t]+(?<t>.*)$")) // null) as $h
@@ -1076,7 +1109,7 @@ ov_paths() {
             elif .level > 0 then .out += [$l] else . end)
       | .out | join("\n");
     def norm: sub("[:：#].*$"; "") | sub("^(\\./)+"; "") | sub("(^|/)[^/]*[*?{<].*$"; "") | sub("/+$"; "");
-    section | gsub("https?://[^\\s　`、・,。()（）「」『』【】\\[\\]]+"; " ")
+    section | gsub("<(番号|N|issue ?番号)>"; $num) | gsub("https?://[^\\s　`、・,。()（）「」『』【】\\[\\]]+"; " ")
     | ([scan("`([^`\n]+)`")[0] | splits("[\\s　]+") | {w: ., dir: test("/")}]
        + [gsub("`[^`\n]+`"; " ") | splits("[\\s　、・,。()（）「」『』【】\\[\\]]+") | {w: ., dir: false}])
     | map(select((.w | test("^[/~]") or test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]")) | not)
@@ -1108,7 +1141,7 @@ ov_add() {
 # 1 つも取れなければ stderr に出して 1
 ov_plan() {
   local body plan=""
-  body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths)"
+  body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths "${1##*/}")"
   [ -n "$plan" ] || { echo "could not read the touched files of $2${3-}" >&2; return 1; }
   printf '%s\n' "$plan"
 }
@@ -1190,6 +1223,51 @@ ${OV_DIFF[i]}")"
   if [ "$OV_CUNREAD" -eq 1 ]; then OV_REASON="files-unreadable$list"; else OV_REASON="overlap$list"; fi
 }
 
+# 枠を使っている子の数（in_use）・一覧（in_use_list）・記録ファイル（in_use_files）を、呼び出し側の変数に入れる。
+# $1 = 親ワークツリー、$2 = 重なりの相手に足すエピックのリポジトリ（空なら足さない。in-use が読むだけのとき）
+count_slots_in_use() {
+  local parent="$1" erepo="$2"
+  # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
+  # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
+  local rf rec cst clabel capi cwt cstopped
+  in_use=0 in_use_list="" in_use_files=" "
+  for rf in "$ES_ROOT"/*/*.json; do
+    [ -f "$rf" ] || continue
+    if ! rec="$(es_read "$rf")"; then
+      echo "unreadable state record (counted as in use): $rf" >&2
+      in_use=$(( in_use + 1 )); in_use_list="$in_use_list $rf"; in_use_files="$in_use_files$rf "; continue
+    fi
+    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 || continue
+    # 止まった子は枠を使わないが、差分がまだ起点に無いので重なりの相手にはする（worktree が空なら相手にもしない）
+    cstopped=0
+    case "$(printf '%s' "$rec" | jq -r '.stop')" in stopped|stopped-seen) cstopped=1 ;; esac
+    cwt="$(printf '%s' "$rec" | jq -r '.worktree')"
+    [ "$cstopped" -eq 0 ] || [ -n "$cwt" ] || continue
+    clabel="$(printf '%s' "$rec" | jq -r 'if .repo == (.epic | split("#")[0]) then "#\(.number)" else .child end')"
+    capi="$(issue_api "${clabel#\#}" "$rf")"
+    cst="$(gh api "$capi" --jq .state)" || cst=""
+    [ "$cst" = closed ] && continue
+    [ -z "$cwt" ] || [ -z "$erepo" ] || ov_add_record "$erepo" "$rf" "$capi"
+    [ "$cstopped" -eq 0 ] || continue
+    [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
+    in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
+  done
+}
+
+# in-use: launch と同じ数え方（全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの記録）で枠の使用数を出す。
+# launch を呼ばない起こし直しのターンで、同じ親ワークツリーの別エピックの子まで空きに数えるために使う（読むだけ）。
+# stdout に `max parallel <上限>; in use <使用数>:<一覧>; free <空き>` の 1 行
+cmd_in_use() {
+  [ "$#" -eq 0 ] || usage
+  max_parallel_setup || usage
+  command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
+  local parent in_use=0 in_use_list="" in_use_files=" " free
+  parent="$(git rev-parse --show-toplevel)" && [ -n "$parent" ] || { echo "git rev-parse failed" >&2; exit 1; }
+  count_slots_in_use "$parent" ""
+  free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
+  echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list; free $free"
+}
+
 cmd_launch() {
   local note="" base_opt="${EPIC_DISPATCH_BASE:-}" base child_cli=claude
   while [ "$#" -gt 0 ]; do
@@ -1260,30 +1338,8 @@ cmd_launch() {
   # 起動部品が知っている子のワークツリー（1 行 1 件の JSON。読めなければ部品が理由を出す）
   list="$(launcher list)" || exit 1
 
-  # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
-  # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
-  local rf rec cst clabel capi cwt cstopped in_use=0 in_use_list="" in_use_files=" " free
-  for rf in "$ES_ROOT"/*/*.json; do
-    [ -f "$rf" ] || continue
-    if ! rec="$(es_read "$rf")"; then
-      echo "unreadable state record (counted as in use): $rf" >&2
-      in_use=$(( in_use + 1 )); in_use_list="$in_use_list $rf"; in_use_files="$in_use_files$rf "; continue
-    fi
-    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 || continue
-    # 止まった子は枠を使わないが、差分がまだ起点に無いので重なりの相手にはする（worktree が空なら相手にもしない）
-    cstopped=0
-    case "$(printf '%s' "$rec" | jq -r '.stop')" in stopped|stopped-seen) cstopped=1 ;; esac
-    cwt="$(printf '%s' "$rec" | jq -r '.worktree')"
-    [ "$cstopped" -eq 0 ] || [ -n "$cwt" ] || continue
-    clabel="$(printf '%s' "$rec" | jq -r 'if .repo == (.epic | split("#")[0]) then "#\(.number)" else .child end')"
-    capi="$(issue_api "${clabel#\#}" "$rf")"
-    cst="$(gh api "$capi" --jq .state)" || cst=""
-    [ "$cst" = closed ] && continue
-    [ -z "$cwt" ] || ov_add_record "$erepo" "$rf" "$capi"
-    [ "$cstopped" -eq 0 ] || continue
-    [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
-    in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
-  done
+  local in_use=0 in_use_list="" in_use_files=" " free
+  count_slots_in_use "$parent" "$erepo"
   echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list" >&2
   free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
   ov_warn_running "$erepo"
@@ -1497,6 +1553,43 @@ cmd_retry_start() (
   echo "failed $n"; return 1
 )
 
+# CLI を切り替える前後で比べる止まりの組（#2117）。止まり・止まりの発言・受領した組・入力の世代・CLI・セッション・thread
+SWITCH_KEY='{stop: (.stop // ""), stop_uuid: (.stop_uuid // ""), stop_turn: (.stop_turn // null),
+  input: (.turn_input // null | if type == "object" then {generation, session_id} else . end),
+  child_cli: (.child_cli // "claude"), session: (.session // ""), thread: (.codex_thread_id // "")}'
+
+# CLI を切り替える直前に、最初の確かめのときと同じ止まりのままかを確かめ直す（<実記録> <最初の SWITCH_KEY> <expected>。#2117）。
+# expected（受領した組）が空の旧記録でも、止まりの組を比べて再開や新しい入力を見つける。会話ログの進みと依存待ちの例外は
+# 最初の確かめと同じ。Codex の記録は実記録の今の写しを REPLY_PROBE_DIR に取り直して同期し、実記録には書かない。
+# 写す前の実記録を SWITCH_LIVE、同期した写しを SWITCH_SYNCED に残す。止まったままなら 0、変わっていれば 2、読めなければ 1
+SWITCH_LIVE=""; SWITCH_SYNCED=""
+switch_recheck() {
+  local f="$1" json="" uuid
+  SWITCH_LIVE="$(es_read "$1")" || return 1
+  if [ "$(jq -r '.child_cli // "claude"' <<< "$SWITCH_LIVE")" = codex ]; then
+    f="$REPLY_PROBE_DIR/recheck.json"
+    printf '%s\n' "$SWITCH_LIVE" > "$f" || return 1
+    sync_child "$f" || return 1
+  fi
+  SWITCH_SYNCED="$(es_read "$f")" || return 1
+  [ "$(jq -c "$SWITCH_KEY" <<< "$SWITCH_SYNCED")" = "$2" ] || return 2
+  case "$(jq -r '.stop // ""' <<< "$SWITCH_SYNCED")" in
+    stopped|stopped-seen) ;;
+    *) return 2 ;;
+  esac
+  if [ -n "$3" ]; then wait_received "$f" "$3" >/dev/null || return 2; fi
+  uuid="$(jq -r '.stop_uuid // ""' <<< "$SWITCH_SYNCED")"
+  if [ "$(jq -r '.stop // ""' <<< "$SWITCH_SYNCED")" = stopped-seen ] && [ -n "$uuid" ] && ! received_dependency_stop "$f"; then
+    json="$(record_log_json "$f")" || json=""
+    if [ -n "$json" ] && log_moved "$json" "$uuid"; then return 2; fi
+  fi
+  if [ "$(jq -r '.child_cli // "claude"' <<< "$SWITCH_SYNCED")" = codex ]; then
+    [ -n "$json" ] || json="$(record_log_json "$f")" || return 1
+    jq -e '.turn_ended' <<< "$json" >/dev/null || return 2
+  fi
+  return 0
+}
+
 # 子の端末に、送り手を付けた返事を届ける（<relaunch 0|1> <parent|owner> <epic> <child> <text>）。
 # 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_timeouts を
 # 済ませてから呼ぶ。stdout に `sent <child>` / `relaunched <child>` / `failed <child> <理由>` の
@@ -1519,11 +1612,25 @@ deliver_reply() {
     *) echo "failed $n no-worktree"; return 1 ;;
   esac
   rec="$ES_HIT"
-  local child_cli
+  local child_cli from_cli switching=0
   child_cli="$(es_child_cli "$rec")" || { echo "failed $n state-unreadable"; return 1; }
+  from_cli="$child_cli"
+  [ -z "$REPLY_CLI" ] || [ "$REPLY_CLI" = "$child_cli" ] || switching=1
   path="$(es_get "$rec" worktree)"
   [ -n "$path" ] || { echo "failed $n no-worktree"; return 1; }
+  # Codex から切り替えるときは、止まりの確かめを記録の写し（cmd_reply が作る REPLY_PROBE_DIR）で行い、
+  # 止まっていなくて skipped を返す子の記録を書き換えない。同期は Claude へ一時変更するときにあわせて書く（#2117）
+  local live_rec="$rec"
+  if [ "$switching" = 1 ] && [ "$from_cli" = codex ]; then
+    { [ -n "$REPLY_PROBE_DIR" ] && cp "$rec" "$REPLY_PROBE_DIR/record.json"; } || { echo "failed $n state-unreadable"; return 1; }
+    rec="$REPLY_PROBE_DIR/record.json"
+  fi
   sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
+  # 切り替えるときは、最初に確かめた止まりの組を固定し、端末を変える直前に同じ組のままかを確かめ直す（#2117）
+  local first_key=""
+  if [ "$switching" = 1 ]; then
+    first_key="$(es_read "$rec" | jq -c "$SWITCH_KEY")" && [ -n "$first_key" ] || { echo "failed $n state-unreadable"; return 1; }
+  fi
   # 送る直前に、子がまだ止まっているかを確かめる（主が子のタブで答えて再開済みなら、重ねて送らない）。
   # 止まっていなければ送らず `skipped <child> not-stopped` を出して 2 を返す
   # closed_notify が 1 なら、止まっていない子は skipped にせず relaunch を 0 にして送る
@@ -1532,8 +1639,9 @@ deliver_reply() {
     *) if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi ;;
   esac
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
-  # stop_turn の無い旧記録と --as owner は今までどおり。
-  if [ -z "$expected" ] && [ "$as" = parent ]; then
+  # stop_turn の無い旧記録と、切り替えない --as owner は今までどおり。CLI を切り替えるときは送り手によらず確かめる
+  # （主が子のタブで答えて入力だけが記録された子の端末を閉じない。#2117）
+  if [ -z "$expected" ] && { [ "$as" = parent ] || [ "$switching" = 1 ]; }; then
     expected="$(es_read "$rec" 2>/dev/null | jq -ce '.stop_turn | select(type == "object")' 2>/dev/null)" || expected=""
     if [ -n "$expected" ]; then
       if ! wait_received "$rec" "$expected" >/dev/null; then
@@ -1557,6 +1665,12 @@ deliver_reply() {
       if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
     fi
   fi
+  # 切り替えは止まっている子にだけ行う。止まっていない子には今の端末へも送らない（#2117）
+  if [ "$switching" = 1 ] && [ "$not_stopped" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
+  # 実記録へはここで同期を書かない。Claude へ一時変更する直前の確かめ直しで、取り直した写しの同期を書く（#2117）
+  rec="$live_rec"
+  # ここから先は切り替え先の CLI で起動し直す（止まりの確かめまでは記録の CLI のログを読んだ）
+  [ "$switching" = 0 ] || child_cli="$REPLY_CLI"
   if [ "$relaunch" = auto ]; then
     if [ "$child_cli" = codex ]; then
       relaunch="$(codex_decide_relaunch "$json")"
@@ -1595,36 +1709,76 @@ deliver_reply() {
   # 部品がセッションの一覧を 1 回だけ読み、子のセッションへ送るか、閉じて起動し直すかを決める
   # （出力は sent / relaunched <session> / failed <理由> の 1 行）
   if [ -n "$expected" ] && ! wait_received "$rec" "$expected" >/dev/null; then
+    if [ "$switching" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
     if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
   fi
   if [ "$child_cli" = codex ]; then
-    local codex_home codex_thread codex_handle codex_turn
+    local codex_home codex_thread codex_handle codex_turn=""
     codex_home="$(es_get "$rec" codex_home)"
     codex_thread="$(es_get "$rec" codex_thread_id)"
     codex_handle="$(es_get "$rec" session)"
-    codex_turn="$(jq -er '.turn_id' <<< "$json")" || { echo "failed $n state-unreadable"; return 1; }
+    # Claude からの切り替えには Codex のターンが無い（読むのは Claude のログ）
+    if [ "$switching" = 0 ]; then
+      codex_turn="$(jq -er '.turn_id' <<< "$json")" || { echo "failed $n state-unreadable"; return 1; }
+    fi
     if [ "$relaunch" = 1 ]; then
       local codex_guards codex_comparison
       if ! codex_hook_preflight || ! codex_comparison_preflight; then
         echo "failed $n launch-config"; return 1
       fi
-      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text")"
+      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text" "$from_cli" "$first_key" "$expected")"
     else
       [ -n "$codex_handle" ] || { echo "failed $n no-session"; return 1; }
       res="$(launcher deliver "$path" 0 "$msg" "$agent_cmd" "$prompt")"
     fi
   else
+    local switch_before=""
+    if [ "$switching" = 1 ]; then
+      # Claude の入力フックは記録の CLI が claude の子の入力だけを記録するので、端末に送る前に記録の CLI を claude にし
+      # Codex 専用の欄を外す（送信の最中に走る初回の入力を記録させる）。起動し直しに失敗したら呼ぶ前の記録に戻す（#2117）。
+      # 変える直前に止まりを確かめ直し、実記録が確かめたときのまま（止まり・入力世代・CLI・セッション）のときだけ、
+      # 取り直した写しの同期とあわせて書き換える
+      switch_recheck "$rec" "$first_key" "$expected"
+      case $? in
+        0) ;;
+        2) echo "skipped $n not-stopped"; return 2 ;;
+        *) echo "failed $n state-unreadable"; return 1 ;;
+      esac
+      switch_before="$SWITCH_LIVE"
+      es_modify "$rec" "def k: $SWITCH_KEY; select(k == (\$live | k))
+        | . + (\$synced | {turn_input, turn_state} | with_entries(select(.value != null)))
+        | .child_cli = \"claude\" | with_entries(select(.key | startswith(\"codex_\") | not))" \
+        --argjson live "$SWITCH_LIVE" --argjson synced "$SWITCH_SYNCED" >/dev/null
+      case $? in
+        0) ;;
+        4) echo "skipped $n not-stopped"; return 2 ;;
+        *) echo "failed $n state-save"; return 1 ;;
+      esac
+    fi
     res="$(launcher deliver "$path" "$relaunch" "$msg" "$agent_cmd" "$prompt")"
+    if [ -n "$switch_before" ] && [[ "$res" != "relaunched "* ]]; then
+      es_modify "$rec" '$old' --argjson old "$switch_before" >/dev/null \
+        || echo "could not restore the state record before the switch: $rec" >&2
+    fi
   fi
   case "$res" in
     sent) echo "sent $n"; return 0 ;;
+    # Claude からの切り替えで、端末を閉じる直前の確かめ直しで止まっていなかった（#2117）
+    "skipped not-stopped") echo "skipped $n not-stopped"; return 2 ;;
     "relaunched "*)
       # 起動し直した子のセッションの端末を記録に残す（見張りの判定には使わない。書けなくても送信は成功）
-      [ "$child_cli" = codex ] || es_modify "$rec" '.session = $s' --arg s "${res#relaunched }" >/dev/null || echo "could not write the session to the state record: $rec" >&2
+      if [ "$switching" = 1 ] && [ "$child_cli" = claude ]; then
+        # Claude への切り替えは、起動し直せたときだけ記録の CLI を変え、Codex 専用の欄を外す（#2117）
+        es_modify "$rec" '.child_cli = "claude" | .session = $s | .launch_failed = ""
+          | with_entries(select(.key | startswith("codex_") | not))' --arg s "${res#relaunched }" >/dev/null \
+          || { echo "failed $n state-save"; return 1; }
+      else
+        [ "$child_cli" = codex ] || es_modify "$rec" '.session = $s' --arg s "${res#relaunched }" >/dev/null || echo "could not write the session to the state record: $rec" >&2
+      fi
       echo "relaunched $n"; return 0 ;;
     "failed "*)
       local reason="${res#failed }"
-      if [ "$child_cli" = codex ] && [ "$relaunch" = 1 ] && [[ "$reason" = *" "* ]]; then
+      if [ "$child_cli" = codex ] && [ "$switching" = 0 ] && [ "$relaunch" = 1 ] && [[ "$reason" = *" "* ]]; then
         es_modify "$rec" 'select(.session == $old and .codex_thread_id == $thread)
           | .session = $s | .launch_failed = $stage' \
           --arg old "$codex_handle" --arg thread "$codex_thread" \
@@ -1646,11 +1800,18 @@ cmd_reply() {
     case "$1" in
       --relaunch) relaunch=1; shift ;;
       --as) [ "$#" -ge 2 ] || usage; as="$2"; shift 2 ;;
+      --cli)
+        # 空文字も省略と区別して使い方の誤りにする（値は claude か codex だけ）
+        [ "$#" -ge 2 ] || usage
+        case "$2" in claude|codex) ;; *) echo "--cli must be claude or codex" >&2; usage ;; esac
+        REPLY_CLI="$2"; shift 2 ;;
       --*) usage ;;
       *) break ;;
     esac
   done
   case "$as" in parent|owner) ;; *) echo "--as must be parent or owner" >&2; usage ;; esac
+  # --cli は起動し直すときだけ、子の CLI を切り替える（#2117）。記録と同じ CLI なら --relaunch と同じ
+  [ -z "$REPLY_CLI" ] || [ "$relaunch" -eq 1 ] || { echo "--cli needs --relaunch" >&2; usage; }
   [ "$#" -eq 3 ] || usage
   is_num "$1" || { echo "not an issue number: $1" >&2; usage; }
   check_children "$2"
@@ -1663,6 +1824,10 @@ cmd_reply() {
     relaunch=auto
   fi
   launchers_gate "$2"
+  if [ -n "$REPLY_CLI" ]; then
+    REPLY_PROBE_DIR="$(mktemp -d)" || { echo "could not create a temporary directory" >&2; exit 1; }
+    trap 'rm -rf "$REPLY_PROBE_DIR"' EXIT
+  fi
   # 止まっていない子（主が子のタブで答えて再開済み・owner-away の子を含む）にも捨てずに今の端末へ送る（closed_notify と同じ経路）
   deliver_reply "$relaunch" "$as" "$1" "$2" "$3" "" 1
   case $? in 0|2) exit 0 ;; *) exit 1 ;; esac
@@ -3655,5 +3820,6 @@ case "$sub" in
   adopt) cmd_adopt "$@" ;;
   clear) cmd_clear "$@" ;;
   max-parallel) cmd_max_parallel "$@" ;;
+  in-use) cmd_in_use "$@" ;;
   *) usage ;;
 esac

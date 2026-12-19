@@ -50,6 +50,10 @@
 
 60 分前後で扱いが揺れる子、トランスクリプトが複数あってどれが子のものか分からない子は、そのまま送ってよい。
 
+### 子の CLI を切り替える
+
+主に子の CLI を変えるよう言われたとき、Codex の子への `reply` が `failed <N> saved-account` などの起動の失敗で返ったときは、`reply --relaunch --cli <claude|codex>` で切り替えて起動し直す（扱いは `--help`）。記録の `child_cli` と `codex_` の欄は手で書き換えない。
+
 ### 停止中の子へのキャッシュ維持
 
 停止済み子の声かけを扱う前に `references/epic-keepalive-watch.md` を読む。送信条件は同ファイル、受信契約は `references/epic-keepalive.md`、固定データは `references/child-cache-keepalive.json`。
