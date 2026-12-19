@@ -114,62 +114,76 @@ has_paths() {
 }
 
 # frontmatter_paths_globs <file> — frontmatter の paths: が持つ glob を 1 行 1 件で出力する。
-# ブロック表記（`paths:` の下に `  - "..."`）とフロー表記（`paths: ["...", "..."]`）の
-# 両方を読む。行末の YAML コメント（空白＋`#`、要素の先頭の `#` を含む）と末尾の空白は落とす。
-# 出力するのは「非空の文字列の配列」として読めたときだけで、次のどれかに当たれば
-# 1 件も出さない（＝ glob 0 件の違反として扱われ、常時注入の除外にも使われない。部分抽出はしない）:
-#   - `paths: null` `paths: ~` や文字列のような「リストでない」値
-#   - 引用符の無い要素が YAML で文字列にならない値（null・~・真偽値・数値・空の要素）
-#   - 入れ子の配列・マップの要素、空文字列の要素
-# 単引用符は awk の正規表現に書かず、-v sq で渡す。
+# 対応するのはスペースで字下げしたブロック配列と単一行フロー配列。
+# 配列全体と frontmatter の終端を確認してから出力する。未対応の構文は glob 0 件にする。
 frontmatter_paths_globs() {
-  awk -v sq="'" '
-       function item(s,   low) {
-         gsub(/^[ \t]+|[ \t]+$/, "", s)
-         if (length(s) >= 2 && substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"") {
-           s = substr(s, 2, length(s) - 2)
-         } else if (length(s) >= 2 && substr(s, 1, 1) == sq && substr(s, length(s), 1) == sq) {
-           s = substr(s, 2, length(s) - 2)
-         } else {
-           low = tolower(s)
-           if (s == "" || low ~ /^(null|~|true|false|yes|no|on|off|y|n)$/ ||
-               s ~ /^[-+]?[0-9][0-9_]*(\.[0-9_]*)?([eE][-+]?[0-9]+)?$/ ||
-               s ~ /^[-+]?\.[0-9]+([eE][-+]?[0-9]+)?$/ ||
-               s ~ /^0[xX][0-9a-fA-F_]+$/ || s ~ /^0o[0-7_]+$/ ||
-               low ~ /^[-+]?\.(inf|nan)$/ || s ~ /^[\[{]/) { bad = 1; return }
-         }
-         if (s == "") { bad = 1; return }
-         out[++cnt] = s
+  LC_ALL=C awk -v sq="'" '
+       function trim_left(s) {
+         sub(/^[ \t]+/, "", s)
+         return s
        }
+
+       function line_end(s) {
+         return s ~ /^([ \t]*|[ \t]+#.*)$/
+       }
+
+       # read_item は先頭の文字列 1 個を消費し、未消費の文字を tail に残す。
+       # 引用内は区切り文字や # もリテラル。エスケープは解釈しない。
+       function read_item(s,   quote, closing, value, low) {
+         s = trim_left(s)
+         quote = substr(s, 1, 1)
+         if (quote == "\"" || quote == sq) {
+           closing = index(substr(s, 2), quote) + 1
+           if (closing <= 2) return 0
+           value = substr(s, 2, closing - 2)
+           if (value ~ /[\\[:cntrl:]]/) return 0
+           tail = substr(s, closing + 1)
+         } else {
+           if (!match(s, /^[A-Za-z0-9_.+\/-][A-Za-z0-9_.+\/?*-]*/)) return 0
+           value = substr(s, 1, RLENGTH)
+           tail = substr(s, RLENGTH + 1)
+
+           # パスか識別子の形に限る。日付や数値の形は引用が必要。
+           low = tolower(value)
+           if (index(value, "/") == 0 &&
+               (value !~ /^\.?[A-Za-z_]/ ||
+                low ~ /^(null|true|false|yes|no|on|off|y|n|\.inf|\.nan)$/)) return 0
+         }
+         out[++count] = value
+         return 1
+       }
+
+       function read_flow(s) {
+         tail = trim_left(substr(s, 2))
+         while (substr(tail, 1, 1) != "]") {
+           if (!read_item(tail)) return 0
+           tail = trim_left(tail)
+           if (substr(tail, 1, 1) != ",") break
+           tail = trim_left(substr(tail, 2))
+         }
+         return substr(tail, 1, 1) == "]" && line_end(substr(tail, 2))
+       }
+
        NR == 1 { if ($0 != "---") exit; next }
-       /^---[ \t]*$/ { exit }
+       /^---[ \t]*$/ { closed = 1; exit }
        /^paths:/ {
-         seen = 1
-         rest = $0
-         sub(/^paths:[ \t]*/, "", rest)
-         sub(/(^|[ \t]+)#.*$/, "", rest)
-         sub(/[ \t]+$/, "", rest)
-         if (rest == "") { inp = 1 }
-         else if (rest ~ /^\[.*\]$/) {
-           sub(/^\[/, "", rest); sub(/\]$/, "", rest)
-           n = split(rest, items, ",")
-           for (i = 1; i <= n; i++) {
-             # フロー表記の末尾のカンマ（`["a",]`）が作る空の最後の要素だけは読み飛ばす
-             if (i == n && items[i] ~ /^[ \t]*$/ && n > 1) continue
-             item(items[i])
-           }
-           inp = 0
-         } else { bad = 1; inp = 0 }
+         if (seen++) { bad = 1; exit }
+         rest = substr($0, 7)
+         if (line_end(rest)) mode = "block"
+         else if (rest ~ /^[ \t]+\[/ && read_flow(trim_left(rest))) mode = "flow"
+         else { bad = 1; exit }
          next
        }
-       inp && /^[ \t]*-([ \t]|$)/ {
-         line = $0; sub(/^[ \t]*-/, "", line)
-         sub(/(^|[ \t]+)#.*$/, "", line)
-         item(line); next
+       mode == "" || /^[ \t]*(#.*)?$/ { next }
+       /^[A-Za-z0-9_-]+:([ \t]|$)/ { mode = ""; next }
+       mode == "block" && /^ +- / {
+         match($0, /^ +/)
+         if (!indent) indent = RLENGTH
+         if (indent == RLENGTH && read_item(substr($0, indent + 2)) && line_end(tail)) next
        }
-       inp && /^[ \t]*(#.*)?$/ { next }
-       inp && /^[^ \t]/ { inp = 0 }
-       END { if (!bad) for (i = 1; i <= cnt; i++) print out[i] }' "$1" || true
+       { bad = 1; exit }
+       END { if (closed && !bad) for (i = 1; i <= count; i++) print out[i] }
+  ' "$1"
 }
 
 # glob_has_literal_segment <glob> — `/` で区切った要素のうち、ワイルドカード文字
@@ -1507,4 +1521,73 @@ EOF
   breakdown_def=$(declare -f breakdown)
   [[ "$breakdown_def" == *'list_synced_md "$REPO_ROOT/output-styles"'* ]] || return 1
   [[ "$breakdown_def" != *'list_always_on_md "$REPO_ROOT/output-styles"'* ]] || return 1
+}
+
+assert_invalid_paths_fixture() {
+  local fixture="$TMPD/rule.md" body="$1" closing="${2----}"
+  printf -- '---\n%s\n%s\n' "$body" "$closing" > "$fixture"
+  [ -z "$(frontmatter_paths_globs "$fixture")" ] &&
+    { run check_paths_globs "$fixture"; [ "$status" -eq 1 ]; } &&
+    [ "$(list_always_on_md "$TMPD" | sum_files_z)" -eq "$(wc -c < "$fixture")" ] &&
+    [ -z "$(list_path_scoped_md "$TMPD")" ] || {
+    printf 'Invalid paths did not fail closed:\n%s\n' "$body"
+    return 1
+  }
+}
+
+@test "paths grammar rejects invalid block and flow elements without partial extraction" {
+  local item failed=0
+  for item in '""' "''" 'null' '~' 'false' 'ON' '123' '1:20' '2026-12-19' '+0x12' \
+              '{rules/b: wrong}' 'rules/b: wrong' '["rules/b"]' '- rules/b' \
+              '&anchor rules/b' '*anchor' '!!str rules/b' '|-' '"rules/b' '"rules/b"extra' \
+              '"rules/\u0062"' "'rules/b''c'" '"rules/b"# comment'; do
+    assert_invalid_paths_fixture "paths:"$'\n  - '"$item" || failed=1
+    assert_invalid_paths_fixture "paths: [$item]" || failed=1
+    assert_invalid_paths_fixture "paths:"$'\n  - "rules/a"\n  - '"$item" || failed=1
+    assert_invalid_paths_fixture "paths: [\"rules/a\", $item]" || failed=1
+  done
+  assert_invalid_paths_fixture $'paths:\n  -' || failed=1
+  assert_invalid_paths_fixture 'paths: [, "rules/a"]' || failed=1
+  assert_invalid_paths_fixture 'paths: ["rules/a",,]' || failed=1
+  assert_invalid_paths_fixture 'paths: ["rules/a", # comment]' || failed=1
+  [ "$failed" -eq 0 ]
+}
+
+@test "paths grammar rejects invalid values and continuations" {
+  local body failed=0
+  for body in 'paths:' 'paths: # empty' 'paths: []' 'paths: scalar' 'paths: null' \
+              'paths:[rules/a]' 'paths: [rules/a]# comment' \
+              'paths: ["rules/a"' $'paths: ["rules/a",\n  "rules/b"]' \
+              'paths: ["rules/a"] extra' $'paths: ["rules/a"]\n  extra' \
+              $'paths:\n  - rules/a\n    extra' $'paths:\n  - rules/a\n    - rules/b' \
+              $'paths:\n    - rules/a\n  - rules/b' $'paths:\n  - rules/a\n- rules/b' \
+              $'paths:\n  - rules/a\n\t- rules/b' \
+              $'paths: [rules/a]\nname: example\npaths: [rules/b]'; do
+    assert_invalid_paths_fixture "$body" || failed=1
+  done
+  assert_invalid_paths_fixture 'paths: [rules/a]' '' || failed=1
+  [ "$failed" -eq 0 ]
+}
+
+@test "paths grammar preserves quoted punctuation and strips only outside comments" {
+  local body fixture="$TMPD/rule.md"
+  for body in \
+    $'paths: # list\n  - rules/**  # glob\n  - "rules/a: b,c # d" # glob\n  - \'rules/e,f: g # h\'' \
+    "paths: [rules/**, \"rules/a: b,c # d\", 'rules/e,f: g # h',]  # list"; do
+    printf -- '---\n%s\nname: fixture\n---\nbody\n' "$body" > "$fixture"
+    [ "$(frontmatter_paths_globs "$fixture")" = $'rules/**\nrules/a: b,c # d\nrules/e,f: g # h' ] || return 1
+    run check_paths_globs "$fixture"
+    [ "$status" -eq 0 ] || return 1
+    [ "$(list_path_scoped_md "$TMPD" | sum_files_z)" -eq "$(wc -c < "$fixture")" ] || return 1
+  done
+}
+
+@test "paths grammar leaves rules without the key in always-on accounting" {
+  local fixture="$TMPD/rule.md"
+  printf -- '---\nname: fixture\n---\npaths: [rules/a]\n' > "$fixture"
+  [ -z "$(frontmatter_paths_globs "$fixture")" ] || return 1
+  run check_paths_globs "$fixture"
+  [ "$status" -eq 0 ] || return 1
+  [ "$(list_always_on_md "$TMPD" | sum_files_z)" -eq "$(wc -c < "$fixture")" ] || return 1
+  [ -z "$(list_path_scoped_md "$TMPD")" ]
 }
