@@ -1387,15 +1387,76 @@ read_first_byte_fixtures() {
   fi
 }
 
+# 判定は NUL 区切りのまま行い、表示するときだけ改行を付ける。
+check_phrase_target_coverage() {
+  local repo_root=$1 path bad=0
+  while IFS= read -r -d '' path; do
+    case "${path#"$repo_root"}" in
+      /plugins/references/*|/plugins/*/references/*) bad=1 ;;
+    esac
+    printf '%s\n' "$path"
+  done
+  return "$bad"
+}
+
+check_phrase_target_fixture() {
+  local repo_root=$1
+  shift
+  LC_ALL=C bash -o pipefail -c "$(declare -f emit_z check_phrase_target_coverage)
+    repo_root=\$1
+    shift
+    emit_z \"\$@\" | check_phrase_target_coverage \"\$repo_root\"" bash "$repo_root" "$@"
+}
+
 @test "the phrase check covers plugin skills and the generated .claude and .agents files" {
-  run bash -c "$(declare -f list_thinking_phrase_targets list_synced_md list_plugin_skills list_plugin_category list_dir_files); REPO_ROOT='$REPO_ROOT'; list_thinking_phrase_targets | tr '\\000' '\\n'"
+  run env LC_ALL=C bash -o pipefail -c "$(declare -f list_thinking_phrase_targets list_synced_md list_plugin_skills list_plugin_category list_dir_files check_phrase_target_coverage)
+    REPO_ROOT=\$1
+    list_thinking_phrase_targets | check_phrase_target_coverage \"\$REPO_ROOT\"" bash "$REPO_ROOT"
   [ "$status" -eq 0 ]
   [[ "$output" == *"/rules/communication-style.md"* ]] || return 1
   [[ "$output" == *"/plugins/dev-workflow/skills/develop/SKILL.md"* ]] || return 1
   [[ "$output" == *"/.claude/commands/opsx/explore.md"* ]] || return 1
   [[ "$output" == *"/.claude/skills/openspec-explore/SKILL.md"* ]] || return 1
   [[ "$output" == *"/.agents/skills/openspec-explore/SKILL.md"* ]] || return 1
-  [[ "$output" != *"/references/"* ]] || return 1
+}
+
+@test "phrase target coverage rejects plugin references at any depth" {
+  local root=/tmp/references/repo rel failed=0
+  for rel in \
+    /plugins/references/a.md \
+    /plugins/references/deep/a.md \
+    /plugins/x/references/a.md \
+    /plugins/x/y/z/references/a.md \
+    /plugins/references/x/references/a.md \
+    /plugins/foo/tmp/references/repo/check.md \
+    $'/plugins/x\n/y/references/a.md' \
+    $'/plugins/x\xff/references/a.md'; do
+    run check_phrase_target_fixture "$root" "$root$rel"
+    if [ "$status" -ne 1 ]; then
+      printf 'Expected exit 1 for %q, got %s\n' "$rel" "$status"
+      failed=1
+    fi
+  done
+  [ "$failed" -eq 0 ]
+}
+
+@test "phrase target coverage strips a checkout prefix containing a newline" {
+  local root=$'/tmp/line\nbreak/references/repo'
+  run check_phrase_target_fixture "$root" "$root/plugins/x/references/a.md"
+  [ "$status" -eq 1 ]
+}
+
+@test "phrase target coverage accepts plugin skills and generated skill references" {
+  local root=/tmp/references/repo
+  local skill="$root/plugins/x/skills/a/SKILL.md"
+  local claude_ref="$root/.claude/skills/a/references/a.md"
+  local agents_ref="$root/.agents/skills/a/references/a.md"
+  run check_phrase_target_fixture "$root" "$skill"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$skill" ]
+  run check_phrase_target_fixture "$root" "$skill" "$claude_ref" "$agents_ref"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "$skill" "$claude_ref" "$agents_ref")" ]
 }
 
 @test "rules carry no yoku-kangae phrase (issue 712 acceptance)" {
