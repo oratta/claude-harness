@@ -114,7 +114,7 @@
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
       "line": 35,
-      "text": "   ```bash\n   ISSUE=$(gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | grep -oE '[0-9]+')\n   if [ -n \"$ISSUE\" ]; then gh api repos/$R/issues/$ISSUE --jq '.body'; else gh api repos/$R/pulls/$N --jq '.body'; fi\n   ```"
+      "text": "   ```bash\n   ISSUE=$(gh api repos/$R/pulls/$N --jq '.body' | grep -oiE '(closes|fixes|refs) #[0-9]+' | head -1 | grep -oE '[0-9]+')\n   RECORD=\"pulls/$N\"\n   if [ -n \"$ISSUE\" ]; then RECORD=\"issues/$ISSUE\"; fi\n   BODY=$(gh api \"repos/$R/$RECORD\" --jq '.body // \"\"')\n   if [ -z \"$(printf '%s' \"$BODY\" | tr -d '[:space:]')\" ]; then\n     echo '受け入れ条件なし → agent-review:failed' >&2\n     false\n   else\n     printf '%s\\n' \"$BODY\"\n   fi\n   ```"
     },
     {
       "source": "skills/pr-review-gate/stages/prepare.md",

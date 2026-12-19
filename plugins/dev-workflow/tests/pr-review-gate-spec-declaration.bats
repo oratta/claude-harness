@@ -226,7 +226,7 @@ run_step1_rejecting() {  # $1 = PR 本文, [$2 = issue 本文]
 @test "step 1 (#220): empty PR body without an issue reference is rejected (non-zero + agent-review:failed)" {
   run_step1_rejecting ''
   grep -qE 'repos/o/r/pulls/42 .*\.body // ""' "$GH_LOG"
-  ! grep -q 'issues//' "$GH_LOG"
+  ! grep -q 'issues//' "$GH_LOG" || return 1
 }
 
 @test "step 1 (#220): whitespace-only PR body without an issue reference is rejected" {
