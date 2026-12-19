@@ -1483,7 +1483,10 @@ EOF
     [ -z "$(frontmatter_paths_globs "$TMPD/t$i.md")" ] || { echo "extracted: $body"; return 1; }
     run check_paths_globs "$TMPD/t$i.md"
     [ "$status" -ne 0 ] || { echo "not a violation: $body"; return 1; }
-    ! has_valid_paths "$TMPD/t$i.md" || { echo "treated as scoped: $body"; return 1; }
+    if has_valid_paths "$TMPD/t$i.md"; then
+      echo "treated as scoped: $body"
+      return 1
+    fi
   done
   [ "$(list_path_scoped_md "$TMPD" | sum_files_z)" -eq 0 ]
 }
