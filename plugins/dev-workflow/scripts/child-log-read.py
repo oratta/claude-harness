@@ -2,12 +2,22 @@
 """Read a child's conversation log for epic-dispatch.sh (wait, pending-owner, child-log).
 
   child-log-read.py <dir>            print one JSON object, or exit 1 when no log is readable
-  child-log-read.py --keepalive-text print the fixed keepalive request
+  child-log-read.py --codex <home> <cwd> <thread> <current-turn> [stop-id]
+  child-log-read.py --keepalive-text [background]
+                                     print the fixed keepalive request (stopped child by default,
+                                     the waiting-on-background-work one with "background")
+  child-log-read.py --main-log <dir> <stop_uuid>
+                                     print the path of the main conversation's log, or exit 1
 
 <dir> is the child worktree's transcript directory. Only *.jsonl directly under it that
 have a line with entrypoint == "cli" are logs; the newest by last timestamp is read
 (hook-started sessions share the directory). Subagent logs under <dir>/<session>/subagents/
 count for the last activity only. Nothing is written and no model is called.
+
+--main-log is the keepalive and relaunch judgment's choice (dev-workflow-epic-state "止まった子への声かけは
+本体の会話ログ 1 本で判定する"): among the logs with a non-sidechain assistant line of entrypoint cli, the one
+with the newest last timestamp, only when no other log ties it and it holds a line with <stop_uuid>. An empty
+<stop_uuid> never decides. Anything else is "no main log" (exit 1), so nothing is guessed.
 
 The format is Claude Code's private one, so lines are picked by kind, never by position:
 a turn ends at a system/turn_duration line, a background task starts at
@@ -30,6 +40,7 @@ The spec is dev-workflow-develop "wait・pending-owner・child-log は子の会�
 """
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -46,6 +57,15 @@ NOT_INPUT_PREFIXES = ("<local-command-", "<bash-input>", "<bash-stdout>", "<bash
 def load_keepalive():
     with open(DEFINITION, encoding="utf-8") as f:
         return json.load(f)
+
+
+def keepalive_kinds(definition):
+    """The definitions of both keepalive kinds: the top-level (stopped child) and "background"."""
+    kinds = [definition]
+    background = definition.get("background")
+    if isinstance(background, dict):
+        kinds.append(background)
+    return kinds
 
 
 def keepalive_request(definition):
@@ -124,6 +144,33 @@ def newest_log(directory):
     return best
 
 
+def main_log(directory, stop_uuid):
+    """Path of the main conversation's log, or None when it cannot be decided (see the module doc)."""
+    stop_uuid = safe_uuid(stop_uuid)
+    if not stop_uuid:
+        return None
+    found = []
+    for p in glob.glob(os.path.join(directory, "*.jsonl")):
+        try:
+            last, _cli, rows = read_rows(p)
+        except OSError:
+            continue
+        main = any(
+            d.get("type") == "assistant" and d.get("entrypoint") == "cli" and d.get("isSidechain") is not True
+            for _t, d in rows
+        )
+        if main and last is not None:
+            found.append((last, p, rows))
+    if not found:
+        return None
+    found.sort(key=lambda x: x[0], reverse=True)
+    if len(found) > 1 and found[1][0] == found[0][0]:
+        return None
+    if not any(d.get("uuid") == stop_uuid for _t, d in found[0][2]):
+        return None
+    return found[0][1]
+
+
 def subagent_activity(directory, session):
     best = None
     for p in glob.glob(os.path.join(directory, session, "subagents", "*.jsonl")):
@@ -175,10 +222,10 @@ def safe_uuid(value):
 
 
 def walk(rows, definition):
-    keepalive = keepalive_request(definition)
+    requests = {keepalive_request(kind): kind for kind in keepalive_kinds(definition)}
     owner = child = last_input = None
     input_index = -1
-    awaiting_keepalive = False
+    awaiting_keepalive = None
     turn_ended = False
     asked = {}
     started = set()
@@ -229,15 +276,15 @@ def walk(rows, definition):
             if local_command(rows, i, s):
                 continue
             # Exact, unabridged reserved input, including when the owner typed it.
-            if s == keepalive:
-                awaiting_keepalive = True
+            if s in requests:
+                awaiting_keepalive = requests[s]
                 continue
             # A real user turn (including a parent judgment) ends correspondence.
-            awaiting_keepalive = False
+            awaiting_keepalive = None
             last_input = d["timestamp"]
             input_index = i
             turn_ended = False
-            said = owner_text(s)
+            said = None if d.get("codex_non_owner") else owner_text(s)
             if said is not None:
                 owner = (d["timestamp"], said)
         else:
@@ -257,21 +304,24 @@ def walk(rows, definition):
             s = text_of(content)
             if s is None or not s.strip():
                 continue
-            matched = awaiting_keepalive and keepalive_reply(definition, s)
-            awaiting_keepalive = False
+            matched = awaiting_keepalive is not None and keepalive_reply(awaiting_keepalive, s)
+            awaiting_keepalive = None
             if matched:
                 continue
-            child = {"index": i, "uuid": d.get("uuid") or "", "at": d["timestamp"], "text": s}
+            child = {"index": i, "uuid": d.get("codex_id") or d.get("uuid") or "", "codex": "codex_id" in d, "at": d["timestamp"], "text_at": d["timestamp"], "text": s}
 
     questions = []
     text = child["text"] if child else ""
+    text_at = child["text_at"] if child else ""
     for i, uuid, at, asked_now in sorted(asked.values(), key=lambda v: v[0]):
         questions.extend(asked_now)
         if child is None or i > child["index"]:
-            child = {"index": i, "uuid": uuid, "at": at, "text": text}
+            child = {"index": i, "uuid": uuid, "at": at, "text_at": text_at if text else at, "text": text}
+            text_at = child["text_at"]
     return {
-        "uuid": safe_uuid(child["uuid"]) if child else "",
+        "uuid": (child["uuid"] if child.get("codex") else safe_uuid(child["uuid"])) if child else "",
         "at": child["at"] if child else "",
+        "text_at": text_at,
         "text": text,
         "questions": questions,
         "turn_ended": turn_ended,
@@ -282,7 +332,75 @@ def walk(rows, definition):
     }
 
 
+def codex_log(args):
+    # The Claude callers use isolated Python, which excludes this script directory.
+    spec = importlib.util.spec_from_file_location(
+        "codex_session_read", os.path.join(os.path.dirname(__file__), "codex-session-read.py")
+    )
+    reader = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(reader)
+    if len(args) not in (3, 4, 5):
+        return 1
+    try:
+        session = reader.read_session(*args[:4])
+        rows = []
+        for turn in session["turns"]:
+            for event in turn["events"]:
+                if event["kind"] == "commentary":
+                    continue
+                text = event["text"]
+                kind = "assistant"
+                if event["kind"] == "input":
+                    if reader.input_kind(text) == "notification":
+                        continue
+                    kind = "user"
+                rows.append((reader.timestamp(event["at"]), {
+                    "type": kind, "codex_id": event["id"], "timestamp": event["at"],
+                    "message": {"content": text},
+                    "codex_non_owner": kind == "user" and (
+                        reader.input_kind(text) == "startup" or not any(
+                            part.strip() for part in reader.unquoted(text))
+                    ),
+                }))
+        out = walk(rows, load_keepalive())
+        current = session["turns"][-1]
+        final = next((event for event in reversed(current["events"]) if event["kind"] == "final"), None)
+        if len(args) == 5:
+            if out["uuid"] != args[4] or not args[4] or current["status"] != "completed":
+                return 1
+            print(session["path"])
+            return 0
+        request = reader.last_request(session)
+        if request is not None:
+            out.update(request_input_tokens=request["request_input_tokens"],
+                       request_epoch=int(reader.timestamp(request["request_at"]).timestamp()))
+        out.update(session=session["thread_id"], turn_id=current["id"],
+                   turn_ended=current["status"] == "completed",
+                   current_final_id=final["id"] if final else "",
+                   last_activity_at=session["last_activity_at"],
+                   last_activity_epoch=int(reader.timestamp(session["last_activity_at"]).timestamp()))
+        print(json.dumps(out))
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return 1
+
+
 def main(argv):
+    if argv[1:2] == ["--codex"]:
+        return codex_log(argv[2:])
+    if len(argv) == 4 and argv[1] == "--main-log":
+        path = main_log(argv[2], argv[3])
+        if path is None:
+            return 1
+        print(path)
+        return 0
+    if len(argv) == 3 and argv[1] == "--keepalive-text":
+        if argv[2] != "background" or not isinstance(load_keepalive().get("background"), dict):
+            print(__doc__, file=sys.stderr)
+            return 1
+        print(keepalive_request(load_keepalive()["background"]))
+        return 0
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 1

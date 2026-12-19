@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change loops-longrun-retirement. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: 共有契約はプラグイン直下 references/ に置く
 dev-workflow プラグインは、他プラグインからも参照される契約文書、および dev-workflow 内の複数スキル（develop の役割指示書と pr-review-gate）が共通で読む契約文書を `plugins/dev-workflow/references/` 直下に置かなければならない（MUST）。ここに置く契約は `self-verification.md`・`pr-body-format.md`・`model-tiers.md`・`workflow-execution.md`・`subagent-waiting.md` の 5 本である。develop スキル固有の判定表（`skills/develop/references/`）と混ぜてはならない（MUST NOT）。`plugins/dev-workflow/README.md` は「複数プラグインで共有する契約は `references/` に置く」と、5 本それぞれの一言説明を持たなければならない（MUST）。
 
@@ -64,7 +66,7 @@ dev-workflow プラグインは、他プラグインからも参照される契�
 - **THEN** ロール別ティアの正本として `plugins/dev-workflow/references/model-tiers.md` が示され、`plugins/longrun/` は現れない。ポインタは 1 行に収め、この差し替えでファイルの行数を増やさない（rules は常時ロード層なので薄く保つ）
 
 ### Requirement: Workflow 実行の型を 1 ファイルで定める
-`plugins/dev-workflow/references/workflow-execution.md` は、develop の 1 ループに収まらない規模（トリップワイヤー 1 の発火・エピック化でも足りない探索的な実装）をネイティブ Workflow ツールで回すときの型を定めなければならない（MUST）。内容は (1) Review → Build → Verify の 3 フェーズを `meta.phases` で表す構成、(2) Build Contract レビュー（実装前に別コンテキストが計画を審査する。develop では R1 が担う工程で、Workflow 内では reviewer agent を `fable` で立てる）、(3) verifier の姿勢（自分が作っていないものを壊す立場・品質＝テスト/lint/型/ビルド 100% 必須・完成度 80% 以上・疑わしければ FAIL・`schema` 付きの構造化レポートで自己申告を排除）、(4) ロール別ティアは `model-tiers.md` を参照、(5) 外部状態は Workflow の `args` / return 値と `resumeFromRunId` で持つ（独自の状態ファイル形式を作らない）、(6) スクリプト API・resume・品質パターンの正本は `workflow-authoring` スキルであり、このファイルはそれを繰り返さない、の 6 点である。`/lr:e`・`/longrun:exec`・plan.md への言及を含んではならない（MUST NOT）。
+`plugins/dev-workflow/references/workflow-execution.md` は、develop の 1 ループに収まらない規模（1 つのユーザー体験の変更でも規模が大きく、エピック化でも足りない探索的な実装。規模の大きさでは発火しない昇格トリップワイヤー 1 を入口にしてはならない（MUST NOT））をネイティブ Workflow ツールで回すときの型を定めなければならない（MUST）。内容は (1) Review → Build → Verify の 3 フェーズを `meta.phases` で表す構成、(2) Build Contract レビュー（実装前に別コンテキストが計画を審査する。develop では R1 が担う工程で、Workflow 内では reviewer agent を `fable` で立てる）、(3) verifier の姿勢（自分が作っていないものを壊す立場・品質＝テスト/lint/型/ビルド 100% 必須・完成度 80% 以上・疑わしければ FAIL・`schema` 付きの構造化レポートで自己申告を排除）、(4) ロール別ティアは `model-tiers.md` を参照、(5) 外部状態は Workflow の `args` / return 値と `resumeFromRunId` で持つ（独自の状態ファイル形式を作らない）、(6) スクリプト API・resume・品質パターンの正本は `workflow-authoring` スキルであり、このファイルはそれを繰り返さない、の 6 点である。`/lr:e`・`/longrun:exec`・plan.md への言及を含んではならない（MUST NOT）。
 
 #### Scenario: 3 フェーズと verifier の姿勢が書かれている
 - **WHEN** `plugins/dev-workflow/references/workflow-execution.md` を読む
@@ -75,6 +77,5 @@ dev-workflow プラグインは、他プラグインからも参照される契�
 - **THEN** `workflow-authoring` スキルがスクリプトの書き方の正本であると明記され、`/lr:e`・`longrun:exec`・`plan.md` の文字列は無い
 
 #### Scenario: トリップワイヤーと develop がこのファイルを乗り換え先として指す
-- **WHEN** `plugins/dev-workflow/templates/escalation-tripwires.md` のトリップワイヤー 1 と `plugins/dev-workflow/skills/develop/SKILL.md` を読む
-- **THEN** 規模超過時の乗り換え先として「ネイティブ Workflow 実行（`references/workflow-execution.md`）」が示され、`/lr:e` は現れない
-
+- **WHEN** `plugins/dev-workflow/templates/escalation-tripwires.md` と `plugins/dev-workflow/skills/develop/SKILL.md` を読む
+- **THEN** 乗り換え先の 1 つとして「ネイティブ Workflow 実行（`references/workflow-execution.md`）」が示され、`/lr:e` は現れない

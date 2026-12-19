@@ -8,6 +8,9 @@
 #   accounts.sh add <id> [--label <label>]   認証情報の置き場所を作って登録し、ログインするコマンドを 1 行出す
 #   accounts.sh off <id>                     enabled を false にする（登録と認証情報は消さない）
 #   accounts.sh on <id>                      enabled を true にする
+#   accounts.sh codex list|on <id>|off <id>   Codex の一覧・個別オン/オフ
+#   accounts.sh codex add <id> --home <absolute-path> [--label <label>]
+#                                           home を登録するだけで、中身を変更しない
 #
 # accounts-init.sh との使い分け:
 #   accounts-init.sh は「いま居るシェルの CLAUDE_SECURESTORAGE_CONFIG_DIR の実値を登録する」手段で、
@@ -31,13 +34,16 @@ ACCOUNTS_HOME="${CLAUDE_ACCOUNTS_HOME:-$HOME/.claude-accounts}"
 
 usage() {
   cat <<'USAGE'
-usage: accounts.sh list
+usage: accounts.sh codex list
+       accounts.sh codex add <id> --home <absolute-path> [--label <label>]
+       accounts.sh codex on|off <id>
+       accounts.sh list
        accounts.sh add <id> [--label <label>]
        accounts.sh off <id>
        accounts.sh on <id>
 
   id     英数字とハイフン、1〜32 文字（add ではハイフンで始められない）
-  スロットは 8 個まで（超える add は exit 2 で拒否）
+  Claude スロットは 8 個まで（超える add は exit 2 で拒否）
   label  制御文字を含まない 16 文字以下（省略時は id）
 USAGE
 }
@@ -54,7 +60,13 @@ check_id() {
 }
 
 [ $# -ge 1 ] || { usage >&2; exit 2; }
+PROVIDER=claude
+if [ "$1" = codex ]; then
+  PROVIDER=codex; shift
+  [ $# -ge 1 ] || die_usage "codex requires a subcommand"
+fi
 CMD="$1"; shift
+CODEX_PLACE=""
 ID=""
 LABEL=""
 
@@ -77,6 +89,10 @@ case "$CMD" in
     ID="$1"; shift
     while [ $# -gt 0 ]; do
       case "$1" in
+        --home)
+          [ "$PROVIDER" = codex ] || die_usage "--home is for codex"
+          [ $# -ge 2 ] || die_usage "--home requires a value"
+          CODEX_PLACE="$2"; shift 2 ;;
         --label)
           [ $# -ge 2 ] || die_usage "--label requires a value"
           LABEL="$2"; shift 2 ;;
@@ -89,17 +105,24 @@ case "$CMD" in
       *[[:cntrl:]]*) die_usage "--label must not contain control characters" ;;
     esac
     [ "${#LABEL}" -le 16 ] || die_usage "--label is too long (max 16)"
-    case "$ACCOUNTS_HOME" in
-      /*) ;;
-      *) die_usage "CLAUDE_ACCOUNTS_HOME must be an absolute path: $ACCOUNTS_HOME" ;;
-    esac
+    if [ "$PROVIDER" = codex ]; then
+      case "$CODEX_PLACE" in /*) ;; *) die_usage "--home must be an absolute path" ;; esac
+      case "$CODEX_PLACE" in *[[:cntrl:]]*) die_usage "--home must not contain control characters" ;; esac
+    else
+      case "$ACCOUNTS_HOME" in
+        /*) ;;
+        *) die_usage "CLAUDE_ACCOUNTS_HOME must be an absolute path: $ACCOUNTS_HOME" ;;
+      esac
+    fi
     ;;
   *) die_usage "unknown subcommand: $CMD" ;;
 esac
 
-ACCOUNTS_FILE="$ACCOUNTS_FILE" ACCOUNTS_HOME="$ACCOUNTS_HOME" CMD="$CMD" SLOT_ID="$ID" SLOT_LABEL="$LABEL" \
-python3 <<'PY'
+PROVIDER="$PROVIDER" CODEX_PLACE="$CODEX_PLACE" ACCOUNTS_FILE="$ACCOUNTS_FILE" ACCOUNTS_HOME="$ACCOUNTS_HOME" CMD="$CMD" SLOT_ID="$ID" SLOT_LABEL="$LABEL" \
+python3 - "$(cd "$(dirname "$0")" && pwd)" <<'PY'
 import json, os, shutil, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+from usage_view import codex_entry_error
 
 path = os.environ["ACCOUNTS_FILE"]
 cmd = os.environ["CMD"]
@@ -123,11 +146,22 @@ if exists:
 elif cmd in ("on", "off"):
     err("no such id in registry: %s (%s does not exist)" % (sid, path), 2)
 
-accounts = doc["accounts"]
+provider = os.environ["PROVIDER"]
+if provider == "codex":
+    codex = doc.get("codex", {})
+    if not isinstance(codex, dict) or not isinstance(codex.get("accounts", []), list):
+        err("invalid codex registry (nothing written)", 1)
+    accounts = codex.get("accounts", [])
+    doc["codex"] = codex
+    codex["accounts"] = accounts
+else:
+    accounts = doc["accounts"]
 
-def find(i):
+def find(i, valid_only=False):
     for idx, s in enumerate(accounts):
         if isinstance(s, dict) and s.get("id") == i:
+            if valid_only and codex_entry_error(s):
+                continue
             return idx
     return -1
 
@@ -153,13 +187,13 @@ if cmd == "list":
     for s in accounts:
         if not isinstance(s, dict):
             continue
-        sec = s.get("securestorage")
+        sec = s.get("home" if provider == "codex" else "securestorage")
         row = [str(s.get("id", "-")), str(s.get("label", "-")),
                "off" if s.get("enabled") is False else "on",
                "-" if sec is None else str(sec)]
         print("\t".join(row))
 elif cmd in ("on", "off"):
-    idx = find(sid)
+    idx = find(sid, valid_only=(provider == "codex"))
     if idx < 0:
         err("no such id in registry: %s" % sid, 2)
     accounts[idx]["enabled"] = (cmd == "on")
@@ -168,8 +202,15 @@ elif cmd in ("on", "off"):
 elif cmd == "add":
     if find(sid) >= 0:
         err("id already registered: %s" % sid, 2)
-    if len(accounts) >= 8:
+    if provider == "claude" and len(accounts) >= 8:
         err("registry already has %d slots; the maximum is 8 (nothing added); turned-off slots count too; remove an entry from the registry by hand to free one" % len(accounts), 2)
+    if provider == "codex":
+        import shlex
+        place = os.environ["CODEX_PLACE"]
+        accounts.append({"id": sid, "label": os.environ["SLOT_LABEL"], "home": place})
+        write(doc)
+        print("CODEX_HOME=%s codex" % shlex.quote(place))
+        raise SystemExit(0)
     place = os.path.join(os.environ["ACCOUNTS_HOME"], sid)
     try:
         os.makedirs(place, exist_ok=True)

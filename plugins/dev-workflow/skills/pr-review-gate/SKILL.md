@@ -15,6 +15,10 @@ version: 1.7.0
 
 このファイルは索引で、手順の本文は段ごとのファイル（`stages/`）と宣言の書式ファイル（`declarations.md`）にある。パスはこのファイルと同じディレクトリから書く。
 
+## ドキュメント文字列の整合確認（合格の必須条件）
+
+この PR が変えた振る舞いを説明する文字列（JSDoc・usage・README・エラーメッセージ）が新しい振る舞いと一致していることの確認は、`agent-review:passed` を付ける必須条件で、③動作確認の証拠に含まれる。変えたシンボル名で対象リポを検索する（例: `git grep -n -- '<変えたシンボル名>'`）。対象・記録・不合格の扱いは `stages/pass.md` の手順 4-2。
+
 ## 段の表
 
 | 段 | 目的 | 読むファイル | 入口の条件 | 出口の条件 |
@@ -40,10 +44,11 @@ version: 1.7.0
 | 2-1 | 2-1. レビューの実行（レビュー実行者） | `stages/review-run.md` |
 | 2-1 | 2-1. レビューの実行（レビュアー向け指示） | `stages/reviewer-brief.md` |
 | 2-1 | 2-1. レビューの実行（止める判定と仕分け） | `stages/triage.md` |
-| 2-2 | 2-2. 修正サイクルのモデル昇格（failed → 修正実装） | `stages/triage.md` |
+| 2-2 | 2-2. 修正サイクルのモデル昇格（failed → 修正実装） | `stages/triage-escalation.md` |
+| 3-0 | 3-0. 聖域の範囲の突き合わせ | `declarations.md` |
 | 3 | 3. リスク宣言（positive affirmation・必須） | `declarations.md` |
 | 3-b | 3-b. 仕様宣言（positive affirmation・必須） | `declarations.md` |
-| 3-c | 3-c. 前の HEAD の許容の引き継ぎ | `stages/hold.md` |
+| 3-c | 3-c. 前の HEAD の許容の引き継ぎ | `stages/carryover.md` |
 | 4 | 4. 動作確認 | `stages/pass.md` |
 | 5 | 5. 合格処理 | `stages/pass.md` |
 | 6 | 6. 保留処理（リスク許容待ち / 動作確認依頼 / 切り出しの確認） | `stages/hold.md` |

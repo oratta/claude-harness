@@ -1,6 +1,6 @@
 #!/bin/sh
 # ─────────────────────────────────────────────────────────────
-# lint.sh — claude-harness 統一 lint ランナー（shellcheck ＋ claude plugin validate）
+# lint.sh — claude-harness 統一 lint ランナー（shellcheck ＋ claude plugin validate ＋ 地図と紙の形）
 #
 # git 追跡下の全 *.sh に shellcheck をかける。`_longruns/` 配下は過去の自律実行の
 # 成果物アーカイブ（配布されるコードではない）なので pathspec で除外する。
@@ -8,7 +8,8 @@
 # 続けて、リポジトリ直下と各プラグイン（plugins/<name>）に Claude Code 本体の検証
 # `claude plugin validate` を走らせる（予約名・宣言していない設定値・壊れたパスを PR の段階で拾う）。
 #
-#   scripts/lint.sh                全 *.sh を検査し、直下と全プラグインを検証
+#   scripts/lint.sh                全 *.sh を検査し、直下と全プラグインを検証し、
+#                                  地図と紙の形（plugins/dev-workflow/scripts/spec-sheets-lint.sh）を確かめる
 #   scripts/lint.sh worktree       パスに "worktree" を含む *.sh と、plugins/<name>/ に
 #                                  "worktree" を含むプラグインだけ（直下は検証しない）
 #   scripts/lint.sh worktree infra 複数フィルタ（OR。いずれかに部分一致で対象）
@@ -143,5 +144,26 @@ else
   fi
 fi
 
-[ "$rc" -eq 0 ] && [ "$vrc" -eq 0 ] || exit 1
+# ── 地図と紙の形（spec-sheets-lint.sh）──────────────────────────
+# フィルタが無いときだけ走らせる（地図 specs/index.md はリポジトリ全体のもので、フィルタと対応しない）。
+# 地図が無ければスクリプト自身が飛ばして 0 で終わる。スクリプトが無い木（lint.sh だけを複製したテスト用の
+# リポジトリなど）では飛ばして理由を出す。
+src=0
+SSL="$ROOT/plugins/dev-workflow/scripts/spec-sheets-lint.sh"
+if [ "$#" -eq 0 ] && [ ! -f "$SSL" ]; then
+  echo "----------------------------------------"
+  echo "spec-sheets-lint: 飛ばした（$SSL が無いため）"
+elif [ "$#" -eq 0 ]; then
+  echo "----------------------------------------"
+  echo "▶ spec-sheets-lint:"
+  bash "$SSL" "$ROOT" || src=1
+  echo "========================================"
+  if [ "$src" -eq 0 ]; then
+    echo "spec-sheets-lint: 違反なし"
+  else
+    echo "spec-sheets-lint: 違反あり（上記参照）"
+  fi
+fi
+
+[ "$rc" -eq 0 ] && [ "$vrc" -eq 0 ] && [ "$src" -eq 0 ] || exit 1
 exit 0

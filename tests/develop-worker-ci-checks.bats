@@ -83,7 +83,8 @@ human_merge_paragraph() {
   section="$(return_contract)"
   [[ "$section" == *'収集した検査コマンド'* && "$section" == *'各 exit code'* ]] || return 1
   [[ "$section" == *'未導入'* && "$section" == *'合格扱いしない'* ]] || return 1
-  [[ "$section" == *'openspec validate'* ]] || return 1
+  [[ "$section" != *'openspec validate'* ]] || return 1
+  [[ "$section" == *'changed-tests-check.py'* ]] || return 1
   [[ "$section" == *'関係するテストを探したコマンド'* ]] || return 1
   [[ "$section" == *'CI に任せた検査'* && "$section" == *'ジョブ名'* ]] || return 1
   [[ "$section" != *'フルテストを回し直す'* ]] || return 1

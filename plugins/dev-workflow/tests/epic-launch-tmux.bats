@@ -10,6 +10,7 @@
 #   git : common_<パスの / を _ にしたもの>（rev-parse --git-common-dir の出力。既定は <パス>/.git）/ common_exit
 #         / show_ref_exit（既定 1 = ブランチ無し）/ wtadd_exit / wtrm_exit
 #   orca: 呼ばれたら失敗する（tmux の部品は orca を呼ばない）
+# ヘルパーを通さない直接呼び出しには、setup がテスト自身の PATH の先頭に置く git / tmux / orca の守りのスタブ（exit 99）が当たる。
 # 会話ログは $CLAUDE_PROJECTS_DIR の下に置く。スクリプトは PATH="<スタブ置き場>:/usr/bin:/bin" で走らせる（jq は実物）。
 #
 # spec: dev-workflow-epic-state（tmux の部品は子を独立した Claude Code のセッションとして tmux のウィンドウに起動する）
@@ -28,6 +29,23 @@ setup() {
   WT="${BATS_TEST_TMPDIR}/repo/.claude/worktrees/issue-5"
   mkdir -p "$WT"
   make_stub tmux; make_stub git; make_stub orca; make_stub sleep
+  # tm / tm_no_tmux は PATH を作り直すのでこの守りは見えない。通さずに $SCRIPT を直接呼んだテストを、実物に届かせない
+  GUARD_BIN="${BATS_TEST_TMPDIR}/guard-bin"
+  mkdir -p "$GUARD_BIN"
+  guard_stub orca; guard_stub git; guard_stub tmux
+  export PATH="$GUARD_BIN:$PATH"
+}
+
+# 呼ばれたら必ず失敗（exit 99）し、呼び出しを ${STUB_LOG} に残すスタブを $GUARD_BIN に置く
+guard_stub() {
+  local name="$1"
+  {
+    echo '#!/bin/bash'
+    echo "{ printf '%s' '$name'; printf ' %q' \"\$@\"; echo; } >> \"\$STUB_LOG\""
+    echo "echo \"$name: guard stub (unstubbed call)\" >&2"
+    echo 'exit 99'
+  } > "$GUARD_BIN/$name"
+  chmod +x "$GUARD_BIN/$name"
 }
 
 make_stub() {
@@ -38,13 +56,45 @@ case "$1" in
   new-window)
     cat "$STUB_CFG/new_window_out" 2>/dev/null || echo %5
     exit "$(cat "$STUB_CFG/new_window_exit" 2>/dev/null || echo 0)" ;;
-  send-keys) exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
+  send-keys)
+    if [ -e "$STUB_CFG/stuck_codex_input" ]; then
+      case "${4-}" in
+        -l) if [ "${6-}" != cdx ]; then
+              printf "%s" "$6" > "$STUB_CFG/pending"
+              if [ "${CODEX_PROCESS_CASE:-}" = changed ]; then touch "$STUB_CFG/identity-changed"; fi
+            fi ;;
+        C-m) if [ -e "$STUB_CFG/pending" ]; then
+               if [ -e "$STUB_CFG/first_enter" ]; then
+                 bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/pending")"
+               else
+                 touch "$STUB_CFG/first_enter"
+               fi
+             fi ;;
+      esac
+    fi
+    if [ "${4-}" = "-l" ] && [ -e "$STUB_CFG/record_codex_input" ] && [ "${6-}" != cdx ]; then
+      bash "$STUB_CFG/codex-input" "${CODEX_RECORDED_INPUT:-$6}"
+      if [ "${CODEX_PROCESS_CASE:-}" = changed ]; then touch "$STUB_CFG/identity-changed"; fi
+    fi
+    exit "$(cat "$STUB_CFG/send_exit" 2>/dev/null || echo 0)" ;;
   capture-pane)
     [ ! -e "$STUB_CFG/capture_exit" ] || exit "$(cat "$STUB_CFG/capture_exit")"
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
-    if [ -e "$STUB_CFG/screen2" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
+    if [ -e "$STUB_CFG/first_enter" ]; then
+      if [ -e "$STUB_CFG/delay_retained" ]; then mv "$STUB_CFG/delay_retained" "$STUB_CFG/delayed"; cat "$STUB_CFG/screen";
+      else cat "$STUB_CFG/screen2"; fi
+    elif [ -e "$STUB_CFG/switch_at" ] && [ "$n" -ge "$(cat "$STUB_CFG/switch_at")" ]; then cat "$STUB_CFG/screen2"
     elif [ -e "$STUB_CFG/screen" ]; then cat "$STUB_CFG/screen"; else echo "  ? for shortcuts"; fi ;;
-  display-message) cat "$STUB_CFG/pane_cmd" 2>/dev/null || echo node ;;
+  display-message)
+    if [[ "${*: -1}" == *pane_pid* ]]; then
+      case "${CODEX_PROCESS_CASE:-}" in
+        unknown) exit 1 ;;
+        changed) if [ -e "$STUB_CFG/identity-changed" ]; then echo "4600 /dev/ttys002"; exit 0; fi ;;
+      esac
+      echo "4000 /dev/ttys001"
+    else
+      cat "$STUB_CFG/pane_cmd" 2>/dev/null || echo node
+    fi ;;
   list-panes)
     cat "$STUB_CFG/panes" 2>/dev/null
     exit "$(cat "$STUB_CFG/list_exit" 2>/dev/null || echo 0)" ;;
@@ -97,6 +147,23 @@ put_log() {
 
 # 子のワークツリーのペインを置く（<ペイン ID> <コマンド>）
 put_pane() { printf '%s\t%s\t%s\n' "$1" "${3-$WT}" "$2" >> "$STUB_CFG/panes"; }
+
+@test "a direct call that bypasses tm() reaches only the guard stubs, never the real git tmux orca" {
+  # 先に解決先を確かめる（守りが外れていたら、実物を 1 つも呼ばずにここで落ちる）
+  local name
+  for name in git tmux orca; do
+    [ "$(command -v "$name")" = "${BATS_TEST_TMPDIR}/guard-bin/$name" ]
+  done
+  run bash "$SCRIPT" create "${BATS_TEST_TMPDIR}/no-clone" '' 5 main /work/parent
+  [ "$status" -ne 0 ]
+  [ "$(calls '^git ')" -ge 1 ]
+  for name in git tmux orca; do
+    run bash -c '"$1" --guard-probe' _ "$name"
+    [ "$status" -eq 99 ]
+    [ "$output" = "$name: guard stub (unstubbed call)" ]
+    [ "$(calls "^$name --guard-probe\$")" -eq 1 ]
+  done
+}
 
 @test "unknown subcommand prints usage to stderr and exits 2" {
   run tm nosuch
@@ -217,8 +284,14 @@ put_pane() { printf '%s\t%s\t%s\n' "$1" "${3-$WT}" "$2" >> "$STUB_CFG/panes"; }
 
 # 入力欄に送った文が残っている画面（<最後の行の前に足す行>）
 screen_with_input() {
-  printf '%s\n' '❯ /develop #5 の指示' '  ⏸ plan mode on (shift+tab to cycle)' > "$STUB_CFG/screen"
+  printf '%s\n' '────────' '❯ /develop #5 の指示' '────────' '  ⏸ plan mode on (shift+tab to cycle)' > "$STUB_CFG/screen"
   [ -z "${1-}" ] || printf '%s\n' "$1" >> "$STUB_CFG/screen"
+}
+
+# 実機（Claude Code 2.1.332・既定のモード）で、入力欄に文が残ったときの画面: 最下部に入力待ちの印（? for shortcuts・
+# shift+tab to cycle）が出ない。tests の証拠は #1829 のコメントの capture-pane の抜粋
+screen_default_mode_with_input() {
+  printf '%s\n' '────────' '❯ /develop #5 の指示' '────────' '  .../issue-5 Opus oratta/issue-5' '  ⏸ manual mode on' > "$STUB_CFG/screen"
 }
 
 @test "start: only Enter is resent every 4 seconds while the prompt stays in the input line" {
@@ -228,6 +301,50 @@ screen_with_input() {
   [ "$output" = 'failed send %5' ]
   [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 3 ]
   [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 1 ]
+}
+
+@test "start: Enter is resent on a default-mode screen with no ready mark when the prompt stays in the input line" {
+  # 起動の入力待ちの確認（最初の screen）では印があり、文を打ったあとの画面（screen2）では印が消える
+  printf '%s\n' '────────' '❯' '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen"
+  printf '%s\n' '────────' '❯ /develop #5 の指示' '────────' '  .../issue-5 Opus oratta/issue-5' > "$STUB_CFG/screen2"
+  echo 3 > "$STUB_CFG/switch_at"
+  EPIC_DISPATCH_SUBMIT_WAIT=5 run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 3 ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 1 ]
+}
+
+@test "start: a manual-mode footer alone counts as the input prompt" {
+  screen_default_mode_with_input
+  EPIC_DISPATCH_SUBMIT_WAIT=5 run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 3 ]
+}
+
+@test "start: the prompt text only in the history above the input frame is not resent" {
+  printf '%s\n' '● /develop #5 の指示 を受け取りました' '────────' '❯' '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen"
+  EPIC_DISPATCH_SUBMIT_WAIT=5 run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 2 ]
+}
+
+@test "start: failed send says the pane and the worktree remain and the prompt may sit in the input line" {
+  screen_default_mode_with_input
+  run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$output" = 'failed send %5' ]
+  grep -qF 'the pane and the worktree are still there' "$BATS_TEST_TMPDIR/stderr"
+  c="$(err_line 'tmux capture-pane -p -t %5')"; r="$(err_line 'resend:')"
+  [ "$c" -lt "$r" ]
+}
+
+@test "deliver: failed send prints bare failed send and says the pane and the worktree remain" {
+  put_pane %8 node
+  screen_default_mode_with_input
+  run tm deliver "$WT" 0 '/develop #5 の指示' 'cld' '/develop #5'
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send' ]
+  grep -qF 'the pane and the worktree are still there' "$BATS_TEST_TMPDIR/stderr"
 }
 
 @test "start: no Enter is resent when the screen shows a permission or trust dialog" {
@@ -308,6 +425,49 @@ screen_with_input() {
   run tm start "$WT" 'cld' '/develop #5' 5
   [ "$status" -eq 0 ]
   [ "$output" = 'started %5' ]
+}
+
+# bypass 付きの子で、状態行に shell や agents の表示が付くと (shift+tab to cycle) が出ない
+@test "start: a bypass footer without the mode hint counts as the input prompt" {
+  printf '%s\n' '  ⏵⏵ bypass permissions on · 1 shell · ← 3 agents' > "$STUB_CFG/screen"
+  put_log 2999-01-01T00:00:00.000Z '/develop #5'
+  run tm start "$WT" 'cld' '/develop #5' 5
+  [ "$status" -eq 0 ]
+  [ "$output" = 'started %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 1 ]
+}
+
+@test "start: no prompt is typed when a bypass footer comes with a dialog" {
+  printf '%s\n' '  Do you want to proceed?' '  ❯ 1. Yes' '    2. No' '  Esc to cancel' '  ⏵⏵ bypass permissions on · 1 shell · ← 3 agents' > "$STUB_CFG/screen"
+  run tm start "$WT" 'cld' '/develop #5' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
+}
+
+@test "start: nothing is typed or confirmed when a bypass footer comes with a selection screen" {
+  printf '%s\n' '  Which one?' '  ❯ first' '    second' '  Enter to select · ↑/↓ to navigate' '  ⏵⏵ bypass permissions on · 1 shell · ← 3 agents' > "$STUB_CFG/screen"
+  run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
+  [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 1 ]
+}
+
+@test "deliver: nothing is sent to a bypass pane that is still working" {
+  put_pane %8 node
+  printf '%s\n' '────────' '❯' '────────' '  ⏵⏵ bypass permissions on · 1 shell · Esc to interrupt' > "$STUB_CFG/screen"
+  run tm deliver "$WT" 0 '/develop #5 の指示' 'cld' '/develop #5'
+  [ "$status" -eq 1 ]
+  [ "$(calls 'tmux send-keys -t %8')" -eq 0 ]
+}
+
+@test "start: the bypass words in the middle of a line do not count as the input prompt" {
+  printf '%s\n' '  状態行は ⏵⏵ bypass permissions on になる' > "$STUB_CFG/screen"
+  run tm start "$WT" 'cld' '/develop #5' 5
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  [ "$(calls 'tmux send-keys -t %5 -l -- .*develop')" -eq 0 ]
 }
 
 @test "start: failed ready without sending while the shell is still in front" {
@@ -759,4 +919,330 @@ PYCODE
   put_pane %5 bash
   put_log 2999-01-01T00:00:00Z reserved
   keepalive_matrix_tmux connection
+}
+
+codex_pane() {
+  export EPIC_DISPATCH_CHILD_CLI=codex
+  source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
+  codex_launch_fixture "$(cd "$WT" && pwd -P)"
+  put_pane %5 codex
+  echo codex > "$STUB_CFG/pane_cmd"
+  printf '› \033[2mAsk Codex to do anything\033[0m\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen"
+}
+
+@test "Codex home: versioned logs DB alone identifies the fresh pane and agrees with its new rollout" {
+  codex_pane
+  export CODEX_FIXTURE_DB=logs_2.sqlite EPIC_CODEX_HOME="$CODEX_FIXTURE_HOME"
+  touch "$STUB_CFG/record_codex_input"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 0 ]; [ "$output" = 'started %5' ]
+  [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+}
+
+@test "Codex home: missing, conflicting, or mismatched observations prevent text and Enter" {
+  codex_pane
+  local other="$BATS_TEST_TMPDIR/other-home"
+  local -a rollout
+  local attempt="$BATS_TEST_TMPDIR/attempt"
+  mkdir -p "$attempt"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{home:$home}' > "$attempt/selection.json"
+  : > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s/logs_2.sqlite\n' "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s/state_5.sqlite\nn%s/logs_2.sqlite\n' "$CODEX_FIXTURE_HOME" "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  bash "$STUB_CFG/codex-input" startup
+  rollout=("$CODEX_FIXTURE_HOME"/sessions/rollout-*.jsonl)
+  printf 'n%s\nn%s/logs_2.sqlite\n' "${rollout[0]}" "$other" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_HOME="$CODEX_FIXTURE_HOME" EPIC_CODEX_THREAD=12345678-1234-1234-1234-123456789abc \
+    run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  printf 'n%s\n' "${rollout[0]}" > "$STUB_CFG/home-paths"
+  EPIC_CODEX_HOME="$other" EPIC_CODEX_THREAD=12345678-1234-1234-1234-123456789abc \
+    run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+  [ ! -e "$attempt/delivery.json" ]
+}
+
+@test "Codex home: a conflicting DB after send prevents recovery Enter and delivery" {
+  codex_pane
+  stuck_codex_screen reply
+  local attempt="$BATS_TEST_TMPDIR/attempt"
+  mkdir -p "$attempt"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{home:$home}' > "$attempt/selection.json"
+  touch "$STUB_CFG/record_codex_input"
+  printf 'n%s/other-home/logs_2.sqlite\n' "$BATS_TEST_TMPDIR" > "$STUB_CFG/home-paths-after-send"
+  for outcome in retained submitted; do
+    : > "$STUB_LOG"
+    if [ "$outcome" = retained ]; then
+      mv "$STUB_CFG/record_codex_input" "$STUB_CFG/disabled"
+    else
+      mv "$STUB_CFG/disabled" "$STUB_CFG/record_codex_input"
+      mv "$STUB_CFG/first_enter" "$STUB_CFG/previous_enter"
+    fi
+    EPIC_CODEX_ATTEMPT="$attempt" run tm deliver "$WT" 0 reply cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    [ "$(calls '^tmux send-keys.*C-m$')" -eq 1 ]
+    [ ! -e "$attempt/delivery.json" ]
+  done
+}
+
+@test "Codex pane: starts without Claude flags but requires a rollout input" {
+  codex_pane
+  put_log "2099-01-01T00:00:00Z" 'fixture prompt'
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  grep -qF 'resend: EPIC_DISPATCH_CHILD_CLI=codex bash ' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls 'send-keys.*cdx')" -eq 1 ]
+  ! grep -q -- '--prompt-suggestions' "$STUB_LOG" || return 1
+  [ "$(calls 'send-keys.*fixture')" -eq 1 ]
+}
+
+@test "Codex pane: readiness failure names Codex and preserves its CLI in the retry command" {
+  codex_pane
+  echo 'unrecognized prompt' > "$STUB_CFG/screen"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed ready %5' ]
+  grep -qF 'Codex did not reach an input prompt in pane %5 within ' "$BATS_TEST_TMPDIR/stderr"
+  grep -qF 'create: EPIC_DISPATCH_CHILD_CLI=codex bash ' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "Codex pane: keepalive declines unknown, shell, selection and draft screens" {
+  codex_pane
+  for screen in shell unknown selection draft busy; do
+    case "$screen" in
+      shell) printf '%%5\t%s\tzsh\n' "$WT" > "$STUB_CFG/panes" ;;
+      unknown) put_pane %5 codex; echo 'unrecognized prompt' > "$STUB_CFG/screen" ;;
+      selection) printf 'Choose how you want to use Codex.\n  Press enter to continue\n' > "$STUB_CFG/screen" ;;
+      draft) printf '› my unfinished input\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen" ;;
+      busy) printf '• Working (2s • esc to interrupt)\n›\n  GPT-6.2-Sol default · /work\n  ← for agents · ? for shortcuts\n' > "$STUB_CFG/screen" ;;
+    esac
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]
+    [[ "$output" = skipped\ * ]] || return 1
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+}
+
+@test "Codex pane: historical dialog and busy words do not block a ready composer" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  {
+    printf 'Earlier: Trust this folder?\nEarlier: esc to interrupt\n\n'
+    codex_wrapped_screen
+  } > "$STUB_CFG/screen"
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+}
+
+@test "Codex composer: Orca draft and retained screen must both match" {
+  local draft expected output_reason
+  for draft in 'fixture prompt' 'different prompt'; do
+    output_reason='skipped input-not-empty'
+    if [ "$draft" = 'fixture prompt' ]; then output_reason=retained; fi
+    jq -cn --arg draft "$draft" '{result:{terminal:{source:"screen",draft:$draft,
+      tail:["› fixture prompt","  GPT-6.2-Sol default · /work","  ← for agents · ? for shortcuts"]}}}' \
+      > "$BATS_TEST_TMPDIR/orca-screen"
+    expected='fixture prompt'
+    run python3 -B -c 'import runpy, sys
+screen = runpy.run_path(sys.argv[1])["screen_reason"]
+print(screen("orca", sys.stdin.read(), sys.argv[2]))' \
+      "$PLUGIN_DIR/scripts/epic-launch-codex.py" "$expected" < "$BATS_TEST_TMPDIR/orca-screen"
+    [ "$status" -eq 0 ]; [ "$output" = "$output_reason" ]
+    run python3 -B "$PLUGIN_DIR/scripts/epic-launch-codex.py" orca < "$BATS_TEST_TMPDIR/orca-screen"
+    [ "$status" -eq 0 ]; [ "$output" = 'skipped input-not-empty' ]
+  done
+}
+
+@test "Codex pane: confirms launch, reply and keepalive from new rollout inputs and closes the pane" {
+  codex_pane
+  codex_wrapped_screen > "$STUB_CFG/screen"
+  touch "$STUB_CFG/record_codex_input"
+  export CODEX_PROCESS_CASE=coexist
+  run tm start "$WT" cdx '$develop #5' child
+  [ "$status" -eq 0 ]
+  [ "$output" = 'started %5' ]
+  codex_wrapped_screen titled > "$STUB_CFG/screen"
+  run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]
+  [ "$output" = sent ]
+  run tm close "$WT" child
+  [ "$status" -eq 0 ]
+  [ "$(calls '^tmux kill-pane')" -eq 1 ]
+}
+
+@test "Codex pane: wrapped status refuses non-ready screens and rechecks before startup send" {
+  codex_pane
+  local entry screen reason
+  for entry in 'typed input-not-empty' 'trust dialog' 'busy busy' 'history unknown-state' 'unknown unknown-state' 'missing-footer unknown-state'; do
+    read -r screen reason <<< "$entry"
+    codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]
+    [ "$output" = "skipped $reason" ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+  codex_wrapped_screen > "$STUB_CFG/screen"
+  codex_wrapped_screen typed > "$STUB_CFG/screen2"
+  echo 0 > "$STUB_CFG/captures"
+  echo 3 > "$STUB_CFG/switch_at"
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls '^tmux send-keys')" -eq 2 ]
+}
+
+@test "Codex pane: failed send for an attempt only offers an existing-pane resend" {
+  codex_pane
+  local script="$BATS_TEST_TMPDIR/attempt/launch.sh" diagnostic="$BATS_TEST_TMPDIR/stderr"
+  EPIC_CODEX_ATTEMPT="${script%/*}" run tm start "$WT" "bash '$script'" 'fixture prompt' child
+  [ "$status" -eq 1 ]
+  [ "$output" = 'failed send %5' ]
+  awk '/tmux capture-pane -p -t/ {check=NR}
+       /^resend: .* deliver .* 0 / {resend=NR; if (/launch[.]sh/) exit 1}
+       END {if (!(check && check < resend)) exit 1}' "$diagnostic"
+}
+
+stuck_codex_screen() {
+  codex_wrapped_screen titled | sed '1d' > "$STUB_CFG/status_rows"
+  { printf '› %s\n' "$1"; cat "$STUB_CFG/status_rows"; } > "$STUB_CFG/screen2"
+  touch "$STUB_CFG/stuck_codex_input"
+}
+
+@test "Codex pane: adds only Enter to retained startup, including wrapped input" {
+  codex_pane
+  stuck_codex_screen 'fixture prompt' # The recovery capture joins soft-wrapped rows.
+  run tm start "$WT" cdx 'fixture prompt' child
+  [ "$status" -eq 0 ]; [ "$output" = 'started %5' ]
+  [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+  [ "$(calls '^tmux capture-pane -p -e -J ')" -ge 1 ]
+  jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: refuses extra Enter for different trailing whitespace or line breaks" {
+  codex_pane
+  for current in 'reply continued ' $'reply\n  continued'; do
+    stuck_codex_screen "$current"
+    run tm deliver "$WT" 0 'reply continued' cdx launch
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+    mv "$STUB_CFG/first_enter" "$STUB_CFG/previous_enter"
+  done
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+}
+
+@test "Codex pane: unstyled placeholder and warning-only idle screen do not authorize a send" {
+  codex_pane
+  for footer in '← for agents · ? for shortcuts' '⚠ 2 warnings · f2 to view'; do
+    printf '› Ask Codex to do anything\n  GPT-6.2-Sol default · /work\n  %s\n' "$footer" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]; [[ "$output" = skipped\ * ]]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
+}
+
+@test "Codex pane: delayed retained reply has a warning-only footer" {
+  codex_pane
+  stuck_codex_screen 'reply continued'
+  sed '$d' "$STUB_CFG/screen2" > "$STUB_CFG/retained"
+  printf '  ⚠ 2 warnings · f2 to view\n' >> "$STUB_CFG/retained"
+  mv "$STUB_CFG/retained" "$STUB_CFG/screen2"
+  touch "$STUB_CFG/delay_retained"
+  run tm deliver "$WT" 0 'reply continued' cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls 'send-keys.*reply.*continued')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+}
+
+@test "Codex pane: retained reply is submitted but keepalive never adds Enter" {
+  codex_pane
+  stuck_codex_screen reply
+  run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls 'send-keys.*reply')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
+  mv "$STUB_CFG/first_enter" "$STUB_CFG/reply_enter"
+  echo 0 > "$STUB_CFG/captures"
+  stuck_codex_screen reserved
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+}
+
+@test "Codex pane: relaunch submits retained input in the new pane once" {
+  codex_pane
+  : > "$STUB_CFG/panes"
+  stuck_codex_screen launch
+  run tm deliver "$WT" 1 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = 'relaunched %5' ]
+  [ "$(calls 'send-keys.*launch')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
+  jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: refuses additional Enter after screen, process, or turn changes" {
+  codex_pane
+  local variant
+  for variant in changed-input history dialog busy unknown changed-process other-turn started; do
+    : > "$STUB_LOG"
+    echo 0 > "$STUB_CFG/captures"
+    stuck_codex_screen reply
+    case "$variant" in
+      changed-input) stuck_codex_screen 'reply edited' ;;
+      history) stuck_codex_screen $'reply\n\n• previous response\n\n›' ;;
+      dialog) printf 'Press enter to confirm\n' >> "$STUB_CFG/screen2" ;;
+      busy) printf '• Working (esc to interrupt)\n' >> "$STUB_CFG/screen2" ;;
+      unknown) echo '› reply' > "$STUB_CFG/screen2" ;;
+      changed-process) export CODEX_PROCESS_CASE=changed ;;
+      other-turn) touch "$STUB_CFG/record_codex_input"; export CODEX_RECORDED_INPUT='other input' ;;
+      started) touch "$STUB_CFG/record_codex_input" ;;
+    esac
+    run tm deliver "$WT" 0 reply cdx launch
+    if [ "$variant" = started ]; then [ "$status" -eq 0 ]; else [ "$status" -eq 1 ]; fi
+    [ "$(calls '^tmux send-keys.*C-m$')" -eq 1 ]
+    if [ -e "$STUB_CFG/first_enter" ]; then mv "$STUB_CFG/first_enter" "$STUB_CFG/enter-$variant"; fi
+    unset CODEX_PROCESS_CASE CODEX_RECORDED_INPUT
+  done
+}
+
+@test "Codex pane: titled screens and terminal-owned processes authorize input" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  export CODEX_PROCESS_CASE=coexist
+  for screen in titled-single titled titled-long; do
+    codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 0 ]; [ "$output" = sent ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  for CODEX_PROCESS_CASE in unknown multiple; do
+    run tm keepalive "$WT" reserved
+    [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  done
+  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  CODEX_PROCESS_CASE=changed run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
+  [ "$(calls '^tmux send-keys')" -eq 8 ]
+}
+
+@test "Codex pane: expired keepalive deadline after terminal observation prevents typing" {
+  codex_pane
+  touch "$STUB_CFG/record_codex_input"
+  export EPIC_CODEX_KEEPALIVE_DEADLINE=1
+  run tm keepalive "$WT" reserved
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped out-of-window' ]
+  [ "$(calls '^tmux capture-pane ')" -ge 1 ]
+  [ "$(calls '^tmux send-keys')" -eq 0 ]
 }
