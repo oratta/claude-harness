@@ -117,7 +117,7 @@ has_paths() {
 # 対応するのはスペースで字下げしたブロック配列と単一行フロー配列。
 # 配列全体と frontmatter の終端を確認してから出力する。未対応の構文は glob 0 件にする。
 frontmatter_paths_globs() {
-  LC_ALL=C awk -v sq="'" '
+  LC_ALL=C awk -v sq="'" -v paths_key="^(paths|\"paths\"|'paths')[[:blank:]]*:" '
        function trim_left(s) {
          sub(/^[ \t]+/, "", s)
          return s
@@ -166,8 +166,9 @@ frontmatter_paths_globs() {
 
        NR == 1 { if ($0 != "---") exit; next }
        /^---[ \t]*$/ { closed = 1; exit }
-       /^paths:/ {
-         if (seen++) { bad = 1; exit }
+       # 配列の後に別のキーを読んでも、終端までは paths の別表記を検出する。
+       $0 ~ paths_key {
+         if (seen++ || $0 !~ /^paths:/) { bad = 1; exit }
          rest = substr($0, 7)
          if (line_end(rest)) mode = "block"
          else if (rest ~ /^[ \t]+\[/ && read_flow(trim_left(rest))) mode = "flow"
@@ -1566,6 +1567,18 @@ assert_invalid_paths_fixture() {
     assert_invalid_paths_fixture "$body" || failed=1
   done
   assert_invalid_paths_fixture 'paths: [rules/a]' '' || failed=1
+  [ "$failed" -eq 0 ]
+}
+
+@test "paths grammar rejects duplicate keys with alternate spelling in either order" {
+  local key list failed=0
+  for key in 'paths : null' '"paths": null' "'paths':"; do
+    for list in 'paths: ["rules/a"]' $'paths:\n  - "rules/a"'; do
+      assert_invalid_paths_fixture "$list"$'\nname: example\n'"$key" || failed=1
+      assert_invalid_paths_fixture "$list"$'\n'"$key" || failed=1
+      assert_invalid_paths_fixture "$key"$'\nname: example\n'"$list" || failed=1
+    done
+  done
   [ "$failed" -eq 0 ]
 }
 
