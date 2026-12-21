@@ -61,7 +61,9 @@
 #   （<cmd> の既定は bin/cld の絶対パス、EPIC_DISPATCH_CLAUDE_CMD で変える。親の環境に CLD_DEFAULT_ARGS があれば
 #   EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に CLD_DEFAULT_ARGS='<値>' の代入として渡す。起動の前に epic-denylist.sh で
 #   エピックの禁止の一覧（無ければ default で作る）からその子のコピーを書き、EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に
-#   EPIC_DENYLIST_FILE='<コピーの絶対パス>' の代入として渡す（書けなければ付けずに stderr に出す。reply の起動し直しも同じ）。<model> の既定は opus、
+#   EPIC_DENYLIST_FILE='<コピーの絶対パス>' の代入として渡す（書けなければ付けずに stderr に出す。reply の起動し直しも同じ）。
+#   EPIC_DENYLIST_FILE の後ろ・CLD_DEFAULT_ARGS より前に DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 を付け、破壊的 git 操作を
+#   確認画面でなく deny にする（Claude の子だけ。reply の起動し直しも同じ）。<model> の既定は opus、
 #   EPIC_DISPATCH_MODEL で変える。どちらも空なら使い方を出して exit 1。--settings は子のアイドル時の
 #   コンパクトをそのプロセスだけ切る（通常の自動コンパクトは止めない。Claude Code v2.1.290 以降。
 #   根拠は skills/develop/references/reply-after-idle.md）。
@@ -723,7 +725,9 @@ agent_setup() {
     agent_notes="${agent_notes:+$agent_notes
 }CLD_DEFAULT_ARGS is not set in this shell; the child starts without --dangerously-skip-permissions and will stop at the first permission prompt"
   fi
-  agent_rest="${cld_assign}$claude_cmd --settings '{\"idleCompaction\":false}' --model $(shq "$model")"
+  # 破壊的 git 操作の確認画面は子のタブに出て記録に残らず、親の見張りが拾えない。確認画面を出さずに deny させる印を
+  # Claude の子にだけ付ける（Codex の guard はもともと NO_ASK 固定。印のある子のメインの扱いは git-destructive-guard.sh）
+  agent_rest="DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${cld_assign}$claude_cmd --settings '{\"idleCompaction\":false}' --model $(shq "$model")"
   agent_cmd_for "$1"
 }
 

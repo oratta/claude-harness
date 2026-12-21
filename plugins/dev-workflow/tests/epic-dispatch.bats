@@ -131,6 +131,23 @@ put_turn() {
   done
 }
 
+# #2263: 印（DEV_WORKFLOW_GIT_GUARD_NO_ASK）のある子が git ガードに deny され、承認を求めてターンを終えた形。
+# 子 issue に承認のコメントは置かず、会話ログも置かない。保存された現世代の状態だけで stopped になる
+@test "wait recorded state: git guard approval request without an issue comment is detected" {
+  make_stub orca
+  local f
+  for sender in parent startup; do
+    put_record 11
+    put_turn 11 "$sender"
+    f="$(rec_of 1122 11)"
+    jq -c '.turn_state.summary = "git ガードに止められた git checkout -- scripts の承認を求める（拒否の記録 /tmp/g/denied/k.json）"' \
+      "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    wait_stop
+    [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+    [ "$(rec_get 11 stop)" = stopped-seen ]
+  done
+}
+
 @test "wait recorded state: owner and nonwaiting states never become stops even with a mark and question" {
   make_stub orca
   for pair in 'owner 主の返事待ち' 'owner 作業報告' 'parent 作業報告' 'parent 完了' 'startup 完了'; do
@@ -858,7 +875,7 @@ epic_step() {
   [ "${log[8]}" = "orca terminal list --worktree path:/work/issue-11 --json" ]
   starts_with "${log[9]}" "orca terminal create --worktree path:/work/issue-11 --command "
   case "${log[9]}" in *' --json') ;; *) echo "terminal create must end with --json" >&2; false ;; esac
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   [ "${log[10]}" = "orca terminal wait --terminal term-11 --for tui-idle --timeout-ms 60000 --json" ]
   starts_with "${log[11]}" "orca terminal send --terminal term-11 --text "
   case "${log[11]}" in *' --enter --wait-submit 30 --json') ;; *) echo "send must end with --enter --wait-submit 30 --json" >&2; false ;; esac
@@ -944,7 +961,7 @@ epic_step() {
   EPIC_DISPATCH_MODEL='opus[1m]' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus[1m]' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus[1m]' --prompt-suggestions false" ]
 }
 
 @test "launch: EPIC_DISPATCH_CLAUDE_CMD preserves the command prefix" {
@@ -952,7 +969,7 @@ epic_step() {
   EPIC_DISPATCH_CLAUDE_CMD='cld-account b' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 # --- 起動コマンドの既定（bin/cld の絶対パス）と CLD_DEFAULT_ARGS の受け渡し（#1232） ---
@@ -962,7 +979,7 @@ epic_step() {
   mkdir -p "$BATS_TEST_TMPDIR/old" && cp -R "$PLUGIN_DIR/scripts" "$BATS_TEST_TMPDIR/old/scripts"
   run env PATH="$STUB_BIN:/usr/bin:/bin" sh -c "\"$BATS_TEST_TMPDIR/old/scripts/epic-dispatch.sh\" launch 400 11 12 2>\"$BATS_TEST_TMPDIR/stderr\""
   [ "$status" -eq 0 ]
-  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)cld --settings"
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 cld --settings"
   [ "$(grep -cF 'bin/cld is not executable' "$BATS_TEST_TMPDIR/stderr")" -eq 1 ]
 }
 
@@ -984,7 +1001,7 @@ epic_step() {
   [ "$output" = "launched 11" ]
   [ -x "${PLUGIN_DIR}/bin/cld" ]
   cmd="$(cat "$STUB_CFG/tcmd_11")"
-  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings"
+  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings"
 }
 
 @test "launch: CLD_DEFAULT_ARGS of the parent goes right after EPIC_DISPATCH_PARENT_EPIC (Orca)" {
@@ -992,7 +1009,7 @@ epic_step() {
   CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: without CLD_DEFAULT_ARGS or with an empty one no assignment is added" {
@@ -1010,14 +1027,14 @@ epic_step() {
   CLD_DEFAULT_ARGS="--note it's" run dispatch launch 400 11
   [ "$status" -eq 0 ]
   cmd="$(cat "$STUB_CFG/tcmd_11")"
-  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--note it'\\''s' "
+  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--note it'\\''s' "
 }
 
 @test "launch: an EPIC_DISPATCH_CLAUDE_CMD override still takes the CLD_DEFAULT_ARGS assignment" {
   make_stub orca
   CLD_DEFAULT_ARGS='--remote-control' EPIC_DISPATCH_CLAUDE_CMD='cld-account b' run dispatch launch 400 11
   [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--remote-control' cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--remote-control' cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "reply: the relaunch command carries the parent's CLD_DEFAULT_ARGS too" {
@@ -1025,7 +1042,7 @@ epic_step() {
   CLD_DEFAULT_ARGS='--remote-control' run dispatch reply --as parent 400 11 '推奨どおり'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "relaunched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: the Orca command runs from a non-login sh with no cld on PATH and the flags reach claude" {
@@ -1051,7 +1068,7 @@ epic_step() {
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "launched 11" ]
   typed="$(jq -r 'select(.type == "user") | .message.content' "$(cat "$STUB_CFG/tmux_log_file")" | head -n 1)"
-  [ "$typed" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$typed" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "tmux launch: without CLD_DEFAULT_ARGS no assignment is typed" {
@@ -1084,7 +1101,7 @@ launch_ignores_idle_compact() {
   EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS="$1" run dispatch launch 400 11
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: the child command turns off idle compaction and has no CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS" {
@@ -1092,7 +1109,7 @@ launch_ignores_idle_compact() {
   run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   run grep -F 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$STUB_LOG"; [ "$status" -eq 1 ]
 }
 
@@ -2327,7 +2344,7 @@ put_killed_12() {
   f="$d/oratta.claude-harness-11.txt"
   [ -f "$d/epic.txt" ] && [ -f "$f" ]
   [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/default.txt" | cut -f1 | paste -sd ' ' -)" ]
-  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings"
   # 子が渡されたコピーで確かめると、一覧の項目は禁止になる
   EPIC_DENYLIST_FILE="$f" run bash "$PLUGIN_DIR/scripts/epic-denylist.sh" check policy
   [ "$status" -eq 1 ]
@@ -5535,7 +5552,7 @@ reply_ready() {
   f="$d/oratta.claude-harness-11.txt"
   ! grep -qF stale "$f" || return 1
   [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(cut -f1 "$d/epic.txt" | paste -sd ' ' -)" ]
-  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings"
 }
 
 @test "reply: the parent's decision is headed as not the owner's approval" {
@@ -5551,7 +5568,7 @@ reply_ready() {
   run dispatch reply --as parent 400 11 '推奨どおり'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "relaunched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   s="$(cat "$STUB_CFG/sent_term-11")"
   starts_with "$s" "/develop #11 "
   case "$s" in *"親エピック #400 の判断（主の承認ではない）: 推奨どおり") ;; *) echo "sent: $s"; false ;; esac
@@ -5564,7 +5581,7 @@ reply_ready() {
   EPIC_DISPATCH_CLAUDE_CMD='cld-account b' EPIC_DISPATCH_MODEL=sonnet EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS=120k \
     run dispatch reply --as owner 400 11 'B で'
   [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)cld-account b --settings '{\"idleCompaction\":false}' --model 'sonnet' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 cld-account b --settings '{\"idleCompaction\":false}' --model 'sonnet' --prompt-suggestions false" ]
 }
 
 @test "reply: --relaunch closes the terminals before creating one" {
