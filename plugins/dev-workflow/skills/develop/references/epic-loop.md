@@ -128,7 +128,7 @@ unmanned（`--unmanned`）と channel は `route` を呼ばずサブエージェ
 
 5. `timeout <N>...` は `references/reply-after-idle.md`「親への適用」で期限の根拠を確認する。純粋な timeout（位置引数あり。手順 2・4 の片付け待ちだけは除く）なら子 issue・エピックを読まず報告せず、直前と同じ引数の `wait` を [op:epic-watch](../../../references/develop-operations.md#op-epic-watch) で 1 回掛け直す。`--timeout` を足すと会話キャッシュの期限による再計算が効かないので足さない（「親の待ちの費用（#1324）」）。発言する場合も `主がすること: なし` の 1 行だけ。未回答の問いがあればこの行も問いの再掲も書かない（問いを済んだと誤読させないため）。
 
-   interactive の `/develop` の子が子のタブで聞き、`子の停止: 主の返事待ち` を残さなかった止まりは `wait --watch-stopped` が会話ログから拾う。`launch` と `reply` の起こし直しは Claude の子の起動に `DEV_WORKFLOW_GIT_GUARD_NO_ASK=1` を付けるので、`DEV_WORKFLOW_GIT_GUARD_NO_ASK=1` の子は git ガードの確認画面で止まらず、拒否後の承認依頼でターンを終えるとログが読める場合に拾える（最終行の `状態: 主の返事待ち` から状態の記録で拾う。許可の扱いは `references/epic-stop.md` 手順 8 の **git ガードに止められた子**）。印の無い権限確認画面・読めないログは検知できない（手順 2 の最初の通知で一度伝える）。
+   interactive の `/develop` の子が子のタブで聞き、`子の停止: 主の返事待ち` を残さなかった止まりは `wait --watch-stopped` が会話ログから拾う。`DEV_WORKFLOW_GIT_GUARD_NO_ASK=1` の子は git ガードの確認画面で止まらず、拒否後の承認依頼でターンを終えるとログが読める場合に拾える。印の無い権限確認画面・読めないログは検知できない（手順 2 の最初の通知で一度伝える）。
 
    動いている子が残る限り、timeout の回数では終了しない（**待ちをやめてよい条件**）。位置引数の子が全員伝え済み（手順 8 で `told`、その後に再開も新たな停止も無い）なら、上限で timeout を返さず `EPIC_DISPATCH_OWNER_WAIT_SEC`（秒、既定 43200＝12 時間）まで待ち、`expired <N>...`（手順 9）を返す。子がタブで再開すれば通常どおり上限で `timeout` を返す。
 
