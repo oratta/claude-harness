@@ -17,6 +17,12 @@ setup() {
   [[ "$output" == *$'合計: 650 行\n区画: 2\n区画 1/2（350 行）\n- a（200 行）\n- b（150 行）\n区画 2/2（300 行）\n- c（100 行）\n- d（200 行）'* ]] || return 1
 }
 
+@test "review partitions: keeps input order without sorting by path" {
+  run sh -c 'printf "400\tz\n300\ta\n" | "$1"' sh "$PARTITIONS"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'合計: 700 行\n区画: 2\n区画 1/2（400 行）\n- z（400 行）\n区画 2/2（300 行）\n- a（300 行）' ] || return 1
+}
+
 @test "review partitions: oversized file stands alone" {
   run sh -c 'printf "100\ta\n500\tb\n100\tc\n" | "$1"' sh "$PARTITIONS"
   [ "$status" -eq 0 ]
