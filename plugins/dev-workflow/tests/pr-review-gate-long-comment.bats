@@ -206,16 +206,19 @@ check_table() {
   received="$(grep -F '**レビュアーの要約受領**' "$TRIAGE")"
   supplement="$(grep -F '補足の `needs-reviewer` を返す前に、元の三表' "${PLUGIN_DIR}/skills/pr-review-gate/stages/gate-triage.md")"
   input_row="$(grep -E '^\| レビューの三表と補足済み回数' "$gate")"
-  [ -n "$received" ] && [ -n "$supplement" ] && [ -n "$input_row" ]
-  for line in "$received" "$supplement" "$input_row"; do
+  spec_row="$(grep -E '^\| レビューの三表と補足済み回数' "${PLUGIN_DIR}/../../openspec/specs/dev-workflow-develop/spec.md")"
+  [ -n "$received" ] && [ -n "$supplement" ] && [ -n "$input_row" ] && [ -n "$spec_row" ]
+  for line in "$received" "$supplement" "$input_row" "$spec_row"; do
     echo "$line" | grep -qF '`固定 HEAD: <40 桁>`'
     echo "$line" | grep -qF '補足済み回数:'
   done
   echo "$received" | grep -qF '`一周目の区画: <なし | n>`'
   echo "$supplement" | grep -qF '`一周目の区画: <なし | n>`'
   # 表の行の中では | をエスケープする（triage.md の表と同じ）
-  echo "$input_row" | grep -qF '`一周目の区画: <なし \| n>`'
-  echo "$input_row" | grep -qF '`補足済み回数: <0 \| 1>`'
+  for row in "$input_row" "$spec_row"; do
+    echo "$row" | grep -qF '`一周目の区画: <なし \| n>`'
+    echo "$row" | grep -qF '`補足済み回数: <0 \| 1>`'
+  done
 }
 
 @test "long comment (#1571): the parent rule points to the per-kind heading requirements, not to the unsplit headings" {
