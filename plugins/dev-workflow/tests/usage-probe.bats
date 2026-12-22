@@ -12,6 +12,9 @@ setup() {
   PROBE="${PLUGIN_DIR}/scripts/usage-probe.sh"
   SESSION="${PLUGIN_DIR}/scripts/session-tripwires.sh"
   WORK="$(mktemp -d)"
+  # memory-tripwire.sh が開発者のメモリを読んで本物の gh を呼び、実ホームに控えを書かないように向け先を替える（#1661）
+  export DEV_WORKFLOW_MEMORY_DIR="${WORK}/no-memory"
+  export DEV_WORKFLOW_MEMORY_PATCHES_CACHE="${WORK}/patches-cache.tsv"
   SNAP="${WORK}/.usage-snapshot"
   RESP="${WORK}/resp.json"
   # 固定 now と週次リセット（now の 2 日後 = 週経過 ≈ 71.4%）

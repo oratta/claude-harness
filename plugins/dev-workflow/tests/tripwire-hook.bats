@@ -11,6 +11,9 @@ setup() {
   SCRIPT="${PLUGIN_DIR}/scripts/session-tripwires.sh"
   TEMPLATE="${PLUGIN_DIR}/templates/escalation-tripwires.md"
   TMPDIR_EMPTY="$(mktemp -d)"
+  # memory-tripwire.sh が開発者のメモリを読んで本物の gh を呼び、実ホームに控えを書かないように向け先を替える（#1661）
+  export DEV_WORKFLOW_MEMORY_DIR="${TMPDIR_EMPTY}/no-memory"
+  export DEV_WORKFLOW_MEMORY_PATCHES_CACHE="${TMPDIR_EMPTY}/patches-cache.tsv"
   # 導出は active スロットの実効値（レジストリ・セッション記録・snapshot）を読み、hook は probe も
   # 走らせるので、実環境の ~/.claude と実行中セッションのアカウントを読まないよう一時ディレクトリへ向ける
   export CLAUDE_ACCOUNTS_FILE="${TMPDIR_EMPTY}/accounts.json"
