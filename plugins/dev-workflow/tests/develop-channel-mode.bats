@@ -225,22 +225,21 @@ refute() {
 @test "epic: channel does not call route and does not start another session" {
   local s; s="$(cat "$EPIC")"
   printf '%s\n' "$s" | grep -qF '`回し方: サブエージェント（channel モード）`'
-  printf '%s\n' "$s" | grep -qF '別の CLI セッション'
-  printf '%s\n' "$s" | grep -qF 'channel も `route` を呼ばず'
+  printf '%s\n' "$s" | grep -qF '別 CLI セッションには `DEV_WORKFLOW_UNATTENDED` が届かず返事待ちを拾えないので、channel では起こさず'
+  printf '%s\n' "$s" | grep -qF 'unmanned（`--unmanned`）と channel は `route` を呼ばずサブエージェント方式'
 }
 
 @test "epic: channel resuming an epic whose latest route note is Orca reports in the channel and stops" {
   local s; s="$(cat "$EPIC")"
-  printf '%s\n' "$s" | grep -qF 'channel で再開したエピックの最新の `回し方:` が Orca なら'
-  printf '%s\n' "$s" | grep -qF 'または tmux なら'
-  printf '%s\n' "$s" | grep -qF 'channel は別セッション方式を引き継がない'
+  printf '%s\n' "$s" | grep -qF '最新の `回し方:` が Orca か tmux のエピックを channel で再開したら'
+  printf '%s\n' "$s" | grep -qF '`launch` も W の起動もせず'
+  printf '%s\n' "$s" | grep -qF 'チャンネルで報告して止まる'
 }
 
 @test "epic: excluding epic children names channel next to unmanned (route is not called)" {
   local line; line="$(grep -F '**エピックである子を外す**' "$EPIC")"
   [ -n "$line" ]
-  printf '%s\n' "$line" | grep -qF '`route` を呼ばない unmanned と channel と'
-  printf '%s\n' "$line" | grep -qF '（unmanned と channel を除く）'
+  printf '%s\n' "$line" | grep -qF '0 件でも `route` は呼ぶ（unmanned と channel、経路を引き継ぐ再開は呼ばない）'
 }
 
 # --- commands/develop.md ---

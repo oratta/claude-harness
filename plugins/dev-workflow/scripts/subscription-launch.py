@@ -23,6 +23,8 @@ import usage_view  # noqa: E402
 
 MARKETPLACE = 'oratta-claude-harness'
 PLUGIN = 'dev-workflow'
+# `codex plugin list` waits on a remote service and is usually back within a second.
+PLUGIN_LIST_ATTEMPTS = 2
 
 
 def procedure_check():
@@ -33,11 +35,20 @@ def procedure_check():
     return module
 
 
+def plugin_list(home, timeout):
+    for attempt in range(1, PLUGIN_LIST_ATTEMPTS + 1):
+        try:
+            return subprocess.run(['codex', 'plugin', 'list', '--json'],
+                                  env=dict(os.environ, CODEX_HOME=str(home)), check=True,
+                                  capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if attempt == PLUGIN_LIST_ATTEMPTS:
+                raise
+
+
 def installed_procedures(home, timeout):
     home = Path(home).resolve()
-    inventory = subprocess.run(['codex', 'plugin', 'list', '--json'],
-                               env=dict(os.environ, CODEX_HOME=str(home)), check=True,
-                               capture_output=True, timeout=timeout)
+    inventory = plugin_list(home, timeout)
     plugins = json.loads(inventory.stdout)['installed']
     plugin, = [entry for entry in plugins if entry.get('pluginId') == f'{PLUGIN}@{MARKETPLACE}']
     if plugin.get('installed') is not True or plugin.get('enabled') is not True:
@@ -78,6 +89,9 @@ def procedure_statuses(homes, selections):
         try:
             cache, worktree = installed_procedures(home, timeout)
             loaded = freshness.fingerprint(cache)
+        except subprocess.TimeoutExpired:
+            statuses[sid] = 'procedure-list-timeout'
+            continue
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
             statuses[sid] = 'procedure-unavailable'
             continue
