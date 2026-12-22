@@ -329,7 +329,7 @@ SKILL.md は「前提」節として、Agent ツール（`model` 明示・名前
 
 `decision-criteria.md` の節の冒頭は、W と G の宣言の書式が `return-declaration.md` にあることを 1 行で指さなければならない（MUST）。
 
-`decision-criteria.md` の同節は「数値と環境変数名はこの節にだけ置く」という配置規則を、上記の共通部品の表・解決処理・利用手順を許容する文に改めなければならない（MUST）。同節から表と利用手順へリンクし、未配線期間は同節の表が実際に動く既存経路の説明、JSON 表が後続の配線で利用するモデル別既定値と根拠であること、および共通処理が既存 3 スクリプト（`subagent-context.sh`・`context-tripwire.sh`・`pr-token-budget.sh`）へ未配線であることを明記しなければならない（MUST）。この配置変更で既存の閾値の数値・停止動作・手渡し権限・fail-open を変えてはならない（MUST NOT）。
+`decision-criteria.md` の同節は「数値と環境変数名はこの節にだけ置く」という配置規則を、上記の共通部品の表・解決処理・利用手順を許容する文に改めなければならない（MUST）。同節から表と利用手順へリンクし、接続後の入口の記述は `dev-workflow-token-thresholds` の要件「同じ集計を再実行する手順と更新記録を一か所に持つ」に従わなければならない（MUST）。この配置変更で既存の閾値の数値・停止動作・手渡し権限・fail-open を変えてはならない（MUST NOT）。
 
 W と G の指示書（`references/roles/worker/common.md`・`references/roles/gate-runner.md`）は、return を書く前に `return-declaration.md` を読むよう指さなければならず（MUST）、`decision-criteria.md` を読むよう指してはならない（MUST NOT）。W の段のファイル（`references/roles/worker/spec.md`・`implement.md`・`finish.md`）と `agents/worker.md`・`agents/gate-runner.md` も `decision-criteria.md` を読むよう指してはならない（MUST NOT）。
 
@@ -370,10 +370,10 @@ W と G の指示書（`references/roles/worker/common.md`・`references/roles/g
 - **WHEN** モデル別しきい値の共通部品と利用手順を追加する
 - **THEN** JSON 表にモデル別既定値と根拠、共通の解決処理と利用手順に入力の環境変数名を置ける。利用手順に数値の表を複製せず、return-declaration.md と他の面への再掲禁止を維持する
 
-#### Scenario: 未配線期間の既存経路と新しい表を区別できる
+#### Scenario: 接続後の入口から表と利用手順に到達できる
 
-- **WHEN** 共通処理を既存 3 スクリプトへ配線する前に decision-criteria.md のコンテキスト上限の節を読む
-- **THEN** 同節の配置規則は共通部品を許容し、表と利用手順へのリンクがある。同節の表が実際に動く既存経路の説明、JSON 表が後続の配線で利用するモデル別既定値と根拠であること、未配線であることが明記され、既存の数値・停止動作・手渡し権限・fail-open は変わらない
+- **WHEN** decision-criteria.md のコンテキスト上限の節を読む
+- **THEN** 同節の配置規則は共通部品を許容し、表と利用手順へのリンクがある。接続後の入口の記述は `dev-workflow-token-thresholds` の要件「同じ集計を再実行する手順と更新記録を一か所に持つ」に従い、この配置で既存の数値・停止動作・手渡し権限・fail-open は変わらない
 
 ### Requirement: 途中停止したときの return の 1 行目
 
