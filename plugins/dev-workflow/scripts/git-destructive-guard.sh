@@ -45,7 +45,14 @@
 #   claude の環境に入れる。前後の空白を除いて空か 0 なら印なし、それ以外は印あり）があれば、permission_mode
 #   にも DEV_WORKFLOW_GIT_GUARD_FORCE にもよらず deny（確認画面は誰にも押されず、セッションが止まるため）。
 #   理由文はチャンネルでオーナーに承認を求めるよう案内する。拒否の回数は数えない。
-#   許可は子の呼び出しにだけ効き、印のある主の呼び出しには効かない。
+#   許可は子の呼び出しと、次のエピックの子のメインにだけ効き、ほかの印のある主の呼び出しには効かない。
+#   エピックの子のメイン（#2263）: agent_id が空・NO_ASK の印・EPIC_DISPATCH_PARENT_EPIC が空でない・マーカー付き役でない
+#   呼び出し（epic-dispatch.sh が起こした別セッション）。deny の理由で承認を求めて最終行に「状態: 主の返事待ち — <理由>」を
+#   書いてターンを終えるよう案内する（親の wait --watch-stopped が拾う）。拒否の記録は agent_id を空にして子と同じ
+#   <base>/denied/<key>.json に書き、epic_child_main と parent_epic を入れる。親が git-guard-permit.sh --epic-child-main で
+#   書いた許可を子と同じ条件で 1 回だけ使う。回数は数えず continue: false も返さない。スクリプトの名前と専用オプションの
+#   両方を含むコマンドは permit-self、置き場所の 2 つの名前を両方含むコマンドは permit-store として子と同じく止める
+#   （オプションの無いスクリプトの呼び出しは自分のサブエージェントへの許可なので止めない）。
 #   それ以外（印の無い主の呼び出し）は、permission_mode が default / acceptEdits / plan / bypassPermissions なら ask
 #   （対話セッションでは確認画面が出て主が承認できる。claude -p では確認できず実行されない。どちらも実機で
 #   確認済み）、それ以外（dontAsk・auto・未知・欠落）は deny。DEV_WORKFLOW_GIT_GUARD_FORCE=ask|deny は
@@ -156,6 +163,9 @@ READ_ONLY = {"grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "echo"
 # 許可の置き場所（<base> の名前と、その下の許可のディレクトリ名）。子のコマンド文字列に両方があれば、書き方を読み分けずに
 # permit-store とする（部分文字列・大文字小文字を区別する）。<base> の名前だけでは止めない（拒否の記録を読む用事がある）
 STORE_NAMES = ("dev-workflow-git-guard", "permits")
+# エピックの子のメインの拒否の記録に許可を書くときだけ、許可を書くスクリプトに付ける専用オプション（#2263）。
+# エピックの子のメインのコマンド文字列にスクリプトの名前とこのオプションの両方があれば permit-self とする
+EPIC_MAIN_OPTION = "--epic-child-main"
 GIT_OPTS_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
                      "--super-prefix", "--config-env", "--exec-path"}
 MAIN_REFS = {"main", "master", "refs/heads/main", "refs/heads/master"}
@@ -812,6 +822,14 @@ is_child = isinstance(agent_id, str) and agent_id != ""
 is_role = not is_child and bool(os.environ.get("DEVELOP_ROLE"))
 if not is_role and os.environ.get("DEV_WORKFLOW_GIT_GUARD") == "off":
     sys.exit(0)
+# エピックの子のメイン（#2263）: epic-dispatch.sh が起こした別セッションの主の呼び出し。NO_ASK の印と
+# EPIC_DISPATCH_PARENT_EPIC の両方があり、マーカー付き役でないもの。NO_ASK だけの主（flatmate の burn の子など）は含めない。
+# 親がこのセッションの拒否の記録に専用オプションで許可を書けるようにし、自分で書く分かりやすい経路と置き場所の名指しは子と同じく止める
+_no_ask_env = (os.environ.get("DEV_WORKFLOW_GIT_GUARD_NO_ASK") or "").strip()
+parent_epic = (os.environ.get("EPIC_DISPATCH_PARENT_EPIC") or "").strip()
+is_epic_main = not is_child and not is_role and _no_ask_env not in ("", "0") and parent_epic != ""
+# 拒否の記録・許可・key に使う agent_id。エピックの子のメインは空文字（payload に agent_id が無い・null でも空にそろえる）
+rec_agent_id = agent_id if is_child else ""
 class Heads:
     """字句読みが読み終えた単純コマンドの先頭の語が、すべて READ_ONLY に入るかだけを持つ。"""
 
@@ -848,7 +866,8 @@ def read_only(s, depth=0):
 # 作業でも出やすい構文だけ（extglob・case・[[ などは並べない。この判定はセキュリティの境界ではなく、差を突く子は今の規則
 # でも名前を引用符で割れば届く）
 LEX_DIFFERS = ("$'", "((", "$[", "${")
-self_permit = (is_child or is_role) and PERMIT_NAME in command
+# エピックの子のメインは専用オプションも含むときだけ（オプションの無い呼び出しは自分のサブエージェントへの許可なので止めない）
+self_permit = PERMIT_NAME in command and (is_child or is_role or (is_epic_main and EPIC_MAIN_OPTION in command))
 if self_permit and kinds is not None and not any(t in command for t in LEX_DIFFERS):
     try:
         self_permit = not read_only(command)
@@ -858,7 +877,7 @@ if self_permit and kinds is not None:
     kinds.add("permit-self")
 # 子のコマンド文字列に許可の置き場所の 2 つの名前が両方あれば permit-store として止める。kinds が None（判定しきれなかった）
 # でも当たったことを覚えておき、拒否の記録を書かず許可も使わない。主の呼び出しは止めない
-permit_store = (is_child or is_role) and all(n in command for n in STORE_NAMES)
+permit_store = (is_child or is_role or is_epic_main) and all(n in command for n in STORE_NAMES)
 if permit_store and kinds is not None:
     kinds.add("permit-store")
 # permit-store のほかに当たった種類（破壊的 git 操作・判定しきれなかったもの・permit-self）があるか。無ければ回数を数えない
@@ -936,7 +955,7 @@ def use_permit(common, base, key):
             pass
     if not isinstance(p, dict):
         return None
-    vals = {"session_id": session_id, "agent_id": agent_id, "cwd": cwd, "command": command}
+    vals = {"session_id": session_id, "agent_id": rec_agent_id, "cwd": cwd, "command": command}
     if any(p.get(k) != v for k, v in vals.items()):
         return None
     exp = p.get("expires_at")
@@ -958,8 +977,12 @@ def use_permit(common, base, key):
 def write_record(common, base, key):
     """拒否の記録を <base>/denied/<key>.json に書き、パスを返す。書けなければ None。"""
     path = os.path.join(base, "denied", key + ".json")
-    rec = {"session_id": session_id, "agent_id": agent_id, "cwd": cwd, "command": command,
+    rec = {"session_id": session_id, "agent_id": rec_agent_id, "cwd": cwd, "command": command,
            "kinds": sorted(kinds) if kinds is not None else ["undecidable"], "time": int(time.time())}
+    if is_epic_main:
+        # 許可を書くスクリプトが専用オプションで受け付ける印（#2263）
+        rec["epic_child_main"] = True
+        rec["parent_epic"] = parent_epic
     try:
         common["write_json_atomic"](path, rec)
     except Exception:
@@ -1354,16 +1377,17 @@ unverified = None
 base_err = None
 if is_role:
     decision = "deny"
-elif is_child and permit_store and not other_kinds:
+elif (is_child or is_epic_main) and permit_store and not other_kinds:
     # 許可の置き場所を名指ししただけの拒否は、共通ファイルを読まず、<base> を作りも確かめもせず、回数も記録も触らない
     # （ルールを読み飛ばした子を 1 回で打ち切らない。記録があると親がこのコマンドの許可を書けてしまう）
     decision = "deny"
-elif is_child:
+elif is_child or is_epic_main:
+    # エピックの子のメイン（#2263）も、許可の使用と拒否の記録は子と同じ。agent_id は空、回数は数えない（continue: false も返さない）
     decision = "deny"
     # 共通ファイルは子の破壊的操作を見つけたときだけ読む（主の呼び出しと、破壊的操作の無い呼び出しでは読まない）。
     # 読めなければ key を出せず <base> も確かめられないので、許可を探さず、拒否の記録も書かず、回数も数えずに deny だけを返す
     common = load_common()
-    key = common["key_of"](session_id, agent_id, cwd, command) if common else None
+    key = common["key_of"](session_id, rec_agent_id, cwd, command) if common else None
     # <base> は許可を使う前に確かめる。満たさなければ許可を探さず、記録も回数も書かない（spec「<base> を確かめられない
     # 子の呼び出しには deny だけを返す」）。主の呼び出しはここを通らないので <base> を作りも確かめもしない
     if common:
@@ -1384,7 +1408,8 @@ elif is_child:
     if used:
         unverified = used[1]
     if usable:
-        deny_count = count_child_deny(common, guard_base, agent_id)
+        if is_child:
+            deny_count = count_child_deny(common, guard_base, agent_id)
         if key and not permit_store:
             record_path = write_record(common, guard_base, key)
 elif is_no_ask or is_unattended:
@@ -1408,12 +1433,22 @@ if is_role:
     body = ("このコマンドは実行されない。打ち直さず、別の書き方も試さないこと。"
             "コマンド全文・対象のパス・必要な理由を本体に返す。承認後は主が実行する。"
             "この役に許可を渡して再実行させない。")
-elif is_child:
-    # 子には主向けの案内（確認画面・! を付けて打つ）を書かない。主に上げるのは親の役目
-    body = ("このコマンドは実行されない。打ち直さず、別の書き方も試さないこと。scratchpad の検証用 repo を"
-            "戻したいだけなら、git で戻さず作り直す。それ以外は作業を止め、報告に、打ちたかったコマンドの全文・"
-            "対象のパス・その対象を自分で作ったか（作ったなら、作ったコマンド）・なぜ要るか、を書いて親に返す。"
-            "親の許可を受けられる打ち方の例は、変数を使わず実パスで単独のコマンドとして打つこと（変数や置換を含む形は親が許可を書けない）。")
+elif is_child or is_epic_main:
+    if is_child:
+        # 子には主向けの案内（確認画面・! を付けて打つ）を書かない。主に上げるのは親の役目
+        body = ("このコマンドは実行されない。打ち直さず、別の書き方も試さないこと。scratchpad の検証用 repo を"
+                "戻したいだけなら、git で戻さず作り直す。それ以外は作業を止め、報告に、打ちたかったコマンドの全文・"
+                "対象のパス・その対象を自分で作ったか（作ったなら、作ったコマンド）・なぜ要るか、を書いて親に返す。"
+                "親の許可を受けられる打ち方の例は、変数を使わず実パスで単独のコマンドとして打つこと（変数や置換を含む形は親が許可を書けない）。")
+    else:
+        # エピックの子のメイン（#2263）。確認画面は親の見張りに見えないので出さず、承認を求めてターンを終えさせる。
+        # 最終行の「状態: 主の返事待ち」を Stop hook（epic-child-state.sh）が記録し、親の wait --watch-stopped が拾う
+        body = ("このコマンドは実行していない。このセッションはエピック " + parent_epic + " の子で、確認画面は出さない。"
+                "scratchpad の検証用 repo を戻したいだけなら、git で戻さず作り直す。それ以外は、コマンドの全文・対象のパス・"
+                "なぜ要るか・止まった理由（とこの下の拒否の記録のパス）を書いて承認を求め、最後の行に"
+                "「状態: 主の返事待ち — <理由>」を書いてターンを終えること。親が許可を書いたと返したら、同じ場所で同じコマンドを"
+                "そのまま 1 回だけ打ち直す。それ以外ではこのセッションで実行しない。"
+                "親の許可を受けられる打ち方の例は、変数を使わず実パスで単独のコマンドとして打つこと（変数や置換を含む形は親が許可を書けない）。")
     if unverified:
         body = ("親が書いた許可はあるが行き先を確かめられないので、許可を使わずに捨てた（" + unverified + "）。"
                 + body)

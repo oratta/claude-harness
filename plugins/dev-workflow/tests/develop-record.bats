@@ -318,7 +318,7 @@ PY2
 
 @test "procedure: the epic parent records a completed child in step 4" {
   f="${PLUGIN_DIR}/skills/develop/references/epic-loop.md"
-  step4="$(grep -E '^4\. `closed <N>\.\.\.`' "$f")"
+  step4="$(awk '/^4\. `closed <N>\.\.\.`/{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "$f")"
   printf '%s' "$step4" | grep -qF 'develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>'
 }
 

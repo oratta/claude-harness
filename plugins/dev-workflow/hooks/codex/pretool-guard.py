@@ -61,6 +61,8 @@ def inspect(kind, data):
     if kind == 'git':
         env['DEV_WORKFLOW_GIT_GUARD_NO_ASK'] = '1'
         env.pop('DEV_WORKFLOW_GIT_GUARD_FORCE', None)
+        # Codex has no parent/child permits; keep it out of the epic-child-main branch (#2263).
+        env.pop('EPIC_DISPATCH_PARENT_EPIC', None)
     try:
         result = subprocess.run(['bash', str(path)], input=json.dumps(data),
                                 capture_output=True, text=True, env=env, timeout=10)

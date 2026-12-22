@@ -2,10 +2,14 @@
 # 親が、拒否されて返ってきた子のコマンドを 1 回だけ通す許可を書く（spec destructive-git-hook の要件
 # 「許可を書くスクリプトは一時領域の中に収まるコマンドだけを許可する」）。
 #
-# 使い方: git-guard-permit.sh <拒否の記録のパス> <理由>
+# 使い方: git-guard-permit.sh [--epic-child-main] <拒否の記録のパス> <理由>
 #   拒否の記録は git-destructive-guard.sh が子を拒否したときに <base>/denied/<key>.json に書き、そのパスを子への
 #   拒否理由に載せたもの（子は親への報告にこのパスを書く）。<base> は記録のパスの 2 つ上で、TMPDIR は見ない
 #   （hook と親の Bash で TMPDIR が違いうるため）。
+#   --epic-child-main（#2263）: エピックの子のメイン（epic-dispatch.sh が起こした別セッション。hook の呼び出しの agent_id が
+#   空）の拒否の記録に許可を書くときだけ付ける。付けたときは、agent_id が空でエピックの子のメインの印（epic_child_main が
+#   true・parent_epic が空でない文字列）のある記録にだけ書く。付けないときは今までどおり agent_id のある子の記録にだけ書く。
+#   エピックの子のメインがこのオプションを付けて自分で呼ぶと git-destructive-guard.sh が拒否する。
 #
 # 許可を書くのは、記録のコマンドが触る repo がすべてそのセッションの scratchpad の中にあると、共通ファイル
 # git-guard-scratchpad.py の判定（git を実行しない）で確かめられたときだけ。許可は 15 分で切れ、1 回で消える。
@@ -18,8 +22,13 @@
 # 子がこのスクリプトを呼ぶと git-destructive-guard.sh が拒否する（許可を書くのは親の役目）。
 set -uo pipefail
 
+epic_main=0
+if [ "${1-}" = --epic-child-main ]; then
+  epic_main=1
+  shift
+fi
 if [ "$#" -ne 2 ] || [ -z "${2//[[:space:]]/}" ]; then
-  echo "使い方: git-guard-permit.sh <拒否の記録のパス> <理由（空でない）>" >&2
+  echo "使い方: git-guard-permit.sh [--epic-child-main] <拒否の記録のパス> <理由（空でない）>" >&2
   exit 2
 fi
 if ! command -v python3 >/dev/null 2>&1; then
@@ -32,7 +41,7 @@ PY_SRC=""
 IFS= read -r -d '' PY_SRC <<'PY' || true
 import json, os, sys, time
 
-common_path, rec_arg, reason = sys.argv[1], sys.argv[2], sys.argv[3]
+common_path, rec_arg, reason, epic_main = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 
 
 def fail(msg):
@@ -87,8 +96,17 @@ vals = {k: rec.get(k) for k in ("session_id", "agent_id", "cwd", "command")}
 for k, v in vals.items():
     if not isinstance(v, str):
         fail("記録の %s が文字列でない" % k)
-if vals["agent_id"] == "":
-    fail("記録の agent_id が空（子の拒否の記録でない）")
+# 専用オプションの有無と記録の種類が合わなければ書かない（#2263）
+parent_epic = rec.get("parent_epic")
+is_epic_main_rec = (vals["agent_id"] == "" and rec.get("epic_child_main") is True
+                    and isinstance(parent_epic, str) and parent_epic.strip() != "")
+if epic_main:
+    if vals["agent_id"] != "":
+        fail("--epic-child-main を付けたが、記録の agent_id が空でない（エピックの子のメインの拒否の記録でない）")
+    if not is_epic_main_rec:
+        fail("--epic-child-main を付けたが、記録にエピックの子のメインの印が無い")
+elif vals["agent_id"] == "":
+    fail("記録の agent_id が空（子の拒否の記録でない。エピックの子のメインの記録なら --epic-child-main を付ける）")
 if C["key_of"](vals["session_id"], vals["agent_id"], vals["cwd"], vals["command"]) != key:
     fail("記録の中身から計算した key がファイル名と一致しない（書き換えられたか、別の場所の記録）")
 
@@ -132,4 +150,4 @@ if [ -z "$PY_SRC" ]; then
   echo "git-guard-permit: 本体を読めなかったため許可を書かない" >&2
   exit 1
 fi
-python3 -I -c "$PY_SRC" "$(dirname "$0")/git-guard-scratchpad.py" "$1" "$2"
+python3 -I -c "$PY_SRC" "$(dirname "$0")/git-guard-scratchpad.py" "$1" "$2" "$epic_main"

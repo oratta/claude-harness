@@ -11,6 +11,8 @@ setup() {
   SCRIPT="${PLUGIN_DIR}/scripts/git-guard-base-write-guard.sh"
   HOOKS_JSON="${PLUGIN_DIR}/hooks/hooks.json"
   unset DEV_WORKFLOW_GIT_GUARD
+  # エピックの子のセッションでテストを回しても結果が変わらないよう、印を外す（#2263）
+  unset EPIC_DISPATCH_PARENT_EPIC DEV_WORKFLOW_GIT_GUARD_NO_ASK
   # 本物の置き場所に触らないよう、テストごとの空のディレクトリに向ける
   export TMPDIR="${BATS_TEST_TMPDIR}/tmp"
   mkdir -p "$TMPDIR"
@@ -208,4 +210,51 @@ PY
   [ "$output" = "$expected" ]
   DEVELOP_ROLE=worker DEV_WORKFLOW_GIT_GUARD=off call_write Write "$T/dev-workflow-git-guard/x" '"a1"'
   expect_silent
+}
+
+@test "epic main: writes into the base are denied, including symlinked paths, and the reason asks for approval" {
+  mkdir -p "$T/dev-workflow-git-guard"
+  ln -s "$T/dev-workflow-git-guard" "$T/link"
+  export DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 EPIC_DISPATCH_PARENT_EPIC='oratta/claude-harness#9'
+  local tool path a
+  for tool in Write Edit NotebookEdit; do
+    for path in "$T/dev-workflow-git-guard/permits/k.json" "$T/Dev-Workflow-Git-Guard/x" 'link/permits/k.json'; do
+      for a in - '""' 7; do
+        call_write "$tool" "$path" "$a" "$T"
+        expect_deny
+        ! has_continue || return 1
+      done
+    done
+  done
+  local r
+  r="$(reason)"
+  [[ "$r" == *'エピックの子'* && "$r" == *'状態: 主の返事待ち'* && "$r" == *'打ち直さず'* ]] || { echo "$r"; return 1; }
+  [[ "$r" != *dev-workflow-git-guard* || "$r" != *permits* ]] || { echo "$r"; return 1; }
+  call_write Write "$T/normal.txt" - "$T"
+  expect_silent
+  # 子は今までどおり子の理由
+  call_write Write "$T/dev-workflow-git-guard/x" '"a1"'
+  expect_deny
+  [[ "$(reason)" == *'親に返す'* ]] || return 1
+  DEV_WORKFLOW_GIT_GUARD=off call_write Write "$T/dev-workflow-git-guard/x" - "$T"
+  expect_silent
+  [ -z "$(ls -A "$T/dev-workflow-git-guard")" ]
+}
+
+@test "epic main: NO_ASK only or the parent epic only is a plain main and is not stopped" {
+  mkdir -p "$T/dev-workflow-git-guard"
+  ln -s "$T/dev-workflow-git-guard" "$T/link"
+  local env
+  for env in 'DEV_WORKFLOW_GIT_GUARD_NO_ASK=1' 'EPIC_DISPATCH_PARENT_EPIC=9' \
+             'DEV_WORKFLOW_GIT_GUARD_NO_ASK=0 EPIC_DISPATCH_PARENT_EPIC=9' 'DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 EPIC_DISPATCH_PARENT_EPIC= '; do
+    local json
+    json="$(write_payload Write 'link/permits/k.json' - "$T")"
+    # shellcheck disable=SC2086
+    run env $env "$SCRIPT" <<<"$json"
+    expect_silent
+    json="$(write_payload Write "$T/dev-workflow-git-guard/x" - "$T")"
+    # shellcheck disable=SC2086
+    run env $env "$SCRIPT" <<<"$json"
+    expect_silent
+  done
 }
