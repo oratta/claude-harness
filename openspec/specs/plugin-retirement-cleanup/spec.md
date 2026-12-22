@@ -35,14 +35,14 @@ The `plugins[]` list of the bundle named `"all"` inside `.claude-plugin/marketpl
 - **WHEN** a reader parses the `bundles[]` array entry named `"all"` in `.claude-plugin/marketplace.json`
 - **THEN** its `plugins[]` list MUST NOT contain `"obsidian-llm-session-rules"` or `"skill-aware-workflow"`
 
-### Requirement: Entry removal MUST NOT touch version/description synchronization fields
+### Requirement: Entry removal MUST NOT touch description fields
 
-This capability's edits to `.claude-plugin/marketplace.json` SHALL be limited to removing the two retired plugins' array entries (from `plugins[]` and from `bundles[].all.plugins[]`). The top-level `version` field and the `version`/`description` fields of all remaining (non-retired) plugin entries MUST be left textually unchanged by this capability (final version/description synchronization across all edited plugins is out of scope, reserved for a later change).
+This capability's edits to `.claude-plugin/marketplace.json` SHALL be limited to removing the two retired plugins' array entries (from `plugins[]` and from `bundles[].all.plugins[]`). The `description` fields of all remaining (non-retired) plugin entries MUST be left textually unchanged by this capability (description synchronization across all edited plugins is out of scope, reserved for a later change).
 
 #### Scenario: Only entry removal appears in the diff
 
 - **WHEN** a reader diffs `.claude-plugin/marketplace.json` before and after this capability's changes
-- **THEN** the diff MUST consist only of the removal of the two retired plugins' entries from `plugins[]` and their names from `bundles[].all.plugins[]`; the top-level `version` and the `version`/`description` fields of every remaining plugin entry MUST be identical to their pre-change values
+- **THEN** the diff MUST consist only of the removal of the two retired plugins' entries from `plugins[]` and their names from `bundles[].all.plugins[]`; the `description` field of every remaining plugin entry MUST be identical to their pre-change values
 
 ### Requirement: References to both retired plugin names MUST be swept from all non-archival files
 
