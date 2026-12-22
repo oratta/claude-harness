@@ -131,6 +131,23 @@ put_turn() {
   done
 }
 
+# #2263: 印（DEV_WORKFLOW_GIT_GUARD_NO_ASK）のある子が git ガードに deny され、承認を求めてターンを終えた形。
+# 子 issue に承認のコメントは置かず、会話ログも置かない。保存された現世代の状態だけで stopped になる
+@test "wait recorded state: git guard approval request without an issue comment is detected" {
+  make_stub orca
+  local f
+  for sender in parent startup; do
+    put_record 11
+    put_turn 11 "$sender"
+    f="$(rec_of 1122 11)"
+    jq -c '.turn_state.summary = "git ガードに止められた git checkout -- scripts の承認を求める（拒否の記録 /tmp/g/denied/k.json）"' \
+      "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    wait_stop
+    [ "$status" -eq 0 ]; [ "$output" = 'stopped 11' ]
+    [ "$(rec_get 11 stop)" = stopped-seen ]
+  done
+}
+
 @test "wait recorded state: owner and nonwaiting states never become stops even with a mark and question" {
   make_stub orca
   for pair in 'owner 主の返事待ち' 'owner 作業報告' 'parent 作業報告' 'parent 完了' 'startup 完了'; do
@@ -669,6 +686,16 @@ section() {
 # epic-loop.md を含む場面別手順の全文集合
 run_section() { cat "$EPIC"; }
 
+epic_step() {
+  local number=$1
+  awk -v start="^$number\\. " '
+    $0 ~ start { reading=1; print; next }
+    reading && /^[^[:space:]]/ { exit }
+    reading { print }
+  ' "$PLUGIN_DIR/skills/develop/references/epic-loop.md"
+}
+
+
 # --- route ---
 
 @test "route: without orca on PATH, two children go to subagent" {
@@ -848,7 +875,7 @@ run_section() { cat "$EPIC"; }
   [ "${log[8]}" = "orca terminal list --worktree path:/work/issue-11 --json" ]
   starts_with "${log[9]}" "orca terminal create --worktree path:/work/issue-11 --command "
   case "${log[9]}" in *' --json') ;; *) echo "terminal create must end with --json" >&2; false ;; esac
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   [ "${log[10]}" = "orca terminal wait --terminal term-11 --for tui-idle --timeout-ms 60000 --json" ]
   starts_with "${log[11]}" "orca terminal send --terminal term-11 --text "
   case "${log[11]}" in *' --enter --wait-submit 30 --json') ;; *) echo "send must end with --enter --wait-submit 30 --json" >&2; false ;; esac
@@ -934,7 +961,7 @@ run_section() { cat "$EPIC"; }
   EPIC_DISPATCH_MODEL='opus[1m]' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus[1m]' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus[1m]' --prompt-suggestions false" ]
 }
 
 @test "launch: EPIC_DISPATCH_CLAUDE_CMD preserves the command prefix" {
@@ -942,7 +969,7 @@ run_section() { cat "$EPIC"; }
   EPIC_DISPATCH_CLAUDE_CMD='cld-account b' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 # --- 起動コマンドの既定（bin/cld の絶対パス）と CLD_DEFAULT_ARGS の受け渡し（#1232） ---
@@ -952,7 +979,7 @@ run_section() { cat "$EPIC"; }
   mkdir -p "$BATS_TEST_TMPDIR/old" && cp -R "$PLUGIN_DIR/scripts" "$BATS_TEST_TMPDIR/old/scripts"
   run env PATH="$STUB_BIN:/usr/bin:/bin" sh -c "\"$BATS_TEST_TMPDIR/old/scripts/epic-dispatch.sh\" launch 400 11 12 2>\"$BATS_TEST_TMPDIR/stderr\""
   [ "$status" -eq 0 ]
-  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)cld --settings"
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 cld --settings"
   [ "$(grep -cF 'bin/cld is not executable' "$BATS_TEST_TMPDIR/stderr")" -eq 1 ]
 }
 
@@ -974,7 +1001,7 @@ run_section() { cat "$EPIC"; }
   [ "$output" = "launched 11" ]
   [ -x "${PLUGIN_DIR}/bin/cld" ]
   cmd="$(cat "$STUB_CFG/tcmd_11")"
-  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings"
+  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings"
 }
 
 @test "launch: CLD_DEFAULT_ARGS of the parent goes right after EPIC_DISPATCH_PARENT_EPIC (Orca)" {
@@ -982,7 +1009,7 @@ run_section() { cat "$EPIC"; }
   CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--dangerously-skip-permissions --remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: without CLD_DEFAULT_ARGS or with an empty one no assignment is added" {
@@ -1000,14 +1027,14 @@ run_section() { cat "$EPIC"; }
   CLD_DEFAULT_ARGS="--note it's" run dispatch launch 400 11
   [ "$status" -eq 0 ]
   cmd="$(cat "$STUB_CFG/tcmd_11")"
-  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--note it'\\''s' "
+  starts_with "$cmd" "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--note it'\\''s' "
 }
 
 @test "launch: an EPIC_DISPATCH_CLAUDE_CMD override still takes the CLD_DEFAULT_ARGS assignment" {
   make_stub orca
   CLD_DEFAULT_ARGS='--remote-control' EPIC_DISPATCH_CLAUDE_CMD='cld-account b' run dispatch launch 400 11
   [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--remote-control' cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--remote-control' cld-account b --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "reply: the relaunch command carries the parent's CLD_DEFAULT_ARGS too" {
@@ -1015,7 +1042,7 @@ run_section() { cat "$EPIC"; }
   CLD_DEFAULT_ARGS='--remote-control' run dispatch reply --as parent 400 11 '推奨どおり'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "relaunched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: the Orca command runs from a non-login sh with no cld on PATH and the flags reach claude" {
@@ -1041,7 +1068,7 @@ run_section() { cat "$EPIC"; }
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "launched 11" ]
   typed="$(jq -r 'select(.type == "user") | .message.content' "$(cat "$STUB_CFG/tmux_log_file")" | head -n 1)"
-  [ "$typed" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$typed" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 CLD_DEFAULT_ARGS='--remote-control' ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "tmux launch: without CLD_DEFAULT_ARGS no assignment is typed" {
@@ -1074,7 +1101,7 @@ launch_ignores_idle_compact() {
   EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS="$1" run dispatch launch 400 11
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
 }
 
 @test "launch: the child command turns off idle compaction and has no CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS" {
@@ -1082,7 +1109,7 @@ launch_ignores_idle_compact() {
   run dispatch launch 400 11
   [ "$status" -eq 0 ]
   [ "$output" = "launched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 400 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   run grep -F 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$STUB_LOG"; [ "$status" -eq 1 ]
 }
 
@@ -2317,7 +2344,7 @@ put_killed_12() {
   f="$d/oratta.claude-harness-11.txt"
   [ -f "$d/epic.txt" ] && [ -f "$f" ]
   [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/default.txt" | cut -f1 | paste -sd ' ' -)" ]
-  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings"
   # 子が渡されたコピーで確かめると、一覧の項目は禁止になる
   EPIC_DENYLIST_FILE="$f" run bash "$PLUGIN_DIR/scripts/epic-denylist.sh" check policy
   [ "$status" -eq 1 ]
@@ -4533,13 +4560,13 @@ infer_ready() {
   nl=$'\n'
   printf '%s\n' "${p//。/$nl}" | grep -F '0 件' | grep -qF 'subagent'
   printf '%s\n' "$r" | grep -qF '`orca`'
-  printf '%s\n' "$r" | grep -qF 'Orca 管理のワークツリー'
+  printf '%s\n' "$r" | grep -qF 'Orca 管理下で `orca` が PATH にあれば `orca`'
   printf '%s\n' "$r" | grep -qF 'サブエージェント方式'
 }
 
 @test "skill: route is fixed at the first start, resumed from the comment, and unmanned uses subagents" {
   r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF '途中で変えない'
+  printf '%s\n' "$r" | grep -qF 'で経路を固定し'
   printf '%s\n' "$r" | grep -qF '回し方:'
   printf '%s\n' "$r" | grep -F 'unmanned' | grep -qF 'サブエージェント方式'
 }
@@ -4583,7 +4610,7 @@ infer_ready() {
   printf '%s\n' "$e" | grep -qF 'nested'
   printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -qF '完了報告'
   # 子エピックの行で外す確認は closed で起こされたときだけ（#1324。timeout で起こされたときの確認とは書かない）
-  printf '%s\n' "$e" | grep -F '`closed` で起こされたときの確認' | grep -qF '後で別に起動するエピック:'
+  printf '%s\n' "$e" | grep -F '`closed` のときは' | grep -qF '後で別に起動するエピック:'
   ! printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -qF '`timeout` で起こされたときの確認' || return 1
   ! printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -qF '`timeout` と `closed`' || return 1
   printf '%s\n' "$e" | grep -F 'launch' | grep -F 'nested' | grep -qF '「親ワークツリーで開き直す」とは報告しない'
@@ -4613,13 +4640,12 @@ infer_ready() {
 }
 
 @test "skill: a child whose terminal was not created is checked, recreated and sent before resuming" {
-  e="$(section 'エピックの扱い' "$EPIC")"
-  printf '%s\n' "$e" | grep -F '端末を作れなかった' | grep -F '既存の端末が無いこと' | grep -F '作り直し' | grep -qF '動き出したのを確かめてから再開'
+  epic_step 6 | grep -F '端末未作成なら' | grep -F '既存端末が無いことを確かめ' | grep -F '作り直し' | grep -qF '子が動いてから再開する'
 }
 
 @test "skill: held-back child epics are recorded also when route is skipped (unmanned, resumed)" {
   e="$(section 'エピックの扱い' "$EPIC" | grep -F 'sub_issues_summary')"
-  printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -F 'でないと確定' | grep -F 'unmanned' | grep -qF '回し方:'
+  printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -F '以外と確定' | grep -F 'unmanned' | grep -qF '経路を引き継ぐ再開'
 }
 
 @test "skill: the end of a loop never asks about worktree cleanup and marks the workspace last" {
@@ -4664,14 +4690,15 @@ infer_ready() {
 
 @test "skill: Orca route parent statements follow the canonical first-line rule" {
   r="$(run_section)"
-  l="$(printf '%s\n' "$r" | grep -F '主がすること: なし' | grep -v '^8\. ' | head -1)"
+  l="$(section '主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md" | grep -F '両方式の報告')"
+  printf '%s\n' "$l" | grep -qF '確認が要らず操作・判断が不要なら 1 行目は `主がすること: なし`'
   [ -n "$l" ]
-  printf '%s\n' "$l" | grep -qF '途中報告と終了時の報告'
-  printf '%s\n' "$l" | grep -qF '`~/.claude/output-styles/readable.md` の節 3'
-  printf '%s\n' "$l" | grep -qF '1 行目と 2 行目'
-  printf '%s\n' "$l" | grep -qF '1 行目を題名（依頼の形。質問にしない）'
-  printf '%s\n' "$l" | grep -qF '2 行目を `アクション:` で始まるアクションの行'
-  printf '%s\n' "$l" | grep -qF '主がこのセッションで次にすること:'
+  printf '%s\n' "$l" | grep -qF '両方式の報告'
+  printf '%s\n' "$l" | grep -qF '`~/.claude/output-styles/readable.md` 節 3'
+  printf '%s\n' "$l" | grep -qF '判断・確認・操作を求めるなら'
+  printf '%s\n' "$l" | grep -qF '1 行目は依頼形の題名'
+  printf '%s\n' "$l" | grep -qF '2 行目の `アクション:` に画面や入力欄と操作を書く'
+  printf '%s\n' "$l" | grep -qF '`主がこのセッションで次にすること:` は子のタブ向け'
   ! printf '%s\n' "$l" | grep -qF '<どの画面・入力欄で> <何を打つ・押す>' || return 1
   # 書き分けは loop の正本で一度規定し、各場面は処理前にそこを読む。
   grep -qF '## 主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md"
@@ -4682,8 +4709,8 @@ infer_ready() {
   s8="$(printf '%s\n' "$r" | grep '^8\. ')"
   printf '%s\n' "$s8" | grep -F 'アクションの行' | grep -qF '親のタブ'
   printf '%s\n' "$s8" | grep -qF '`failed <N> <段>` なら主に報告する（主の操作が要れば依頼の形（題名とアクションの行）にし、要らなければ 1 行目を `主がすること: なし` にする）'
-  printf '%s\n' "$r" | grep -qF '手順 7 と完了条件で待ちを終えるときの報告、**マージ待ちの子** の `reply` の `failed` の報告'
-  printf '%s\n' "$r" | grep '^2\. ' | grep -qF '待ちに入る通知を `主がすること: なし` で始めず、1 行目に問いの題名を、2 行目にアクションの行を繰り返す'
+  printf '%s\n' "$r" | grep -qF '両方式の報告は `~/.claude/output-styles/readable.md` 節 3 に従い'
+  epic_step 2 | grep -qF '同じターンの問い（手順 4〜6・8）があれば 1 行目に題名、2 行目に `アクション:` を再掲し、問いを上書きしない'
   # 旧い書き分けの語が残らない
   run grep -nE '最後の答え方|1 行目と最後の行|問いの質問|答え方の行' <<<"$r"; [ "$status" -eq 1 ]
 }
@@ -4739,10 +4766,10 @@ REFS
   printf '%s\n' "$r" | grep -qF '子 #N のワークツリーを残した（<理由>）'
   printf '%s\n' "$r" | grep -qF '子 #N のローカルブランチを残した'
   printf '%s\n' "$r" | grep -F 'not-done' | grep -qF '待ちを続ける'
-  printf '%s\n' "$r" | grep -F '`kept <N> not-done` は待ちを続ける' | grep -qF 'wt-clean は呼ばず'
+  epic_step 3 | grep -F '`kept <N> not-done` は待ちを続ける' | grep -qF 'wt-clean や個別確認は使わない'
   ! printf '%s\n' "$r" | grep -qF 'オーナーの判断に残し' || return 1
   ! printf '%s\n' "$r" | grep -qF '手で消し直さない' || return 1
-  l="$(printf '%s\n' "$r" | grep '^3\. ')"
+  l="$(epic_step 3)"
   printf '%s\n' "$l" | grep -qF 'git -C <path> status --porcelain'
   printf '%s\n' "$l" | grep -qF '<path>/LLM'
   printf '%s\n' "$l" | grep -qF 'EPIC_DISPATCH_BASE'
@@ -4751,38 +4778,38 @@ REFS
   printf '%s\n' "$l" | grep -qF '子 #N のワークツリーを確かめて消した（<理由>）'
   printf '%s\n' "$l" | grep -qF '子 #N のワークツリーを残した（<理由>） — '
   printf '%s\n' "$l" | grep -qF 'ambiguous'
-  printf '%s\n' "$l" | grep -qF '主に消すかを聞かない'
+  printf '%s\n' "$l" | grep -qF '主に消すか聞かない'
   printf '%s\n' "$l" | grep -F 'close-failed' | grep -qF '子 #N のワークツリーを残した（close-failed） — <reap の stderr の owner action の行>'
-  printf '%s\n' "$r" | grep '^2\. ' | grep -qF '確かめて消した子'
-  printf '%s\n' "$r" | grep -F '開いている子が無くなったら' | grep -qF '待ちをやめる'
-  printf '%s\n' "$r" | grep -F '再開したら' | grep -qF '`launch` の前に'
+  epic_step 2 | grep -qF '確かめて消した子'
+  epic_step 4 | grep -F '開いた子が無ければ' | grep -qF '0 件なら **clear の扱い**'
+  printf '%s\n' "$r" | grep -F 'より先に同じ子で' | grep -qF '`launch` より先に'
   printf '%s\n' "$r" | grep -qF 'error workspaces'
-  printf '%s\n' "$r" | grep -F 'stdout に何も出さず exit 1' | grep -F '`adopt`' | grep -F 'not in an Orca-managed worktree' | grep -qF '親ワークツリーで開き直す'
-  printf '%s\n' "$r" | grep -F 'stdout に何も出さず exit 1' | grep -F 'not in an Orca-managed worktree' | grep -qF 'stderr が `usage:` を含むときは、stderr を添えて設定の誤りとして報告して止まる'
+  printf '%s\n' "$r" | grep -F 'stdout が空の exit 1' | grep -F '`adopt`' | grep -F 'not in an Orca-managed worktree' | grep -qF '親ワークツリーで開き直す'
+  printf '%s\n' "$r" | grep -F 'stdout が空の exit 1' | grep -F 'not in an Orca-managed worktree' | grep -qF 'stderr の `usage:` は設定の誤りとして stderr を添えて報告して止まる'
 }
 
 @test "skill: Orca route drops reaped and gone children from the done-watch set" {
-  r="$(run_section)"
-  printf '%s\n' "$r" | grep -F '片付け待ちの子は' | grep -F '`reaped <N>`' | grep -F '`gone <N>`' | grep -qF '除いた'
-  printf '%s\n' "$r" | grep -F '片付け待ちの子は' | grep -F 'branch-kept' | grep -qF '`launched <N>`'
-  printf '%s\n' "$r" | grep -F '`reaped <N>` と `gone <N>`' | grep -qF '片付け待ちから外す'
-  printf '%s\n' "$r" | grep -F '開いている子が無くなったら' | grep -F '0 件' | grep -qF '`wait` を呼ばず'
-  printf '%s\n' "$r" | grep -F '開いている子が無くなったら' | grep -F '`kept <N> not-done` の子だけ' | grep -qF -- '--watch-done'
-  printf '%s\n' "$r" | grep -F '再開したら' | grep -qF '片付け待ちから外す'
+  local l2 l4
+  l2="$(epic_step 2)"
+  l4="$(epic_step 4)"
+  grep -F '片付け待ちは' <<<"$l2" | grep -F '`reaped <N>`（`branch-kept` を含む）・`gone <N>`' | grep -qF 'を除く'
+  grep -qF '除外後の `launched <N>` は戻す' <<<"$l2"
+  epic_step 3 | grep -qF '`reaped <N>`・`gone <N>` は片付け待ちから外し'
+  grep -F '開いた子が無ければ' <<<"$l4" | grep -qF '0 件なら **clear の扱い**'
+  grep -F '開いた子が無ければ' <<<"$l4" | grep -qF -- '`kept <N> not-done` だけなら位置引数なしで `--watch-done`'
+  epic_step 7 | grep -qF '`reaped`・`gone` は集合から外す'
 }
 
 # 全 issue が閉じたあと `kept <N> not-done` を待っている間に最後の done が来ると、
 # 読まれるのは手順 3（done で起こされた行）だけで、手順 4 の「0 件なら」は読まれない。
 # だから 0 件で終える分岐を、手順 3 の行そのものと、再開時の手順 7 の行で確かめる。
 @test "skill: Orca route ends the wait without calling wait when the last done leaves no child" {
-  r="$(run_section)"
-  s3="$(printf '%s\n' "$r" | grep -F '`done <N>...` で起こされたら')"
-  [ "$(printf '%s\n' "$s3" | grep -c .)" -eq 1 ]
-  printf '%s\n' "$s3" | grep -qF '動いている子か片付け待ちの子があれば 2 に戻る'
-  printf '%s\n' "$s3" | grep -F 'どちらも 0 件なら' | grep -F '`wait` を呼ばず' | grep -qF '完了条件の確認・報告も行う'
-  s7="$(printf '%s\n' "$r" | grep -F '再開したら')"
-  [ "$(printf '%s\n' "$s7" | grep -c .)" -eq 1 ]
-  printf '%s\n' "$s7" | grep -F 'どちらも 0 件なら' | grep -F '`wait` を呼ばず' | grep -qF '完了条件の確認・報告も行う'
+  epic_step 3 | grep -qF '見張り対象があれば 2、空なら **clear の扱い**'
+  epic_step 7 | grep -qF '手順 2 の対象も片付け待ちも空なら **clear の扱い**'
+  local clear
+  clear="$(run_section | grep '^\*\*clear の扱い\*\*')"
+  grep -qF '動いている子も片付け待ちの子も 0 件' <<<"$clear"
+  grep -qF 'を 1 回実行して、待ちを終える。完了条件を確認して報告する' <<<"$clear"
 }
 
 # 手順書に書いてよい orca のコマンドは、手順 3 で親が確かめて消すときの 1 件だけ（#1095）。
@@ -4974,7 +5001,7 @@ orca_cmd_scripts() {
   p="$(run_section | grep -E '^8\. ')"
   printf '%s\n' "$p" | grep -F '照らす前に' | grep -F '親の判断: 子 #N 通した' | grep -F '.claude/casting/project.md' | grep -qF '既に一度通していれば覆さずに主に上げる'
   printf '%s\n' "$p" | grep -qF '待ちに入る通知の本文に、まだ上げていない止まった子の番号を 1 行書く'
-  q="$(run_section | grep -E '^7\. '; cat "$PLUGIN_DIR/skills/develop/references/epic-stop.md")"
+  q="$(epic_step 7; cat "$PLUGIN_DIR/skills/develop/references/epic-stop.md")"
   printf '%s\n' "$q" | grep -qF '手順 8 と同じに扱い（照らして通すか、報告を本文で出し直す）、待ちに入る'
   r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
 }
@@ -4982,24 +5009,24 @@ orca_cmd_scripts() {
 @test "skill: Orca route waits with --watch-stopped and reports stopped children without dropping them" {
   r="$(run_section)"
   printf '%s\n' "$r" | grep -F -- '--watch-done' | grep -qF -- '--watch-stopped <動いている子>...'
-  printf '%s\n' "$r" | grep -F '| `wait` |' | grep -qF '`stopped`（手順 8）'
+  printf '%s\n' "$r" | grep -F -- '- `wait`: 複数行はすべて処理する' | grep -qF '`stopped` は手順 8'
   p="$(printf '%s\n' "$r" | grep -E '^8\. ')"
   printf '%s\n' "$p" | grep -qF '`stopped <N>...` で起こされたら'
   printf '%s\n' "$p" | grep -qF '`子の停止: 主の返事待ち`'
   printf '%s\n' "$p" | grep -qF '報告'
   printf '%s\n' "$p" | grep -qF '外さず'
   printf '%s\n' "$p" | grep -qF '2 に戻る'
-  printf '%s\n' "$r" | grep -E '^5\. ' | grep -F '記録' | grep -F '子のタブ' | grep -qF '検知できない'
+  epic_step 5 | grep -F '`子の停止: 主の返事待ち` を残さなかった' | grep -F '子のタブ' | grep -qF '検知できない'
 }
 
 # spec: dev-workflow-develop（Orca 経路の親は止まった子を解決し、解決できないものを主に分かる形で上げる）
 
 @test "skill: Orca route resolves stopped children in wait and escalates the rest in the readable order" {
   r="$(run_section)"
-  l2="$(printf '%s\n' "$r" | grep -E '^2\. ')"
+  l2="$(epic_step 2)"
   printf '%s\n' "$l2" | grep -qF -- '--resolve <エピック番号> --watch-stopped <動いている子>...'
-  printf '%s\n' "$l2" | grep -F '付けないときは' | grep -qF '`unrecorded` は出ない'
-  printf '%s\n' "$l2" | grep -F '`unrecorded <N>...` で起こされたら' | grep -F '主に上げず' | grep -qF '投稿し直しのコマンド'
+  printf '%s\n' "$l2" | grep -qF '`unrecorded <N>...` はこのオプションだけで出る'
+  printf '%s\n' "$l2" | grep -F '`unrecorded <N>...` はこのオプションだけで出る' | grep -F '主に上げず' | grep -qF '再投稿コマンド'
   printf '%s\n' "$l2" | grep -qF '親の判断: 子 #N 通した — 理由は記録できなかった 発言 <止まりの uuid か 不明>'
   printf '%s\n' "$l2" | grep -qF 'references/parent-pass-criteria.md'
   p="$(printf '%s\n' "$r" | grep -E '^8\. ')"
@@ -5525,7 +5552,7 @@ reply_ready() {
   f="$d/oratta.claude-harness-11.txt"
   ! grep -qF stale "$f" || return 1
   [ "$(grep -v "^#" "$f" | cut -f1 | paste -sd ' ' -)" = "$(cut -f1 "$d/epic.txt" | paste -sd ' ' -)" ]
-  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' ${CLD_Q} --settings"
+  starts_with "$(cat "$STUB_CFG/tcmd_11")" "EPIC_DISPATCH_PARENT_EPIC=400 EPIC_DENYLIST_FILE='$f' DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings"
 }
 
 @test "reply: the parent's decision is headed as not the owner's approval" {
@@ -5541,7 +5568,7 @@ reply_ready() {
   run dispatch reply --as parent 400 11 '推奨どおり'
   [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
   [ "$output" = "relaunched 11" ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${CLD_Q} --settings '{\"idleCompaction\":false}' --model 'opus' --prompt-suggestions false" ]
   s="$(cat "$STUB_CFG/sent_term-11")"
   starts_with "$s" "/develop #11 "
   case "$s" in *"親エピック #400 の判断（主の承認ではない）: 推奨どおり") ;; *) echo "sent: $s"; false ;; esac
@@ -5554,7 +5581,7 @@ reply_ready() {
   EPIC_DISPATCH_CLAUDE_CMD='cld-account b' EPIC_DISPATCH_MODEL=sonnet EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS=120k \
     run dispatch reply --as owner 400 11 'B で'
   [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)cld-account b --settings '{\"idleCompaction\":false}' --model 'sonnet' --prompt-suggestions false" ]
+  [ "$(cat "$STUB_CFG/tcmd_11")" = "EPIC_DISPATCH_PARENT_EPIC=400 $(dl_q 1122 11)DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 cld-account b --settings '{\"idleCompaction\":false}' --model 'sonnet' --prompt-suggestions false" ]
 }
 
 @test "reply: --relaunch closes the terminals before creating one" {
@@ -6430,33 +6457,33 @@ notified_in_place() {
 
 @test "skill: Orca route step 4 nudges a stopped child closed as completed with notify-closed" {
   r="$(run_section)"
-  l4="$(printf '%s\n' "$r" | grep -E '^4\. ')"
-  printf '%s\n' "$l4" | grep -F '`completed`' | grep -qF 'scripts/epic-dispatch.sh notify-closed'
+  l4="$(epic_step 4)"
+  printf '%s\n' "$l4" | grep -F '先に completed ごとに' | grep -qF 'scripts/epic-dispatch.sh notify-closed'
   printf '%s\n' "$l4" | grep -F 'references/reply-after-idle.md' | grep -qF -- '--relaunch'
-  printf '%s\n' "$l4" | grep -F '`unrecorded <N>`' | grep -qF '投稿し直しのコマンド'
-  printf '%s\n' "$l4" | grep -F '`failed <N> <段>`' | grep -qF '主に報告'
-  printf '%s\n' "$l4" | grep -qF '`completed` 以外の子には `notify-closed` を呼ばない'
-  printf '%s\n' "$r" | grep -F '主がすること: なし' | grep -qF '`notify-closed` の `failed` の報告'
+  printf '%s\n' "$l4" | grep -F '`unrecorded <N>`' | grep -qF '再投稿コマンド'
+  printf '%s\n' "$l4" | grep -F '`failed <N> <段>`' | grep -qF 'を添えて報告する'
+  printf '%s\n' "$l4" | grep -qF '`notify-closed` は呼ばない'
+  printf '%s\n' "$r" | grep -F '操作・判断が不要なら' | grep -qF '主がすること: なし'
 }
 
 # spec: dev-workflow-develop（回し方の手順は推定した done も子の付けた done と同じに片付ける）
 @test "skill: Orca route steps 2-4 describe the inferred done and reap it like the child's done" {
   r="$(run_section)"
-  l2="$(printf '%s\n' "$r" | grep -E '^2\. ')"
-  l3="$(printf '%s\n' "$r" | grep -E '^3\. ')"
-  l4="$(printf '%s\n' "$r" | grep -E '^4\. ')"
+  l2="$(epic_step 2)"
+  l3="$(epic_step 3)"
+  l4="$(epic_step 4)"
   printf '%s\n' "$l2" | grep -F 'EPIC_DISPATCH_DONE_IDLE_SEC' | grep -F '1800' | grep -qF '推定'
-  printf '%s\n' "$l2" | grep -F '`waiting`' | grep -qF '親がまだ受けていない止まり（`stopped`）の子'
-  printf '%s\n' "$l2" | grep -qF '親が受けた止まり（`stopped-seen`）の子は推定の対象に入る'
+  printf '%s\n' "$l2" | grep -F '`waiting`' | grep -qF '未受領の `stopped`・ログなし'
+  printf '%s\n' "$l2" | grep -qF '受領済みの `stopped-seen` は対象'
   ! printf '%s\n' "$l2" | grep -qF '止まった印の子' || return 1
-  printf '%s\n' "$l2" | grep -F '閉じてから' | grep -qF 'サブエージェント'
-  printf '%s\n' "$l3" | grep -F '推定の `done`' | grep -qF '`reap`'
-  printf '%s\n' "$l3" | grep -F '`closed` と `done` の両方' | grep -qF '4 を処理してから'
-  printf '%s\n' "$l4" | grep -qF '止まった印の有無によらず、完了の印の無い子に送る'
-  printf '%s\n' "$l4" | grep -F '促しの届かなかった子' | grep -F -- '--watch-done' | grep -qF '推定'
+  printf '%s\n' "$l2" | grep -F '`completed` になってから' | grep -qF 'サブエージェント'
+  printf '%s\n' "$l3" | grep -F '`done <N>...` は推定でも子の印でも' | grep -qF '`reap`'
+  printf '%s\n' "$l3" | grep -F '同じ子の `closed` は手順 4 を先に処理' | grep -qF '同じ子の `closed` は手順 4 を先に処理'
+  printf '%s\n' "$l4" | grep -qF '完了の印が無い子に、止まった印を問わず'
+  printf '%s\n' "$l4" | grep -F '届かなかった子も片付け待ちで止まった後の `done <N>` 推定を待ち' | grep -qF '主に状態変更を頼まない'
   ! printf '%s\n' "$l4" | grep -qF 'not-stopped' || return 1
   ! printf '%s\n' "$l4" | grep -qF '止まった印の無い子' || return 1
-  printf '%s\n' "$l4" | grep -qF 'ステータスを変えるよう頼まない'
+  printf '%s\n' "$l4" | grep -qF '主に状態変更を頼まない'
 }
 
 # spec: dev-workflow-develop（エピックの子は主にマージを頼むとき、マージ後の連絡を頼まない）
@@ -6483,17 +6510,13 @@ notified_in_place() {
 }
 
 @test "skill: Orca route step 4 calls notify-closed before launching the unblocked children" {
-  # 後続の子の launch が failed を返すと親は手順 6 で止まり、再開の手順 7 も notify-closed を呼ばない。
-  # launch より後ろに書くと閉じた子に送られないまま残るので、手順 4 の中で launch より先に現れること
-  r="$(run_section)"
-  l4="$(printf '%s\n' "$r" | grep -E '^4\. ')"
-  [ -n "$l4" ]
-  n="$(printf '%s' "$l4" | awk '{ print index($0, "scripts/epic-dispatch.sh notify-closed") }')"
-  l="$(printf '%s' "$l4" | awk '{ print index($0, "解けた子（承認待ちの子は除く）を件数にかかわらず `launch`") }')"
-  [ "$n" -gt 0 ]
-  [ "$l" -gt 0 ]
-  [ "$n" -lt "$l" ]
-  printf '%s\n' "$l4" | grep -qF '`launch` の `failed` 後の送り漏れを防ぐ'
+  local l4 notify launch
+  l4="$(epic_step 4)"
+  notify="$(grep -nF 'scripts/epic-dispatch.sh notify-closed' <<<"$l4" | cut -d: -f1)"
+  launch="$(grep -nF '起動条件を満たす子を件数によらず `launch`' <<<"$l4" | cut -d: -f1)"
+  [ -n "$notify" ] && [ -n "$launch" ]
+  [ "$notify" -lt "$launch" ]
+  grep -qF '`launch` が失敗しても完了を促し損ねないよう' <<<"$l4"
 }
 
 # --- 同時に動く子の上限（epic-loop.md） ---
@@ -6501,7 +6524,9 @@ notified_in_place() {
 # 親は枠が空いたら後回しの子を起動し、サブエージェント方式でも同じ上限を当てる）
 
 # epic-loop.md の「同時に動く子の上限」の段落
-limit_para() { run_section | grep -E '^\*\*同時に動く子の上限\*\*'; }
+limit_para() {
+  run_section | awk '/^\*\*同時に動く子の上限\*\*/ { reading=1; print; next } /^子の起動時/ { reading=0 } reading'
+}
 # epic-subagent.md の「サブエージェント方式」の段落
 subagent_para() { cat "$PLUGIN_DIR/skills/develop/references/epic-subagent.md"; }
 worker_slots() { cat "$PLUGIN_DIR/skills/develop/references/epic-worker-slots.md"; }
@@ -6510,45 +6535,43 @@ worker_slots() { cat "$PLUGIN_DIR/skills/develop/references/epic-worker-slots.md
   p="$(limit_para)"
   [ -n "$p" ]
   printf '%s\n' "$p" | grep -qF '`EPIC_DISPATCH_MAX_PARALLEL`'
-  printf '%s\n' "$p" | grep -qF '物理メモリの GiB を 4 で割って切り捨てた値（最小 1。メモリ量を読めなければ 2）'
+  printf '%s\n' "$p" | grep -qF '物理メモリ GiB ÷ 4 の切り捨て（最小 1、読めなければ 2）'
   printf '%s\n' "$p" | grep -qF '`scripts/epic-dispatch.sh max-parallel`'
-  printf '%s\n' "$p" | grep -qF '1 以上の整数。空・0・数字以外なら `launch` は使い方を出して exit 1'
+  printf '%s\n' "$p" | grep -qF '1 以上の整数（空・0・数字以外なら `launch` は使い方を出して exit 1）'
 }
 
 @test "skill: the limit paragraph does not count done, closed and stopped children, and resumed children can go over on Orca" {
   p="$(limit_para)"
-  printf '%s\n' "$p" | grep -qF '完了の印（`done`）の子・閉じた子・主の返事待ちで止まった子を除いたもの'
-  printf '%s\n' "$p" | grep -qF '数えると主の返事が遅れるあいだ全体が止まる'
-  printf '%s\n' "$p" | grep -qF '戻った子の分だけ一時的に上限を超えうる'
-  printf '%s\n' "$p" | grep -qF 'サブエージェント方式では再開を本体が行い、再開の前に空き枠を確かめるので上限を超えない'
+  printf '%s\n' "$p" | grep -qF '`done`・closed・主の返事待ちで止まった子を除いて数える'
+  printf '%s\n' "$p" | grep -qF '主の返事待ちで全体を止めないため、動かない子に枠を使わない'
+  printf '%s\n' "$p" | grep -qF '別セッションの子は親が止められず、戻ると一時超過する'
+  printf '%s\n' "$p" | grep -qF 'W の再開は親が空き枠を見て行う'
 }
 
 @test "skill: Orca route steps 1 and 2 explain deferred children and keep them out of wait" {
   r="$(run_section)"
-  l1="$(printf '%s\n' "$r" | grep -E '^1\. ')"
-  l2="$(printf '%s\n' "$r" | grep -E '^2\. ')"
+  l1="$(epic_step 1)"
+  l2="$(epic_step 2)"
   printf '%s\n' "$l1" | grep -qF '`deferred <N>`'
   printf '%s\n' "$l1" | grep -qF '**同時に動く子の上限**'
-  printf '%s\n' "$l2" | grep -qF '後回しの子は動いている子にも片付け待ちの子にも入れない'
-  printf '%s\n' "$l2" | grep -qF '`wait` の位置引数にも `--watch-done` にも渡さない'
+  printf '%s\n' "$l2" | grep -qF '後回しの子は動いている子にも片付け待ちにも入れず'
+  printf '%s\n' "$l2" | grep -qF '位置引数にも `--watch-done` にも渡さない'
 }
 
 @test "skill: Orca route steps 3, 4 and 8 launch the deferred children again" {
-  r="$(run_section)"
-  for k in 3 8; do
-    printf '%s\n' "$r" | grep -E "^$k\\. " | grep -Eq '後回しの子が残っていれば、(`references/epic-loop.md` の手順 )?2 に戻る前に依存の解けた開いた子'
-  done
-  printf '%s\n' "$r" | grep -E '^4\. ' | grep -qF '後回しの子も同じ `--note` で渡す'
+  epic_step 3 | grep -qF '後回しが残れば、2 に戻る前に起動条件を満たす子を最初と同じ `--note` で `launch` に渡し直す'
+  epic_step 4 | grep -qF '後回しには同じ `--note` を付け'
+  run_section | grep -E '^8\. ' | grep -Eq '後回しの子が残っていれば、(`references/epic-loop.md` の手順 )?2 に戻る前に依存の解けた開いた子'
 }
 
 @test "skill: Orca route reports to the owner when only deferred children are left" {
-  l2="$(run_section | grep -E '^2\. ')"
-  printf '%s\n' "$l2" | grep -qF '動いている子も片付け待ちの子も 0 件なのに後回しの子が残るときは、`wait` を呼ばずに主に報告する'
-  printf '%s\n' "$l2" | grep -qF '`launch` の stderr の `max parallel'
+  l2="$(epic_step 2)"
+  printf '%s\n' "$l2" | grep -qF '両集合が空で後回しが残る場合は'
+  printf '%s\n' "$l2" | grep -qF '`max parallel ...` と理由つきの `deferred` を添えて報告する'
 }
 
 @test "skill: a relaunched parent learns the deferred children from launch, nothing is stored" {
-  printf '%s\n' "$(run_section)" | grep -E '^7\. ' | grep -qF '後回しの子の一覧はどこにも保存しない'
+  epic_step 7 | grep -qF '後回しの子は保存せず、起動条件を満たす開いた子を `launch` した出力の `deferred` で復元する'
 }
 
 @test "skill: the subagent route caps the total of W across children with max-parallel" {
@@ -6818,27 +6841,28 @@ resolve_relaunch_count() {
 
 @test "skill: Orca route steps 3 and 4 relaunch the deferred children with the same --note" {
   r="$(run_section)"
-  printf '%s\n' "$r" | grep -E '^3\. ' | grep -qF '依存の解けた開いた子（承認待ちの子は除く）を、最初に渡したときと同じ `--note` を付けて `launch` に渡し直す'
-  printf '%s\n' "$r" | grep -E '^4\. ' | grep -qF '後回しの子も同じ `--note` で渡す'
+  epic_step 3 | grep -qF '起動条件を満たす子を最初と同じ `--note` で `launch` に渡し直す'
+  epic_step 4 | grep -qF '後回しには同じ `--note` を付け'
 }
 
 @test "skill: Orca route step 4 relaunches the deferred children after a close other than completed too" {
-  printf '%s\n' "$(run_section)" | grep -E '^4\. ' | grep -qF '見送りの子を前提にしていた子を除いて、依存の解けた開いた子（承認待ちの子は除く）を `launch` に渡し直す'
+  epic_step 4 | grep -qF '後回しが残れば見送った子の後続を除いて手順 3 と同じに渡す'
 }
 
 @test "skill: Orca route steps 3, 4 and 7 report when only deferred children are left" {
-  r="$(run_section)"
-  for k in 3 4 7; do
-    printf '%s\n' "$r" | grep -E "^$k\\. " | grep -qF '後回しの子か承認待ちの子だけなら 2 の報告'
+  local step
+  for step in 3 4 7; do
+    epic_step "$step" | grep -qF '**clear の扱い**' || return 1
   done
+  run_section | grep '^\*\*clear の扱い\*\*' | grep -qF '後回し・承認待ちだけが残るときの報告は手順 2'
 }
 
 @test "skill: Orca route step 2 leaves deferred children out of the done-watch set by definition" {
-  printf '%s\n' "$(run_section)" | grep -E '^2\. ' | grep -qF '片付け待ちの子は、`launch` に渡して `deferred` 以外を返したことのある子（閉じた子を含む）から'
+  epic_step 2 | grep -qF '片付け待ちは `launch` に渡して `deferred` 以外を返したことのある子（閉じた子も）から'
 }
 
 @test "skill: the limit paragraph says Linux MemTotal can give one step lower" {
-  printf '%s\n' "$(limit_para)" | grep -qF 'Linux の `MemTotal` は物理メモリより少し小さく報告されるので、4 の倍数ちょうどの機では 1 段下がる（16 GiB 機で 3）'
+  printf '%s\n' "$(limit_para)" | grep -qF 'Linux の `MemTotal` は少なめで、4 の倍数ちょうどの機は 1 段下がる（16 GiB で 3）'
 }
 
 @test "skill: the subagent route stops on a bad max-parallel setting" {
@@ -7049,49 +7073,45 @@ resolve_relaunch_count() {
 # spec: dev-workflow-develop（「epic.md の回し方は再開時に adopt を呼び、待ちを終えるときに clear を呼ぶ」。現行の所在は epic-loop.md）
 
 @test "skill: step 7 calls adopt before reap, pending-owner and launch, and separates ambiguous from an empty exit 1" {
-  p="$(run_section | grep -E '^7\. `回し方: Orca`')"
+  p="$(epic_step 7)"
   a="${p%%epic-dispatch.sh adopt*}"
   [ "$a" != "$p" ]
   case "$a" in *'`reap`'*|*pending-owner*|*'`launch` を'*) false ;; esac
-  printf '%s\n' "$p" | grep -qF '`failed <N> ambiguous` は主に聞かずにその子を残して進み'
+  printf '%s\n' "$p" | grep -qF '`failed <N> ambiguous`（exit 1 を含む）と `failed <N> state-unreadable` は子を残して進み'
   printf '%s\n' "$p" | grep -qF '子 #N の記録を取り込めなかった（ambiguous）'
-  printf '%s\n' "$p" | grep -qF '`adopt` が stdout に何も出さず exit 1 で終わったら'
-  printf '%s\n' "$p" | grep -qF '`failed <N> ambiguous` の行を出して exit 1 で終わったときは止まらない'
+  printf '%s\n' "$p" | grep -qF 'stdout が空の exit 1 は手順 6'
+  printf '%s\n' "$p" | grep -qF '`failed <N> ambiguous`（exit 1 を含む）'
 }
 
 @test "skill: every place of steps 3, 4 and 7 that ends the wait without wait calls clear first" {
-  n="$(run_section | grep -oF '`wait` を呼ばずに待ちを終える' | grep -c .)"
-  [ "$n" -ge 3 ]
-  m="$(run_section | grep -oF 'clear <エピック番号>` を 1 回呼んでから（上の **clear の扱い**）`wait` を呼ばずに待ちを終える' | grep -c .)"
-  [ "$m" -eq "$n" ]
-  # 括弧書きの全文は手順の前の「clear の扱い」の段落に 1 回だけ置く（#1308）
-  [ "$(grep -cF 'エピックを閉じるのは待たない' "$EPIC")" -eq 1 ]
-  p="$(run_section | grep -E '^\*\*clear の扱い\*\*')"
-  printf '%s\n' "$p" | grep -qF 'エピックの状態ディレクトリを消す'
-  printf '%s\n' "$p" | grep -qF '`cleared`・`none` は何もせず、exit 1 は stderr を添えて主に報告する'
-  printf '%s\n' "$p" | grep -qF 'エピックを閉じるのは待たない'
-  for s in 3 4 7; do
-    run_section | grep -E "^$s\. " | grep -qF 'epic-dispatch.sh clear <エピック番号>' || { echo "step $s" >&2; false; }
+  local clear step
+  clear="$(run_section | grep '^\*\*clear の扱い\*\*')"
+  grep -qF '動いている子も片付け待ちの子も 0 件' <<<"$clear"
+  grep -qF '`scripts/epic-dispatch.sh clear <エピック番号>` を 1 回実行して、待ちを終える' <<<"$clear"
+  grep -qF '`cleared`・`none` は何もせず、exit 1 は stderr を添えて報告する' <<<"$clear"
+  [ "$(grep -cF 'エピックが閉じるのは待たない' "$EPIC")" -eq 1 ]
+  for step in 3 4 7; do
+    epic_step "$step" | grep -qF '**clear の扱い**' || { echo "step $step" >&2; return 1; }
   done
 }
 
 @test "skill: the Orca marks are a copy of the state records and hand edits do not reach the parent" {
   p="$(run_section | grep -E '^\*\*子の状態の正本\*\*')"
-  printf '%s\n' "$p" | grep -qF 'Orca のボードの列とコメント欄は、記録を書いたあとに写したもの'
-  printf '%s\n' "$p" | grep -qF 'Orca の画面で印を手で変えても、親の見張り'
+  printf '%s\n' "$p" | grep -qF 'Orca の列とコメントは記録後の写し'
+  printf '%s\n' "$p" | grep -qF '手で変えても `wait`・`reap`・`pending-owner` に効かない'
   ! section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP" | grep -qF -- '- **印**' || return 1
 }
 
 @test "skill: step 3 no longer names not-child and keeps state-unreadable without checking" {
-  p="$(run_section | grep -E '^3\. ')"
+  p="$(epic_step 3)"
   [ -n "$p" ]
   case "$p" in *not-child*) false ;; esac
   printf '%s\n' "$p" | grep -qF '子 #N のワークツリーを残した（state-unreadable）'
 }
 
 @test "skill: step 6 reports an empty exit 1 of launch and adopt, not of wait" {
-  p="$(run_section | grep -E '^6\. ')"
-  printf '%s\n' "$p" | grep -qF '`adopt` が stdout に何も出さず exit 1 で終わったとき'
+  p="$(epic_step 6)"
+  printf '%s\n' "$p" | grep -qF '`adopt` の stdout が空の exit 1'
   case "$p" in *'`--watch-done` か `--watch-stopped` を付けた `wait` が stdout に何も出さず'*) false ;; esac
 }
 
@@ -9171,24 +9191,27 @@ unanswered_ready() {
 # spec: dev-workflow-develop（エピックの親は主への報告の最後に、全部の子と親自身の状態表を付ける）
 
 @test "epic.md: the status table is specified with its columns, placement, channel rule and the conversation-log check" {
-  e="$EPIC"
-  grep -qF 'issue 番号・内容・ステータス・確認内容・推奨・答え方' "$e"
-  grep -qF '報告の区切りより下に置く' "$e"
-  grep -qF '1 行目と 2 行目を `~/.claude/output-styles/readable.md` の節 3 の書き分けに従わせる' "$e"
-  grep -qF '複数の依頼があるときも区切りより上で上げるのは今回いちばん先に答えてほしい 1 件だけ' "$e"
-  grep -qF '依頼が無い報告に `アクション:` の行は書かない' "$e"
-  ! grep -qF '区切りより上の本文の最後の行' "$e" || return 1
-  grep -qF '前回の報告から片付いたもの' "$e"
-  grep -qF '会話ログの末尾を `scripts/epic-dispatch.sh child-log' "$e"
-  grep -qF '会話ログを優先する' "$e"
-  grep -qF '`確かめられなかった`' "$e"
-  grep -qF 'チャンネル以外の画面やタブは書かない' "$e"
-  ! grep -qF 'MUST NOT 置き換え' "$e" || return 1
+  e="$(section '主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md")"
+  local table
+  table="$(printf '%s\n' "$e" | grep -F '**状態表**:')"
+  grep -qF '主に聞くことがあるか、子の状態が前回から変わった報告にだけ付ける' <<<"$table"
+  grep -qF 'issue 番号・内容・ステータス・確認内容・推奨・答え方' <<<"$e"
+  grep -qF '報告の区切りより下に置く' <<<"$table"
+  grep -qF '両方式の報告は `~/.claude/output-styles/readable.md` 節 3 に従い' <<<"$e"
+  grep -qF '区切りより上の依頼は最優先の 1 件' <<<"$table"
+  grep -qF '依頼が無ければ `アクション:` は書かない' <<<"$table"
+  ! grep -qF '区切りより上の本文の最後の行' <<<"$e" || return 1
+  grep -qF '前回の報告から片付いたもの' <<<"$e"
+  grep -qF '`scripts/epic-dispatch.sh child-log <子>...` で会話ログ末尾を読む' <<<"$e"
+  grep -qF '会話ログを優先する' <<<"$e"
+  grep -qF '`確かめられなかった`' <<<"$e"
+  grep -qF 'チャンネル以外の画面やタブは書かない' <<<"$e"
+  ! grep -qF 'MUST NOT 置き換え' <<<"$e" || return 1
 }
 
 @test "epic.md: not-yet-launched children are not passed to child-log, URLs below the table are limited, and child-log takes owner/repo#N" {
   e="$EPIC"
-  grep -qF '`launch` に渡した子ごとに会話ログの末尾を' "$e"
+  grep -qF '（`launch` に渡した子。別リポジトリは `<owner>/<repo>#N`）' "$e"
   grep -qF '`未起動（<理由>）`' "$e"
   grep -qF '子の停止の記録の URL は、1 行目で聞く 1 件にだけ書き' "$e"
   grep -qF '`dismiss`・`adopt`・`child-log` に渡す' "$e"
@@ -9197,17 +9220,13 @@ unanswered_ready() {
 
 
 @test "epic.md: old-parent table and child-log exception is narrow and includes record failure (#1385)" {
-  e="$EPIC"
-  table="$(grep -F '**状態表**（' "$e")"
-  logs="$(grep '^表を書く前に、' "$e")"
-  for body in "$table" "$logs"; do
-    for word in 'reply-after-idle.md' '旧親' '記録失敗時の停止報告を含む' '状態表と `child-log` 確認を省略' '通常の報告' '短時間'; do
-      printf '%s\n' "$body" | grep -qF "$word" || return 1
-    done
+  local table p7 word
+  table="$(run_section | grep '^\*\*状態表\*\*')"
+  for word in 'reply-after-idle.md' '旧親' '記録失敗時の停止報告を含む' '状態表と `child-log` 確認を省き' '通常の報告や短時間の通知・返事の処理後はこの例外に含めない'; do
+    grep -qF "$word" <<<"$table" || return 1
   done
-  p7="$(grep '^7\. ' "$e")"
-  printf '%s\n' "$p7" | grep -qF '復元→ログ確認→状態表'
-  printf '%s\n' "$p7" | grep -qF '区切りより下'
+  p7="$(epic_step 7)"
+  grep -qF '復元→ログ確認→区切りより下の状態表の順' <<<"$p7"
 }
 
 # Existing-session keepalive must never use the launch/deliver fallback.
@@ -10918,7 +10937,7 @@ rejudge_ready() {
   local doc="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
   for text in '依存待ちの照合' 'pending-owner' '主の返事待ちより先' \
     '動いている子から外す' 'reply --relaunch --as parent' 'relaunched' \
-    'not-stopped' 'not_planned' '未起動の子（承認待ちの子は除く）は' '送信結果' \
+    'not-stopped' 'not_planned' '未起動の子は起動条件を満たせば `launch`' '送信結果' \
     '依存待ちが残る間は' 'clear' 'notify-closed / reap'; do
     grep -qF "$text" "$doc" || { echo "missing loop instruction: $text"; return 1; }
   done
@@ -10926,12 +10945,12 @@ rejudge_ready() {
 
 @test "dependency wait docs: loop checks the parallel cap before relaunching a released child (#1727)" {
   local doc="$PLUGIN_DIR/skills/develop/references/epic-loop.md" p
-  p="$(grep -F '手順 4 の closed 後と手順 7 の復元時に依存と保存した再開条件を読み直し' "$doc")"
-  for text in '空き（`scripts/epic-dispatch.sh in-use` の `free`' \
-    '`scripts/epic-dispatch.sh in-use` の `free`。これは同じ親ワークツリーの全エピックの子を数え' '`launch` を呼ばないターンでも' \
-    '未起動の子の `launch` のあと' 'の件数まで起こし' \
-    '残りは依存待ちのまま、手順 3・4 で枠が空いたときにやり直す' \
-    'ステータスが `未起動（主の判断待ち）` の子は `launch` に渡さない'; do
+  p="$(grep -F '手順 4 の closed 後と 7 の復元時に依存と保存した再開条件を読み直す' "$doc")"
+  for text in '空きは `scripts/epic-dispatch.sh in-use` の `free`' \
+    '`free`（親ワークツリーを共有する全エピック分' '`launch` がないターンも取得可' \
+    '既存 worktree の子はその後、空き枠まで' 'から `launched` と取得後に起こした子' \
+    '残りは依存待ちに置き 3・4 で枠が空いたら再試行する' \
+    '未起動の子は起動条件を満たせば `launch`'; do
     printf '%s\n' "$p" | grep -qF -- "$text" || { echo "missing loop instruction: $text"; return 1; }
   done
 }
@@ -12000,11 +12019,11 @@ assert_reply_auto() {
 
 @test "reply auto: cleanup docs skip finish-only replies within existing safe conditions" {
   f="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
-  grep -F '親だけ' "$f" | grep -qF '全対象には足りない'
+  grep -F 'マージ済み・残作業なしなら' "$f" | grep -F '印・推定の `done`' | grep -qF '手順 3 で片付け'
   grep -F '終えて' "$f" | grep -F 'reply' | grep -qF '省く'
-  grep -F 'waiting と stopped（親がまだ受けていない止まり）は完了推定の対象外' "$f" | grep -qF 'stopped-seen（親が受けた止まり）は完了推定の対象に入る'
+  epic_step 2 | grep -F '対象外は `status` が `waiting`・未受領の `stopped`' | grep -qF '受領済みの `stopped-seen` は対象'
   ! grep -qF 'stopped / stopped-seen は完了推定の対象外' "$f" || return 1
-  grep -F 'notify-closed' "$f" | grep -qF '止まった印の有無によらず'
+  epic_step 4 | grep -F 'notify-closed' | grep -qF '止まった印を問わず'
   grep -F 'not-done' "$f" | grep -qF 'reap'
   grep -F 'notify-closed' "$f" | grep -qF 'mark done'
 }
@@ -13640,17 +13659,469 @@ split_waiting() {
 # spec: dev-workflow-epic-dispatch（#2118 で消した epic-token-raise-delegated.bats から移した。範囲外の指示は上限の決まりと別の決まりなので残す）
 @test "epic-loop.md: the parent checks the scope and tells the child to split out" {
   f="${PLUGIN_DIR}/skills/develop/references/epic-loop.md"
-  p="$(grep '^\*\*範囲の広がり\*\*' "$f")"
+  p="$(awk '/^\*\*範囲の広がり\*\*/{reading=1; print; next} reading && /^\*\*/{exit} reading' "$f")"
   [ -n "$p" ]
-  grep -qF '（差分のコードは読まない）' <<<"$p"
-  grep -qF '範囲外か判断できないとき（触るファイルに無いが受け入れ条件に要ると読めるファイルを含む）は指示しない' <<<"$p"
+  grep -qF '差分は読まない' "$f"
+  grep -qF '受け入れ条件に必要と読めるファイルなど、範囲外と判断できない件は指示せず' <<<"$(grep -F "**範囲外の判定の守備範囲**" "$f")"
   grep -F '手順 8 を読む（その前に下の **範囲の広がり** を見る）' "$f" | grep -qF '依存待ちは'
   grep -qF "範囲外: <何が>（<根拠の URL>）。別 issue に切り出し、この PR は受け入れ条件の範囲に戻す" <<<"$p"
   grep -qF '範囲外の指示: 子 #<N> <何が>' <<<"$p"
   grep -qF 'gh pr view' <<<"$p"
-  grep -qF '手順 8 は本文に `Closes`・`Fixes`・`Refs` の `#<子の番号>` を持つ開いた PR。手順 10 は wait の stderr の `split-merged <N> <PR の URL>` の PR（マージ済み）' <<<"$p"
+  grep -qF '`stopped` なら本文に `Closes`・`Fixes`・`Refs` の `#<子の番号>` がある開いた PR、`split-merged` なら stderr の `split-merged <N> <PR の URL>` の PR' <<<"$p"
   grep -qF '仕分け' <<<"$p"
   s="$(grep -F '**範囲外の判定の守備範囲**' "$f")"
-  grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
-  grep -qF '1 行目が `仕分け` で始まらないゲートのコメント' <<<"$s"
+  grep -F '範囲外のファイルや修正指摘を拾う' <<<"$s" | grep -F '純粋な timeout・closed' | grep -qF '穴の封鎖は完了条件にしない'
+  grep -qF '書式の違う仕分けも対象外' <<<"$s"
+}
+# #2121: 親が返事を送ったあと、子が新しい組（世代）で止まったら、受領済みの stopped-seen のままでも wait が止まりとして拾う。
+# 状態は直接書かず、子のセッション <sid> の入力フックに <prompt> を渡し、会話ログ <log> に uuid <uuid> の
+# `状態: 主の返事待ち` の発言を足して Stop フックを通す（wt は解決済みの子のワークツリー）
+child_wait_turn() {
+  local wt="$1" log="$2" sid="$3" prompt="$4" uuid="$5" at="$6" text payload
+  text="$(printf '確認したい。\n状態: 主の返事待ち — A と B のどちらにするか')"
+  payload="$(jq -cn --arg w "$wt" --arg l "$log" --arg s "$sid" --arg p "$prompt" '{hook_event_name:"UserPromptSubmit",
+    cwd:$w,session_id:$s,transcript_path:$l,prompt:$p}')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh" || return 1
+  chat_line assistant "$at" "$text" "{\"uuid\":\"$uuid\"}" >> "$log"
+  payload="$(printf '%s' "$payload" | jq -c --arg text "$text" '.hook_event_name="Stop" | .last_assistant_message=$text | del(.prompt)')"
+  printf '%s' "$payload" | "$PLUGIN_DIR/scripts/epic-child-state.sh"
+}
+
+# エピック #1122 の子 11 を起動の指示で s1 として始め、主の返事待ちで止まった止まり（uuid d1）を wait で受け取る
+child_wait_ready() {
+  make_stub orca
+  set_current 1122
+  put_record 11
+  set_terms 11 term-a-11
+  WT="$BATS_TEST_TMPDIR/work/issue-11"
+  git init -q "$WT"
+  WT="$(cd "$WT" && pwd -P)"
+  local f; f="$(rec_of 1122 11)"
+  jq --arg w "$WT" '.worktree=$w' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  LOGDIR="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$LOGDIR"
+  child_wait_turn "$WT" "$LOGDIR/s1.jsonl" s1 '/develop #11 （エピック #1122 の子。親ワークツリー /parent から Orca で起動）' d1 "$(ago 300)"
+  [ "$(rec_get 11 turn_input.sender)" = startup ]; [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
+  gh_seq 11 open open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d1 ]
+}
+
+@test "wait state: a stopped-seen child answered by reply --as parent and stopped again under a new turn is received again (#2121)" {
+  child_wait_ready
+  run dispatch reply --as parent 1122 11 'A で通す'
+  [ "$output" = "sent 11" ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(cat "$STUB_CFG/sent_term-a-11")" = '親エピック #1122 の判断（主の承認ではない）: A で通す' ]
+  # 子は同じセッションで返事を受け、次のターンで別の uuid の発言で止まる。mark resumed は呼ばれない
+  child_wait_turn "$WT" "$LOGDIR/s1.jsonl" s1 "$(cat "$STUB_CFG/sent_term-a-11")" d2 "$(ago 1)"
+  [ "$(rec_get 11 turn_input.sender)" = parent ]; [ "$(rec_get 11 turn_input.generation)" = 2 ]
+  [ "$(rec_get 11 turn_state.generation)" = 2 ]; [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
+  [ "$(rec_get 11 stop)" = stopped-seen ]
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d2 ]
+}
+
+@test "wait state: a stopped-seen child relaunched by reply --relaunch --as parent and stopped again under a new turn is received again (#2121)" {
+  child_wait_ready
+  run dispatch reply --relaunch --as parent 1122 11 'A で通す'
+  [ "$output" = "relaunched 11" ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: A で通す' ]
+  # 起動し直した子は新しいセッション s2 で端末が受け取った起動の指示を入力し、新しいログに別の uuid の発言を書いて止まる
+  child_wait_turn "$WT" "$LOGDIR/s2.jsonl" s2 "$(cat "$STUB_CFG/sent_term-11")" d2 "$(ago 1)"
+  [ "$(rec_get 11 turn_input.sender)" = startup ]; [ "$(rec_get 11 turn_input.session_id)" = s2 ]
+  [ "$(rec_get 11 turn_input.generation)" = 2 ]
+  [ "$(rec_get 11 turn_state.generation)" = 2 ]; [ "$(rec_get 11 turn_state.session_id)" = s2 ]
+  [ "$(rec_get 11 turn_state.value)" = 主の返事待ち ]
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(rec_get 11 stop)" = stopped-seen ]; [ "$(rec_get 11 stop_uuid)" = d2 ]
+}
+
+# 子 11 を Codex で起動し、起動時のターンを止まりにして wait で受けた状態にする（#2117 の切り替えの前提）
+codex_switch_ready() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  run dispatch launch --cli codex 1122 11
+  [ "$status" -eq 0 ] || { echo "launch: $output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  codex_fixture_stop 12345678-1234-1234-1234-123456789abc
+  gh_seq 11 open
+  run dispatch wait --watch-stopped --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]]
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+}
+
+@test "reply --cli (#2117): a stopped Codex child is relaunched on Claude, the codex fields are dropped and child-log, wait and pending-owner read the Claude log" {
+  codex_switch_ready
+  # Codex の起動の下準備は通らない（preflight が失敗する設定でも起動し直せる）
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  : > "$STUB_LOG"
+  EPIC_TEST_PREFLIGHT_EXIT=1 run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  [ "$(calls '^cdx preflight')" -eq 0 ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = claude ]
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: Claude で続けて' ]
+  jq -e '.child_cli == "claude" and .session == "term-11" and .launch_failed == ""
+    and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  # 起動し直した Claude の子が新しいログで止まると、wait・child-log・pending-owner は Claude のログを読む
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  local logdir="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$logdir"
+  git init -q "$CODEX_TEST_WT"
+  child_wait_turn "$CODEX_TEST_WT" "$logdir/s2.jsonl" s2 "$(cat "$STUB_CFG/sent_term-11")" d2 "$(ago 1)"
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(rec_get 11 stop_uuid)" = d2 ]
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .uuid <<< "$output")" = d2 ]
+  [ "$(jq -r .text <<< "$output")" = "$(printf '確認したい。\n状態: 主の返事待ち — A と B のどちらにするか')" ]
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ "$output" = 'pending 11 d2' ]
+  chat_line assistant "$(ago 0)" '進めます' '{"uuid":"d3"}' >> "$logdir/s2.jsonl"
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+}
+
+# 子 11 を Claude の子（child_cli の欄が無い旧記録）として Codex の準備のあるワークツリーに置き、主の返事待ちの止まりを wait で受けた状態にする（#2117）
+claude_switch_ready() {
+  codex_dispatch_launch_fixture
+  export CODEX_FIXTURE_HOME="$(cd "$CODEX_FIXTURE_HOME" && pwd -P)"
+  export CLAUDE_ACCOUNTS_FILE="$BATS_TEST_TMPDIR/codex-accounts.json"
+  jq -cn --arg home "$CODEX_FIXTURE_HOME" '{codex:{accounts:[{id:"fixture",home:$home}]}}' > "$CLAUDE_ACCOUNTS_FILE"
+  set_current 1122
+  put_record 11 session=term-a-11
+  set_terms 11 term-a-11
+  git init -q "$CODEX_TEST_WT"
+  local f; f="$(rec_of 1122 11)"
+  jq --arg w "$CODEX_TEST_WT" '.worktree=$w | del(.child_cli)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  LOGDIR="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$LOGDIR"
+  child_wait_turn "$CODEX_TEST_WT" "$LOGDIR/s1.jsonl" s1 '/develop #11 （エピック #1122 の子。親ワークツリー /parent から Orca で起動）' d1 "$(ago 300)"
+  gh_seq 11 open open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+}
+
+@test "reply --cli (#2117): a stopped Claude child is relaunched on Codex with a newly selected account and child-log, wait and pending-owner read the Codex log" {
+  claude_switch_ready
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  # 保存したアカウントの確かめ（cdx preflight）は通らず、launch と同じく選び直す
+  [ "$(calls '^cdx preflight')" -eq 0 ]
+  [ "$(calls '^orca terminal close')" -eq 1 ]
+  [ "$(head -1 "$STUB_CFG/child-cli-deliver")" = codex ]
+  grep -Fq 'Codex で続けて' "$STUB_CFG/sent_term-11"
+  jq -e --arg home "$CODEX_FIXTURE_HOME" '.child_cli == "codex" and .session == "term-11" and .launch_failed == ""
+    and .codex_account == "fixture" and .codex_home == $home and (.codex_plugin_root | length > 0)
+    and (.codex_plugin_fingerprint | length > 0) and (.codex_thread_id | length > 0)' "$(rec_of 1122 11)"
+  # 起動し直した Codex の子が止まると、wait と child-log は Codex のログを読む
+  codex_fixture_stop "$(rec_get 11 codex_thread_id)"
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  gh_seq 11 open open
+  run dispatch wait --watch-stopped --interval 0 --timeout 0 11
+  [ "$status" -eq 0 ]; [[ "$output" == stopped\ 11* ]] || { echo "output=$output"; false; }
+  run dispatch child-log --last 11
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .text <<< "$output")" = '状態: 主の返事待ち — 確認' ] || { echo "output=$output"; false; }
+  run dispatch pending-owner 11
+  [ "$status" -eq 0 ]; [ "$output" = "pending 11 $(rec_get 11 stop_uuid)" ] || { echo "output=$output"; false; }
+}
+
+@test "reply --cli (#2117): the same CLI as the record behaves as reply --relaunch and keeps the CLI fields" {
+  child_wait_ready
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'A で通す'
+  [ "$output" = "relaunched 11" ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(cat "$STUB_CFG/sent_term-11")" = '/develop #11 （エピック #1122 の子。返事を受けて起動し直し） 親エピック #1122 の判断（主の承認ではない）: A で通す' ]
+  jq -e '(has("child_cli") | not) and .session == "term-11"' "$(rec_of 1122 11)"
+}
+
+@test "reply --cli (#2117): --cli without --relaunch or with an unknown CLI is a usage error that sends nothing" {
+  child_wait_ready
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --cli codex --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ]; grep -qF -- '--cli needs --relaunch' "$BATS_TEST_TMPDIR/stderr"
+  run dispatch reply --relaunch --cli gemini --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ]; grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  run dispatch reply --relaunch --as parent --cli 1122 11 'A で通す'
+  [ "$status" -eq 1 ]
+  [ "$(calls '^orca ')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a child that is not stopped is not switched, not sent to and not closed" {
+  make_stub orca
+  set_current 1122
+  put_record 11 stop=resumed session=term-a-11
+  set_terms 11 term-a-11
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as owner 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a failed relaunch to Claude keeps the Codex record so the same command can be retried" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  touch "$STUB_CFG/tcreate_fail_11"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 1 ]; [[ "$output" == 'failed 11 '* ]] || { echo "output=$output"; false; }
+  jq -e --argjson b "$before" '.child_cli == "codex" and .codex_thread_id == $b.codex_thread_id
+    and .codex_account == $b.codex_account and .codex_home == $b.codex_home' "$(rec_of 1122 11)"
+}
+
+@test "reply --cli (#2117): a failed relaunch to Codex keeps the Claude record without codex fields" {
+  claude_switch_ready
+  touch "$STUB_CFG/tcreate_fail_11"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 1 ]; [[ "$output" == 'failed 11 '* ]] || { echo "output=$output"; false; }
+  jq -e '(.child_cli // "claude") == "claude" and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  # 打ち直しのコマンドは同じ切り替え（--cli codex）を持つ
+  grep -qF -- "'reply' '--relaunch' '--cli' 'codex'" "$BATS_TEST_TMPDIR/stderr" || { cat "$BATS_TEST_TMPDIR/stderr"; false; }
+}
+
+@test "reply --cli (#2117): the first Claude input submitted while the terminal is sent is recorded, so wait reads the new Claude turn" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/run-codex-command"
+  export CLAUDE_PROJECTS_DIR="$BATS_TEST_TMPDIR/projects"
+  export SWITCH_HOOK="$PLUGIN_DIR/scripts/epic-child-state.sh" SWITCH_WT="$CODEX_TEST_WT" SWITCH_PATH="$PATH"
+  export SWITCH_LOG="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$CODEX_TEST_WT" | sed 's/[^A-Za-z0-9]/-/g')/s2.jsonl"
+  mkdir -p "$(dirname "$SWITCH_LOG")"
+  git init -q "$CODEX_TEST_WT"
+  # 端末への初回送信の最中に、起動した Claude の入力フックが走る
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+jq -cn --arg w "$SWITCH_WT" --arg l "$SWITCH_LOG" --arg p "$(cat "$STUB_CFG/sent_term-11")" \
+  '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s2",transcript_path:$l,prompt:$p}' |
+  PATH="$SWITCH_PATH" "$SWITCH_HOOK"
+SH
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$output" = 'relaunched 11' ]
+  jq -e '.child_cli == "claude" and .turn_input.session_id == "s2" and .turn_input.sender == "startup"
+    and ([keys[] | select(startswith("codex_"))] == [])' "$(rec_of 1122 11)"
+  local answer='状態: 主の返事待ち — 確認'
+  chat_line assistant "$(ago 1)" "$answer" '{"uuid":"d2"}' >> "$SWITCH_LOG"
+  jq -cn --arg w "$CODEX_TEST_WT" --arg l "$SWITCH_LOG" --arg t "$answer" \
+    '{hook_event_name:"Stop",cwd:$w,session_id:"s2",transcript_path:$l,last_assistant_message:$t}' |
+    "$SWITCH_HOOK"
+  gh_seq 11 open
+  run dispatch wait --interval 0 --timeout 0 --watch-stopped 11
+  [ "$output" = 'stopped 11' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; jq -c . "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): an empty --cli is a usage error that sends nothing and keeps the record" {
+  child_wait_ready
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli '' --as parent 1122 11 'A で通す'
+  [ "$status" -eq 1 ] || { echo "status=$status output=$output"; false; }
+  grep -qF -- '--cli must be claude or codex' "$BATS_TEST_TMPDIR/stderr"
+  [ "$(calls '^orca ')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+@test "reply --cli (#2117): a Codex child whose next turn is running is skipped without writing the record" {
+  codex_switch_ready
+  # 主の次の入力のターンが Codex のログで進行中（受領済みの止まりより新しい）
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-12345678-1234-1234-1234-123456789abc.jsonl"
+  jq -c 'select(.payload.type == "task_started") | .payload.turn_id = "owner-turn"' "$rollout" > "$rollout.new"
+  [ -s "$rollout.new" ] || { cat "$rollout"; false; }
+  cat "$rollout.new" >> "$rollout"
+  jq -cn --arg a "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    {type:"event_msg",timestamp:$a,payload:{type:"item_completed",turn_id:"owner-turn",
+    item:{type:"UserMessage",id:"owner-input",content:[{type:"text",text:"続けて"}]}}}' >> "$rollout"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as owner 1122 11 'Claude で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): --as owner does not switch a Claude child whose new input is recorded before its transcript advances" {
+  claude_switch_ready
+  # 主が子のタブで答え、入力フックが新しい入力を記録したが、会話ログの末尾はまだ前の止まりの発言
+  jq -cn --arg w "$CODEX_TEST_WT" --arg l "$LOGDIR/s1.jsonl" \
+    '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s1",transcript_path:$l,prompt:"続けて"}' |
+    "$PLUGIN_DIR/scripts/epic-child-state.sh"
+  jq -e '.turn_input.sender == "owner" and .turn_input.generation > .stop_turn.generation
+    and .turn_state == null and .stop == "stopped-seen"' "$(rec_of 1122 11)"
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as owner 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ]; [ "$output" = 'skipped 11 not-stopped' ] || { echo "output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ]
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ]
+}
+
+# 切り替えの最中の競合を再現する（#2117）。python3 の <種類> の呼び出しの <K> 回目が返ったあとに、
+# $STUB_CFG/race-action を 1 回だけ実行する。種類は read（child-log-read.py --codex。Codex のログの読み）・
+# sync（epic-child-state.sh の --sync-codex）・preflight（codex-hook-runtime.py --preflight。Codex の起動の下準備）
+switch_race() {
+  export REAL_PYTHON_FOR_RACE="$(command -v python3)" SWITCH_RACE_KIND="$1" SWITCH_RACE_AT="$2"
+  rm -f "$BATS_TEST_TMPDIR/race-read" "$BATS_TEST_TMPDIR/race-sync" "$BATS_TEST_TMPDIR/race-preflight" \
+    "$BATS_TEST_TMPDIR/race-fired"
+  cat > "$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+kind=""
+if [[ "${1-}" == */child-log-read.py && "${2-}" == --codex ]]; then kind=read
+elif [[ "${1-}" == -I && "${2-}" == -c && "${4-}" == sync-codex ]]; then kind=sync
+elif [[ "${2-}" == */codex-hook-runtime.py && "${3-}" == --preflight ]]; then kind=preflight
+fi
+[ -n "$kind" ] && [ "$kind" = "$SWITCH_RACE_KIND" ] || exec "$REAL_PYTHON_FOR_RACE" "$@"
+count="$BATS_TEST_TMPDIR/race-$kind"
+n=$(( $(cat "$count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$count"
+"$REAL_PYTHON_FOR_RACE" "$@"
+rc=$?
+if [ "$n" -eq "$SWITCH_RACE_AT" ]; then
+  bash "$STUB_CFG/race-action" >&2
+  touch "$BATS_TEST_TMPDIR/race-fired"
+fi
+exit "$rc"
+SH
+  chmod +x "$STUB_BIN/python3"
+}
+
+# race-action を、Codex の子 11 のログに主の次の入力のターン（進行中）を足す操作にする
+switch_codex_next_turn() {
+  local rollout="$CODEX_FIXTURE_HOME/sessions/rollout-fixture-12345678-1234-1234-1234-123456789abc.jsonl"
+  jq -c 'select(.payload.type == "task_started") | .payload.turn_id = "owner-turn"' "$rollout" > "$STUB_CFG/next-turn"
+  [ -s "$STUB_CFG/next-turn" ] || { cat "$rollout"; return 1; }
+  jq -cn --arg a "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    {type:"event_msg",timestamp:$a,payload:{type:"item_completed",turn_id:"owner-turn",
+    item:{type:"UserMessage",id:"owner-input",content:[{type:"text",text:"続けて"}]}}}' >> "$STUB_CFG/next-turn"
+  printf 'cat %q >> %q\n' "$STUB_CFG/next-turn" "$rollout" > "$STUB_CFG/race-action"
+}
+
+# race-action を、Claude の子 11 のタブで主が入力した操作（入力フックが新しい入力を記録し、会話ログは進めない）にする
+switch_claude_owner_input() {
+  local payload
+  payload="$(jq -cn --arg w "$CODEX_TEST_WT" --arg l "$LOGDIR/s1.jsonl" \
+    '{hook_event_name:"UserPromptSubmit",cwd:$w,session_id:"s1",transcript_path:$l,prompt:"続けて"}')"
+  # 入力フックは jq を使うので、dispatch の狭い PATH ではなくテストの PATH で走らせる
+  printf 'printf %%s %q | PATH=%q %q\n' "$payload" "$PATH" "$PLUGIN_DIR/scripts/epic-child-state.sh" > "$STUB_CFG/race-action"
+}
+
+# 競合した切り替えの共通の結果: exit 0 で skipped を 1 行だけ出し、端末を作らず閉じず送らない
+assert_switch_skipped() {
+  [ "$status" -eq 0 ] && [ "$output" = 'skipped 11 not-stopped' ] || {
+    echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+  [ -f "$BATS_TEST_TMPDIR/race-fired" ] || { echo 'the race was not reproduced'; return 1; }
+  [ "$(calls '^orca terminal (create|close|send)')" -eq 0 ] || { cat "$STUB_LOG"; return 1; }
+}
+
+@test "reply --cli (#2117): Codex input arriving after the first stop check leaves the live record unchanged" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  switch_codex_next_turn
+  # 最初の止まりの確かめは Codex のログを 2 回読む（会話ログの進みと turn_ended）。その直後、同期し直す前に次のターンが始まる
+  switch_race read 2
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): Codex input during Claude launch preparation prevents the CLI switch" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  switch_codex_next_turn
+  # 最初の確かめの同期のあと、2 回目の同期（Claude への一時変更の前の同期）が返った直後に次のターンが始まる
+  switch_race sync 2
+  local before; before="$(cat "$(rec_of 1122 11)")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  [ "$(cat "$(rec_of 1122 11)")" = "$before" ] || { echo "before=$before"; cat "$(rec_of 1122 11)"; false; }
+}
+
+@test "reply --cli (#2117): a concurrent record update prevents the provisional Claude switch" {
+  codex_switch_ready
+  rm -f "$STUB_CFG/hook_send_term-11" "$STUB_CFG/run-codex-command"
+  local f; f="$(rec_of 1122 11)"
+  # 最後の確かめ（3 回目の Codex のログの読み）が返ったあと、記録を書き換える前に、別の書き手が実記録の入力世代を進める
+  printf 'jq %q %q > %q && mv %q %q\n' '.turn_input.generation += 1 | .turn_state = null' "$f" "$f.race" "$f.race" "$f" \
+    > "$STUB_CFG/race-action"
+  switch_race read 3
+  local before; before="$(cat "$f")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli claude --as parent 1122 11 'Claude で続けて'
+  assert_switch_skipped
+  jq -e --argjson b "$before" '.child_cli == "codex" and .turn_input.generation == $b.turn_input.generation + 1
+    and .turn_state == null and .session == $b.session and .codex_thread_id == $b.codex_thread_id
+    and .stop == $b.stop and .stop_turn == $b.stop_turn' "$f" || { cat "$f"; false; }
+}
+
+@test "reply --cli (#2117): Claude input during Codex preparation prevents terminal delivery" {
+  claude_switch_ready
+  local f as before; f="$(rec_of 1122 11)"
+  before="$(cat "$f")"
+  switch_claude_owner_input
+  for as in owner parent; do
+    printf '%s\n' "$before" > "$f"
+    switch_race preflight 1
+    : > "$STUB_LOG"
+    run dispatch reply --relaunch --cli codex --as "$as" 1122 11 'Codex で続けて'
+    assert_switch_skipped || { echo "as=$as"; false; }
+    jq -e '(.child_cli // "claude") == "claude" and ([keys[] | select(startswith("codex_"))] == [])
+      and .turn_input.sender == "owner" and .turn_input.generation > .stop_turn.generation
+      and .session == "term-a-11" and .stop == "stopped-seen"' "$f" || { echo "as=$as"; cat "$f"; false; }
+  done
+}
+
+@test "reply --cli (#2117): Claude transcript progress during Codex preparation prevents terminal delivery" {
+  claude_switch_ready
+  local f; f="$(rec_of 1122 11)"
+  # 記録の世代はそのままで、子の会話ログだけが止まりの発言より先へ進む
+  chat_line assistant "$(ago 0)" '進めます' '{"uuid":"d9"}' > "$STUB_CFG/progress-line"
+  printf 'cat %q >> %q\n' "$STUB_CFG/progress-line" "$LOGDIR/s1.jsonl" > "$STUB_CFG/race-action"
+  switch_race preflight 1
+  local before; before="$(cat "$f")"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  assert_switch_skipped
+  [ "$(cat "$f")" = "$before" ] || { echo "before=$before"; cat "$f"; false; }
+}
+
+@test "reply --cli (#2117): a legacy stop without stop_turn is rechecked before switching" {
+  claude_switch_ready
+  local f legacy; f="$(rec_of 1122 11)"
+  legacy="$(jq -c 'del(.stop_turn)' "$f")"
+  printf '%s\n' "$legacy" > "$f"
+  # 受領した組の無い旧記録の子が、Codex の起動の下準備の最中に主の入力で再開する
+  switch_claude_owner_input
+  switch_race preflight 1
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  assert_switch_skipped
+  jq -e '(.child_cli // "claude") == "claude" and (has("stop_turn") | not) and .turn_input.sender == "owner"
+    and ([keys[] | select(startswith("codex_"))] == [])' "$f" || { cat "$f"; false; }
+  # 変化の無い旧記録は今までどおり切り替わる
+  printf '%s\n' "$legacy" > "$f"
+  rm -f "$STUB_BIN/python3"
+  : > "$STUB_LOG"
+  run dispatch reply --relaunch --cli codex --as parent 1122 11 'Codex で続けて'
+  [ "$status" -eq 0 ] && [ "$output" = 'relaunched 11' ] || { echo "status=$status output=$output"; cat "$BATS_TEST_TMPDIR/stderr"; false; }
+  jq -e '.child_cli == "codex" and .session == "term-11" and (.codex_thread_id | length > 0)' "$f"
+}
+
+@test "reply --cli (#2117): --help and the usage line show --cli for reply" {
+  "$SCRIPT" --help | grep -qF 'reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>'
+  run dispatch reply
+  [ "$status" -eq 1 ]
+  grep -qF 'reply [--relaunch [--cli <claude|codex>]]' "$BATS_TEST_TMPDIR/stderr"
 }

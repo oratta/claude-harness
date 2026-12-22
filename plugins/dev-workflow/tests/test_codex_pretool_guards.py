@@ -193,6 +193,21 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(before, {str(p): p.read_bytes() for p in Path(directory).rglob('*') if p.is_file()})
         self.silent(payload('git reset --hard'), env={'DEV_WORKFLOW_GIT_GUARD': 'off'})
 
+    def test_parent_epic_env_is_not_epic_child_main(self):
+        # #2263: a Codex session started by epic-dispatch.sh carries EPIC_DISPATCH_PARENT_EPIC, but Codex has
+        # no parent/child permits, so the adapter must not reach the epic-child-main branch of the git guard.
+        command = 'git reset --hard'
+        for mode in ('default', 'bypassPermissions', None):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                data = dict(payload(command), session_id='fake-session',
+                            permission_mode=mode, cwd=directory)
+                plain = self.deny(data, env={'TMPDIR': directory})
+                with_epic = self.deny(data, env={'TMPDIR': directory,
+                    'EPIC_DISPATCH_PARENT_EPIC': 'owner/repo#1'})
+                self.assertEqual(plain, with_epic)
+                self.assertNotIn('主の返事待ち', with_epic)
+                self.assertEqual([p for p in Path(directory).rglob('*')], [])
+
     def test_dependency_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / 'guard.sh'

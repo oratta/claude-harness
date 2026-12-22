@@ -224,6 +224,33 @@ val() { posted | python3 -c 'import json,sys;b=sys.stdin.read();print(json.dumps
   [ "$(val estimate_lines)" = '"欠測"' ]
 }
 
+@test "write: experience and estimate lines are read in list, full-width colon and backtick forms" {
+  local body
+  for body in \
+    '- 体験: 一覧を見る、詳細を見る\n- 実装の見積もり: 120 行' \
+    '* 体験: 一覧を見る、詳細を見る\r\n* 実装の見積もり: 120 行\r\n' \
+    '体験：一覧を見る、詳細を見る\n実装の見積もり：120 行' \
+    '`体験: 一覧を見る、詳細を見る`\n`実装の見積もり: 120 行`' \
+    '- `体験: 一覧を見る、詳細を見る`\n- `実装の見積もり: 120 行`'
+  do
+    rm -f "${STUB}/posted.json"
+    stub repos_o_r_issues_7 "{\"number\":7,\"body\":\"${body}\"}"
+    run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+    [ "$status" -eq 0 ]
+    echo "body=${body} $(val experiences) $(val estimate_lines)"
+    [ "$(val experiences)" = 2 ]
+    [ "$(val estimate_lines)" = 120 ]
+  done
+}
+
+@test "write: an empty experience or estimate line does not take the next line as its value" {
+  stub repos_o_r_issues_7 '{"number":7,"body":"- 体験:\r\n実装の見積もり:\r\n99 行\r\n- 実装の見積もり: 120 行\r\n- 体験: 一覧を見る、詳細を見る\r\n"}'
+  run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$status" -eq 0 ]
+  [ "$(val experiences)" = 2 ]
+  [ "$(val estimate_lines)" = 120 ]
+}
+
 @test "write: a Draft PR record writes to that PR with its own number" {
   stub repos_o_r_issues_201 '{"number":201,"body":"受け入れ条件","pull_request":{}}'
   touch "${STUB}/repos_o_r_issues_201_parent.404"
@@ -291,7 +318,7 @@ PY2
 
 @test "procedure: the epic parent records a completed child in step 4" {
   f="${PLUGIN_DIR}/skills/develop/references/epic-loop.md"
-  step4="$(grep -E '^4\. `closed <N>\.\.\.`' "$f")"
+  step4="$(awk '/^4\. `closed <N>\.\.\.`/{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "$f")"
   printf '%s' "$step4" | grep -qF 'develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>'
 }
 

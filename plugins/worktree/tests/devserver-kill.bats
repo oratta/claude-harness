@@ -228,13 +228,21 @@ wt_comm_side_violations() {
   if ! grep -qx '#WINDOW-END' <<<"$window"; then
     echo "exclusion list line not found after the extraction line"; return 1
   fi
-  # 窓の中で comm へ書き込む行（comm= / comm+= / read comm / printf -v comm / declare comm=）
-  if grep -Eq '(^|[^[:alnum:]_])comm(\+|\[[^]]*\])?=|(^|[[:space:];&|])read([[:space:]]+-[[:alnum:]]+)*[[:space:]]+comm([[:space:]]|$)|-v[[:space:]]+comm([[:space:]]|$)' <<<"$window"; then
-    echo "comm is rewritten between extraction and the exclusion list"; return 1
+  # 窓に置けるのは「空なら次へ」と加工なしの `case "$comm" in` だけ。書き込みの形を列挙すると、
+  # printf -v の間接指定や除外式の加工を取りこぼすので、許す行の側を固定する。
+  if [ "$(printf '%s\n' "$window" | grep -v '^#WINDOW-END$' | sed 's/^[[:space:]]*//' \
+        | grep -vFx '[ -n "$comm" ] || continue')" != 'case "$comm" in' ]; then
+    echo "only a bare case \"\$comm\" may sit between extraction and the exclusion list"; return 1
   fi
-  # 窓の中で ps を呼ぶ行（独自の取り出し）
-  if grep -q 'ps -o comm=' <<<"$window"; then
-    echo "ps -o comm= called between extraction and the exclusion list"; return 1
+  # proc_comm の呼び出しは関数全体で 1 回（定義確認の行と、展開を含まない echo は数えない）
+  if [ "$(printf '%s\n' "$body" \
+        | grep -vE '^[[:space:]]*(if ! command -v proc_comm >/dev/null 2>&1; then|echo "[^$`"]*")$' \
+        | grep -o 'proc_comm' | grep -c .)" != "1" ]; then
+    echo "proc_comm must be called exactly once in the function"; return 1
+  fi
+  # 引数順や出力列を変えた直接取得も落とすため、両関数では ps を一切呼ばない
+  if grep -Eq '(^|[^[:alnum:]_.-])ps([[:space:]]|\)|$)' <<<"$body"; then
+    echo "ps must not be called directly in the function"; return 1
   fi
   return 0
 }
@@ -276,6 +284,13 @@ wt_comm_side_violations() {
   done
 }
 
+wt_assert_mutation_caught() {
+  # $1 = 元の本体、$2 = 変異後。変異が実際に入ったことと、検査が落とすことを確かめる。
+  [ "$1" != "$2" ] || return 1
+  run wt_comm_side_violations <<<"$2"
+  [ "$status" -ne 0 ]
+}
+
 @test "skill: the identity check catches one-sided rewrites in any shape (mutations)" {
   # 検査そのものの見逃しを固定する（issue #190）。SKILL.md の本物の本体に変異を注入し、
   # 検査が落とすことを確かめる。変異なしは通ること（対照）も確かめる。
@@ -311,18 +326,93 @@ wt_comm_side_violations() {
     [ -n "$comm" ] || comm=$(ps -o comm= -p "$pid")')
     run wt_comm_side_violations <<<"$mutated"
     [ "$status" -ne 0 ]
+    # 除外式そのものの加工
+    mutated=$(printf '%s\n' "$body" | sed 's/case "$comm" in/case "${comm%%.exe}" in/')
+    wt_assert_mutation_caught "$body" "$mutated"
+    # printf -v での間接的な書き換え
+    mutated=$(printf '%s\n' "$body" | sed '/^[[:space:]]*comm=\$(proc_comm "\$pid")$/a\
+    local result_var=comm; printf -v "$result_var" %s "${comm%%.exe}"')
+    wt_assert_mutation_caught "$body" "$mutated"
+    # proc_comm の追加呼び出し
+    mutated=$(printf '%s\n' "$body" | sed '/^[[:space:]]*comm=\$(proc_comm "\$pid")$/i\
+    proc_comm "$pid" >/dev/null')
+    wt_assert_mutation_caught "$body" "$mutated"
+    # 引数順・出力列を変えた ps の直接取得（除外式の中）
+    mutated=$(printf '%s\n' "$body" | sed 's/case "$comm" in/case "$(ps -p "$pid" -o command=)" in/')
+    wt_assert_mutation_caught "$body" "$mutated"
+    # 取り出し行より前の ps の直接呼び出し
+    mutated=$(printf '%s\n' "$body" | sed '/^[[:space:]]*comm=\$(proc_comm "\$pid")$/i\
+    ps -p "$pid" -o comm= >/dev/null')
+    wt_assert_mutation_caught "$body" "$mutated"
   done
 }
 
-@test "skill: kill and detect sides refuse to run without proc_comm (fail-closed)" {
+@test "kill and detect sides refuse to run without proc_comm (fail-closed)" {
   # proc_comm 未定義で comm が常に空になると、detect 側は全プロセスを「既に死んでいる」と
   # 見なして削除許可側に倒れ、kill 側は除外リストに何も一致せずシェルまで停止する。
-  # どちらも「未定義なら何もせず、そう表示する」ことを固定する。
-  local side body
-  for side in detect_active_procs_under kill_devserver_under; do
-    body=$(wt_skill_fn "$side" | grep -v '^[[:space:]]*#')
-    grep -q 'command -v proc_comm' <<<"$body"
+  # 両関数を proc_comm 無しで実行し、lsof / pgrep / kill に一度も到達しないことを確かめる。
+  local snippet="${BATS_TEST_TMPDIR}/no-proc-comm.sh" calls="${BATS_TEST_TMPDIR}/calls"
+  { wt_skill_fn abs_path; wt_skill_fn detect_active_procs_under; wt_skill_fn kill_devserver_under; } >"$snippet"
+  cat >>"$snippet" <<STUBS
+lsof()  { echo lsof >>"$calls"; echo "h"; echo "x 999999"; }
+pgrep() { echo pgrep >>"$calls"; echo 999999; }
+kill()  { echo kill >>"$calls"; }
+STUBS
+  local shell
+  for shell in bash zsh; do
+    command -v "$shell" >/dev/null 2>&1 || continue
+    : >"$calls"
+    # 呼び出し側は標準出力だけを ACTIVE_PROCS に取る。`run` は標準エラーも混ぜるので使わない
+    run "$shell" -c ". '$snippet'; active=\$(detect_active_procs_under '$BATS_TEST_TMPDIR' 2>/dev/null) || exit 1; printf '%s' \"\$active\""
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"proc_comm 未定義"* ]] || return 1
+    run "$shell" -c ". '$snippet'; kill_devserver_under '$BATS_TEST_TMPDIR'"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"proc_comm 未定義"* ]] || return 1
+    [ ! -s "$calls" ]
   done
+}
+
+@test "kill_devserver_under: returns non-zero when the path cannot be resolved" {
+  local snippet="${BATS_TEST_TMPDIR}/no-abs.sh" calls="${BATS_TEST_TMPDIR}/calls"
+  wt_skill_fn kill_devserver_under >"$snippet"
+  cat >>"$snippet" <<STUBS
+abs_path()  { return 1; }
+proc_comm() { echo node; }
+lsof()      { echo lsof >>"$calls"; }
+STUBS
+  : >"$calls"
+  run bash -c ". '$snippet'; kill_devserver_under /x"
+  [ "$status" -ne 0 ]
+  [ ! -s "$calls" ]
+}
+
+@test "skill: a failed process stop never reaches git worktree remove" {
+  # SKILL.md の削除ブロックを、停止が失敗するスタブの下で 1 つずつ実際に走らせる。
+  local dir="${BATS_TEST_TMPDIR}/blocks" log="${BATS_TEST_TMPDIR}/git.log"
+  mkdir -p "$dir"
+  awk -v dir="$dir" '
+    /^[[:space:]]*```bash$/ { on=1; buf=""; hit=0; next }
+    on && /^[[:space:]]*```$/ { if (hit) printf "%s", buf > (dir "/" ++n ".sh"); on=0; next }
+    on { buf = buf $0 "\n"; if ($0 ~ /^[[:space:]]*git .*worktree remove/) hit=1 }
+  ' "$WT_CLEAN_SKILL"
+  local block count=0
+  for block in "$dir"/*.sh; do
+    : >"$log"
+    run bash -c '
+      git() { echo "git $*" >>"$LOG"; }
+      kill_devserver_under() { echo "stop" >>"$LOG"; return 1; }
+      unlock_if_locked() { return 0; }
+      LOG="$1"; WT=/x MAIN_REPO=/y BRANCH_NAME=b
+      . "$2"
+    ' _ "$log" "$block"
+    [ "$status" -ne 0 ]
+    grep -qx 'stop' "$log"
+    run grep -q 'worktree remove' "$log"
+    [ "$status" -ne 0 ]
+    count=$((count+1))
+  done
+  [ "$count" -ge 6 ]
 }
 
 wt_build_comm_normaliser() {

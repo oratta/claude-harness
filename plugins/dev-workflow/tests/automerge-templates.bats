@@ -669,6 +669,7 @@ parent-merge-approved'
 # automerge-script 全体を、エンドポイントごとに fixture を返す gh スタブ（--jq は本物の jq で適用）で動かす。
 # $1=シナリオ名 $2=1 回目のラベル $3=2 回目以降のラベル（マージ直前の取り直し） $4=変更ファイル $5=コメントの JSON 配列
 # $6=マージ直前の取り直し（ラベルを 2 回目に取ったあと）で返すコメントの JSON 配列（省略時は $5）。E2E_FILES_JSON を渡すと変更ファイルの JSON をそのまま使う（rename 元の再現用）
+# E2E_LATEST を渡すと、必須チェックそれぞれに success より新しい run をその conclusion で足す
 run_automerge_e2e() {
   local d="$BATS_TEST_TMPDIR/e2e-$1" checks
   mkdir -p "$d/bin"
@@ -683,7 +684,8 @@ run_automerge_e2e() {
   fi
   printf '{"draft":false,"head":{"sha":"%s"},"base":{"ref":"main"},"merged":false}' "$PJ_HEAD" > "$d/pr.json"
   sed -n "/REQUIRED_CHECKS='/,/'\$/p" "$WF" | sed "s/^ *//; s/^REQUIRED_CHECKS='//; s/'\$//" | grep -v '^$' \
-    | jq -R . | jq -s '{check_runs: map({name:., conclusion:"success", started_at:"2026-01-01T00:00:00Z"})}' > "$d/checks.json"
+    | jq -R . | jq -s --arg latest "${E2E_LATEST:-}" '{check_runs: (map({name:., conclusion:"success", started_at:"2026-01-01T00:00:00Z"})
+        + (if $latest == "" then [] else map({name:., conclusion:$latest, started_at:"2026-01-02T00:00:00Z"}) end))}' > "$d/checks.json"
   cat > "$d/bin/gh" <<EOF
 #!/bin/bash
 F="$d"
@@ -810,6 +812,24 @@ EOF
   [ "$status" -eq 0 ]
   [ -f "$E2E_DIR/merged" ]
   ! grep -qF '親の判断' "$E2E_DIR/pr-comments.log" || return 1
+}
+
+@test "e2e: a required check whose latest run is skipped or neutral does not merge (template and deployed)" {
+  command -v jq >/dev/null || skip "jq not installed"
+  local dep="$PLUGIN_DIR/../../.github/workflows/auto-merge.yml" wf c i=0
+  for wf in "$WF" "$dep"; do
+    [ -f "$wf" ] || continue
+    i=$((i + 1))
+    for c in skipped neutral; do
+      E2E_LATEST="$c" WF="$wf" run_automerge_e2e "latest-$i-$c" "agent-review:passed" "agent-review:passed" "src/app.js" "[$(pj_passed)]"
+      [ "$status" -eq 0 ] || return 1
+      [ ! -f "$E2E_DIR/merged" ] || { echo "merged: $wf $c"; return 1; }
+      printf '%s\n' "$output" | grep -qF '必須チェックが green でない' || { echo "$output"; return 1; }
+    done
+    # 対照: 最新の結果が success ならマージする
+    E2E_LATEST=success WF="$wf" run_automerge_e2e "latest-$i-success" "agent-review:passed" "agent-review:passed" "src/app.js" "[$(pj_passed)]"
+    [ -f "$E2E_DIR/merged" ] || { echo "$output"; return 1; }
+  done
 }
 
 @test "invariant: job if: runs on parent-merge-approved, trigger stays labeled-only" {

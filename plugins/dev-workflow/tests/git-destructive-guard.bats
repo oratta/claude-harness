@@ -11,6 +11,8 @@ setup() {
   HOOKS_JSON="${PLUGIN_DIR}/hooks/hooks.json"
   unset DEV_WORKFLOW_GIT_GUARD DEV_WORKFLOW_GIT_GUARD_FORCE DEV_WORKFLOW_UNATTENDED DEV_WORKFLOW_GIT_GUARD_NO_ASK
   unset DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR
+  # エピックの子のセッションでテストを回しても結果が変わらないよう、親エピックの印を外す（#2263）
+  unset EPIC_DISPATCH_PARENT_EPIC
   # cd と git の行き先・設定を変える環境変数があると一時領域の判定を満たさないので、実行する人の環境から外す
   unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
@@ -2455,10 +2457,249 @@ assert_no_ask_reason() {
 
 @test "no-ask: epic step five explains conditional transcript detection and screen limits" {
   local step t
-  step="$(grep -E '^5\. ' "${PLUGIN_DIR}/skills/develop/references/epic-loop.md")"
-  for t in 'DEV_WORKFLOW_GIT_GUARD_NO_ASK' '起動側' '拒否後' '承認を求めてターンを終え' '会話ログが読める' 'wait --watch-stopped' '権限確認の画面で止まった子' '会話ログを読めない子' '検知できない'; do
+  step="$(awk '/^5\. /{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "${PLUGIN_DIR}/skills/develop/references/epic-loop.md")"
+  for t in 'DEV_WORKFLOW_GIT_GUARD_NO_ASK' '拒否後の承認依頼でターンを終えるとログが読める場合に拾える' 'wait --watch-stopped' '印の無い権限確認画面・読めないログ' '検知できない'; do
     [[ "$step" == *"$t"* ]] || { echo "missing $t"; return 1; }
   done
+}
+
+# --- エピックの子のメイン（#2263）: NO_ASK と EPIC_DISPATCH_PARENT_EPIC の両方がある主の呼び出し ---
+
+epic_main_env() { export DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 EPIC_DISPATCH_PARENT_EPIC='oratta/claude-harness#9'; }
+
+# epic_permit_json <permit のパス> <cwd> <command> — agent_id が空の許可を hook を通さずに置く
+epic_permit_json() {
+  printf '%s' "$3" | python3 -c '
+import json, sys, time
+json.dump({"session_id": sys.argv[2], "agent_id": "", "cwd": sys.argv[3], "command": sys.stdin.read(),
+           "created_at": int(time.time()), "expires_at": int(time.time()) + 600}, open(sys.argv[1], "w"))' \
+    "$1" "$PERMIT_SID" "$2"
+}
+
+@test "epic main: deny instead of ask, asks for approval with the state line, writes an empty-agent record, never counts" {
+  setup_permit
+  epic_main_env
+  local m f i rec k
+  for m in default bypassPermissions acceptEdits plan; do
+    for f in '' ask; do
+      DEV_WORKFLOW_GIT_GUARD_FORCE="$f" call_cwd 'git checkout -- .' - "$PERMIT_SID" "$OUT" "$m"
+      [ "$status" -eq 0 ]
+      [ "$(decision)" = deny ] || { echo "$m / $f: $output"; return 1; }
+      ! has_continue || return 1
+    done
+  done
+  rec="$(only_record)"
+  k="$(key_of "$PERMIT_SID" "" "$OUT" 'git checkout -- .')"
+  [ "$rec" = "$(GUARD_BASE)/denied/$k.json" ]
+  python3 - "$rec" "$PERMIT_SID" "$OUT" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["agent_id"] == "" and r["session_id"] == sys.argv[2] and r["cwd"] == sys.argv[3], r
+assert r["command"] == "git checkout -- ." and r["epic_child_main"] is True, r
+assert r["parent_epic"] == "oratta/claude-harness#9", r
+PY
+  local r t
+  r="$(reason)"
+  for t in "$rec" 'oratta/claude-harness#9' 'コマンドの全文' '対象のパス' 'なぜ要るか' '止まった理由' '承認を求め' \
+           '状態: 主の返事待ち — <理由>' 'ターンを終える' '言い換えたコマンド'; do
+    [[ "$r" == *"$t"* ]] || { echo "missing $t: $r"; return 1; }
+  done
+  for t in '確認画面を出している' 'チャンネル' '2 回目'; do
+    [[ "$r" != *"$t"* ]] || { echo "unexpected $t: $r"; return 1; }
+  done
+  # 回数のファイルは作らない
+  [ -z "$(count_files)" ]
+  # agent_id が空文字・文字列でない値の主の呼び出しも同じ
+  for i in '""' 7; do
+    call_cwd 'git reset --hard' "$i" "$PERMIT_SID" "$OUT"
+    [ "$(decision)" = deny ]
+    ! has_continue || return 1
+  done
+  [ -f "$(GUARD_BASE)/denied/$(key_of "$PERMIT_SID" "" "$OUT" 'git reset --hard').json" ]
+}
+
+@test "epic main: NO_ASK only, the parent epic only, or a marker role keep the previous behavior" {
+  setup_permit
+  # NO_ASK だけの主（burn の子など）: deny、記録も置き場所も作らない
+  DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  assert_no_ask_reason
+  [[ "$(reason)" != *'状態: 主の返事待ち'* ]] || return 1
+  [ ! -e "$(GUARD_BASE)" ]
+  # 親エピックの印だけの主: 今までどおり ask
+  EPIC_DISPATCH_PARENT_EPIC=9 call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = ask ]
+  [ ! -e "$(GUARD_BASE)" ]
+  # 親エピックの印が空白だけ・NO_ASK が 0 ならエピックの子のメインでない
+  DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 EPIC_DISPATCH_PARENT_EPIC='  ' call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  [ ! -e "$(GUARD_BASE)" ]
+  DEV_WORKFLOW_GIT_GUARD_NO_ASK=0 EPIC_DISPATCH_PARENT_EPIC=9 call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = ask ]
+  [ ! -e "$(GUARD_BASE)" ]
+  # マーカー付き役は役の拒否のまま
+  epic_main_env
+  DEVELOP_ROLE=worker call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  assert_role_deny
+  [ ! -e "$(GUARD_BASE)" ]
+  # 印があっても guard off なら黙って通す（今までどおり）
+  DEV_WORKFLOW_GIT_GUARD=off call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+}
+
+@test "epic main: the parent's permit with the option lets the same command through exactly once" {
+  setup_permit
+  epic_main_env
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  local rec
+  rec="$(only_record)"
+  # 親の Bash には印が無い
+  ( unset DEV_WORKFLOW_GIT_GUARD_NO_ASK EPIC_DISPATCH_PARENT_EPIC; "$PERMIT" --epic-child-main "$rec" "検証用 repo を戻すだけ" ) \
+    || { echo "permit failed"; return 1; }
+  [ "$(ls "$(GUARD_BASE)/permits" | wc -l | tr -d ' ')" = 1 ]
+  # 違う cwd・違うコマンド・違う session・子（agent_id あり）では使われない
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$SP"
+  [ "$(decision)" = deny ]
+  call_cwd 'git checkout -- . ' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  call_cwd 'git checkout -- .' - 0a1b2c3d-sid9 "$REPO"
+  [ "$(decision)" = deny ]
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = allow ] || { echo "$output"; return 1; }
+  [[ "$(reason)" == *'この 1 回だけ'* ]] || return 1
+  permits_empty
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  python3 - "$(GUARD_BASE)/permit-log.jsonl" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+ev = [r["event"] for r in rows]
+assert ev == ["permit", "use"], ev
+assert rows[0]["agent_id"] == "" and rows[1]["agent_id"] == "", rows
+PY
+}
+
+@test "epic main: the permit script refuses records whose kind does not match the option" {
+  setup_permit
+  epic_main_env
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  local erec crec nrec
+  erec="$(only_record)"
+  unset DEV_WORKFLOW_GIT_GUARD_NO_ASK EPIC_DISPATCH_PARENT_EPIC
+  # オプションなしでエピックの子のメインの記録
+  run "$PERMIT" "$erec" "戻すだけ"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  [[ "$output" == *'--epic-child-main'* ]] || return 1
+  permits_empty
+  # オプションつきで子の記録
+  call_cwd 'git checkout -- a' '"a1"' "$PERMIT_SID" "$REPO"
+  crec="$(GUARD_BASE)/denied/$(key_of "$PERMIT_SID" a1 "$REPO" 'git checkout -- a').json"
+  [ -f "$crec" ]
+  run "$PERMIT" --epic-child-main "$crec" "戻すだけ"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  permits_empty
+  # オプションつきで、agent_id が空だがエピックの子のメインの印が無い記録
+  nrec="$(mk_record "$(GUARD_BASE)" "$PERMIT_SID" "" "$REPO" 'git checkout -- b')"
+  run "$PERMIT" --epic-child-main "$nrec" "戻すだけ"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  permits_empty
+  # 印の parent_epic が空白だけ
+  python3 - "$nrec" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1])); r["epic_child_main"] = True; r["parent_epic"] = " "
+json.dump(r, open(sys.argv[1], "w"))
+PY
+  run "$PERMIT" --epic-child-main "$nrec" "戻すだけ"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  permits_empty
+  # 使い方の誤り
+  run "$PERMIT" --epic-child-main "$erec"
+  [ "$status" -eq 2 ]
+  run "$PERMIT" --epic-child-main
+  [ "$status" -eq 2 ]
+}
+
+@test "epic main: no permit for targets outside the scratchpad; a permit failing the use-time check is dropped" {
+  setup_permit
+  epic_main_env
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$OUT"
+  [ "$(decision)" = deny ]
+  local rec
+  rec="$(only_record)"
+  ( unset DEV_WORKFLOW_GIT_GUARD_NO_ASK EPIC_DISPATCH_PARENT_EPIC; "$PERMIT" --epic-child-main "$rec" "戻すだけ" ) && return 1
+  permits_empty
+  # 使う時点の判定: 外を指す許可を直に置いても使わずに捨てる
+  mkdir -p "$(GUARD_BASE)/permits"
+  epic_permit_json "$(GUARD_BASE)/permits/$(key_of "$PERMIT_SID" "" "$OUT" 'git checkout -- .').json" "$OUT" 'git checkout -- .'
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$OUT"
+  [ "$(decision)" = deny ]
+  [[ "$(reason)" == *'許可はあるが行き先を確かめられない'* ]] || { reason; return 1; }
+  permits_empty
+}
+
+@test "epic main: mains that are not epic children do not look at the permit" {
+  setup_permit
+  local k
+  k="$(key_of "$PERMIT_SID" "" "$REPO" 'git checkout -- .')"
+  mkdir -p "$(GUARD_BASE)/permits"
+  chmod 700 "$(GUARD_BASE)"
+  epic_permit_json "$(GUARD_BASE)/permits/$k.json" "$REPO" 'git checkout -- .'
+  DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  call_cwd 'git checkout -- .' - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = ask ]
+  [ -f "$(GUARD_BASE)/permits/$k.json" ]
+  [ ! -d "$(GUARD_BASE)/denied" ]
+}
+
+@test "epic main: calling the permit script with the option is permit-self; without it the call is not stopped" {
+  setup_permit
+  epic_main_env
+  local c
+  for c in "$PERMIT --epic-child-main /y/denied/k.json ok" \
+           "bash /x/scripts/git-guard-permit.sh --epic-child-main /y/denied/k.json ok" \
+           "cd /x && ./git-guard-permit.sh --epic-child-main /y/denied/k.json ok"; do
+    call_cwd "$c" - "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = deny ] || { echo "not denied: $c: $output"; return 1; }
+    [[ "$(reason)" == *許可を書くスクリプト* ]] || return 1
+    [[ "$(reason)" != *git-guard-permit.sh* ]] || return 1
+    ! has_continue || return 1
+  done
+  # オプションなし（自分のサブエージェントへの許可）と、読むか表示するだけのコマンドは止めない
+  for c in "$PERMIT /y/denied/k.json ok" \
+           "bash /x/scripts/git-guard-permit.sh /y/denied/k.json ok" \
+           "grep -n -- --epic-child-main /x/scripts/git-guard-permit.sh"; do
+    call_cwd "$c" - "$PERMIT_SID" "$REPO"
+    [ "$status" -eq 0 ]; [ -z "$output" ] || { echo "stopped: $c: $output"; return 1; }
+  done
+  # 自分で許可を書く呼び出しに一致する許可があっても使わない
+  local cmd="$PERMIT --epic-child-main /y/denied/k.json ok" k
+  k="$(key_of "$PERMIT_SID" "" "$REPO" "$cmd")"
+  mkdir -p "$(GUARD_BASE)/permits"
+  chmod 700 "$(GUARD_BASE)"
+  epic_permit_json "$(GUARD_BASE)/permits/$k.json" "$REPO" "$cmd"
+  call_cwd "$cmd" - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  [ -f "$(GUARD_BASE)/permits/$k.json" ]
+}
+
+@test "epic main: naming the permit store is denied without a record; NO_ASK-only mains are not stopped for it" {
+  setup_permit
+  local cmd="ls $TMPDIR/dev-workflow-git-guard/permits"
+  DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 call_cwd "$cmd" - "$PERMIT_SID" "$REPO"
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  epic_main_env
+  call_cwd "$cmd" - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ] || { echo "$output"; return 1; }
+  [[ "$(reason)" == *'拒否の記録を作らない'* ]] || { reason; return 1; }
+  ! has_continue || return 1
+  [ ! -e "$(GUARD_BASE)" ]
+  call_cwd "git checkout -- . ; $cmd" - "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = deny ]
+  [ ! -d "$(GUARD_BASE)/denied" ] || [ -z "$(ls -A "$(GUARD_BASE)/denied")" ] || { ls -la "$(GUARD_BASE)/denied"; return 1; }
 }
 
 assert_role_deny() {

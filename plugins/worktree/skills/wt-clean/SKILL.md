@@ -849,11 +849,16 @@ detect_worktree_lock() {
 
 `git worktree remove` を呼ぶ**全ての分岐**（🟢 / 🟡 / Pass 2 の 🔴 破棄削除・🟡 dirty 破棄・🔴 マージ後削除）は、実行前に必ず以下の `kill_devserver_under` を呼び、削除対象パス配下で稼働中のプロセスを停止する。`git worktree remove --force` は参照先ソースが消えた状態でプロセスだけ生き残ることがあり（issue #39: `next dev` プロセスツリーが worktree 削除後も2日以上残留し再ビルドループで CPU 165〜210%・swap 98% に達したインシデントの実例）、削除の**前に**必ず停止する。停止結果（PID・コマンド名、または「プロセスなし」）は無音にせず必ず表示する（無音削除の禁止と同じ思想）。
 
+**`kill_devserver_under` が失敗（非 0）したら `git worktree remove` に進んではならない**（SHALL NOT）。非 0 は停止の処理を実行できなかったこと（`abs_path` が解決できない・`proc_comm` が未定義）を表す。呼び出しは必ず `kill_devserver_under "$WT" || exit 1` の形で書き、止まったら Step -1 のヘルパを読み込み直してからやり直す。
+
 ```bash
 kill_devserver_under() {
   local target="$1"
   local abs
-  abs=$(abs_path "$target")
+  if ! abs=$(abs_path "$target"); then
+    echo "  ⚠️ パスを解決できないため、プロセス停止を実行できません"
+    return 1
+  fi
 
   # proc_comm（Step -1）が無いと comm が常に空になり、除外リストに何も一致せず
   # 対象 worktree に cd しているだけのシェルまで停止する。定義されていなければ停止しない
@@ -939,7 +944,7 @@ AskUserQuestion は行わない。Step A で TARGETS に含めたことを承認
 ```bash
 # HARMLESS_DIRTY が非空なら「なぜ dirty なのに削除してよいのか」の根拠をここに必ず出す
 echo "  🟢 Safe: merged=${MERGED:+branch--merged}${SQUASHED:+$SQUASHED} / ${HARMLESS_DIRTY:-clean} / LLMなし / 稼働シグナルなし → 削除します"
-kill_devserver_under "$WT"
+kill_devserver_under "$WT" || exit 1
 git -C "$MAIN_REPO" worktree remove "$WT" --force
 git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"    # SQUASHED のときは -D（元 SHA が main の祖先にならないため）
 PROCESSED+=("$BRANCH_NAME (🟢 削除)")
@@ -987,7 +992,7 @@ done
 - **検証成功（`OK_COUNT == SRC_COUNT`）** → 診断根拠と退避結果を表示して確認なしで削除:
   ```bash
   echo "  🟡 Recoverable: merged / ${HARMLESS_DIRTY:-clean} / 稼働シグナルなし / LLM ${SRC_COUNT}files → 退避検証OK → 削除します"
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove "$WT" --force   # LLM/ は gitignore 対象のため --force が必要
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"        # SQUASHED のときは -D
   PROCESSED+=("$BRANCH_NAME (🟡 LLM退避→削除)")
@@ -1080,7 +1085,7 @@ unlock_if_locked() {
 - **スキップ** → 状態維持。`SKIPPED+=("$BRANCH_NAME")`
 - **破棄削除 (force)**（🔴） →
   ```bash
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   unlock_if_locked "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove --force "$WT"
   git -C "$MAIN_REPO" branch -D "$BRANCH_NAME"
@@ -1088,7 +1093,7 @@ unlock_if_locked() {
   ```
 - **変更を破棄して削除**（🟡 dirty あり） →
   ```bash
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   unlock_if_locked "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove --force "$WT"
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"    # SQUASHED のときは -D
@@ -1096,7 +1101,7 @@ unlock_if_locked() {
   ```
 - **削除する**（🟡 稼働シグナルあり・dirty なし） →
   ```bash
-  kill_devserver_under "$WT"        # ここで初めて稼働中プロセスを停止する（ユーザーが承認済み）
+  kill_devserver_under "$WT" || exit 1        # ここで初めて稼働中プロセスを停止する（ユーザーが承認済み）
   unlock_if_locked "$WT" || exit 1   # 状態確認・解除に失敗したら remove に進まない
   git -C "$MAIN_REPO" worktree remove "$WT" --force
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"      # SQUASHED のときは -D
@@ -1166,7 +1171,7 @@ cd "$MAIN_REPO"
 
 - **全 PASS（またはテスト未検出）** → 通常削除（`--keep` 指定でもマージを伴うため**通常削除**にフォールバック）:
   ```bash
-  kill_devserver_under "$WT"
+  kill_devserver_under "$WT" || exit 1
   git -C "$MAIN_REPO" worktree remove "$WT" --force
   git -C "$MAIN_REPO" branch -d "$BRANCH_NAME"
   PROCESSED+=("$BRANCH_NAME (🔴 マージ→削除, N commits)")
@@ -1308,7 +1313,7 @@ Step B Pass 2 で「破棄削除 (force)」を選んだ場合のみ:
 
 1. 未マージコミットのログ・未コミット変更の diff は判断バッチの提示時点で表示済みであること（未表示なら実行前に表示する）
 2. LLM ファイルがあればコピーし、退避検証（絶対禁則 5）を行う
-3. `kill_devserver_under "$WT"` で削除対象パス配下の稼働中プロセス（devサーバー等）を停止する
+3. `kill_devserver_under "$WT"` で削除対象パス配下の稼働中プロセス（devサーバー等）を停止する（失敗したら削除に進まず中断する）
 4. `git worktree remove --force` + `git branch -D`（大文字 D = 強制削除）
 
 判断バッチでの「破棄削除」回答がユーザーの最終確認である。追加の「本当に削除しますか？」は挟まない（判断材料は回答前に提示済みであることが前提）。ただし回答が曖昧（どの対象か特定できない・選択肢外の自由入力）な場合は実行せず確認し直す。
