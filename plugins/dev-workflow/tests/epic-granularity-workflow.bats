@@ -266,9 +266,9 @@ PY2
 }
 
 @test "approval_wait is true only for the three reasons to ask the owner (#2084)" {
-  para="$(grep '^approval_wait を true にしてよい' "$REF/epic-granularity.md")"
-  for term in '次の 3 つ' '主の側にしか答えが無い' '決まりで主の承認が要る' '主の手でしかできない操作' \
-              'ronten.md' 'prohibitions.md' '戻せる変更' 'ほかの利用者に届くのがマージのときの変更' 'false'; do
+  para="$(grep '^approval_wait の true は' "$REF/epic-granularity.md")"
+  for term in '主に聞く理由' 'casting' '論点' '禁止事項' '主の手の操作' 'がある子だけ' \
+              '戻せる変更' 'マージ時に届くだけ' 'false'; do
     grep -qF -- "$term" <<<"$para" || { echo "$term"; return 1; }
   done
 }
