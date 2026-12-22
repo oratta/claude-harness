@@ -93,7 +93,7 @@ S130（marketplace と plugin.json の版の一致）は「全 plugin.json に `
 ## Migration Plan
 
 1. 1 本の PR で manifest・テスト・スクリプト・文書・変更記録の方式を同時に変える（`human-merge`）
-2. マージ後、本体が利用者側で `/plugin update` を行い、`~/.claude/plugins/cache/oratta-claude-harness/dev-workflow/` に SHA 名のディレクトリができることを確かめる（受け入れ条件 7）
+2. マージ後、本体が利用者側で `/plugin marketplace update oratta-claude-harness` と `/reload-plugins` を行い、`~/.claude/plugins/cache/oratta-claude-harness/dev-workflow/` に SHA 名のディレクトリができることを確かめる（受け入れ条件 7）
 3. 開いている PR と稼働中の worktree に、main を取り込んで自分の版の変更を消し、CHANGELOG の追記を `changes/` のファイルに移すよう伝える（受け入れ条件 8）
 
 戻す場合は PR を revert すれば版が戻り、利用者のキャッシュは semver 名に再び切り替わる。
