@@ -75,6 +75,8 @@ python3 plugins/dev-workflow/scripts/epic-granularity.py --input "$TMPDIR/epic-i
 
 experience は、その項目が属するユーザー体験の変更の名前。同じ変更の項目には同じ文字列を書く。id や source_issues から補わない。例外でまとめる項目は、自分の experience に加えて、合流先の experience を `minor_of`、小さく単独で取り消す見込みが薄い理由を `minor_reason` に書く（両方そろえる。合流先には、同じ repo で minor_of も承認待ちも付かない項目が要る。承認待ちの項目には付けない）。小ささの閾値は無く、体験の分け方も小ささも書き手の申告で、CLI は形式と参照だけを見る。
 
+approval_wait を true にしてよいのは、その子に着手する前に主へ聞く理由が次の 3 つのどれかに当たるときだけ。主の側にしか答えが無い（論点）、決まりで主の承認が要る（禁止事項）、主の手でしかできない操作がある（禁止事項の owner-only）。定義と判定の順の正本は casting の `~/.claude/plugins/marketplaces/oratta-claude-harness/plugins/casting/catalog/ronten.md` と同じ場所の `prohibitions.md` で、ここには書き直さない。当たらない例は false にする: 戻せる変更で主が決めることの無いもの、ほかの利用者に届くのがマージのときの変更（ほかの利用者に届くものが変わるだけでは当たらない。マージの承認は pr-review-gate と親の判断が扱う）。
+
 段のあいだに実機の確認待ちがある項目（基準の表の「段」）は、後の段の項目に任意の欄 `device_check_after`（前の段の項目の id の配列）を書く。前の段とは別の experience にする（同じ repo で同じ実効の体験の項目は指せない）。`device_check_after` は依存の辺にも数える。無ければ空の配列と同じ。
 
 `limits` の値は例のコピーで決めない。context_cap は `scripts/subagent-context.sh` の実効 `cap`（`--cap`、`DEV_WORKFLOW_CONTEXT_CAP`、既定値の解決箇所）、record_cap は `scripts/pr-token-budget.sh` の実効 `cap`（`--cap`、`DEV_WORKFLOW_PR_TOKEN_CAP`、既定値の順）から本体が取得する。計測できない起動前は各スクリプトの設定解決箇所と現在の環境を確認する。CLI に上限の既定値はない。

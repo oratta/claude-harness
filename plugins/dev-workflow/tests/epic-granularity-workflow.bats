@@ -264,3 +264,11 @@ PY2
   [[ "$output" == *test_historical_fixtures* ]] || return 1
   [[ "$output" != *test_exit_code_and_output_contract* ]] || return 1
 }
+
+@test "approval_wait is true only for the three reasons to ask the owner (#2084)" {
+  para="$(grep '^approval_wait を true にしてよい' "$REF/epic-granularity.md")"
+  for term in '次の 3 つ' '主の側にしか答えが無い' '決まりで主の承認が要る' '主の手でしかできない操作' \
+              'ronten.md' 'prohibitions.md' '戻せる変更' 'ほかの利用者に届くのがマージのときの変更' 'false'; do
+    grep -qF -- "$term" <<<"$para" || { echo "$term"; return 1; }
+  done
+}
