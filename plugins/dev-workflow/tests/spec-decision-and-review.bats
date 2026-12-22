@@ -360,6 +360,12 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   done
 }
 
+@test "condition check (#2106): SKILL.md (2) reads fix-check.md before resuming W on a condition question" {
+  line="$(step2_sec | grep -F '`references/fix-check.md` を Read')"
+  echo "$line" | grep -qF '`条件の問い:`・`後で成り立つ:` は周によらず' || { echo "lacks: any round"; return 1; }
+  echo "$line" | grep -qF 'W の再開の前に `references/fix-check.md` を Read' || { echo "lacks: before resuming W"; return 1; }
+}
+
 @test "condition check (#1121): the two-question rule counts policy questions only" {
   section "$FIX_CHECK" 'レビューの周を主に聞かずに続ける（直し方の判定）' | grep -qF 'この 2 つは方針を聞くときの数で、指摘の条件を聞く問い（節「残った指摘の条件を確かめる」）は数えない'
 }
