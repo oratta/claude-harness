@@ -35,7 +35,7 @@ cellof() {
 import csv, sys
 for r in csv.DictReader(open(sys.argv[1])):
     if r['issue'] == sys.argv[2]:
-        print(r[sys.argv[3]]); break
+        print(r.get(sys.argv[3], 'NOCOL')); break
 else:
     print('NOROW')
 PY
@@ -160,19 +160,118 @@ collect() { pb collect 2026-11-01 "$OUT" --ledger "$NOLEDGER" --projects-dir "$B
 @test "phase-breakdown collect: --project-glob narrows the projects read" {
   line "$PROJ/s.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg l1 "$(usage)")"
   run collect --project-glob '*nomatch*'
+  [ "$status" -eq 0 ]
+  [ -f "$OUT" ]
   [ "$(tail -n +2 "$OUT" | wc -l | tr -d ' ')" = 0 ]
 }
 
 @test "phase-breakdown collect: a malformed start date prints usage and exits non-zero" {
-  run pb collect 2026/11/05 "$OUT"
+  run --separate-stderr pb collect 2026/11/05 "$OUT"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"YYYY-MM-DD"* ]]
+  [[ "$stderr" == *"YYYY-MM-DD"* ]]
+}
+
+@test "phase-breakdown collect: omitting the output path exits non-zero and names it on stderr" {
+  run --separate-stderr pb collect 2026-11-01
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"required: out"* ]]
 }
 
 @test "phase-breakdown collect: a bats word in a Bash command counts as one test run even when overcounted" {
   line "$PROJ/s.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg c1 "$(usage)" '[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"git commit -m \"bats を直す\""}}]')"
   run collect
   [ "$(cellof 100 テスト実行回数)" = 1 ]
+}
+
+@test "phase-breakdown collect: a tool_result returning 3600 seconds or later is not counted as test time" {
+  local run='[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"bats tests/a.bats"}}]'
+  local res='{"content":[{"type":"tool_result","tool_use_id":"t"}]}'
+  line "$PROJ/s.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg c1 "$(usage)" "$run")"
+  line "$PROJ/s.jsonl" user 2026-12-01T01:00:00Z "$res"
+  # 列が出るように、上限の 1 秒手前で返る別の issue を置く
+  local P2="$BATS_TEST_TMPDIR/projects/-x-claude-harness-issue-200"; mkdir -p "$P2"
+  line "$P2/s2.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg c2 "$(usage)" "$run")"
+  line "$P2/s2.jsonl" user 2026-12-01T00:59:59Z "$res"
+  run collect
+  [ "$status" -eq 0 ]
+  [ "$(cellof 100 テスト実行回数)" = 1 ]
+  [ "$(cellof 100 テスト実行秒)" = 0 ]
+  [ "$(cellof 200 テスト実行秒)" = 3599 ]
+}
+
+@test "phase-breakdown collect: the most frequent ledger issue wins and subagents follow the parent session" {
+  local P="$BATS_TEST_TMPDIR/projects/-x-claude-harness-issue-200"
+  mkdir -p "$P/sessL/subagents"
+  line "$P/sessL.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg l1 "$(usage)")"
+  echo '{"agentType":"dev-workflow:gate-runner"}' > "$P/sessL/subagents/agent-g.meta.json"
+  line "$P/sessL/subagents/agent-g.jsonl" assistant 2026-12-01T00:01:00Z "$(amsg g1 "$(usage)")"
+  printf '{"session_id":"sessL","issues":[%s]}\n' 300 400 400 500 > "$BATS_TEST_TMPDIR/ledger.jsonl"
+  run pb collect 2026-11-01 "$OUT" --ledger "$BATS_TEST_TMPDIR/ledger.jsonl" --projects-dir "$BATS_TEST_TMPDIR/projects"
+  [ "$status" -eq 0 ]
+  [ "$(cellof 400 消費/main)" = 500 ]
+  [ "$(cellof 400 消費/gate-runner)" = 500 ]
+  [ "$(tail -n +2 "$OUT" | wc -l | tr -d ' ')" = 1 ]
+}
+
+@test "phase-breakdown collect: a realistic log with split messages, milliseconds, attachments and a decider review" {
+  local u; u="$(usage)"
+  # 同じ message.id がブロックごとの複数行に分かれる。印の付くブロックは最後の行に無い
+  line "$PROJ/sess1.jsonl" assistant 2026-12-01T00:00:00.100Z "$(amsg m1 "$u" '[{"type":"tool_use","id":"o","name":"Read","input":{"file_path":"openspec/a.md"}}]')"
+  line "$PROJ/sess1.jsonl" assistant 2026-12-01T00:00:00.100Z "$(amsg m1 "$u" '[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"bats tests/a.bats"}}]')"
+  line "$PROJ/sess1.jsonl" assistant 2026-12-01T00:00:00.200Z "$(amsg m1 "$u" '[{"type":"text","text":"ok"}]')"
+  line "$PROJ/sess1.jsonl" user 2026-12-01T00:00:30.900Z '{"content":[{"type":"tool_result","tool_use_id":"t"}]}'
+  local S="$PROJ/sess1/subagents"; mkdir -p "$S"
+  echo '{"agentType":"dev-workflow:decider"}' > "$S/agent-d.meta.json"
+  line "$S/agent-d.jsonl" user 2026-12-01T01:00:00.000Z '{"content":[{"type":"text","text":"roles/spec-reviewer.md を読め"}]}'
+  # message を持たない attachment 型の行も、稼働秒の区切りになる
+  printf '{"type":"attachment","timestamp":"2026-12-01T01:08:20.000Z","attachment":{"type":"file"}}\n' >> "$S/agent-d.jsonl"
+  line "$S/agent-d.jsonl" assistant 2026-12-01T01:16:40.000Z "$(amsg d1 "$u")"
+  run collect
+  [ "$status" -eq 0 ]
+  [ "$(cellof 100 消費/main)" = 500 ]
+  [ "$(cellof 100 消費/openspecに触れた応答)" = 500 ]
+  [ "$(cellof 100 消費/テスト実行の応答)" = 500 ]
+  [ "$(cellof 100 テスト実行回数)" = 1 ]
+  [ "$(cellof 100 テスト実行秒)" = 31 ]
+  [ "$(cellof 100 出力tok)" = 20 ]
+  [ "$(cellof 100 消費/spec-review)" = 500 ]
+  [ "$(cellof 100 秒/spec-review)" = 1000 ]
+  [ "$(cellof 100 消費/合計)" = 1000 ]
+  [ "$(cellof 100 消費/decider)" = NOCOL ]
+}
+
+@test "phase-breakdown collect: rows are sorted by total, missing columns are 0, and totals go to stdout" {
+  local n P
+  for n in 100:1000000 200:3200000 300:2000000; do
+    P="$BATS_TEST_TMPDIR/projects/-x-claude-harness-issue-${n%:*}"; mkdir -p "$P"
+    line "$P/s${n%:*}.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg "m${n%:*}" "$(usage "${n#*:}" 0 0 0)")"
+  done
+  # 本体に 2 行目があっても、本体の稼働秒は数えない（量は 0）
+  line "$P/s300.jsonl" assistant 2026-12-01T00:01:00Z "$(amsg z "$(usage 0 0 0 0)")"
+  # 工程の印が無い worker は issue 100 だけに置く。本体だけの並びと合計の並びが変わる量にする
+  mkdir -p "$PROJ/s100/subagents"
+  echo '{"agentType":"dev-workflow:worker"}' > "$PROJ/s100/subagents/agent-w.meta.json"
+  line "$PROJ/s100/subagents/agent-w.jsonl" user 2026-12-01T01:00:00Z "$(utext '印なし')"
+  line "$PROJ/s100/subagents/agent-w.jsonl" assistant 2026-12-01T01:00:10Z "$(amsg w "$(usage 2500000 0 0 0)")"
+  run --separate-stderr collect
+  [ "$status" -eq 0 ]
+  [ "$output" = "issue 数 3 合計 8.7 M 1 件の中央値 3.2 M" ]
+  [ "$(tail -n +2 "$OUT" | cut -d, -f1 | tr '\n' ' ')" = "100 200 300 " ]
+  [ "$(cellof 100 消費/worker/-)" = 2500000 ]
+  [ "$(cellof 100 秒/worker/-)" = 10 ]
+  [ "$(cellof 200 秒/worker/-)" = 0 ]
+  [ "$(cellof 200 消費/worker/-)" = 0 ]
+  [ "$(cellof 200 秒/main)" = NOCOL ]
+}
+
+@test "phase-breakdown collect: reads CLAUDE_CONFIG_DIR projects and COST_LEDGER_PATH by default" {
+  local envledger="$BATS_TEST_TMPDIR/env-ledger.jsonl"
+  export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR" COST_LEDGER_PATH="$envledger"
+  line "$PROJ/sessE.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg e1 "$(usage)")"
+  echo '{"session_id":"sessE","issues":[300]}' > "$envledger"
+  run pb collect 2026-11-01 "$OUT"
+  [ "$status" -eq 0 ]
+  [ "$(cellof 300 消費/main)" = 500 ]
 }
 
 # --- compare ---
@@ -228,4 +327,26 @@ mkcsv() {  # $1=ファイル $2...=issue:値 の並び（列は 消費/合計 �
   run pb compare --before "$OUT" --after "$OUT"
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -qxF "$(printf '消費/合計\t3000\t3000\t0\t0.0%%')"
+}
+
+# 基準値 CSV（issue #1980 のコメント）の見出しと 3 行
+baseline_csv() {
+  cat > "$1" <<'CSV'
+issue,開始,終了,テスト実行回数,テスト実行秒,出力tok,消費/claude-code-guide,消費/decider,消費/gate-runner,消費/general-purpose,消費/main,消費/openspecに触れた応答,消費/reviewer,消費/spec-review,消費/web-fetch,消費/worker/-,消費/worker/finish,消費/worker/implement,消費/worker/spec,消費/テスト実行の応答,消費/合計,秒/claude-code-guide,秒/decider,秒/gate-runner,秒/general-purpose,秒/reviewer,秒/spec-review,秒/web-fetch,秒/worker/-,秒/worker/finish,秒/worker/implement,秒/worker/spec
+1917,2026-12-01 20:07,2026-12-05 12:07,56,1365,1305444,0,49418,3655778,0,48381172,4459641,774501,191190,0,0,628808,500151,114999,1215958,54296017,0,8,3110,0,507,60,0,0,1468,608,147
+1685,2026-11-19 07:06,2026-11-20 17:36,200,1875,1150042,0,0,1878887,0,8534808,4123661,14011430,0,0,315716,0,539978,0,3454843,25280820,0,0,748,0,8337,0,0,1196,0,1031,0
+1687,2026-11-18 20:28,2026-11-19 10:12,167,1671,1001632,0,143270,947542,0,7042052,2948958,11370070,0,0,0,0,2876190,0,2528431,22379123,0,61,409,0,7467,0,0,0,0,3751,0
+CSV
+}
+
+@test "phase-breakdown compare: reads the baseline CSV header and rows" {
+  baseline_csv "$BATS_TEST_TMPDIR/base.csv"
+  run pb compare --before "$BATS_TEST_TMPDIR/base.csv" --after "$BATS_TEST_TMPDIR/base.csv" --after-issues 1687
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"前: 3 件 / 後: 1 件"* ]]
+  printf '%s\n' "$output" | grep -qxF "$(printf '消費/合計\t25280820\t22379123\t-2901697\t-11.5%%')"
+  printf '%s\n' "$output" | grep -qxF "$(printf '消費/main\t8534808\t7042052\t-1492756\t-17.5%%')"
+  printf '%s\n' "$output" | grep -qxF "$(printf '秒/gate-runner\t748\t409\t-339\t-45.3%%')"
+  # 件数の行と見出し行のほかに、数値の 29 列ぶんが出る（issue・開始・終了は比べない）
+  [ "${#lines[@]}" -eq 31 ]
 }
