@@ -432,3 +432,11 @@ CHECK
   [ "$status" -eq 1 ]
   grep -q '受け入れ条件付きの issue にして（issueify）主に返す' "$spec"
 }
+
+# 「あと少し」を乗り換えない理由にしない決まりが、注入される節に残る（#2105）
+@test "injection: the tripwire section forbids finishing instead of switching because it is almost done" {
+  run env CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" "$SCRIPT"
+  [ "$status" -eq 0 ]
+  python3 -c "import json,sys;print(json.loads(sys.argv[1])['hookSpecificOutput']['additionalContext'])" "$output" \
+    | grep -qF '「あと少しで終わるから」を乗り換えない理由にしない'
+}
