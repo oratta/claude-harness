@@ -341,6 +341,23 @@ PY
   [[ "$output" == *"old.md ← ${I1}"* ]] || return 1
 }
 
+@test "patches: cached and uncached URLs mixed — the cached one is reported and only the uncached one is looked up" {
+  add_mem known.md "name: k\nmetadata:\n  patches: ${I1}"
+  add_mem fresh.md "name: f\nmetadata:\n  patches: ${I2}"
+  printf '%s\t%s\t%s\t%s\n' "$I1" "$TODAY" CLOSED COMPLETED > "$CACHE"
+  respond "$I2" "CLOSED COMPLETED"
+  run_check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"known.md ← ${I1}"* ]] || return 1
+  [[ "$output" != *"fresh.md"* ]] || return 1
+  wait_bg
+  [ "$(gh_calls)" -eq 1 ]
+  grep -qF "issue view ${I2}" "${WORK}/gh.log"
+  run_check
+  [[ "$output" == *"known.md ← ${I1}"* ]] || return 1
+  [[ "$output" == *"fresh.md ← ${I2}"* ]] || return 1
+}
+
 @test "patches: the background check keeps cache lines of URLs it did not look up" {
   add_mem a.md "name: a\nmetadata:\n  patches: ${I1}"
   printf '%s\t%s\t%s\t%s\n' "$I3" "$TODAY" CLOSED COMPLETED > "$CACHE"

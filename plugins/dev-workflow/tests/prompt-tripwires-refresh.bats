@@ -19,6 +19,9 @@ setup() {
   SCRIPT="${PLUGIN_DIR}/scripts/prompt-tripwires-refresh.sh"
 
   BASE="$(mktemp -d)"
+  # memory-tripwire.sh が開発者のメモリを読んで本物の gh を呼び、実ホームに控えを書かないように向け先を替える（#1661）
+  export DEV_WORKFLOW_MEMORY_DIR="${BASE}/no-memory"
+  export DEV_WORKFLOW_MEMORY_PATCHES_CACHE="${BASE}/patches-cache.tsv"
   STATE_DIR="$BASE/state"
   use_root "aaaaaaaaaaaa"
 }

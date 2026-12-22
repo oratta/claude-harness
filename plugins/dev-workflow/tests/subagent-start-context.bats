@@ -14,6 +14,9 @@ setup() {
   SCRIPT="${PLUGIN_DIR}/scripts/subagent-start-context.sh"
   TRIPWIRES="${PLUGIN_DIR}/scripts/session-tripwires.sh"
   TMPD="$(mktemp -d)"
+  # memory-tripwire.sh が開発者のメモリを読んで本物の gh を呼び、実ホームに控えを書かないように向け先を替える（#1661）
+  export DEV_WORKFLOW_MEMORY_DIR="${TMPD}/no-memory"
+  export DEV_WORKFLOW_MEMORY_PATCHES_CACHE="${TMPD}/patches-cache.tsv"
   # 実環境の ~/.claude と実 API を読まない（tripwire-hook.bats の setup と同じ隔離）
   export CLAUDE_ACCOUNTS_FILE="${TMPD}/accounts.json"
   export USAGE_SESSIONS_DIR="${TMPD}/.usage-sessions"
