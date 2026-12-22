@@ -17,6 +17,7 @@
   - [dev-workflow の実績の記録と集計](dev-workflow-develop-record.md)
   - [dev-workflow の idle compaction の観測収集](dev-workflow-idle-compaction-observation.md)
   - [dev-workflow の破壊的 git 操作の hook が、ジョブに渡したリポジトリへの操作を通すこと](dev-workflow-git-destructive-guard.md)
+  - [dev-workflow のエピックの子のメインの git ガード](dev-workflow-git-guard-epic-child.md)
   - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow のエピックの禁止の一覧](dev-workflow-epic-denylist.md)

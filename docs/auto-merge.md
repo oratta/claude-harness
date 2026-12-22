@@ -316,10 +316,12 @@ PAT なしでも判定ログだけ出せる:
 
 ## ci.yml を変えるときの注意（最も踏みやすい落とし穴）
 
-GitHub Free の private リポジトリでは branch protection が使えないため、
-CI green の判定は**チェック名の完全一致**で auto-merge が自前検証している。
+main には branch protection が入っていて、PR を通さない push と、必須チェックの要件を満たさないマージを
+GitHub 側が管理者にも拒否する。auto-merge もそれとは別に必須チェックを検証していて、条件は GitHub より厳しい。
+GitHub は結果が skipped・neutral でも満たしたものとして扱うが、auto-merge は**チェック名が完全に一致し、
+最新の結果が `success`** のときだけ通す。
 
-必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
+auto-merge が見る必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
 いまは `shellcheck` と `bats suites` の 2 つ。auto-merge が見るのはこの 2 つのチェックだけなので、
 ci.yml のジョブは次のどちらかでなければならない。
 
@@ -328,11 +330,15 @@ ci.yml のジョブは次のどちらかでなければならない。
 | 必須チェックのジョブ | `name:` が `REQUIRED_CHECKS` の名前と完全に一致する。1 つの名前を名乗るジョブはちょうど 1 つ | `lint`（`name: shellcheck`）、`test-result`（`name: bats suites`） |
 | 必須チェックが待つジョブ | ジョブ ID が、必須チェックのジョブの `needs:` に直接挙がっている | `test`（bats を 4 組に分けた matrix のジョブ。`test-result` が `needs: [test]` で待つ） |
 
-- 必須チェックのジョブの `name:` を変えるときは `REQUIRED_CHECKS` も直す。一致しないと「green にならない」
-  ＝マージされない側（fail-closed）に倒れるので危険はないが、原因不明の停滞に見える
-- ジョブを足すときは、`REQUIRED_CHECKS` に名前を入れるか、必須チェックのジョブの `needs:` に直接入れる。
-  どちらにも入れないと、そのジョブが落ちてもマージされる。別のジョブを経由した依存（足したジョブを
-  `test` が待ち、`test` を `test-result` が待つ、など）は「待っている」と見なさない
+- 必須チェックの一覧は、`REQUIRED_CHECKS` と main の branch protection（GitHub の設定。変えるには主の承認が要る）の
+  2 か所にある。必須チェックのジョブの `name:` を変えるときも、必須チェックを足すときも、両方をそろえる。
+  どちらがずれたかで、止まる箇所が違う
+  - `REQUIRED_CHECKS` のずれ: auto-merge の判定が止まる。`ci.yml` との食い違いは CI の検査も落とす
+  - branch protection に古い名前が残る: GitHub が人のマージも auto-merge のマージも拒否する。CI の検査では分からない
+  - branch protection に足し忘れる: そのチェックが落ちていても、GitHub は人のマージを止めない
+- ジョブを足すときは、必須チェックにする（上の 2 か所に名前を入れる）か、必須チェックのジョブの `needs:` に
+  直接入れる（一覧は変えない）。どちらもしないと、そのジョブが落ちてもマージされる。
+  別のジョブを経由した依存（足したジョブを `test` が待ち、`test` を `test-result` が待つ、など）は「待っている」と見なさない
 - bats のジョブは `scripts/test.sh` の `TEST_SHARD=k/N` で全スイートを分けて同時に走らせている。
   分けたジョブは必須チェックに入れず、`bats suites` のジョブが `if: always()` で必ず走って
   `needs.*.result` の全部が `success` のときだけ成功する。この判定をジョブ ID を 1 つずつ書く形に
@@ -356,7 +362,10 @@ ci.yml のジョブは次のどちらかでなければならない。
 5. 合格後に新しいコミットを push していないか（ログに「対象 HEAD: … を含むコメントが無い」と
    出る）。判定は PR コメントの「対象 HEAD: <40桁フル SHA>」と現在の HEAD の一致を要求する。
    止まっていたら pr-review-gate を最初からやり直し、新しい HEAD で宣言・証拠を出し直す
-6. CI が green か。green に見えるのに通らないなら `REQUIRED_CHECKS` とジョブ名のズレを疑う
+6. CI が green か。green に見えるのに通らないなら、必須チェックの一覧とジョブ名のズレを疑う。
+   ログが「必須チェックが green でない: <名前>」なら `REQUIRED_CHECKS` の側（最新の結果が skipped・neutral の
+   ときも同じログになる）。判定を通ったあと「マージに失敗」と出て、`gh の応答:` の行が必須チェックを理由に
+   挙げていれば、main の branch protection の側
 7. `AUTOMERGE_PAT` の期限切れ・権限剥奪。**「未設定」とは出ない**（未設定チェックは
    secret が空のときだけ効き、期限切れの PAT は「設定済み」として素通りする）。
    出るのは `PR #N のマージが認証・認可で失敗（HTTP 401）。secrets.AUTOMERGE_PAT が

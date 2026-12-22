@@ -235,6 +235,30 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   grep -qF '`!` で実行してほしい' <<<"$h"
 }
 
+@test "hook-stopped (#2263): owner-only stays denied without a permit; the child re-runs once only on the parent's --epic-child-main reply" {
+  # 許可の無い hook の拒否（owner-only）は、どちらのプリセットの子のコピーでも禁止のまま
+  for p in default delegate; do
+    EPIC_DENYLIST_FILE="$PLUGIN_DIR/scripts/denylist-presets/$p.txt" run bash "$PLUGIN_DIR/scripts/epic-denylist.sh" check owner-only
+    [ "$status" -eq 1 ] || { echo "owner-only allowed in $p"; return 1; }
+  done
+  # 子: 通常は打ち直さず親に返し、例外は親の --epic-child-main の返事の 1 回だけ
+  c="$(grep -F -- '- **禁止の一覧で確かめる**' "$CHILD")"
+  grep -qF 'hook に止められた操作（破壊的な git 操作など）は一覧によらず、打ち直さず' <<<"$c"
+  grep -qF '例外は親の返事が `--epic-child-main` で許可を書いたと言うときだけ' <<<"$c"
+  grep -qF '1 文字も変えずに同じコマンドを 1 回だけ打ち直す（また拒否されたら打ち直さず親に返す）' <<<"$c"
+  d="$(grep -F -- '- **hook に止められた操作**' "$DELEG")"
+  grep -qF '`owner-only` に読む。子は打ち直さず' <<<"$d"
+  grep -qF '行き先が scratchpad の中だけで親が `--epic-child-main` で許可を書いたと返したとき' <<<"$d"
+  grep -qF '1 回だけ打ち直す' <<<"$d"
+  h="$(grep -F -- '- **hook に止められた操作**' "$STOP")"
+  grep -qF '行き先が scratchpad の中だけなら上の **git ガードに止められた子** で許可を書ける' <<<"$h"
+  # 親が送る返事は、子が例外と読む語（--epic-child-main）を含む
+  grep -F "reply --as parent" "$REF/epic-git-guard-stop.md" | grep -qF "'--epic-child-main で許可を書いた。同じコマンドをそのまま 1 回だけ打ち直す'"
+  r="$(grep -F 'サブエージェントから呼ばれたとき' "$PLUGIN_DIR/../../rules/destructive-git-guard.md")"
+  grep -qF '承認されても主が自分で実行する' <<<"$r"
+  grep -qF '例外はエピックの子で、親が `--epic-child-main` で許可を書いたと返したときだけ同じコマンドを 1 回打ち直す' <<<"$r"
+}
+
 @test "pass criteria: decided-with-owner section may ground a decision" {
   p="$(grep -F '**エピックの `## 主と決めたこと`**' "$PASS")"
   [ -n "$p" ]

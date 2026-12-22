@@ -1,5 +1,5 @@
 #!/bin/sh
-# PR files API のパス順を標準入力に渡す:
+# PR files API が返す順を標準入力に渡す:
 # gh api repos/$R/pulls/$N/files --paginate --jq '.[] | "\(.additions + .deletions)\t\(.filename)"' | review-partitions.sh
 set -eu
 
