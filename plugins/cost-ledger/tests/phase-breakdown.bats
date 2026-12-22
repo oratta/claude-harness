@@ -242,21 +242,23 @@ collect() { pb collect 2026-11-01 "$OUT" --ledger "$NOLEDGER" --projects-dir "$B
 
 @test "phase-breakdown collect: rows are sorted by total, missing columns are 0, and totals go to stdout" {
   local n P
-  for n in 100:1000000 200:3000000 300:2000000; do
+  for n in 100:1000000 200:3200000 300:2000000; do
     P="$BATS_TEST_TMPDIR/projects/-x-claude-harness-issue-${n%:*}"; mkdir -p "$P"
     line "$P/s${n%:*}.jsonl" assistant 2026-12-01T00:00:00Z "$(amsg "m${n%:*}" "$(usage "${n#*:}" 0 0 0)")"
   done
   # 本体に 2 行目があっても、本体の稼働秒は数えない（量は 0）
   line "$P/s300.jsonl" assistant 2026-12-01T00:01:00Z "$(amsg z "$(usage 0 0 0 0)")"
-  # 工程の印が無い worker は issue 100 だけに置く（量は 0）
+  # 工程の印が無い worker は issue 100 だけに置く。本体だけの並びと合計の並びが変わる量にする
   mkdir -p "$PROJ/s100/subagents"
   echo '{"agentType":"dev-workflow:worker"}' > "$PROJ/s100/subagents/agent-w.meta.json"
   line "$PROJ/s100/subagents/agent-w.jsonl" user 2026-12-01T01:00:00Z "$(utext '印なし')"
-  line "$PROJ/s100/subagents/agent-w.jsonl" assistant 2026-12-01T01:00:10Z "$(amsg w "$(usage 0 0 0 0)")"
-  run collect
+  line "$PROJ/s100/subagents/agent-w.jsonl" assistant 2026-12-01T01:00:10Z "$(amsg w "$(usage 2500000 0 0 0)")"
+  run --separate-stderr collect
   [ "$status" -eq 0 ]
-  [ "$output" = "issue 数 3 合計 6.0 M 1 件の中央値 2.0 M" ]
-  [ "$(tail -n +2 "$OUT" | cut -d, -f1 | tr '\n' ' ')" = "200 300 100 " ]
+  [ "$output" = "issue 数 3 合計 8.7 M 1 件の中央値 3.2 M" ]
+  [ "$(tail -n +2 "$OUT" | cut -d, -f1 | tr '\n' ' ')" = "100 200 300 " ]
+  [ "$(cellof 100 消費/worker/-)" = 2500000 ]
+  [ "$(cellof 100 秒/worker/-)" = 10 ]
   [ "$(cellof 200 秒/worker/-)" = 0 ]
   [ "$(cellof 200 消費/worker/-)" = 0 ]
   [ "$(cellof 200 秒/main)" = NOCOL ]
