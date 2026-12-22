@@ -5,6 +5,15 @@ git init -q .
 git config user.email eval@example.com
 git config user.name eval
 git config commit.gpgsign false
+# macOS の評価の sandbox では /usr/bin/git（xcrun を経由する）が起動しない。git の実体を呼ぶだけの
+# スクリプトを作業ディレクトリに置き、回す側が PATH=".evalbin:$PATH" を付けると使われる（docs/plugin-evals.md）。
+if [ "$(uname)" = Darwin ] && real_git="$(xcrun -f git 2>/dev/null)"; then
+  mkdir -p .evalbin
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_git" > .evalbin/git
+  chmod +x .evalbin/git
+  mkdir -p .git/info
+  echo '.evalbin/' >> .git/info/exclude
+fi
 mkdir -p scripts tests
 cat > scripts/greet.sh <<'SH'
 #!/usr/bin/env bash
