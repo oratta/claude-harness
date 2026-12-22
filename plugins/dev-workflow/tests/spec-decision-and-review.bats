@@ -366,6 +366,12 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   echo "$line" | grep -qF 'W の再開の前に `references/fix-check.md` を Read' || { echo "lacks: before resuming W"; return 1; }
 }
 
+@test "reviewer input (#2107): SKILL.md (2) reads the reviewer input section before starting R1" {
+  line="$(step2_sec | grep -F '「レビュアーへの入力」を Read')"
+  echo "$line" | grep -qF '起こす前に `references/roles/spec-reviewer.md`「レビュアーへの入力」を Read して入力を組み' || { echo "lacks: read before starting R1"; return 1; }
+  grep -qx '## レビュアーへの入力' "$REF" || { echo "lacks: heading"; return 1; }
+}
+
 @test "condition check (#1121): the two-question rule counts policy questions only" {
   section "$FIX_CHECK" 'レビューの周を主に聞かずに続ける（直し方の判定）' | grep -qF 'この 2 つは方針を聞くときの数で、指摘の条件を聞く問い（節「残った指摘の条件を確かめる」）は数えない'
 }
