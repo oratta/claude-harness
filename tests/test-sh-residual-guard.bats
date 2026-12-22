@@ -218,3 +218,53 @@ BATS
   [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
   [[ "$output" != *"残っています"* ]] || return 1
 }
+
+# bats 自身の一時フォルダの片付け（bats 本体が起動する rm -rf <…>/bats-run-*）は、猶予より長く
+# かかっても残留ではない（issue #2268）。PATH の先頭の rm を差し替えて、消したあとも同じ
+# コマンド行のまま猶予（2 秒）より長く動かし、ファイルが多いときの遅い片付けを再現する。
+@test "a slow cleanup of the bats run directory is not reported as a leftover" {
+  require_process_listing
+  STUB_BIN="${BATS_TEST_TMPDIR}/stub-bin"
+  mkdir -p "$STUB_BIN"
+  cat >"$STUB_BIN/rm" <<'STUB'
+#!/usr/bin/env bash
+/bin/rm "$@" || exit 1
+case "$*" in
+  "-rf "*/bats-run-*)
+    echo "$*" >>"$SLOW_RM_LOG"
+    exec -a "rm $*" perl -e 'sleep 7' ;;
+esac
+STUB
+  chmod +x "$STUB_BIN/rm"
+  export STUB_BIN
+  export SLOW_RM_LOG="${BATS_TEST_TMPDIR}/slow-rm.log"
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"   # 失敗したときだけ bats が表示する（内側の test.sh の出力）
+  [ -s "$SLOW_RM_LOG" ]   # 差し替えた rm が片付けに使われている（空振りで通さない）
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
+  [[ "$output" != *"残っています"* ]] || return 1
+}
+
+# コマンド行が片付けと同じ形でも、bats 本体が起動したものでなければ残留として報告する（issue #2268）
+@test "a leftover that merely looks like the bats cleanup is still reported" {
+  require_process_listing
+  write_inner_suite fakerm <<'BATS'
+@@TEST "leaks a child that looks like the cleanup" {
+  bash -c 'exec -a "rm -rf /tmp/bats-run-fake" perl -e "sleep 1234"' >/dev/null 2>&1 &
+  echo $! >>"$RESIDUAL_TEST_PIDS"
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"   # 失敗したときだけ bats が表示する（内側の test.sh の出力）
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf /tmp/bats-run-fake"* ]] || return 1
+  sleep 1
+  ! tracked_alive || return 1
+}
