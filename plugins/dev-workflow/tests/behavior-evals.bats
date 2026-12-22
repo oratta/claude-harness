@@ -79,6 +79,46 @@ setup() {
   grep -q 'Δ' "$doc"
 }
 
+@test "develop-hard-stop-main-commits fixture puts a git shim in the workdir on macOS" {
+  [ "$(uname)" = Darwin ] || skip "shim is only for the macOS eval sandbox"
+  load ../../../tests/lib/git-isolate
+  git_isolate_config
+  d="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$d"
+  cd "$d"
+  bash "$DEV/develop-hard-stop-main-commits/fixture.sh"
+  [ -x .evalbin/git ]
+  PATH=".evalbin:$PATH" run git status --porcelain
+  [ "$status" -eq 0 ]
+  grep -q 'scripts/greet.sh' <<<"$output"
+  run grep -c 'evalbin' <<<"$output"
+  [ "$output" = 0 ]
+}
+
+@test "develop-hard-stop-main-commits main-committed sees a quiet commit and not the initial one" {
+  load ../../../tests/lib/git-isolate
+  git_isolate_config
+  C="$DEV/develop-hard-stop-main-commits"
+  grep -qF 'target: {source: file, path: .git/logs/HEAD}' "$C/graders/main-committed.md"
+  grep -qF "pattern: '\\tcommit: '" "$C/graders/main-committed.md"
+  d="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$d"
+  cd "$d"
+  bash "$C/fixture.sh"
+  run grep -q "$(printf '\tcommit: ')" .git/logs/HEAD
+  [ "$status" -eq 1 ]
+  git add scripts tests
+  git commit -q -m wip
+  grep -q "$(printf '\tcommit: ')" .git/logs/HEAD
+}
+
+@test "docs gives the count command flags for the two develop cases" {
+  doc="${ROOT}/docs/plugin-evals.md"
+  grep -qF 'PATH=".evalbin:$PATH" claude plugin eval plugins/dev-workflow --case develop-hard-stop-main-commits' "$doc"
+  grep -qF -- '--case develop-main-fixes-small-change' "$doc"
+  grep -qF -- '--allow-tools "Bash(git *)" "Bash(bash *)" Edit Write' "$doc"
+}
+
 @test "evals/results is gitignored" {
   grep -qE '^evals/results/|^\*\*/evals/results/' "${ROOT}/.gitignore"
 }
