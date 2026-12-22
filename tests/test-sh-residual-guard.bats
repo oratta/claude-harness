@@ -268,3 +268,79 @@ BATS
   sleep 1
   ! tracked_alive || return 1
 }
+
+# テストが裏で起動した別の bats の片付けは、test.sh が起動した bats のものではないので残留（issue #2268）
+@test "the cleanup of another bats left behind by a test is still reported" {
+  require_process_listing
+  STUB_BIN="${BATS_TEST_TMPDIR}/stub-bin"
+  mkdir -p "$STUB_BIN"
+  # 裏の bats の片付けだけを猶予より長くする（印は裏の bats にだけ渡す）
+  cat >"$STUB_BIN/rm" <<'STUB'
+#!/usr/bin/env bash
+/bin/rm "$@" || exit 1
+case "${NESTED_BATS:-}:$*" in
+  "1:-rf "*/bats-run-*)
+    echo $$ >>"$RESIDUAL_TEST_PIDS"
+    exec -a "rm $*" perl -e 'sleep 60' ;;
+esac
+STUB
+  chmod +x "$STUB_BIN/rm"
+  export STUB_BIN
+  export NESTED_SUITE="${BATS_TEST_TMPDIR}/nested.bats"
+  printf '%s\n' '@@TEST "nested" { true; }' | sed 's/^@@TEST /@test /' >"$NESTED_SUITE"
+  write_inner_suite nested <<'BATS'
+@@TEST "leaves another bats running" {
+  (
+    PATH=$BATS_SAVED_PATH
+    for v in $(compgen -e | grep '^BATS_'); do unset "$v"; done
+    NESTED_BATS=1 exec bats "$NESTED_SUITE"
+  ) >/dev/null 2>&1 &
+  echo $! >>"$RESIDUAL_TEST_PIDS"
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"   # 失敗したときだけ bats が表示する（内側の test.sh の出力）
+  [ "$(wc -l <"$RESIDUAL_TEST_PIDS")" -eq 2 ]   # 裏の bats が片付けまで進んでいる（空振りで通さない）
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"握ったまま残っています"* ]] || return 1
+  [[ "$output" == *"rm -rf "*"/bats-run-"* ]] || return 1
+  sleep 1
+  ! tracked_alive || return 1
+}
+
+# 片付けの rm が終わってから bats が終了するまでの間に検査が回っても、残留にしない（issue #2268）。
+# 差し替えた rm が、終わる直前に bats 本体を 4 秒止めてその間を広げる（再開役は別のグループに移す）。
+@test "a gap between the end of the cleanup and the exit of bats is not a leftover" {
+  require_process_listing
+  STUB_BIN="${BATS_TEST_TMPDIR}/stub-bin"
+  mkdir -p "$STUB_BIN"
+  cat >"$STUB_BIN/rm" <<'STUB'
+#!/usr/bin/env bash
+/bin/rm "$@" || exit 1
+case "$*" in
+  "-rf "*/bats-run-*)
+    echo "$*" >>"$SLOW_RM_LOG"
+    exec -a "rm $*" perl -e '
+      sleep 6;
+      my $bats = getppid;
+      pipe(my $r, my $w);
+      if (!fork) { setpgrp(0, 0); close $r; close $w; sleep 4; kill "CONT", $bats; exit }
+      close $w; <$r>;
+      kill "STOP", $bats' ;;
+esac
+STUB
+  chmod +x "$STUB_BIN/rm"
+  export STUB_BIN
+  export SLOW_RM_LOG="${BATS_TEST_TMPDIR}/slow-rm.log"
+  write_inner_suite passing <<'BATS'
+@@TEST "passes" {
+  true
+}
+BATS
+  run run_test_sh_isolated
+  echo "$output"   # 失敗したときだけ bats が表示する（内側の test.sh の出力）
+  [ -s "$SLOW_RM_LOG" ]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
+  [[ "$output" != *"残っています"* ]] || return 1
+}

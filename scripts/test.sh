@@ -259,18 +259,18 @@ process_listing_works() {
 
 # bats 本体が終了時に自分の一時フォルダを消している rm か（issue #2268）。
 # テストの写しが多いと片付けだけで猶予を超えるが、残留ではない。テストが起動した同じ形の
-# コマンドと取り違えないよう、親が bats 本体であることまで見る。
-is_bats_cleanup() { # <pid> <command>
-  case "$2" in "rm -rf "*/bats-run-*) ;; *) return 1 ;; esac
-  pp=$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')
-  is_bats_command "$(ps -ww -o command= -p "$pp" 2>/dev/null)" && [ "$name" = bats ]
+# コマンドや別の bats の片付けと取り違えないよう、親が test.sh の起動した bats 本体
+# （グループの先頭なので pid = pgid）であることまで見る。
+is_bats_cleanup() { # <pgid> <pid> <command>
+  case "$3" in "rm -rf "*/bats-run-*) ;; *) return 1 ;; esac
+  [ "$(ps -o ppid= -p "$2" 2>/dev/null | tr -d ' ')" = "$1" ]
 }
 
 # グループ内で bats の片付けが動いているか。bats 本体がここに来るのは出力パイプが閉じた
 # あとなので、動いていれば fd 3 を握った残留は無く、終わるのを待てばよい。
 bats_cleanup_running() { # <pgid>
   for p in $(pgrep -g "$1" 2>/dev/null); do
-    is_bats_cleanup "$p" "$(ps -ww -o command= -p "$p" 2>/dev/null)" && return 0
+    is_bats_cleanup "$1" "$p" "$(ps -ww -o command= -p "$p" 2>/dev/null)" && return 0
   done
   return 1
 }
@@ -281,7 +281,7 @@ residual_pids() { # <pgid>
     cmd=$(ps -ww -o command= -p "$p" 2>/dev/null)
     [ -n "$cmd" ] || continue
     is_bats_command "$cmd" && continue
-    is_bats_cleanup "$p" "$cmd" && continue
+    is_bats_cleanup "$1" "$p" "$cmd" && continue
     if [ "$cmd" = cat ]; then
       # bats-format-* の子 cat は bats 自身の一部
       # （テストが起動した cat は親が bats-exec-test なので残留として扱う）
@@ -368,7 +368,8 @@ run_bats_guarded() {
     now=$(date +%s)
     [ -n "$suite_gone_since" ] || suite_gone_since=$now
     if [ $((now - suite_gone_since)) -ge "$RESIDUAL_GRACE" ]; then
-      bats_cleanup_running "$pgid" && continue
+      # 片付けに入った bats はあとは終わるだけなので、監視をやめて下の wait で待つ
+      bats_cleanup_running "$pgid" && break
       # 上の判定の間に bats が終わっていれば残留ではない
       [ ! -s "$status_file" ] || break
       hang=1
