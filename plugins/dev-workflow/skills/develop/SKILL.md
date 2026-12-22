@@ -106,7 +106,7 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
       「しない」なら (3) へ。「する」なら本体は事前分類に当たれば R1 を起こし、外れれば `仕様レビュー: 省略`・`理由:` を出して (3) へ
       （正本: `references/spec-decision.md`・`references/pre-classification.md`）
 (2) R1 を spawn（既定 opus。マージ条件・層間契約・課金/法務に触れれば `--pre-class` を渡し、返った `role: decider` で起こす）
-      references/roles/spec-reviewer.md に従い仕様レビュー → 結果を記録先にコメント（decider の R1 は本体が代理投稿）
+      起こす前に `references/roles/spec-reviewer.md`「レビュアーへの入力」を Read して入力を組み、同ファイルに従い仕様レビュー → 結果を記録先にコメント（decider の R1 は本体が代理投稿）
       依頼文には記録先（エピックの子ならエピック）の本文の節 `## 条件の答え` の行を入れる
       REQUEST_CHANGES → W を `段: spec` で再開して仕様シナリオを投稿し直させ → R1 に差分再レビュー
       `条件の問い:`・`後で成り立つ:` は周によらず、BLOCKER は 2 周目以降に残ったら、W の再開の前に `references/fix-check.md` を Read して続けるかを決める
