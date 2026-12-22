@@ -4,7 +4,7 @@
 setup() {
   REF="$BATS_TEST_DIRNAME/../skills/develop/references"
   RECORD="$(grep -F '親が起動してよいのは、回し始めに挙がっていた子と主が起動を承認した子だけ' "$REF/epic.md")"
-  CHECK="$(grep -F '**足された子の記録との照合**' "$REF/epic-loop.md")"
+  CHECK="$(awk '/^\*\*足された子の記録との照合\*\*/{reading=1; print; next} reading && /^\*\*/{exit} reading' "$REF/epic-loop.md")"
 }
 
 has_all() {
@@ -23,17 +23,17 @@ has_all() {
 }
 
 @test "epic-loop.md checks the record and the approval on resume and before launch" {
-  has_all "$CHECK" '再開時と、`launch` のたび' 'サブエージェント方式で W を起こす前' \
+  has_all "$CHECK" '再開時・各 `launch`・W の起動前に' \
     '`起動待ち（主の判断待ち）: #<N>`' '`起動の承認: #<N>`' '`親の判断: 子 #<N> を起動した`' \
-    'OWNER' 'MEMBER' 'COLLABORATOR' '`launch` に渡さず'
+    'OWNER' 'MEMBER' 'COLLABORATOR' '`launch`・W の起動を保留する'
 }
 
 @test "epic-loop.md finds children the parent did not create and asks the owner" {
-  has_all "$CHECK" 'sub_issues' 'ゲート役が作った子' '本文の子の一覧に無い' '`合流: 新しい子 #<N>`' '行を残して主に聞く'
+  has_all "$CHECK" 'sub_issues' 'ゲート役が作った子' '本文の子の一覧に無い' '`合流: 新しい子 #<N>`' '`起動待ち` を記録して主に聞く'
 }
 
 @test "epic-loop.md does not stop launched or initial children" {
-  has_all "$CHECK" '起動済みの子と、回し始めに挙がっていた子は止めない'
+  has_all "$CHECK" '起動済み・開始時の子は止めない'
 }
 
 @test "epic-multirepo.md qualifies the waiting and approval lines with the child repository" {

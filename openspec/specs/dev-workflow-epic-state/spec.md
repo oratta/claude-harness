@@ -1429,7 +1429,7 @@ Codex 本体向けの手順は `nested` の子が各通常ターンの冒頭で�
 
 ### Requirement: 子は作業報告の直前の明示行だけを作業待ちとして保存する
 
-判定の守備範囲は同 change の「作業待ちの記録の入力検査に共通の守備範囲」に従う。
+判定の守備範囲は同 change の「作業待ちの記録の入力検査に共通の守備範囲」に従わなければならない（MUST）。
 
 対象の子の Stop は、引用・コード外の最終状態行の直前にある `作業待ち: <wait-id> <started-at>` だけを作業待ちとして保存しなければならない（MUST）。wait-id は `[A-Za-z0-9][A-Za-z0-9._:-]*`、started-at は有効な UTC `YYYY-MM-DDTHH:MM:SSZ` とする（MUST）。状態が作業報告で dependency_wait が欠落/false の場合だけ `turn_state.background_wait={id,started_at}` を状態と同じ排他更新で保存する（MUST）。不正な直前行や依存待ちとの併存は Stop を拒否して修正を求める（MUST）。
 
@@ -1447,7 +1447,7 @@ Codex 本体向けの手順は `nested` の子が各通常ターンの冒頭で�
 
 ### Requirement: 作業待ち情報は同じターンの任意拡張として有効性を判定する
 
-判定の守備範囲は同 change の「作業待ちの記録の入力検査に共通の守備範囲」に従う。
+判定の守備範囲は同 change の「作業待ちの記録の入力検査に共通の守備範囲」に従わなければならない（MUST）。
 
 background_wait は任意のオブジェクトとし、存在するときは正しい id/started_at、作業報告、dependency_wait 欠落/false、入力と一致する整数 generation と session_id を要求する（MUST）。子フックと作業待ち送信判定は型強制変換せず無効な組を拒否しなければならない（MUST）。親の基本記録検査は拡張せず、項目の無い旧記録も読み続ける（MUST）。新しい通常入力の turn_state=null、marker の無い通常終了、返事待ち・完了で古い作業待ちを残してはならない（MUST NOT）。
 
