@@ -235,3 +235,13 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
     printf '%s' "$g" | grep -qF "$k" || { echo "missing: $k"; return 1; }
   done
 }
+
+@test "resume (#1538): step 1 posts the develop start comment with the launching account before any role" {
+  line="$(handover_section | grep -E '^1\. 記録先の最新の引き継ぎ')"
+  printf '%s' "$line" | grep -qF 'どの役割も起こす前'
+  printf '%s' "$line" | grep -qF '`develop 開始（引き継ぎから再開）`'
+  printf '%s' "$line" | grep -qF '`[消費記録 アカウント=claude:<登録名>]`'
+  printf '%s' "$line" | grep -qF '`アカウント=` のキーを省く'
+  printf '%s' "$line" | grep -qF '投稿できなければ役割を起こさず'
+  grep -qF '`develop 開始（引き継ぎから再開）`' "$SKILL"
+}
