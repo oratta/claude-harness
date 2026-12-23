@@ -7,7 +7,7 @@
 #   tmux: new_window_out（既定 %5）/ new_window_exit / send_exit / screen（capture-pane の出力。既定は入力待ちの表示）
 #         / pane_cmd（display-message の出力。既定 node）/ panes（list-panes の出力。1 行 <ペイン ID>TAB<パス>TAB<コマンド>）
 #         / list_exit / kill_stuck（あれば kill-pane が panes を減らさない）/ kill_exit
-#         / deliver_after（この回数目の C-m で log_line を log_path に書く）/ rows_left（入力欄の残りの行数。C-u の回数だけ減る）/ tick（あれば capture-pane のたびに変わる履歴の行を先頭に足す）/ screen_cleared（C-u のあとの capture-pane の出力）
+#         / deliver_after（この回数目の C-m で log_line を log_path に書く）/ rows_left（入力欄の残りの行数。C-u の回数だけ減る）/ shift（あれば 2 回に 1 回、画面が 1 行ずれて状態行が増える）/ tick（あれば capture-pane のたびに変わる履歴の行を先頭に足す）/ screen_cleared（C-u のあとの capture-pane の出力）
 #   git : common_<パスの / を _ にしたもの>（rev-parse --git-common-dir の出力。既定は <パス>/.git）/ common_exit
 #         / show_ref_exit（既定 1 = ブランチ無し）/ wtadd_exit / wtrm_exit
 #   orca: 呼ばれたら失敗する（tmux の部品は orca を呼ばない）
@@ -97,6 +97,7 @@ case "$1" in
     [ ! -e "$STUB_CFG/capture_exit" ] || exit "$(cat "$STUB_CFG/capture_exit")"
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
     [ ! -e "$STUB_CFG/tick" ] || echo "● 履歴の行 $n"
+    if [ -e "$STUB_CFG/shift" ] && [ $((n % 2)) -eq 0 ]; then sed 1d "$STUB_CFG/screen2"; echo "  1 shell"; exit 0; fi
     if [ -e "$STUB_CFG/cleared" ] && [ -e "$STUB_CFG/screen_cleared" ]; then cat "$STUB_CFG/screen_cleared"
     elif [ -e "$STUB_CFG/first_enter" ]; then
       if [ -e "$STUB_CFG/delay_retained" ]; then mv "$STUB_CFG/delay_retained" "$STUB_CFG/delayed"; cat "$STUB_CFG/screen";
@@ -531,6 +532,7 @@ deliver_after() {
   [ "$output" = 'failed send' ]
   [ "$(calls 'tmux send-keys -t %8 -l')" -eq 0 ]
   [ "$(calls 'C-u')" -eq 0 ]
+  [ -n "$(err_line 'nothing was typed into pane %8')" ]
 }
 
 @test "deliver: an input line of more than 500 rows is emptied to the end" {
@@ -582,6 +584,38 @@ deliver_after() {
   run tm deliver "$WT" 0 "$text" 'cld' '/develop #5'
   [ "$output" = 'failed send' ]
   [ "$(calls 'C-u')" -eq 1 ]
+}
+
+@test "deliver: emptying stops when only the visible part of the input moves (top border off the screen)" {
+  put_pane %8 node
+  screen_empty_input
+  printf '%s\n' '  手順 1 を確かめる' '  手順 2 を確かめる' '  手順 3 を確かめる' '  手順 4 を確かめる' '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen2"
+  echo 3 > "$STUB_CFG/switch_at"
+  run tm deliver "$WT" 0 "$(printf '手順 %s を確かめる\n' 0 1 2 3 4)" 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(calls 'C-u')" -eq 5 ]
+  rm "$STUB_CFG/captures" "$STUB_CFG/cleared"; : > "$STUB_LOG"
+  # 送ったあとの画面だけをずらす（入力待ちの確認の 2 枚は、ずれても入力待ちのまま）
+  { echo '  手順 0 を確かめる'; cat "$STUB_CFG/screen2"; } > "$STUB_CFG/x"; mv "$STUB_CFG/x" "$STUB_CFG/screen2"
+  touch "$STUB_CFG/shift"
+  run tm deliver "$WT" 0 "$(printf '手順 %s を確かめる\n' 0 1 2 3 4)" 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(calls 'C-u')" -ge 1 ]
+  [ "$(calls 'C-u')" -le 6 ]
+}
+
+@test "start: a record right after a log without a final newline is still found" {
+  local d first last; d="$CLAUDE_PROJECTS_DIR/$(printf '%s' "$WT" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$d"
+  touch "$d/a.jsonl" "$d/b.jsonl"
+  # find が返す順は環境で変わるので、先に返るほうを書きかけのログ、後に返るほうを届いた記録にする
+  first="$(find "$d/" -maxdepth 1 -name '*.jsonl' | head -1)"
+  last="$(find "$d/" -maxdepth 1 -name '*.jsonl' | tail -1)"
+  [ "$first" != "$last" ]
+  printf '{"type":"assistant"}' > "$first"
+  jq -cn '{type: "user", timestamp: "2999-01-01T00:00:00.000Z", message: {content: "/develop #5 の指示"}}' > "$last"
+  run tm start "$WT" 'cld' '/develop #5 の指示' 5
+  [ "$output" = 'started %5' ]
 }
 
 @test "start: a long multi-line prompt in a large log counts as arrived" {
@@ -636,6 +670,10 @@ expect_state() {
   expect_state 'held no' "$T" "$R" '❯ これは画面の高さを超える長い依頼の文で、続きが違う' "$R" "$S"
   expect_state 'held no' "$T" "$R" '❯ 書き出しが違うが長い依頼の文で、最後は理由を書いて呼ぶ。' "$R" "$S"
   expect_state 'other no' "$T" "$R" '❯ 別の下書き' "$R" "$S"
+  # 空白の位置だけが違う別の文。行の境目の空白とタブの幅は、折り返しと表示の都合なので同じと見る
+  expect_state 'held no' 'Review then ote' "$R" '❯ Review the note' "$R" "$S"
+  expect_state 'held no' 'a  b' "$R" '❯ a b' "$R" "$S"
+  expect_state 'held whole' $'first second\n  third\tend' "$R" '❯ first' '  second' '    third    end' "$R" "$S"
 }
 
 @test "deliver: failed send types no key when the input line does not hold the text or a dialog is open" {

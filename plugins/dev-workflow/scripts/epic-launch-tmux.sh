@@ -113,23 +113,31 @@ pane_ready() {
 #   INPUT_MATCH  whole   入力欄の見えている部分が、送った文の全体（上が隠れていれば、文の終わりまでの一続き）とちょうど一致する
 #                part    入力欄の見えている部分が、送った文を後ろから消した残りとして読める
 #                no      どちらでもない
-#   INPUT_ROWS   入力欄の行数（隠れている行を含む。上の端が画面の外で分からなければ、見えている中身）
+#   INPUT_LEFT   入力欄に残っている量。「rows <隠れている行を含む行数>」か、上の端が画面の外で行数が分からなければ
+#                「chars <見えている部分の終わりが、送った文の何文字目か>」（同じ並びが何度も出る文では、いちばん後ろの位置）
 # 入力欄の枠の罫線は行頭から始まり、入力欄の中の行は「❯ 」か 2 文字の字下げで始まる（実機 2.1.356）。そのため、文の中に罫線・
 # 「❯」・確認画面や実行中の印と同じ言葉があっても、枠や状態行と取り違えない。画面の高さを超える文では、上の罫線が画面の外に出る
-# （実機 2.1.354）か「─── ↑ 44 more ───」になり（実機 2.1.356）、先頭が見えない。文は空白と幅の無い文字を除いて比べる
+# （実機 2.1.354）か「─── ↑ 44 more ───」になり（実機 2.1.356）、先頭が見えない。
+# held は空白と幅の無い文字を除いて比べる。INPUT_MATCH は消してよいかの判断に使うので、行の中の空白も比べ、
+# 折り返しで変わりうる行の境目の空白とタブの幅だけを無視する
 INPUT_STATE=other
 INPUT_MATCH=no
-INPUT_ROWS=""
+INPUT_LEFT=""
 read_input_state() {
   local screen out
-  INPUT_STATE=other INPUT_MATCH=no INPUT_ROWS=""
+  INPUT_STATE=other INPUT_MATCH=no INPUT_LEFT=""
   screen="$(tmux capture-pane -p -t "$1" 2>/dev/null)" || return 0
   out="$(SCREEN="$screen" TEXT="$2" DIALOG="$DIALOG_PATTERN" TAIL="$SCREEN_TAIL_LINES" PYTHONUTF8=1 python3 - <<'PYCODE'
 import os, re, unicodedata
 lines = os.environ["SCREEN"].split("\n")
 dialog = re.compile(os.environ["DIALOG"].replace("[[:space:]]", r"\s"), re.M)
+def visible(s):
+    return "".join(c for c in s if c.isspace() or unicodedata.category(c) not in ("Cf", "Mn", "Me", "Cc"))
 def squeeze(s):
-    return "".join(c for c in s if not c.isspace() and unicodedata.category(c) not in ("Cf", "Mn", "Me", "Cc"))
+    return "".join(visible(s).split())
+def as_pattern(row):
+    return "".join(re.escape(p) if p.strip(" ") else r"(?: {%d}|[ ]*\t[ \t]*)" % len(p)
+                   for p in re.findall(r" +|[^ ]+", row) )
 def rule(l):
     return re.fullmatch(r"[─━]+\s*", l)
 def folded(l):
@@ -144,7 +152,7 @@ if bottom is not None:
     if not body or (whole_visible and not body[0].startswith("❯")) \
             or not all(l.startswith("  ") or not l.strip() for l in body[first:]):
         body = None
-state, match, rows = "other", "no", ""
+state, match, left = "other", "no", ""
 if body is None:
     if dialog.search("\n".join([l for l in lines if l.strip()][-int(os.environ["TAIL"]):])):
         state = "dialog"
@@ -155,42 +163,50 @@ else:
         shown = shown[1:]
     text = squeeze(os.environ["TEXT"])
     if text and shown:
-        if whole_visible:
-            match = "whole" if shown == text else "part" if text.startswith(shown) else "no"
-        else:
-            match = "whole" if text.endswith(shown) else "part" if shown in text else "no"
-    if top is None:
-        rows = "shown:" + shown
-    else:
+        sent = visible(os.environ["TEXT"]).strip()
+        rows = [visible(l[2:]).replace("\u00a0", " ").rstrip() for l in body]
+        pattern = r"\s*".join(as_pattern(r) for r in rows if r.strip())
+        found = re.compile(r"\s*(%s)" % pattern if whole_visible else r"(?s:.*)(%s)" % pattern).match(sent.replace("\u00a0", " "))
+        if found:
+            match = "whole" if found.end(1) == len(sent) else "part"
+            if top is None:
+                left = "chars %d" % found.end(1)
+    if top is not None:
         more = folded(lines[top])
-        rows = str(len(body) + (int(more.group(1)) if more else 0))
+        left = "rows %d" % (len(body) + (int(more.group(1)) if more else 0))
     if dialog.search(status):
         state = "dialog"
     elif text and (shown.endswith(text[-20:]) or (whole_visible and shown.startswith(text[:20]))):
         state = "held"
     elif whole_visible and not shown:
         state = "running" if "esc to interrupt" in status.lower() else "empty"
-print(state, match, rows)
+print(state, match, left)
 PYCODE
 )" || return 0
-  read -r INPUT_STATE INPUT_MATCH INPUT_ROWS <<<"$out"
+  read -r INPUT_STATE INPUT_MATCH INPUT_LEFT <<<"$out"
 }
 
 # 入力欄に残った、送った文を消す（<ペイン ID> <送った文>）。C-u は 1 回に画面の 1 行ずつ消し、空の入力欄では何もしない。C-c と Esc は、
 # ターンが動いていると中断させるので使わない（実機 2.1.356）。C-u を送る直前に毎回、入力欄にあるのが送った文か、それを後ろから消した
-# 残りだと確かめ、そうでなければ何も送らずにやめる（別の下書きを消さない）。行数に上限は置かない。入力欄が 5 回続けて短くならなければやめる
+# 残りだと確かめ、そうでなければ何も送らずにやめる（別の下書きを消さない）。行数に上限は置かない。これまでで
+# いちばん短くなったと確かめられない回が 5 回続いたらやめる（見える範囲が動いただけの回や、行数と文字数の数え方が替わった回は短くなったと見ない）
 clear_input() {
-  local rows="" stuck=0 need=whole
+  local least="" stuck=0 need=whole
   while :; do
     read_input_state "$1" "$2"
     case "$INPUT_STATE" in empty|running) return 0 ;; dialog) return 1 ;; esac
     [ "$INPUT_MATCH" = whole ] || [ "$INPUT_MATCH" = "$need" ] || return 1
-    case "$rows$INPUT_ROWS" in
-      *shown:*) if [ "$INPUT_ROWS" = "$rows" ]; then stuck=$(( stuck + 1 )); else stuck=0; fi ;;
-      *) if [ -n "$rows" ] && [ "$INPUT_ROWS" -ge "$rows" ]; then stuck=$(( stuck + 1 )); else stuck=0; fi ;;
-    esac
+    if [ -z "$least" ]; then
+      least="$INPUT_LEFT"
+    elif [ "${INPUT_LEFT% *}" != "${least% *}" ]; then
+      stuck=$(( stuck + 1 )) least="$INPUT_LEFT"
+    elif [ "${INPUT_LEFT#* }" -lt "${least#* }" ]; then
+      stuck=0 least="$INPUT_LEFT"
+    else
+      stuck=$(( stuck + 1 ))
+    fi
     [ "$stuck" -lt 5 ] || return 1
-    rows="$INPUT_ROWS" need=part
+    need=part
     tmux send-keys -t "$1" -N 50 C-u || return 1
     sleep 1
   done
@@ -221,7 +237,8 @@ log_has_prompt() {
     # 先頭のコマンド名が文面に残らないので、コマンド名のうしろの引数の先頭 40 文字で照合する（実機 Claude Code 2.1.305）
     # 一致したところで読むのをやめない（後ろで先に閉じると、前のコマンドが書けずに失敗し、届いた文を届いていないと見る）。
     # 読むのは 1 時間以内に更新されたログだけ。古いログを毎回読むと、ログの多い作業場所では 1 回の確認に何秒もかかる（#2099）
-    find "$root/$key/" -maxdepth 1 -name '*.jsonl' -mmin -60 -exec cat {} + 2>/dev/null \
+    # awk 1 は、末尾に改行の無いログにも改行を補う（書きかけのログの最後の行と、次のログの最初の行がつながって読めなくなるのを防ぐ）
+    LC_ALL=C find "$root/$key/" -maxdepth 1 -name '*.jsonl' -mmin -60 -exec awk 1 {} + 2>/dev/null \
       | jq -Rne --arg t "$since" --arg x "$text" '
           ($x | if startswith("/") then (sub("^/[^ ]*[ ]*"; "") | if . == "" then $x else . end) else . end | .[0:40]) as $h
           | reduce (inputs | fromjson? | objects | select(.type == "user" and ((.timestamp // "") > $t))
@@ -602,6 +619,8 @@ EOF
       # 動いている子は閉じず、今打った文が入力欄に残っていれば消す（残すと、あとから届いた Enter で古い文が走る）
       if [ "$TYPED" -eq 1 ]; then
         clear_input "$cand" "$text" || echo "could not empty the input line of pane $cand (a dialog is open, or it holds something other than the sent text)." >&2
+      elif [ "$child_cli" != codex ]; then
+        echo "nothing was typed into pane $cand, so its input line was left as it is (not emptied)." >&2
       fi
       resend_hint "$cand" "$wt" "$text" "$cmd" "$rprompt"
       echo "failed send"; exit 1
