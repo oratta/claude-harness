@@ -680,7 +680,7 @@ unanswered_ready() {
   local spec="$BATS_TEST_DIRNAME/../../../openspec/specs/dev-workflow-develop/spec.md"
   local all='`判断: 通す`・`判断: 主に上げる`・`判断: 問いではない`・`判断: 親が動く` のどれか'
   [ "$(grep -cF "$all" "$spec")" -ge 2 ]
-  ! grep -qF '`判断: 通す`・`判断: 主に上げる`・`判断: 問いではない` のどれか' "$spec"
+  ! grep -qF '`判断: 通す`・`判断: 主に上げる`・`判断: 問いではない` のどれか' "$spec" || return 1
 }
 
 @test "#1842 spec: notify-closed sends without relaunch when the stop cannot be re-verified" {
