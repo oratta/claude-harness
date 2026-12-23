@@ -284,8 +284,27 @@ PY
 @test "spec excludes the background keepalive phrase from owner priority and names both canonical targets" {
   local spec
   spec="$(cd "$(dirname "$BATS_TEST_FILENAME")/../../.." && pwd)/openspec/specs/dev-workflow-child-background-wait/spec.md"
-  grep -qF '主・親からの入力（作業待ち向け予約文と完全一致する入力を除く）を自己通知より優先し' "$spec"
+  grep -qF '主・親からの入力（停止済み・作業待ちのどちら向けの予約文でも完全一致する入力を除く）を自己通知より優先し' "$spec"
   grep -qF '停止済み・作業待ちの子の声かけの共有正本（受信の拡張は dev-workflow-develop に従う）、Codex の起動契約を変更してはならない（MUST NOT）' "$spec"
   run grep -qF '停止済み子の声かけの共有正本、' "$spec"
   [ "$status" -eq 1 ] || return 1
+}
+
+@test "develop spec has a scenario for each cross-kind keepalive phrase" {
+  local spec
+  spec="$(cd "$(dirname "$BATS_TEST_FILENAME")/../../.." && pwd)/openspec/specs/dev-workflow-develop/spec.md"
+  python3 - "$spec" <<'PYTEST'
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text()
+req = s.split('### Requirement: 子は声かけにだけ返し停止の状態を保つ')[1].split('\n### Requirement: ')[0]
+sc = {p.split('\n')[0]: p for p in req.split('#### Scenario: ')[1:]}
+waiting = sc['作業待ちの子は停止中の子向けの固定文でも作業待ちを保つ']
+for t in ('トップレベル', '一行だけ', '元の作業 ID・実行 ID・自己タイマー', '初回設置時刻', '今保持しているもの'):
+    assert t in waiting, t
+when, then = sc['停止中の子は作業待ち向けの固定文でも停止状態を保つ'].split('- **THEN**')
+assert '`background`' in when
+for t in ('一行だけ', '停止状態を保'):
+    assert t in then, t
+PYTEST
 }
