@@ -42,6 +42,17 @@ issue() { jq -n --arg s "$1" --arg a "$2" --arg b "$3" '{state: $s, comments: [{
   grep -q '^pr-risk' "$DL/epic.txt"
 }
 
+@test "notice: not printed again after the epic state is cleared and initialized again" {
+  dl init --epic 9 --repo o/r
+  run dl notice --epic 9 --repo o/r
+  [ "$output" = "$NOTE" ]
+  rm -r "$EPIC_STATE_ROOT/o.r-9"
+  dl init --epic 9 --repo o/r
+  run dl notice --epic 9 --repo o/r
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "notice: nothing when the list existed before (no pending mark)" {
   dl init --epic 9 --repo o/r
   rm "$DL/notice-pending"

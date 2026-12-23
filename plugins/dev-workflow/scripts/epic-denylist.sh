@@ -20,6 +20,7 @@
 #   <o>.<r>-<N>.txt   子のコピー（子は起動時の EPIC_DENYLIST_FILE で読む）。親の一覧からその子の項目ごとの許しを除き、
 #                     対象を限った許しを `+<項目><TAB><対象>` の行で持つ
 #   notice-pending    init が default で一覧を作ったが、知らせをまだ確かめていない印（notice が消す）
+#   ../<o>.<r>-<E>.notice-done  notice が確かめ終えた記録。状態ディレクトリの外に置くので epic-dispatch.sh clear で消えない
 #   preset / comment-url  今のプリセットの名前と、最後に投稿した `禁止の一覧` のコメントの URL（引数なしの show はコピーと同じ
 #                     置き場の comment-url を読む）
 # --repo を省くと、エピックのリポジトリは今の作業ツリーの origin から読む。子の番号だけならエピックと同じリポジトリ。
@@ -234,7 +235,7 @@ case "$cmd" in
     if [ -f "$DL/epic.txt" ]; then echo "exists $DL/epic.txt"; copy_all; exit 0; fi
     set_preset "${preset_opt:-default}"
     # 一覧を作ったこのときだけ印を置く。最初の init は epic-dispatch.sh が呼び出力を捨てるので、知らせは notice で出す
-    [ "${preset_opt:-default}" != default ] || : > "$DL/notice-pending" || die "cannot write $DL/notice-pending"
+    [ "${preset_opt:-default}" != default ] || [ -f "$EDIR.notice-done" ] || : > "$DL/notice-pending" || die "cannot write $DL/notice-pending"
     copy_all
     post "init ${preset_opt:-default}"
     ;;
@@ -296,6 +297,7 @@ case "$cmd" in
         *) echo "前の委任は引き継いでいない。任せるなら「このエピックは任せる」と打つ" ;;
       esac
     fi
+    : > "$EDIR.notice-done" || die "cannot write $EDIR.notice-done"
     rm -f "$DL/notice-pending"
     ;;
   copy)
