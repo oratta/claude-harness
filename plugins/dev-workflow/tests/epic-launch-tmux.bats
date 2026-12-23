@@ -7,7 +7,7 @@
 #   tmux: new_window_out（既定 %5）/ new_window_exit / send_exit / screen（capture-pane の出力。既定は入力待ちの表示）
 #         / pane_cmd（display-message の出力。既定 node）/ panes（list-panes の出力。1 行 <ペイン ID>TAB<パス>TAB<コマンド>）
 #         / list_exit / kill_stuck（あれば kill-pane が panes を減らさない）/ kill_exit
-#         / deliver_after（この回数目の C-m で log_line を log_path に書く）/ rows_left（入力欄の残りの行数。C-u の回数だけ減る）/ screen_cleared（C-u のあとの capture-pane の出力）
+#         / deliver_after（この回数目の C-m で log_line を log_path に書く）/ rows_left（入力欄の残りの行数。C-u の回数だけ減る）/ tick（あれば capture-pane のたびに変わる履歴の行を先頭に足す）/ screen_cleared（C-u のあとの capture-pane の出力）
 #   git : common_<パスの / を _ にしたもの>（rev-parse --git-common-dir の出力。既定は <パス>/.git）/ common_exit
 #         / show_ref_exit（既定 1 = ブランチ無し）/ wtadd_exit / wtrm_exit
 #   orca: 呼ばれたら失敗する（tmux の部品は orca を呼ばない）
@@ -63,7 +63,7 @@ case "$1" in
            if [ -e "$STUB_CFG/rows_left" ]; then
              r=$(( $(cat "$STUB_CFG/rows_left") - ${5:-1} )); [ "$r" -gt 0 ] || r=0; echo "$r" > "$STUB_CFG/rows_left"
              if [ "$r" -gt 0 ]; then
-               printf "%s\n" "─── ↑ $r more ───" "  残りの行 $r" "────────" "  ⏸ manual mode on" > "$STUB_CFG/screen_cleared"
+               printf "%s\n" "─── ↑ $r more ───" "  行 $r" "────────" "  ⏸ manual mode on" > "$STUB_CFG/screen_cleared"
              else
                printf "%s\n" "────────" "❯ " "────────" "  ⏸ manual mode on" > "$STUB_CFG/screen_cleared"
              fi
@@ -96,6 +96,7 @@ case "$1" in
   capture-pane)
     [ ! -e "$STUB_CFG/capture_exit" ] || exit "$(cat "$STUB_CFG/capture_exit")"
     n="$(cat "$STUB_CFG/captures" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$STUB_CFG/captures"
+    [ ! -e "$STUB_CFG/tick" ] || echo "● 履歴の行 $n"
     if [ -e "$STUB_CFG/cleared" ] && [ -e "$STUB_CFG/screen_cleared" ]; then cat "$STUB_CFG/screen_cleared"
     elif [ -e "$STUB_CFG/first_enter" ]; then
       if [ -e "$STUB_CFG/delay_retained" ]; then mv "$STUB_CFG/delay_retained" "$STUB_CFG/delayed"; cat "$STUB_CFG/screen";
@@ -554,6 +555,89 @@ deliver_after() {
   [ -n "$(err_line 'could not empty')" ]
 }
 
+@test "deliver: emptying stops when only the history above the input line keeps changing" {
+  put_pane %8 node
+  screen_default_mode_with_input
+  touch "$STUB_CFG/tick"
+  run tm deliver "$WT" 0 '/develop #5 の指示' 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(calls 'C-u')" -le 6 ]
+  [ -n "$(err_line 'could not empty')" ]
+}
+
+@test "deliver: C-u is never sent to another draft that replaced the text before or during the emptying" {
+  put_pane %8 node
+  local text='今回の依頼の文をここに書いてあり、二十文字を超える長さがある'
+  screen_empty_input
+  printf '%s\n' '────────' "❯ ${text}と続く別の下書き" '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen2"
+  echo 3 > "$STUB_CFG/switch_at"
+  run tm deliver "$WT" 0 "$text" 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(calls 'C-u')" -eq 0 ]
+  [ -n "$(err_line 'could not empty')" ]
+  # 1 回目の C-u のあとに、別の下書きに替わる
+  rm "$STUB_CFG/captures"
+  printf '%s\n' '────────' "❯ $text" '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen2"
+  printf '%s\n' '────────' '❯ 全く別の下書き' '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen_cleared"
+  run tm deliver "$WT" 0 "$text" 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(calls 'C-u')" -eq 1 ]
+}
+
+@test "start: a long multi-line prompt in a large log counts as arrived" {
+  local text; text="$(for i in $(seq 1 6000); do echo "手順 $i を確かめる"; done)"
+  put_log 2999-01-01T00:00:00.000Z "$text"
+  put_log 2999-01-01T00:00:01.000Z 'あとに続く別の行'
+  echo '{"type":"user","timesta' >> "$(echo "$CLAUDE_PROJECTS_DIR"/*/s.jsonl)"
+  run tm start "$WT" 'cld' "$(printf '%s' "$text" | head -n 100)" 5
+  [ "$status" -eq 0 ]
+  [ "$output" = 'started %5' ]
+  [ "$(calls 'tmux kill-pane')" -eq 0 ]
+}
+
+# 1 枚の画面から決まる入力欄の状態（<期待する「状態 一致」> <送った文> <画面の行>...）。部品の関数だけを取り出して呼ぶ
+expect_state() {
+  local want="$1" text="$2"; shift 2
+  printf '%s\n' "$@" > "$STUB_CFG/screen"
+  read_input_state %5 "$text"
+  [ "$INPUT_STATE $INPUT_MATCH" = "$want" ] || { echo "want: $want / got: $INPUT_STATE $INPUT_MATCH"; printf '%s\n' "$@"; return 1; }
+}
+
+@test "input state: frame, text, status and history are told apart in every combination" {
+  eval "$(sed -n '/^DIALOG_PATTERN=/p; /^SCREEN_TAIL_LINES=/p; /^read_input_state() {/,/^}/p' "$SCRIPT")"
+  PATH="$STUB_BIN:$PATH"
+  local R='────────' S='  ⏵⏵ auto mode on (shift+tab to cycle)' RUN='  ⏵⏵ auto mode on · esc to interrupt'
+  local M='─── ↑ 44 more ───' T='これは画面の高さを超える長い依頼の文で、最後は理由を書いて呼ぶ。'
+  # 枠の境界: 通常・折り畳み・上端が画面の外・下の罫線なし・撮れない
+  expect_state 'held whole' "$T" "$R" "❯ $T" "$R" "$S"
+  expect_state 'held whole' "$T" "$M" '  画面の高さを超える長い依頼の文で、' '  最後は理由を書いて呼ぶ。' "$R" "$S"
+  expect_state 'held whole' "$T" '  画面の高さを超える長い依頼の文で、' '  最後は理由を書いて呼ぶ。' "$R" "$S"
+  expect_state 'other no' "$T" "❯ $T" "$S"
+  expect_state 'other no' "$T" ''
+  # 空欄と実行中の印
+  expect_state 'empty no' "$T" "$R" '❯ ' "$R" "$S"
+  expect_state 'running no' "$T" "$R" '❯ ' "$R" "$RUN"
+  # 本文の中の罫線（途中・末尾）・折り畳み表示・「❯」・実行中の印・確認画面の文言
+  expect_state 'held whole' $'一行目\n────────\n❯' "$R" '❯ 一行目' '  ────────' '  ❯' "$R" "$RUN"
+  expect_state 'held whole' "$T"$'\n────────────────────────' "$M" '  理由を書いて呼ぶ。' '  ────────────────────────' "$R" "$S"
+  expect_state 'held whole' "一行目 $M 終わり" "$R" '❯ 一行目' "  $M" '  終わり' "$R" "$S"
+  expect_state 'held whole' 'explain esc to interrupt ❯' "$R" '❯ explain esc to interrupt ❯' "$R" "$S"
+  expect_state 'held whole' 'Press Esc to cancel. Do you want to go? 1. Yes' "$R" '❯ Press Esc to cancel. Do you want to' '  go?' '  1. Yes' "$R" "$S"
+  # 履歴だけにある同じ言葉
+  expect_state 'empty no' "$T" "● $T" '● Do you want to proceed?' '  Esc to cancel' "$R" '❯ ' "$R" "$S"
+  expect_state 'empty no' "$T" '● esc to interrupt' "$R" "$R" '❯ ' "$R" "$S"
+  # 実際の確認画面: 入力欄の代わりに出る・入力欄の下に重なる
+  expect_state 'dialog no' "$T" "$R" ' Do you want to proceed?' ' ❯ 1. Yes' '   2. No' ' Esc to cancel · Tab to amend'
+  expect_state 'dialog whole' "$T" "$R" "❯ $T" "$R" '  Do you want to proceed?' '  ❯ 1. Yes' '  Esc to cancel'
+  # 入力の中身: 先頭だけ残る・途中まで消えた・同じ先頭の別文・同じ末尾の別文・別の文
+  expect_state 'held part' "$T" "$R" '❯ これは画面の高さを超える長い依頼の文で、' "$R" "$S"
+  expect_state 'other part' "$T" "$R" '❯ これは画面の' "$R" "$S"
+  expect_state 'other part' "$T" "$M" '  画面の高さを超える長い' "$R" "$S"
+  expect_state 'held no' "$T" "$R" '❯ これは画面の高さを超える長い依頼の文で、続きが違う' "$R" "$S"
+  expect_state 'held no' "$T" "$R" '❯ 書き出しが違うが長い依頼の文で、最後は理由を書いて呼ぶ。' "$R" "$S"
+  expect_state 'other no' "$T" "$R" '❯ 別の下書き' "$R" "$S"
+}
+
 @test "deliver: failed send types no key when the input line does not hold the text or a dialog is open" {
   put_pane %8 node
   screen_empty_input
@@ -594,6 +678,8 @@ deliver_after() {
   EPIC_DISPATCH_SUBMIT_WAIT=9 run tm start "$WT" 'cld' '/develop #5 の指示' 5
   [ "$status" -eq 1 ]
   [ "$output" = 'failed send %5' ]
+  # 撮影は、入力待ちの確認 2 回・重ね送りの判定 2 回・後始末 1 回だけ（1 回の判定を 2 枚の撮影に分けない）
+  [ "$(calls 'tmux capture-pane')" -eq 5 ]
   [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 3 ]
 }
 
