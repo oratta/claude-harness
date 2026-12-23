@@ -2,7 +2,7 @@
 
 根拠付きの既定値は [token-thresholds.json](../../../references/token-thresholds.json) にある。`schema_version: 1` の `models` は固定 ID ごとの行、`fallback` は未知モデル用の行。各行の `context_cap`・`context_hard_cap`・`pr_token_cap` を読み、各レコードの `value` と `decided_models`・`decided_at`・`evidence`・`source` を一緒に扱う。数値の表はここには複製しない。
 
-初期登録の `claude-opus-5-5` / `claude-sonnet-5-5` は、[#1799 の結論](https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012)の測定対象ラベル `opus-5-5` / `sonnet-5-5` に対応する。日付付き ID を推測して足したものではない。調査役が sonnet だったことと測定対象は別である。累計の標本は Claude サブエージェントと Codex の混合で、固定 Codex ID 別の内訳は無いため Codex を測定済みモデルとして登録していない。根拠モデル集合は、全指標をそれぞれのモデルで単独検証した意味ではない。品質の最適値は未測定である。
+初期登録の `claude-opus-5-5` / `claude-sonnet-5-5` は、[#1799 の結論](https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012)の測定対象ラベル `opus-5-5` / `sonnet-5-5` に対応する。日付付き ID を推測して足したものではない。`claude-opus-5-6` / `claude-sonnet-5-6` / `claude-fable-5-2` の行は測定し直しておらず、[#2272](https://github.com/oratta/claude-harness/issues/2272#issuecomment-7941757685) の判定で同じ値を引き継いだ登録である（各レコードの `decided_models` にあっても、そのモデルで測ったことを意味しない）。調査役が sonnet だったことと測定対象は別である。累計の標本は Claude サブエージェントと Codex の混合で、固定 Codex ID 別の内訳は無いため Codex を測定済みモデルとして登録していない。根拠モデル集合は、全指標をそれぞれのモデルで単独検証した意味ではない。品質の最適値は未測定である。
 
 この部品は文脈の上限・強制停止（`subagent-context.sh`・`context-tripwire.sh`）と累計上限（`pr-token-budget.sh`）の 3 経路へ接続済み。文脈の 2 経路は計測に採用した usage と同じ assistant レコードの `message.model` で引く。累計は数えた各リクエストの `message.model` ごとに引いて最小値を使い、Codex の thread はモデルに数えず、数えたリクエストが無ければ fallback の値を診断なしで使う。どの経路も、モデルが欠落・空白なら不明として扱い、別名・親・環境から補わない。既存の停止・権限の意味は変わらない（呼出元の扱いの正本は [decision-criteria.md](decision-criteria.md) と [pr-token-budget.md](pr-token-budget.md)）。
 
