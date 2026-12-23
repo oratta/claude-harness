@@ -28,6 +28,7 @@
   - [dev-workflow の develop の本文の大きさ](dev-workflow-develop-skill.md)
   - [dev-workflow の PR トークン上限の判断](dev-workflow-pr-token-cap.md)
   - [dev-workflow の PR の CI の見張り](dev-workflow-ci-watch.md)
+  - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
 - infra — plugins/infra/
   - 仕様書はまだない
