@@ -2202,6 +2202,20 @@ class TierRule(RequestFixture, unittest.TestCase):
     def test_gate_is_never_raised(self):
         self.assertEqual(self.rule('gate', 'merge', design=True, failure='executor'), '中位')
 
+    def test_exception_kinds_take_their_tier_from_the_kind_alone(self):
+        expected = {'visual-check': '中位', 'carryover-judge': '上位', 'no-point-check': '上位'}
+        self.assertEqual(set(expected), set(m.EXCEPTION_KINDS))
+        for kind, tier in expected.items():
+            for phase in ('implement', 'review', 'decider'):
+                for pre_class, design, failure in (([], False, None), (['merge', 'billing'], True, 'executor'),
+                                                   ([], False, 'judgment')):
+                    with self.subTest(kind=kind, phase=phase, pre_class=pre_class, failure=failure):
+                        self.assertEqual(m.requested_tier(phase, pre_class, design, failure, kind), tier)
+            for modes, applied in (({'shared': 'depleted', 'fable': 'abundant'}, '中位'),
+                                   ({'shared': 'ok', 'fable': 'exhausted'}, tier)):
+                with self.subTest(kind=kind, modes=modes):
+                    self.assertEqual(m.apply_budget(tier, 'decider', False, modes, True)[0], applied)
+
     def test_decider_failure_steps(self):
         self.assertEqual(self.rule('decider', failure='first'), '上位')
         self.assertEqual(self.rule('decider', failure='executor'), '上位')

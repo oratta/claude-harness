@@ -52,7 +52,14 @@ develop の各役のモデルを、提供元・構成・自動選択かどうか
 
 ### Requirement: 格は役と入力だけから決める
 
-要求の格は phase と `request` の入力だけから決めなければならない（MUST）。構成・executor・自動選択かどうかを入力にしてはならない（MUST NOT）。基準は W（phase `spec`・`implement`・`finish`）が中位、G（phase `gate`）が中位、R1（phase `spec-review`）とレビュアー（phase `review`）が上位、decider が最上位、explore と summarize が最安とする。下の scenario に無い入力と phase の組み合わせは格を動かしてはならない（MUST NOT）。
+要求の格は phase と `request` の入力（`--request-kind` を含む）だけから決めなければならない（MUST）。構成・executor・自動選択かどうかを入力にしてはならない（MUST NOT）。基準は W（phase `spec`・`implement`・`finish`）が中位、G（phase `gate`）が中位、R1（phase `spec-review`）とレビュアー（phase `review`）が上位、decider が最上位、explore と summarize が最安とする。下の scenario に無い入力と phase の組み合わせは格を動かしてはならない（MUST NOT）。
+
+例外の依頼は 3 種で、`--request-kind` が `visual-check`（画面確認役）なら中位、`carryover-judge`（引き継ぎの判定役）か `no-point-check`（論点なしの確認役）なら上位としなければならない（MUST）。この値は phase の基準、`--pre-class`、`--design-judgment`、`--failure` より優先する（MUST）。残量モードはほかの依頼と同じく適用し、構成の `tier_cap` は当てない（MUST NOT）。`temp-write-review`（一時書き込みが要るレビュー）は例外ではなく、`normal` と同じ解決にしなければならない（MUST）。
+
+#### Scenario: 例外 3 種は request_kind で格が決まる
+
+- **WHEN** `--request-kind visual-check`、`carryover-judge`、`no-point-check` のどれかに `--pre-class`、`--design-judgment`、`--failure` を足して `request` を呼ぶ
+- **THEN** 要求の格は `visual-check` が中位、ほかの 2 つが上位のままである
 
 #### Scenario: W を上げる条件
 
@@ -76,12 +83,17 @@ develop の各役のモデルを、提供元・構成・自動選択かどうか
 
 ### Requirement: 読んで判断する役は事前分類で decider に切り替える
 
-phase `spec-review` と `review` に `--pre-class merge`、`contract`、`billing` のどれかを渡したとき、`request` は対象 role の entry ではなく構成の `decider` entry を使い、返す `role` を `decider`、要求の格を最上位にしなければならない（MUST）。読む指示書は phase のものを保たなければならない（MUST）。依頼ファイルの `role` は phase の role（`impl-review` または `spec-review`）を保ち、結果 JSON の `role` だけを `decider` にしなければならない（MUST）。`codex-worker.py` の `NETWORK_ROLES` で decider だけが gh とネットワークを持たず、phase `review` の指示書は gh を使うので、sandbox を変えないためである。`--pre-class sacred` だけでは切り替えてはならない（MUST NOT）。
+phase `spec-review` と `review` に `--pre-class merge`、`contract`、`billing` のどれかを渡したとき、`request` は対象 role の entry ではなく構成の `decider` entry を使い、返す `role` を `decider`、要求の格を最上位にしなければならない（MUST）。読む指示書は phase のものを保たなければならない（MUST）。依頼ファイルの `role` は phase の role（`impl-review` または `spec-review`）を保ち、結果 JSON の `role` だけを `decider` にしなければならない（MUST）。`codex-worker.py` の `NETWORK_ROLES` で decider だけが gh とネットワークを持たず、phase `review` の指示書は gh を使うので、sandbox を変えないためである。`--pre-class sacred` だけでは切り替えてはならない（MUST NOT）。例外 3 種（`visual-check`・`carryover-judge`・`no-point-check`）の依頼は切り替えの対象にしてはならない（MUST NOT）。`normal` と `temp-write-review` の依頼は上の規則で切り替える（MUST）。
 
 #### Scenario: 層間契約のレビュー
 
 - **WHEN** `claude-write-codex-review` の構成で `request --phase review --pre-class contract` を実行する
 - **THEN** 結果の executor は codex、model は `astra`、`role` は `decider`、`phase` は `review` で、依頼ファイルの `role` は `impl-review`、sandbox は phase `review` と同じで、prompt には phase `review` の指示書が入る
+
+#### Scenario: 一時書き込みレビューも切り替わる
+
+- **WHEN** `request --phase review --request-kind temp-write-review --pre-class contract` を実行する
+- **THEN** `role`・`executor`・`model` は `--request-kind normal` のときと同じ（`role` は `decider`）である
 
 #### Scenario: 聖域パスだけのレビュー
 
