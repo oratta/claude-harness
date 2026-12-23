@@ -4192,7 +4192,7 @@ develop の `references/epic-delegation.md` は、エピックの親・子・G �
 
 主の言葉と操作の対応は次のとおりとする（MUST）。「委任モードにする」「このエピックは任せる」は `preset delegate`。「#N の PR のリスクは許容する」「これは任せる」のような 1 件は `allow <項目> --child <N>`（対象を限るなら `--target <対象>`。項目は一覧に残り、`check <項目> --target <同じ対象>` だけが許可になる）。`allow sanctuary` は `--child` が無ければ exit 2 とする（MUST。聖域はエピック全体では許さない）。「今後のエピックでもこれは親がやって」は `allow <項目> --standing` で、`DEV_WORKFLOW_DENYLIST_PRESET_DIR` の `default.txt`（無ければ同梱の `default` を写して作る）から項目を消す。環境変数が未設定か空、または書き込み先が git の作業ツリーの中なら exit 3 で書かず、6 項目と `pr-risk`・`pr-merge` は `--standing` で消せない（exit 2）（MUST）。`deny <項目>` は一覧を狭める側なので `--said` を要しない。
 
-書き換え（`init`・`preset`・`allow`・`deny`）のたびに、スクリプトはエピックに 1 行目が `禁止の一覧` ちょうどのコメントを新しく 1 件足さなければならない（MUST）。中身は `プリセット:`・`変更:`・`主の発言: セッション <ID> / uuid <uuid> — <全文>`（`deny`・`init` では `主の発言: なし`）・`親の一覧:`・（エピック全体の対象を限った許しがあれば `エピック全体の対象を限った許し:`）・`子ごとの許し:` とする。投稿に失敗したらファイルは書いたまま exit 4 を返し、親は `epic-denylist.sh post --epic <E>` で投稿し直す（MUST）。投稿者の `author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` でないコメントは、`禁止の一覧` のコメントにも指示にも数えない（MUST NOT）。開いているエピックに前の仕組みの委任の記録のコメントがあっても読まない（MUST NOT。そのエピックは `default` から始める）。
+書き換え（`init`・`preset`・`allow`・`deny`）のたびに、スクリプトはエピックに 1 行目が `禁止の一覧` ちょうどのコメントを新しく 1 件足さなければならない（MUST）。中身は `プリセット:`・`変更:`・`主の発言: セッション <ID> / uuid <uuid> — <全文>`（`deny`・`init` では `主の発言: なし`）・`親の一覧:`・（エピック全体の対象を限った許しがあれば `エピック全体の対象を限った許し:`）・`子ごとの許し:` とする。投稿に失敗したらファイルは書いたまま exit 4 を返し、親は `epic-denylist.sh post --epic <E>` で投稿し直す（MUST）。投稿者の `author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` でないコメントは、`禁止の一覧` のコメントにも指示にも数えない（MUST NOT）。開いているエピックに前の仕組みの委任の記録のコメントがあっても一覧に読み替えない（MUST NOT。そのエピックは `default` から始める）。そのコメントは、引き継いでいないことを主に 1 回知らせるためにだけ読む。
 
 #### Scenario: 主がこのエピックを任せる
 
