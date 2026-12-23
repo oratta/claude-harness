@@ -103,70 +103,59 @@ pane_ready() {
   ! printf '%s\n' "$tail" | grep -Eq -- "$DIALOG_PATTERN"
 }
 
-# 最下部に確認画面が出ていないか（<ペイン ID>）。入力待ちの印は見ない
-pane_no_dialog() {
-  ! screen_tail "$1" | grep -Eq -- "$DIALOG_PATTERN"
+# 画面を 1 回だけ撮って SCREEN_TEXT に入れ、その 1 枚から入力欄の状態を SCREEN_STATE に入れる（<ペイン ID> <送った文>）。
+# 確認画面と入力欄を別々に撮って判定すると、撮影の間に出た確認画面を見落として Enter を送ってしまう（#2099）。
+#   dialog  最下部に確認画面が出ている
+#   held    送った文が入力欄に残っている
+#   running 入力欄が空で、入力欄の下の状態行に実行中の印（esc to interrupt）が出ている
+#   empty   入力欄が空
+#   other   どれとも言えない（撮れない・罫線が無い・別の文がある）
+# 入力欄の下の端は、画面のいちばん下の罫線（─ か ━ だけの行）。上の端は、その上の最初の罫線で、「─── ↑ 44 more ───」の形も含む。
+# 画面の高さを超える文では、上の端が画面の外に出る（実機 2.1.354）かこの形になり（実機 2.1.356）、文の先頭が見えない。
+# そのため、先頭 20 文字が入力欄の中に見えるか、末尾 20 文字が入力欄の終わりに見えれば held とする（どちらも空白を除いて比べる）。
+# 既定のモードでは入力欄に文があると入力待ちの印が消えることがあるので、印は見ない
+SCREEN_TEXT=""
+SCREEN_STATE=other
+read_input_state() {
+  SCREEN_STATE=other
+  SCREEN_TEXT="$(tmux capture-pane -p -t "$1" 2>/dev/null)" || { SCREEN_TEXT=""; return 0; }
+  if printf '%s\n' "$SCREEN_TEXT" | awk 'NF' | tail -n "$SCREEN_TAIL_LINES" | grep -Eq -- "$DIALOG_PATTERN"; then
+    SCREEN_STATE=dialog
+    return 0
+  fi
+  SCREEN_STATE="$(SCREEN="$SCREEN_TEXT" TEXT="$2" PYTHONUTF8=1 python3 - <<'PYCODE'
+import os, re
+lines = os.environ["SCREEN"].split("\n")
+squeeze = lambda s: re.sub(r"\s", "", s)
+bottom = max((i for i, l in enumerate(lines) if re.fullmatch(r"\s*[─━]+\s*", l)), default=None)
+state = "other"
+if bottom is not None:
+    top = max((i for i in range(bottom) if re.fullmatch(r"\s*[─━]+(?:\s*↑ \d+ more\s*[─━]+)?\s*", lines[i])), default=None)
+    region = squeeze("".join(lines[(top + 1 if top is not None else 0):bottom]))
+    text = squeeze(os.environ["TEXT"])
+    if text and (region.endswith(text[-20:]) or (top is not None and text[:20] in region)):
+        state = "held"
+    elif top is not None and region == "❯":
+        state = "running" if "esc to interrupt" in "\n".join(lines[bottom + 1:]).lower() else "empty"
+print(state)
+PYCODE
+)" || SCREEN_STATE=other
 }
 
-# 入力欄に文の先頭が残っているか（<ペイン ID> <文の先頭 20 文字>）。入力欄は、画面全体の最後の 2 本の罫線（─ か ━ だけの行）の
-# 間の行とする。文の先頭が会話の履歴など入力欄の外に出ているだけでは当たらない。罫線が 2 本無ければ入力欄を特定できないので
-# 残っていないと見る（重ね送りしない側）。既定のモードでは入力欄に文があると入力待ちの印が消えることがあるので、印は見ない
-input_has_text() {
-  local line n region="" borders=() lines=()
-  while IFS= read -r line; do lines+=("$line"); done < <(tmux capture-pane -p -t "$1" 2>/dev/null | awk 'NF')
-  for (( n = 0; n < ${#lines[@]}; n++ )); do
-    [[ "${lines[$n]}" =~ ^[[:space:]]*(─|━)+[[:space:]]*$ ]] && borders+=("$n")
-  done
-  [ "${#borders[@]}" -ge 2 ] || return 1
-  for (( n = borders[${#borders[@]}-2] + 1; n < borders[${#borders[@]}-1]; n++ )); do
-    region+="${lines[$n]}"$'\n'
-  done
-  case "$region" in *"$2"*) return 0 ;; *) return 1 ;; esac
-}
-
-# 画面の、いちばん下の罫線（入力欄の下の端）より上にある行を、空白を除いてつないで出す（<ペイン ID>）。罫線が無ければ戻り値 1。
-# 入力欄の中身はこの罫線のすぐ上で終わるので、上の罫線が見えなくても末尾は読める
-above_input_bottom() {
-  tmux capture-pane -p -t "$1" 2>/dev/null \
-    | awk '/^[[:space:]]*(─|━)+[[:space:]]*$/ { b = NR } { l[NR] = $0 } END { if (!b) exit 1; for (i = 1; i < b; i++) print l[i] }' \
-    | LC_ALL=C sed $'s/\xc2\xa0//g' | LC_ALL=C tr -d ' \t\r\n'
-}
-
-# 送った文がまだ入力欄に残っているか（<ペイン ID> <送った文>）。先頭 20 文字が入力欄の中に見えるか、空白を除いた末尾 20 文字が
-# 入力欄の終わりに見えれば残っている。画面の高さを超える文では、入力欄の上の罫線が画面の外に出る（実機 2.1.354）か
-# 「─── ↑ 44 more ───」になり（実機 2.1.356）、先頭も見えないので、末尾でも見る（#2099）
-input_holds() {
-  local head20 tail20 above
-  head20="$(printf '%s' "$2" | jq -Rr '.[0:20]')"
-  input_has_text "$1" "$head20" && return 0
-  tail20="$(printf '%s' "$2" | jq -Rrs 'gsub("[ \t\r\n]"; "") | .[-20:]')"
-  [ -n "$tail20" ] && above="$(above_input_bottom "$1")" || return 1
-  case "$above" in *"$tail20") return 0 ;; *) return 1 ;; esac
-}
-
-# 入力欄が空で、確認画面も出ていないと画面から確かめられたか（<ペイン ID>）
-input_empty() {
-  local above
-  pane_no_dialog "$1" && above="$(above_input_bottom "$1")" || return 1
-  case "$above" in *❯) return 0 ;; *) return 1 ;; esac
-}
-
-# 入力欄が空で、ターンが動いている印が最下部に出ているか（<ペイン ID>）
-turn_running() {
-  input_empty "$1" && screen_tail "$1" | grep -iq -- 'esc to interrupt'
-}
-
-# 入力欄を空にする（<ペイン ID>）。C-u は 1 回に画面の 1 行ずつ消し、空の入力欄では何もしない。C-c と Esc は、ターンが
-# 動いていると中断させるので使わない（実機 2.1.356）。確認画面が出たらやめる
+# 入力欄を空にする（<ペイン ID> <送った文>）。C-u は 1 回に画面の 1 行ずつ消し、空の入力欄では何もしない。C-c と Esc は、
+# ターンが動いていると中断させるので使わない（実機 2.1.356）。行数に上限は置かず、空になるまで続ける。確認画面が出たときと、
+# 画面が 5 回続けて変わらないとき（消えていない）はやめる
 clear_input() {
-  local i
-  for (( i = 0; i < 10; i++ )); do
-    pane_no_dialog "$1" || return 1
+  local before="" same=0
+  while :; do
+    read_input_state "$1" "$2"
+    case "$SCREEN_STATE" in empty|running) return 0 ;; dialog) return 1 ;; esac
+    if [ "$SCREEN_TEXT" = "$before" ]; then same=$(( same + 1 )); else same=0; fi
+    [ "$same" -lt 5 ] || return 1
+    before="$SCREEN_TEXT"
     tmux send-keys -t "$1" -N 50 C-u || return 1
     sleep 1
-    input_empty "$1" && return 0
   done
-  return 1
 }
 
 # ペインで Claude Code が動き、入力待ちの画面か（<ペイン ID> <前面のコマンド>）
@@ -211,9 +200,12 @@ type_line() {
 }
 
 # 文を送って、会話ログに届いたことを確かめる（<ペイン ID> <ワークツリー> <文>）。戻り値 0 = 届いた / 1 = 届かない
-# 打ち込む前に最下部が入力待ちで確認画面が出ていないことを確かめ、そうでなければ何も打たずに 1 を返す
+# 打ち込む前に最下部が入力待ちで確認画面が出ていないことを確かめ、そうでなければ何も打たずに 1 を返す。
+# 文を打ち込めたら TYPED を 1 にする（打っていないのに失敗したとき、入力欄にある別の下書きを消さないため）
+TYPED=0
 send_and_confirm() {
   local pane="$1" wt="$2" text="$3" since i tries resend=1
+  TYPED=0
   pane_ready "$pane" || return 1
   if [ "$child_cli" = codex ]; then
     local identity
@@ -224,22 +216,24 @@ send_and_confirm() {
     return
   fi
   since="$(date -u +%Y-%m-%dT%H:%M:%S)"
-  type_line "$pane" "$text" || return 1
+  tmux send-keys -t "$pane" -l -- "$text" || return 1
+  TYPED=1
+  tmux send-keys -t "$pane" C-m || return 1
   tries="$submit"; [ "$tries" -ge 1 ] 2>/dev/null || tries=1
   for (( i = 0; i < tries; i++ )); do
     log_has_prompt "$wt" "$since" "$text" && return 0
     sleep 1
     # 起動して間もない Claude Code は最初の Enter を取りこぼすことがある（実機 2.1.305。指示は入力欄に残る）。
     # 文は打ち直さず、届くまで 4 秒ごとに Enter だけを重ねる（空の入力欄への Enter は何もしない）。重ねる前に毎回画面の
-    # 最下部を読み、確認画面が出ておらず・送った文がまだ入力欄に残っている（input_holds）ときだけ重ねる。入力待ちの印は条件にしない。
+    # 最下部を読み、確認画面が出ておらず・送った文がまだ入力欄に残っている（read_input_state の held）ときだけ重ねる。入力待ちの印は条件にしない。
     # 確認画面が一度でも出たら重ね送りをやめる（会話ログの確認は続ける。確認画面に Enter が選択として届くのを避けるため）。
     # 文が入力欄に見えないだけなら、その回は送らず次の回にまた見る（Claude Code が固まっていると、打った文が遅れて画面に出る）
     if [ "$resend" -eq 1 ] && [ $(( i % 4 )) -eq 3 ]; then
-      if ! pane_no_dialog "$pane"; then
-        resend=0
-      elif input_holds "$pane" "$text"; then
-        tmux send-keys -t "$pane" C-m
-      fi
+      read_input_state "$pane" "$text"
+      case "$SCREEN_STATE" in
+        dialog) resend=0 ;;
+        held) tmux send-keys -t "$pane" C-m ;;
+      esac
     fi
   done
   log_has_prompt "$wt" "$since" "$text"
@@ -413,7 +407,8 @@ resend_hint() {
 # （Claude Code が固まっていると、打った指示がまだ画面に出ておらず、動き出したときに走る）
 discard_unsent() {
   local pane="$1" wt="$2" cmd="$3" prompt="$4"
-  if [ "$child_cli" = codex ] || turn_running "$pane"; then
+  [ "$child_cli" = codex ] || read_input_state "$pane" "$prompt"
+  if [ "$child_cli" = codex ] || [ "$SCREEN_STATE" = running ]; then
     resend_hint "$pane" "$wt" "$prompt" "$cmd" "$prompt"
     return
   fi
@@ -425,7 +420,8 @@ discard_unsent() {
   {
     echo "the prompt did not reach pane $pane, so the pane was closed (it could still hold the prompt in the input line). the worktree $wt is still there."
     echo "check that no other pane is already running claude there before starting again: tmux list-panes -a -F '#{pane_id} #{pane_current_path} #{pane_current_command}'"
-    echo "resend (starts a new session): bash $(shq "$0") deliver $(shq "$wt") 0 $(shq "$prompt") $(shq "$cmd") $(shq "$prompt")"
+    echo "the next command starts a new session in the worktree."
+    echo "resend: bash $(shq "$0") deliver $(shq "$wt") 0 $(shq "$prompt") $(shq "$cmd") $(shq "$prompt")"
   } >&2
 }
 
@@ -564,9 +560,10 @@ $panes
 EOF
       if [ "$ncand" -ne 1 ]; then echo "failed ambiguous-terminal"; exit 1; fi
       if send_and_confirm "$cand" "$wt" "$text"; then echo sent; exit 0; fi
-      # 動いている子は閉じず、送った文が入力欄に残っていれば消す（残すと、あとから届いた Enter で古い文が走る）
-      if [ "$child_cli" != codex ] && pane_no_dialog "$cand" && input_holds "$cand" "$text"; then
-        clear_input "$cand" || echo "could not empty the input line of pane $cand." >&2
+      # 動いている子は閉じず、今打った文が入力欄に残っていれば消す（残すと、あとから届いた Enter で古い文が走る）
+      [ "$TYPED" -eq 0 ] || read_input_state "$cand" "$text"
+      if [ "$TYPED" -eq 1 ] && [ "$SCREEN_STATE" = held ]; then
+        clear_input "$cand" "$text" || echo "could not empty the input line of pane $cand." >&2
       fi
       resend_hint "$cand" "$wt" "$text" "$cmd" "$rprompt"
       echo "failed send"; exit 1

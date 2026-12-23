@@ -7,7 +7,7 @@
 #   tmux: new_window_out（既定 %5）/ new_window_exit / send_exit / screen（capture-pane の出力。既定は入力待ちの表示）
 #         / pane_cmd（display-message の出力。既定 node）/ panes（list-panes の出力。1 行 <ペイン ID>TAB<パス>TAB<コマンド>）
 #         / list_exit / kill_stuck（あれば kill-pane が panes を減らさない）/ kill_exit
-#         / deliver_after（この回数目の C-m で log_line を log_path に書く）/ screen_cleared（C-u のあとの capture-pane の出力）
+#         / deliver_after（この回数目の C-m で log_line を log_path に書く）/ rows_left（入力欄の残りの行数。C-u の回数だけ減る）/ screen_cleared（C-u のあとの capture-pane の出力）
 #   git : common_<パスの / を _ にしたもの>（rev-parse --git-common-dir の出力。既定は <パス>/.git）/ common_exit
 #         / show_ref_exit（既定 1 = ブランチ無し）/ wtadd_exit / wtrm_exit
 #   orca: 呼ばれたら失敗する（tmux の部品は orca を呼ばない）
@@ -59,7 +59,15 @@ case "$1" in
     exit "$(cat "$STUB_CFG/new_window_exit" 2>/dev/null || echo 0)" ;;
   send-keys)
     case "${*: -1}" in
-      C-u) touch "$STUB_CFG/cleared" ;;
+      C-u) touch "$STUB_CFG/cleared"
+           if [ -e "$STUB_CFG/rows_left" ]; then
+             r=$(( $(cat "$STUB_CFG/rows_left") - ${5:-1} )); [ "$r" -gt 0 ] || r=0; echo "$r" > "$STUB_CFG/rows_left"
+             if [ "$r" -gt 0 ]; then
+               printf "%s\n" "─── ↑ $r more ───" "  残りの行 $r" "────────" "  ⏸ manual mode on" > "$STUB_CFG/screen_cleared"
+             else
+               printf "%s\n" "────────" "❯ " "────────" "  ⏸ manual mode on" > "$STUB_CFG/screen_cleared"
+             fi
+           fi ;;
       C-m) if [ -e "$STUB_CFG/deliver_after" ]; then
              e="$(cat "$STUB_CFG/enters" 2>/dev/null || echo 0)"; e=$((e + 1)); echo "$e" > "$STUB_CFG/enters"
              [ "$e" -ne "$(cat "$STUB_CFG/deliver_after")" ] || cat "$STUB_CFG/log_line" > "$(cat "$STUB_CFG/log_path")"
@@ -370,9 +378,31 @@ screen_turn_running() {
   [ "$(calls 'tmux kill-pane -t %5')" -eq 1 ]
   grep -qF 'was closed' "$BATS_TEST_TMPDIR/stderr"
   [ -z "$(err_line 'the pane and the worktree are still there')" ]
-  c="$(err_line 'tmux list-panes -a')"; r="$(err_line 'resend:')"
-  [ -n "$c" ] && [ -n "$r" ] && [ "$c" -lt "$r" ]
+  c="$(err_line 'tmux list-panes -a')"
+  r="$(grep -n '^resend: bash ' "$BATS_TEST_TMPDIR/stderr" | cut -d: -f1)"
+  [ -n "$c" ]
+  [ -n "$r" ]
+  [ "$c" -lt "$r" ]
   grep -qF "deliver '$WT' 0" "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "start: words of the prompt itself are not read as an empty input line or a running turn" {
+  screen_empty_input
+  printf '%s\n' '────────' '❯ explain what esc to interrupt means next to ❯' '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen2"
+  echo 3 > "$STUB_CFG/switch_at"
+  run tm start "$WT" 'cld' 'explain what esc to interrupt means next to ❯' 5
+  [ "$output" = 'failed send %5' ]
+  [ "$(calls 'tmux kill-pane -t %5')" -eq 1 ]
+}
+
+@test "start: a tall prompt whose end has a no-break space and a full-width space is still recognized" {
+  screen_empty_input
+  printf '%s\n' '  失敗したら finish 11 failed 理由 を呼ぶ。' $'  最後の\xc2\xa0文　は ここで終わる' '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen2"
+  echo 3 > "$STUB_CFG/switch_at"
+  local text; text="$LONG_PROMPT"$'最後の\xc2\xa0文　は ここで終わる'
+  deliver_after 3 "$text"
+  EPIC_DISPATCH_SUBMIT_WAIT=12 run tm start "$WT" 'cld' "$text" 5
+  [ "$output" = 'started %5' ]
 }
 
 @test "start: failed send closes the pane when the input line looks empty but no turn is running" {
@@ -444,7 +474,7 @@ deliver_after() {
 
 @test "start: Enter is still added when the prompt shows up only after the first check (Claude Code was stalled)" {
   screen_long_input
-  echo 6 > "$STUB_CFG/switch_at"   # 1 回目の確認（3〜5 回目の capture-pane）では、打つ前の空の入力欄のまま
+  echo 4 > "$STUB_CFG/switch_at"   # 1 回目の確認（3 回目の capture-pane）では、打つ前の空の入力欄のまま
   deliver_after 3 "$LONG_PROMPT"
   EPIC_DISPATCH_SUBMIT_WAIT=12 run tm start "$WT" 'cld' "$LONG_PROMPT" 5
   [ "$status" -eq 0 ]
@@ -490,6 +520,40 @@ deliver_after() {
   grep -qF 'the pane and the worktree are still there' "$BATS_TEST_TMPDIR/stderr"
 }
 
+@test "deliver: a draft with the same beginning is not erased when nothing was typed" {
+  put_pane %8 node
+  # 候補を選んだ直後（2 回目の capture-pane）に、別の下書きと作業中の印が現れ、文を打つ前にやめる
+  screen_empty_input
+  printf '%s\n' '────────' '❯ /develop #5 の指示' '────────' '  ⏸ manual mode on · esc to interrupt' > "$STUB_CFG/screen2"
+  echo 2 > "$STUB_CFG/switch_at"
+  run tm deliver "$WT" 0 '/develop #5 の指示' 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(calls 'tmux send-keys -t %8 -l')" -eq 0 ]
+  [ "$(calls 'C-u')" -eq 0 ]
+}
+
+@test "deliver: an input line of more than 500 rows is emptied to the end" {
+  put_pane %8 node
+  local text; text="$(for i in $(seq 1 620); do echo "行 $i"; done)"
+  screen_empty_input
+  printf '%s\n' '─── ↑ 614 more ───' $'  行 615\n  行 616\n  行 617\n  行 618\n  行 619\n  行 620' '────────' '  ⏸ manual mode on' > "$STUB_CFG/screen2"
+  echo 3 > "$STUB_CFG/switch_at"
+  echo 620 > "$STUB_CFG/rows_left"
+  run tm deliver "$WT" 0 "$text" 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(cat "$STUB_CFG/rows_left")" -eq 0 ]
+  [ -z "$(err_line 'could not empty')" ]
+}
+
+@test "deliver: emptying the input line stops when the screen no longer changes" {
+  put_pane %8 node
+  screen_default_mode_with_input
+  run tm deliver "$WT" 0 '/develop #5 の指示' 'cld' '/develop #5'
+  [ "$output" = 'failed send' ]
+  [ "$(calls 'C-u')" -le 6 ]
+  [ -n "$(err_line 'could not empty')" ]
+}
+
 @test "deliver: failed send types no key when the input line does not hold the text or a dialog is open" {
   put_pane %8 node
   screen_empty_input
@@ -524,9 +588,9 @@ deliver_after() {
 
 @test "start: a dialog that appears after typing stops the resending" {
   screen_with_input
-  # capture-pane の 5 回目（2 回目の重ね送りの判定）から確認画面になる。1 回目の重ね送りまでは入力欄に文が残る画面
+  # capture-pane の 4 回目（2 回目の重ね送りの判定。判定 1 回につき撮影は 1 回）から、文の残る入力欄に確認画面が重なる
   { cat "$STUB_CFG/screen"; printf '%s\n' '  Do you want to proceed?' '  ❯ 1. Yes' '  Esc to cancel'; } > "$STUB_CFG/screen2"
-  echo 5 > "$STUB_CFG/switch_at"
+  echo 4 > "$STUB_CFG/switch_at"
   EPIC_DISPATCH_SUBMIT_WAIT=9 run tm start "$WT" 'cld' '/develop #5 の指示' 5
   [ "$status" -eq 1 ]
   [ "$output" = 'failed send %5' ]
