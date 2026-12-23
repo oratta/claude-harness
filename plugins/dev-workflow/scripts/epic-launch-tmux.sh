@@ -124,6 +124,51 @@ input_has_text() {
   case "$region" in *"$2"*) return 0 ;; *) return 1 ;; esac
 }
 
+# 画面の、いちばん下の罫線（入力欄の下の端）より上にある行を、空白を除いてつないで出す（<ペイン ID>）。罫線が無ければ戻り値 1。
+# 入力欄の中身はこの罫線のすぐ上で終わるので、上の罫線が見えなくても末尾は読める
+above_input_bottom() {
+  tmux capture-pane -p -t "$1" 2>/dev/null \
+    | awk '/^[[:space:]]*(─|━)+[[:space:]]*$/ { b = NR } { l[NR] = $0 } END { if (!b) exit 1; for (i = 1; i < b; i++) print l[i] }' \
+    | LC_ALL=C sed $'s/\xc2\xa0//g' | LC_ALL=C tr -d ' \t\r\n'
+}
+
+# 送った文がまだ入力欄に残っているか（<ペイン ID> <送った文>）。先頭 20 文字が入力欄の中に見えるか、空白を除いた末尾 20 文字が
+# 入力欄の終わりに見えれば残っている。画面の高さを超える文では、入力欄の上の罫線が画面の外に出る（実機 2.1.354）か
+# 「─── ↑ 44 more ───」になり（実機 2.1.356）、先頭も見えないので、末尾でも見る（#2099）
+input_holds() {
+  local head20 tail20 above
+  head20="$(printf '%s' "$2" | jq -Rr '.[0:20]')"
+  input_has_text "$1" "$head20" && return 0
+  tail20="$(printf '%s' "$2" | jq -Rrs 'gsub("[ \t\r\n]"; "") | .[-20:]')"
+  [ -n "$tail20" ] && above="$(above_input_bottom "$1")" || return 1
+  case "$above" in *"$tail20") return 0 ;; *) return 1 ;; esac
+}
+
+# 入力欄が空で、確認画面も出ていないと画面から確かめられたか（<ペイン ID>）
+input_empty() {
+  local above
+  pane_no_dialog "$1" && above="$(above_input_bottom "$1")" || return 1
+  case "$above" in *❯) return 0 ;; *) return 1 ;; esac
+}
+
+# 入力欄が空で、ターンが動いている印が最下部に出ているか（<ペイン ID>）
+turn_running() {
+  input_empty "$1" && screen_tail "$1" | grep -iq -- 'esc to interrupt'
+}
+
+# 入力欄を空にする（<ペイン ID>）。C-u は 1 回に画面の 1 行ずつ消し、空の入力欄では何もしない。C-c と Esc は、ターンが
+# 動いていると中断させるので使わない（実機 2.1.356）。確認画面が出たらやめる
+clear_input() {
+  local i
+  for (( i = 0; i < 10; i++ )); do
+    pane_no_dialog "$1" || return 1
+    tmux send-keys -t "$1" -N 50 C-u || return 1
+    sleep 1
+    input_empty "$1" && return 0
+  done
+  return 1
+}
+
 # ペインで Claude Code が動き、入力待ちの画面か（<ペイン ID> <前面のコマンド>）
 is_child_pane() {
   if [ "$child_cli" = codex ]; then
@@ -147,7 +192,8 @@ log_has_prompt() {
     # 先頭 40 文字は jq で数える（文字単位。ロケールに左右されない）。送った文が /<コマンド> で始まるときは、会話ログの
     # user 行が <command-name>/<名前空間付きコマンド></command-name><command-args>引数</command-args> に展開されて
     # 先頭のコマンド名が文面に残らないので、コマンド名のうしろの引数の先頭 40 文字で照合する（実機 Claude Code 2.1.305）
-    cat "$root/$key"/*.jsonl 2>/dev/null \
+    # 読むのは 1 時間以内に更新されたログだけ。古いログを毎回読むと、ログの多い作業場所では 1 回の確認に何秒もかかる（#2099）
+    find "$root/$key/" -maxdepth 1 -name '*.jsonl' -mmin -60 -exec cat {} + 2>/dev/null \
       | jq -r --arg t "$since" --arg x "$text" '
           ($x | if startswith("/") then (sub("^/[^ ]*[ ]*"; "") | if . == "" then $x else . end) else . end | .[0:40]) as $h
           | select(.type == "user" and ((.timestamp // "") > $t))
@@ -167,7 +213,7 @@ type_line() {
 # 文を送って、会話ログに届いたことを確かめる（<ペイン ID> <ワークツリー> <文>）。戻り値 0 = 届いた / 1 = 届かない
 # 打ち込む前に最下部が入力待ちで確認画面が出ていないことを確かめ、そうでなければ何も打たずに 1 を返す
 send_and_confirm() {
-  local pane="$1" wt="$2" text="$3" since i tries head20 resend=1
+  local pane="$1" wt="$2" text="$3" since i tries resend=1
   pane_ready "$pane" || return 1
   if [ "$child_cli" = codex ]; then
     local identity
@@ -177,7 +223,6 @@ send_and_confirm() {
     type_line "$pane" "$text" && codex_confirm tmux "$wt" tmux "$pane" "$since" "$text" "$identity"
     return
   fi
-  head20="$(printf '%s' "$text" | jq -Rr '.[0:20]')"
   since="$(date -u +%Y-%m-%dT%H:%M:%S)"
   type_line "$pane" "$text" || return 1
   tries="$submit"; [ "$tries" -ge 1 ] 2>/dev/null || tries=1
@@ -186,17 +231,17 @@ send_and_confirm() {
     sleep 1
     # 起動して間もない Claude Code は最初の Enter を取りこぼすことがある（実機 2.1.305。指示は入力欄に残る）。
     # 文は打ち直さず、届くまで 4 秒ごとに Enter だけを重ねる（空の入力欄への Enter は何もしない）。重ねる前に毎回画面の
-    # 最下部を読み、確認画面が出ておらず・送った文の先頭がまだ入力欄（最後の 2 本の罫線の間）に残っているときだけ重ねる。入力待ちの印は条件にしない。
+    # 最下部を読み、確認画面が出ておらず・送った文がまだ入力欄に残っている（input_holds）ときだけ重ねる。入力待ちの印は条件にしない。
     # 一度でも満たさなければ重ね送りをやめる（会話ログの確認は続ける。確認画面に Enter が選択として届くのを避けるため）
     if [ "$resend" -eq 1 ] && [ $(( i % 4 )) -eq 3 ]; then
-      if pane_no_dialog "$pane" && input_has_text "$pane" "$head20"; then
+      if pane_no_dialog "$pane" && input_holds "$pane" "$text"; then
         tmux send-keys -t "$pane" C-m
       else
         resend=0
       fi
     fi
   done
-  return 1
+  log_has_prompt "$wt" "$since" "$text"
 }
 
 
@@ -361,6 +406,28 @@ resend_hint() {
   } >&2
 }
 
+# 起動した子に最初の指示が届かなかったときの後始末と案内（<ペイン ID> <ワークツリー> <起動コマンド> <最初の指示>）。
+# 呼び出し元は失敗として扱うので、指示を入力欄に残したペインを置いておくと、誤って Enter が届いたときに失敗扱いの作業が走る（#2099）。
+# ターンが動いていると画面から確かめられたときだけペインを残し、それ以外は閉じる。入力欄が空に見えるだけでは残さない
+# （Claude Code が固まっていると、打った指示がまだ画面に出ておらず、動き出したときに走る）
+discard_unsent() {
+  local pane="$1" wt="$2" cmd="$3" prompt="$4"
+  if [ "$child_cli" = codex ] || turn_running "$pane"; then
+    resend_hint "$pane" "$wt" "$prompt" "$cmd" "$prompt"
+    return
+  fi
+  if ! tmux kill-pane -t "$pane"; then
+    echo "could not close pane $pane, and the prompt may still sit in its input line. close it by hand: tmux kill-pane -t $pane" >&2
+    resend_hint "$pane" "$wt" "$prompt" "$cmd" "$prompt"
+    return
+  fi
+  {
+    echo "the prompt did not reach pane $pane, so the pane was closed (it could still hold the prompt in the input line). the worktree $wt is still there."
+    echo "check that no other pane is already running claude there before starting again: tmux list-panes -a -F '#{pane_id} #{pane_current_path} #{pane_current_command}'"
+    echo "resend (starts a new session): bash $(shq "$0") deliver $(shq "$wt") 0 $(shq "$prompt") $(shq "$cmd") $(shq "$prompt")"
+  } >&2
+}
+
 # ペインを作れなかった・起動できなかった子の作り直しの案内を stderr に出す（<ワークツリー> <起動コマンド> <最初の指示> [<残ったペイン ID>]）。
 # 記録とワークツリーは残るので launch の再実行では skipped になる。先にワークツリーのペインを確かめる（Claude Code が
 # 既に動いていれば作らず、上の送り直しにする。作ると同じ子が二重に走る）。残ったペインがシェルだけなら閉じてから start で作り直す
@@ -418,7 +485,7 @@ start_session() {
     START_RESULT="failed ready $pane"; return 1
   fi
   if ! send_and_confirm "$pane" "$wt" "$prompt"; then
-    resend_hint "$pane" "$wt" "$prompt" "$cmd" "$prompt"
+    discard_unsent "$pane" "$wt" "$cmd" "$prompt"
     START_RESULT="failed send $pane"; return 1
   fi
   START_RESULT="started $pane"
@@ -496,6 +563,10 @@ $panes
 EOF
       if [ "$ncand" -ne 1 ]; then echo "failed ambiguous-terminal"; exit 1; fi
       if send_and_confirm "$cand" "$wt" "$text"; then echo sent; exit 0; fi
+      # 動いている子は閉じず、送った文が入力欄に残っていれば消す（残すと、あとから届いた Enter で古い文が走る）
+      if [ "$child_cli" != codex ] && pane_no_dialog "$cand" && input_holds "$cand" "$text"; then
+        clear_input "$cand" || echo "could not empty the input line of pane $cand." >&2
+      fi
       resend_hint "$cand" "$wt" "$text" "$cmd" "$rprompt"
       echo "failed send"; exit 1
     fi

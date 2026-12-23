@@ -20,6 +20,7 @@
   - [dev-workflow のエピックの子のメインの git ガード](dev-workflow-git-guard-epic-child.md)
   - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
+  - [dev-workflow の tmux の起動部品](dev-workflow-epic-launch.md)
   - [dev-workflow のエピックの禁止の一覧](dev-workflow-epic-denylist.md)
   - [dev-workflow のエピックの状態の表示](dev-workflow-epic-status.md)
   - [dev-workflow の主の返事の確かめ（エピックの子のセッション）](dev-workflow-owner-reply-check-child-session.md)
