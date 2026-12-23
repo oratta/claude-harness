@@ -21,6 +21,7 @@ done_has() { printf '%s\n' "$DONE" | grep -qF -- "$1"; }
 @test "epic.md: a missing last child is found by a check on the epic body" {
   make_has '`配布の確認の子: #N`'
   make_has 'どちらの行も無い'
+  make_has '子の一覧にあるかも照らし'
 }
 
 @test "epic.md: exemption is written with a reason" {
@@ -31,4 +32,6 @@ done_has() { printf '%s\n' "$DONE" | grep -qF -- "$1"; }
 @test "epic.md: the epic is closed only after the release is verified" {
   done_has '配布版の確認'
   done_has '閉じない'
+  done_has '全実装子の変更を含むか'
+  done_has 'やり直す'
 }
