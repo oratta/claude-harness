@@ -289,3 +289,21 @@ PY
   run grep -qF '停止済み子の声かけの共有正本、' "$spec"
   [ "$status" -eq 1 ] || return 1
 }
+
+@test "develop spec has a scenario for each cross-kind keepalive phrase" {
+  local spec
+  spec="$(cd "$(dirname "$BATS_TEST_FILENAME")/../../.." && pwd)/openspec/specs/dev-workflow-develop/spec.md"
+  python3 - "$spec" <<'PYTEST'
+from pathlib import Path
+import sys
+s = Path(sys.argv[1]).read_text()
+req = s.split('### Requirement: 子は声かけにだけ返し停止の状態を保つ')[1].split('\n### Requirement: ')[0]
+sc = {p.split('\n')[0]: p for p in req.split('#### Scenario: ')[1:]}
+waiting = sc['作業待ちの子は停止中の子向けの固定文でも作業待ちを保つ']
+for t in ('トップレベル', '一行だけ', '元の作業 ID・実行 ID・自己タイマー', '初回設置時刻', '今保持しているもの'):
+    assert t in waiting, t
+stopped = sc['停止中の子は作業待ち向けの固定文でも停止状態を保つ']
+for t in ('`background`', '一行だけ', '停止状態を保'):
+    assert t in stopped, t
+PYTEST
+}
