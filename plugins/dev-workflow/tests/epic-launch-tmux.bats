@@ -442,6 +442,16 @@ deliver_after() {
   [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 4 ]
 }
 
+@test "start: Enter is still added when the prompt shows up only after the first check (Claude Code was stalled)" {
+  screen_long_input
+  echo 6 > "$STUB_CFG/switch_at"   # 1 回目の確認（3〜5 回目の capture-pane）では、打つ前の空の入力欄のまま
+  deliver_after 3 "$LONG_PROMPT"
+  EPIC_DISPATCH_SUBMIT_WAIT=12 run tm start "$WT" 'cld' "$LONG_PROMPT" 5
+  [ "$status" -eq 0 ]
+  [ "$output" = 'started %5' ]
+  [ "$(calls 'tmux send-keys -t %5 C-m')" -eq 3 ]
+}
+
 @test "start: a tall prompt that never arrives closes the pane" {
   screen_long_input
   run tm start "$WT" 'cld' "$LONG_PROMPT" 5

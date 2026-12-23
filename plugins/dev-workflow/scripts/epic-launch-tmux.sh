@@ -232,12 +232,13 @@ send_and_confirm() {
     # 起動して間もない Claude Code は最初の Enter を取りこぼすことがある（実機 2.1.305。指示は入力欄に残る）。
     # 文は打ち直さず、届くまで 4 秒ごとに Enter だけを重ねる（空の入力欄への Enter は何もしない）。重ねる前に毎回画面の
     # 最下部を読み、確認画面が出ておらず・送った文がまだ入力欄に残っている（input_holds）ときだけ重ねる。入力待ちの印は条件にしない。
-    # 一度でも満たさなければ重ね送りをやめる（会話ログの確認は続ける。確認画面に Enter が選択として届くのを避けるため）
+    # 確認画面が一度でも出たら重ね送りをやめる（会話ログの確認は続ける。確認画面に Enter が選択として届くのを避けるため）。
+    # 文が入力欄に見えないだけなら、その回は送らず次の回にまた見る（Claude Code が固まっていると、打った文が遅れて画面に出る）
     if [ "$resend" -eq 1 ] && [ $(( i % 4 )) -eq 3 ]; then
-      if pane_no_dialog "$pane" && input_holds "$pane" "$text"; then
-        tmux send-keys -t "$pane" C-m
-      else
+      if ! pane_no_dialog "$pane"; then
         resend=0
+      elif input_holds "$pane" "$text"; then
+        tmux send-keys -t "$pane" C-m
       fi
     fi
   done
