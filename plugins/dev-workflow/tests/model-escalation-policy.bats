@@ -297,7 +297,10 @@ model_section() {
 
 @test "model section: exception roles require request permission and preserve their tiers" {
   sec="$(model_section)"
-  grep -qF '例外役も共通 request の許可時だけ、表の格の model を使う' <<<"$sec"
+  # #1891: 起動・再開の段落（この文の載る行）に限る。他の行に同じ語があっても通さない
+  line="$(grep -F 'モデルの起動・再開（失敗ループを含む）を扱う前に' <<<"$sec")"
+  [ -n "$line" ] || { echo "launch/resume paragraph missing"; return 1; }
+  grep -qF '例外役も共通 request の許可時だけ、表の格の model を使う' <<<"$line"
   echo "$sec" | grep -F '| V（画面確認役。' | grep -F '中位（`sonnet`）' | grep -qF '上げない'
   row="$(echo "$sec" | grep -F '| 引き継ぎの判定役')"
   for token in '上位（`opus`）' '四象限どおりの側で起こす' 'Codex の読み取り専用の判定役' 'dev-workflow:decider' 'SHARED_BUDGET_MODE=depleted' '起こさない'; do

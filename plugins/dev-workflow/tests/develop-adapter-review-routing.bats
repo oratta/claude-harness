@@ -55,6 +55,46 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
   grep -qF '親の一時領域' "$REVIEWER_BRIEF"
 }
 
+# #1891: 例外契約の検査は、対応する文・段落・節だけを取り出して読む。別の文に同じ語があっても通さない
+exceptions_line() { grep -F -- "$1" "$PLUGIN_DIR/references/codex-develop-exceptions.md"; }
+
+@test "review (#1891): the launch-allowed and launch-refused rules are checked on their own sentence" {
+  line="$(exceptions_line '残る 3 例外は V の')"
+  [ "$(wc -l <<<"$line")" -eq 1 ] && [ -n "$line" ] || { echo "three-exception sentence missing or duplicated"; return 1; }
+  # 起動不可: request が blocked / launchable: false（exit 2）なら起こさず、dispatch に記録する
+  refuse="${line#*開始時の指定を保持して request を通し、}"
+  refuse="${refuse%%。*}"
+  for token in '`status: blocked`' '`launchable: false`' 'exit 2' '起こさず' 'dispatch に phase・request_kind・role・理由（error）・selection と構成/hash を記録する'; do
+    grep -qF -- "$token" <<<"$refuse" || { echo "refuse sentence lacks: $token"; return 1; }
+  done
+  # 起動許可: Claude 不使用の構成は Codex、Claude を使う構成は Claude。起動不可の文には入れない
+  allow="${line#*記録する。}"
+  allow="${allow%%。*}"
+  grep -qF 'Claude 不使用の構成では、V はその構成の implement の entry の Codex' <<<"$allow"
+  grep -qF '判定役の 2 つは decider の entry の Codex' <<<"$allow"
+  grep -qF 'Claude を使う構成では Claude で起こす' <<<"$allow"
+  ! grep -qF '起こさず' <<<"$allow" || return 1
+  ! grep -qF 'Claude を使う構成では Claude で起こす' <<<"$refuse" || return 1
+  grep -qF '未実行を合格にしない' <<<"$line"
+}
+
+@test "review (#1891): V's non-launch contract is checked in the V paragraph" {
+  para="$(exceptions_line 'V が起動不可（')"
+  [ "$(wc -l <<<"$para")" -eq 1 ] && [ -n "$para" ] || { echo "V non-launch paragraph missing or duplicated"; return 1; }
+  for token in 'claude が使えない Claude の構成' '上限で止まった V の回し直し先が無いとき' '「実行不能」と request の error を (3b) の W に渡す' '画面証拠を作らず既存の動作確認の保留へ進む'; do
+    grep -qF -- "$token" <<<"$para" || { echo "V paragraph lacks: $token"; return 1; }
+  done
+}
+
+@test "review (#1891): the judge non-launch section keeps both verdict forms and the depleted separation" {
+  s="$(section "$PLUGIN_DIR/references/codex-develop-exceptions.md" '判定役の非起動')"
+  [ -n "$s" ] || { echo "no 判定役の非起動 section"; return 1; }
+  grep -qF '`引き継ぎ判定: 判断できない` と `理由:` に error を' <<<"$s"
+  grep -qF '`論点なしの確認: 判断できない` と `根拠:` に error を' <<<"$s"
+  grep -qF 'fresh G（合格処理）に渡す' <<<"$s"
+  grep -qF 'request の拒否を共有枠 depleted の理由に置き換えない' <<<"$s"
+}
+
 @test "docs (#405): model example and explanation accept families and exact IDs" {
   grep -qF '<sol|luna|astra などの系統名、または完全なCodexモデルID>' "$USER_DOC"
   grep -qF '系統名（worker が呼ぶ直前に model/list の最新版へ解決する）か完全なモデル ID' "$USER_DOC"
