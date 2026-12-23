@@ -243,5 +243,5 @@ handover_section() { awk 'index($0,"## 保留で止まるときの引き継ぎ")
   printf '%s' "$line" | grep -qF '`[消費記録 アカウント=claude:<登録名>]`'
   printf '%s' "$line" | grep -qF '`アカウント=` のキーを省く'
   printf '%s' "$line" | grep -qF '投稿できなければ役割を起こさず'
-  grep -qF '`develop 開始（引き継ぎから再開）`' "$SKILL"
+  grep -F '`develop 開始（引き継ぎから再開）`' "$SKILL" | grep -qF '消費記録の印'
 }
