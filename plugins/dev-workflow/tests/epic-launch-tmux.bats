@@ -162,7 +162,8 @@ put_log() {
   key="$(printf '%s' "$WT" | sed 's/[^A-Za-z0-9]/-/g')"
   d="$CLAUDE_PROJECTS_DIR/$key"
   mkdir -p "$d"
-  jq -cn --arg t "$1" --arg c "$2" '{type: "user", timestamp: $t, message: {role: "user", content: $c}}' >> "$d/s.jsonl"
+  # 本文は標準入力で渡す（Linux は引数 1 つが 128KB までなので、長い本文を --arg で渡すと jq を起動できない）
+  printf '%s' "$2" | jq -Rsc --arg t "$1" '{type: "user", timestamp: $t, message: {role: "user", content: .}}' >> "$d/s.jsonl"
 }
 
 # 子のワークツリーのペインを置く（<ペイン ID> <コマンド>）
