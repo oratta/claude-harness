@@ -305,25 +305,128 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   [ "$status" -eq 1 ]
 }
 
-@test "deny --child: refuses an item allowed for the whole epic (exit 2) instead of leaving it allowed" {
+# 子 5 の check の終了コード（親の --child と子のコピーの両方が同じことも見る）
+held() {
+  local want="$1"; shift
+  run dl check "$@" --epic 9 --repo o/r --child 5
+  [ "$status" -eq "$want" ] || return 1
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check "$@"
+  [ "$status" -eq "$want" ] || return 1
+}
+other_allowed() { EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check "$@"; [ "$status" -eq 0 ]; }
+
+@test "deny --child: a held child does not get a later epic-wide allow or preset delegate" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny pr-merge --epic 9 --repo o/r --child 5
+  dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
+  held 1 pr-merge
+  other_allowed pr-merge
+  dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  held 1 pr-merge
+  other_allowed pr-merge
+}
+
+@test "deny --child: holds an item already allowed for the whole epic (exit 0)" {
   children
   dl init --epic 9 --repo o/r
   dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
   run dl deny pr-merge --epic 9 --repo o/r --child 5
-  [ "$status" -eq 2 ]
-  # エピック全体の対象を限った許しだけなら断らず、子の許しを消して全体の + の行は残す
-  dl allow policy --epic 9 --repo o/r --child 5 "${SAID[@]}"
-  dl allow policy --epic 9 --repo o/r --target x "${SAID[@]}"
-  run dl deny policy --epic 9 --repo o/r --child 5
   [ "$status" -eq 0 ]
-  [ ! -s "$DL/o.r-5.allow" ]
-  grep -qx $'+policy\tx' "$DL/o.r-5.txt"
-  dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  held 1 pr-merge
+  other_allowed pr-merge
+}
+
+@test "deny --child: an epic-wide --target allowance does not reach the held child, in either order" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny policy --epic 9 --repo o/r --child 5
+  dl allow policy --epic 9 --repo o/r --target x "${SAID[@]}"
+  held 1 policy --target x
+  other_allowed policy --target x
+  dl allow pr-risk --epic 9 --repo o/r --target y "${SAID[@]}"
   run dl deny pr-risk --epic 9 --repo o/r --child 5
-  [ "$status" -eq 2 ]
-  # 親の一覧に戻せば子にも効く
-  dl deny pr-risk --epic 9 --repo o/r
-  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-risk
+  [ "$status" -eq 0 ]
+  held 1 pr-risk --target y
+  other_allowed pr-risk --target y
+  if grep -q '^+' "$DL/o.r-5.txt"; then return 1; fi
+}
+
+@test "hold: only an allow naming the child releases it" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny pr-merge --epic 9 --repo o/r --child 5
+  # --target の許しは保留を解かず、同じ対象だけを通す
+  dl allow pr-merge --epic 9 --repo o/r --child 5 --target x "${SAID[@]}"
+  held 0 pr-merge --target x
+  held 1 pr-merge
+  # 親の一覧に戻してから全体で許しても保留は残る
+  dl deny pr-merge --epic 9 --repo o/r
+  dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
+  held 1 pr-merge
+  dl allow pr-merge --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  held 0 pr-merge
+  dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  held 0 pr-merge
+}
+
+@test "hold: the denylist comment lists held items per child" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny pr-merge --epic 9 --repo o/r --child 5
+  grep -qx '子ごとの保留:' "$POSTED-9"
+  grep -qx -- '- 子 #5: pr-merge' "$POSTED-9"
+}
+
+@test "hold: an unreadable hold file is not treated as no hold" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny pr-merge --epic 9 --repo o/r --child 5
+  chmod 000 "$DL/o.r-5.deny"
+  run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -ne 0 ]
+  run dl check pr-merge --epic 9 --repo o/r --child 5
+  [ "$status" -eq 1 ]
+  run dl deny policy --epic 9 --repo o/r --child 5
+  [ "$status" -ne 0 ]
+  chmod 600 "$DL/o.r-5.deny"
+  [ "$(cat "$DL/o.r-5.deny")" = pr-merge ]
+  [ "$(cat "$DL/preset")" = default ]
+}
+
+@test "hold: a read failure after the readability check keeps the hold and the child copy" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny pr-merge --epic 9 --repo o/r --child 5
+  mkdir -p "$T/fail"
+  # .deny を読むコマンドだけを失敗させる
+  for c in cat awk; do
+    printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.deny) exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v $c)" > "$T/fail/$c"
+    chmod +x "$T/fail/$c"
+  done
+  before="$(cat "$DL/epic.txt" "$DL/preset" "$DL"/o.r-*.txt)"
+  PATH="$T/fail:$PATH" run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$DL/epic.txt" "$DL/preset" "$DL"/o.r-*.txt)" = "$before" ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-merge
+  [ "$status" -eq 1 ]
+  PATH="$T/fail:$PATH" run dl check pr-merge --epic 9 --repo o/r --child 5
+  [ "$status" -eq 1 ]
+  PATH="$T/fail:$PATH" run dl deny policy --epic 9 --repo o/r --child 5
+  [ "$status" -ne 0 ]
+  [ "$(cat "$DL/o.r-5.deny")" = pr-merge ]
+  PATH="$T/fail:$PATH" run dl allow pr-merge --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$DL/o.r-5.deny")" = pr-merge ]
+}
+
+@test "check: a failure while reading the list is denied, not allowed" {
+  children
+  dl init --epic 9 --repo o/r
+  mkdir -p "$T/fail"
+  printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */o.r-5.txt) exit 2 ;; esac; done\nexec %s "$@"\n' "$(command -v awk)" > "$T/fail/awk"
+  chmod +x "$T/fail/awk"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" PATH="$T/fail:$PATH" run bash "$SCRIPT" check pr-merge
   [ "$status" -eq 1 ]
 }
 
