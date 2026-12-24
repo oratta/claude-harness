@@ -17,6 +17,8 @@ setup() {
   export CODEX_HOME="$HOME/.codex"
   mkdir -p "$CODEX_HOME"
   export CLAUDE_CONFIG_DIR="$FAKE_CLAUDE"
+  # このリポジトリ（インストール先でない置き場）の sync.sh を直接動かすため。
+  export HARNESS_SYNC_ALLOW_OUTSIDE=1
   PUB="$FAKE_CLAUDE/rules/claude-harness"
   MP="$FAKE_CLAUDE/plugins/marketplaces"
   # rules / output-styles だけを検査する。ホストの Codex の有無に依存させない。
@@ -577,4 +579,75 @@ mk_styled_overlay() {
   run sh -c "sh '$SYNC' --no-pull 2>&1 >/dev/null"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+# --- インストール先でない置き場の sync.sh を止める（#2312）---
+# 守備範囲: 作業ツリー・開発用 clone の sync.sh が取り違えで走る場合を拾う。許可の環境変数を付けた実行は通る。
+
+# copy_harness <dir> — sync.sh と rules / output-styles を置いた偽の置き場を作る
+copy_harness() {
+  mkdir -p "$1/scripts" "$1/rules" "$1/output-styles" "$1/.claude-plugin"
+  cp "$SYNC" "$1/scripts/sync.sh"
+  echo '{"name":"fixture"}' > "$1/.claude-plugin/marketplace.json"
+  [ -e "$SYNC_PATH/jq" ] || ln -s "$(type -P jq)" "$SYNC_PATH/jq"
+  echo rule > "$1/rules/example.md"
+  echo style > "$1/output-styles/example.md"
+}
+
+# ホームの中身とリンク先の一覧
+snapshot() {
+  find "$FAKE_CLAUDE/rules" "$FAKE_CLAUDE/output-styles" "$CODEX_HOME" 2>/dev/null | LC_ALL=C sort |
+    while IFS= read -r p; do
+      if [ -L "$p" ]; then echo "$p -> $(readlink "$p")"
+      elif [ -f "$p" ]; then echo "$p $(cksum < "$p")"
+      else echo "$p"; fi
+    done
+}
+
+@test "outside an installed location without permission nothing is changed" {
+  copy_harness "$MP/installed"
+  sh "$MP/installed/scripts/sync.sh" --no-pull
+  [ -L "$PUB/example.md" ]
+  copy_harness "$FAKE_CLAUDE/work/tree"
+  before="$(snapshot)"
+  printf '#!/bin/sh\necho called >> "%s"\n' "$FAKE_CLAUDE/git-calls" > "$FAKE_CLAUDE/git-stub"
+  chmod +x "$FAKE_CLAUDE/git-stub"
+  rm "$SYNC_PATH/git"
+  ln -s "$FAKE_CLAUDE/git-stub" "$SYNC_PATH/git"
+  for args in "" "--no-pull" "--codex"; do
+    unset HARNESS_SYNC_ALLOW_OUTSIDE
+    run sh "$FAKE_CLAUDE/work/tree/scripts/sync.sh" $args
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"HARNESS_SYNC_ALLOW_OUTSIDE=1"* ]] || return 1
+    [ "$(snapshot)" = "$before" ]
+  done
+  [ ! -e "$FAKE_CLAUDE/git-calls" ]
+}
+
+@test "permission value other than 1 is refused" {
+  copy_harness "$FAKE_CLAUDE/work/tree"
+  HARNESS_SYNC_ALLOW_OUTSIDE=0 run sh "$FAKE_CLAUDE/work/tree/scripts/sync.sh" --no-pull
+  [ "$status" -ne 0 ]
+  [ ! -e "$PUB" ]
+}
+
+@test "installed locations run without permission" {
+  unset HARNESS_SYNC_ALLOW_OUTSIDE
+  export CLAUDE_CONFIG_DIR="$FAKE_CLAUDE/other-config"
+  for d in "$CLAUDE_CONFIG_DIR/plugins/marketplaces/a" "$HOME/.claude/plugins/marketplaces/b" \
+    "$HOME/.claude/flatmate-harness/pinned/c"; do
+    copy_harness "$d"
+    rm -rf "$CLAUDE_CONFIG_DIR/rules" "$CLAUDE_CONFIG_DIR/output-styles"
+    run sh "$d/scripts/sync.sh" --no-pull
+    [ "$status" -eq 0 ]
+    [ -L "$CLAUDE_CONFIG_DIR/rules/claude-harness/example.md" ]
+  done
+}
+
+@test "worktree inside a marketplace clone is treated as outside" {
+  unset HARNESS_SYNC_ALLOW_OUTSIDE
+  copy_harness "$MP/a/.claude/worktrees/w"
+  run sh "$MP/a/.claude/worktrees/w/scripts/sync.sh" --no-pull
+  [ "$status" -ne 0 ]
+  [ ! -e "$PUB" ]
 }
