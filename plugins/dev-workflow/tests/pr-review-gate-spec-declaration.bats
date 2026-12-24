@@ -48,7 +48,7 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
 }
 
 @test "step 3: declaration is mandatory (not writing is not an option)" {
-  step3 | grep -qE '仕様宣言.*(書かない.*選べない|必ず)'
+  step3 | grep -qE '仕様宣言.*書かない.*選べない'
 }
 
 # --- Requirement: 合格処理は仕様宣言の実在と issue 記録との整合を実測する ---

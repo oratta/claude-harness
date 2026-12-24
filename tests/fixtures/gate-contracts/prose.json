@@ -145,7 +145,7 @@
     {
       "source": "skills/pr-review-gate/declarations.md",
       "line": 13,
-      "text": "- **HEAD SHA**: リスク宣言・仕様宣言（手順3）と動作確認証拠（手順4）のコメントには対象 HEAD の 40 桁フル SHA を必ず記載する。どのコミットに対する宣言かを機械的に照合できるのは SHA だけで、手順5は「現在の HEAD と一致する SHA を含むコメントの実在」を実測してから合格処理する。レビュー中に新たなコミットを push したら、その時点で HEAD_SHA を取り直し、宣言・証拠を出し直す（古い SHA のコメントは合格根拠にならない）。**この `対象 HEAD:` 規約は auto-merge workflow（`templates/auto-merge/`）の合格条件そのものでもある** — workflow は判定時の HEAD と一致する「対象 HEAD: <40桁フル SHA>」コメントの実在を機械照合し、無ければマージしない。コメント 1 行目の文言形式（`対象 HEAD: ` ＋ 40 桁フル SHA）を変えると配備済み全リポの機械マージが止まるため、規約の変更は必ずテンプレート側と同時に行う。"
+      "text": "- **HEAD SHA**: リスク宣言・仕様宣言（手順3）と動作確認証拠（手順4）のコメントには対象 HEAD の 40 桁フル SHA を記載する。どのコミットに対する宣言かを機械的に照合できるのは SHA だけで、手順5は「現在の HEAD と一致する SHA を含むコメントの実在」を実測してから合格処理する。レビュー中に新たなコミットを push したら、その時点で HEAD_SHA を取り直し、宣言・証拠を出し直す（古い SHA のコメントは合格根拠にならない）。**この `対象 HEAD:` 規約は auto-merge workflow（`templates/auto-merge/`）の合格条件そのものでもある** — workflow は判定時の HEAD と一致する「対象 HEAD: <40桁フル SHA>」コメントの実在を機械照合し、無ければマージしない。コメント 1 行目の文言形式（`対象 HEAD: ` ＋ 40 桁フル SHA）を変えると配備済み全リポの機械マージが止まるため、規約の変更はテンプレート側と同時に行う。"
     },
     {
       "source": "skills/pr-review-gate/declarations.md",
@@ -420,7 +420,7 @@
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
       "line": 58,
-      "text": "- **前景 1 回で起動から完了まで待ち切ろうとする呼び方を禁止する**（前景で待つこと自体の禁止ではない。完了の確認は下のとおり前景ポーリングで行う）。Claude Code の Bash は 1 回 **10 分**が上限で、Codex レビューはそれを超えることがある（stages/prepare.md の手順 2-0 にある「10 分でタイムアウト」の直接原因はこれ）。`/codex:adversarial-review` は必ず **`--background`** で起動する。"
+      "text": "- **前景 1 回で起動から完了まで待ち切ろうとする呼び方を禁止する**（前景で待つこと自体の禁止ではない。完了の確認は下のとおり前景ポーリングで行う）。Claude Code の Bash は 1 回 **10 分**が上限で、Codex レビューはそれを超えることがある（stages/prepare.md の手順 2-0 にある「10 分でタイムアウト」の直接原因はこれ）。`/codex:adversarial-review` は **`--background`** で起動する。"
     },
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
@@ -440,7 +440,7 @@
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
       "line": 62,
-      "text": "- **`codex-companion.mjs status --wait` の `--timeout-ms` は必ず明示する。** 既定は **4 分**しかない。値は Bash 前景の上限（600000 ms）未満にする — 従来ここに書いていた上限超えの値は 1 回の呼び出しで完走せず、これが待ちの構造を壊す原因だった。既定値・1 回で終わらなかったときの繰り返し・総待ちの上限に達したときの分岐は正本に従う。上の表のフォールバック条件に挙げた「タイムアウト」は、その総待ちの上限に達したことを指す。"
+      "text": "- **`codex-companion.mjs status --wait` の `--timeout-ms` は明示する。** 既定は **4 分**しかない。値は Bash 前景の上限（600000 ms）未満にする — 従来ここに書いていた上限超えの値は 1 回の呼び出しで完走せず、これが待ちの構造を壊す原因だった。既定値・1 回で終わらなかったときの繰り返し・総待ちの上限に達したときの分岐は正本に従う。上の表のフォールバック条件に挙げた「タイムアウト」は、その総待ちの上限に達したことを指す。"
     },
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
@@ -455,7 +455,7 @@
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
       "line": 65,
-      "text": "- **`codex exec` を直叩きするときは `-c approval_policy=never` を必ず付ける。** config の「承認を求める」設定を継承すると、無人実行では誰も承認できずハングする穴がある（companion 経由なら既定で `never` なので不要）。"
+      "text": "- **`codex exec` を直叩きするときは `-c approval_policy=never` を付ける。** config の「承認を求める」設定を継承すると、無人実行では誰も承認できずハングする穴がある（companion 経由なら既定で `never` なので不要）。"
     },
     {
       "source": "skills/pr-review-gate/stages/review-run.md",
@@ -725,7 +725,7 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 125,
-      "text": "**主が切り出すと答えた止める指摘の置き場所**: 順 5 で主が「切り出す」と答えた止める指摘（順 6 の裁定「切り出す」を経て主が答えたものを含む）は、振り分け表に通さず、必ず issue で追跡する（新しい issue を作るか、段 C の表のとおり既存 issue の受け入れ条件に足す（足す前の作業中の確認も段 C のとおり通る）。段 B・段 E で捨てない。段 D の参考のコメントで済ませない。主が残すと決めた確認済みの欠陥で、追跡が切れると直されないため）。この件で「follow-up issue に切る」は、新しい issue を作る場合と、段 C の表のとおり既存 issue で受ける場合の両方を指す（`stages/hold.md` と `stages/pass.md` の同じ語もこの意味で読む）。既存 issue で受けたときも、PR コメントには「follow-up issue に切った」と書いて URL を添える（合格処理の G は `stages/pass.md` の「follow-up issue に切ったもの」を PR コメントで数える）。決めるのは置き場所だけ: エピックに属する PR で、その欠陥がエピックの完了条件に効くなら、候補探しのスクリプトを走らせて段 C の表のとおりに分ける。それ以外はエピックの外の新しい issue にする。"
+      "text": "**主が切り出すと答えた止める指摘の置き場所**: 順 5 で主が「切り出す」と答えた止める指摘（順 6 の裁定「切り出す」を経て主が答えたものを含む）は、振り分け表に通さず、issue で追跡する（新しい issue を作るか、段 C の表のとおり既存 issue の受け入れ条件に足す（足す前の作業中の確認も段 C のとおり通る）。段 B・段 E で捨てない。段 D の参考のコメントで済ませない。主が残すと決めた確認済みの欠陥で、追跡が切れると直されないため）。この件で「follow-up issue に切る」は、新しい issue を作る場合と、段 C の表のとおり既存 issue で受ける場合の両方を指す（`stages/hold.md` と `stages/pass.md` の同じ語もこの意味で読む）。既存 issue で受けたときも、PR コメントには「follow-up issue に切った」と書いて URL を添える（合格処理の G は `stages/pass.md` の「follow-up issue に切ったもの」を PR コメントで数える）。決めるのは置き場所だけ: エピックに属する PR で、その欠陥がエピックの完了条件に効くなら、候補探しのスクリプトを走らせて段 C の表のとおりに分ける。それ以外はエピックの外の新しい issue にする。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
@@ -955,7 +955,7 @@
     {
       "source": "skills/pr-review-gate/declarations.md",
       "line": 123,
-      "text": "リスク宣言とは**別のコメント**として、仕様宣言を必ず投稿する（リスク宣言の文言は書き換え禁止なので、仕様宣言だけを出し直せるよう分ける）。「書かない」は選べない。本文は次の 2 形のどれかちょうど。"
+      "text": "リスク宣言とは**別のコメント**として、仕様宣言を投稿する（リスク宣言の文言は書き換え禁止なので、仕様宣言だけを出し直せるよう分ける）。「書かない」は選べない。本文は次の 2 形のどれかちょうど。"
     },
     {
       "source": "skills/pr-review-gate/declarations.md",
@@ -1025,7 +1025,7 @@
     {
       "source": "skills/pr-review-gate/stages/hold.md",
       "line": 78,
-      "text": "- **依頼文**: `agents/decider.md` の通常の 3 点（原因の分類・直し方・次のモデル）ではなく、次を求める。渡した 2 つだけから判定し、リポジトリを読み足さず、足りなければ「判断できない」と返す。返答の 1 行目は `引き継ぎ判定: 同じ`・`引き継ぎ判定: 変わった`・`引き継ぎ判定: 判断できない` のどれかちょうどにし、2 行目以降に理由（何が同じか・何が変わったか・何が足りないか）を書く。`agents/decider.md` の入力契約の 4 点（記録先の本文・失敗の出力・対象ファイルのパス・実行役の return）はこの依頼には当てはまらず、渡した 2 つだけが入力であることも依頼文に書き、不足を理由に `不足:` で返さず 1 行目を必ず上の 3 形のどれかにするよう求める（入力契約に従って `不足:` で返されると、毎回「判断できない」に倒れてこの経路が一度も効かないため）"
+      "text": "- **依頼文**: `agents/decider.md` の通常の 3 点（原因の分類・直し方・次のモデル）ではなく、次を求める。渡した 2 つだけから判定し、リポジトリを読み足さず、足りなければ「判断できない」と返す。返答の 1 行目は `引き継ぎ判定: 同じ`・`引き継ぎ判定: 変わった`・`引き継ぎ判定: 判断できない` のどれかちょうどにし、2 行目以降に理由（何が同じか・何が変わったか・何が足りないか）を書く。`agents/decider.md` の入力契約の 4 点（記録先の本文・失敗の出力・対象ファイルのパス・実行役の return）はこの依頼には当てはまらず、渡した 2 つだけが入力であることも依頼文に書き、不足を理由に `不足:` で返さず 1 行目を上の 3 形のどれかにするよう求める（入力契約に従って `不足:` で返されると、毎回「判断できない」に倒れてこの経路が一度も効かないため）"
     },
     {
       "source": "skills/pr-review-gate/stages/hold.md",
@@ -1160,7 +1160,7 @@
     {
       "source": "skills/pr-review-gate/stages/pass.md",
       "line": 195,
-      "text": "**仕様宣言は記録先の記録と突き合わせる。** 記録先は PR 本文で最初に現れる `Closes #N` / `Fixes #N` / `Refs #N`（大文字小文字不問）が指す元 issue で、**issue 参照が無い PR では PR 自身**（`$REC` を PR 番号に切り替える。PR のコメントも `issues/<番号>/comments` で読める）。そこから最新の `仕様化判断:` コメント（1 行目が `^仕様化判断: (する|しない)$`）を取る。PR コメントへの記録が許されるのは **PR 本文に issue 参照が無い場合に限る**（issue 参照があれば issue 側が正。issue 側に記録が無ければ issue に投稿する）。`$ISSUE` が空のまま `issues/$ISSUE/comments` を叩くと `issues//comments` で 404 になるので、必ず `$REC` を経由する:"
+      "text": "**仕様宣言は記録先の記録と突き合わせる。** 記録先は PR 本文で最初に現れる `Closes #N` / `Fixes #N` / `Refs #N`（大文字小文字不問）が指す元 issue で、**issue 参照が無い PR では PR 自身**（`$REC` を PR 番号に切り替える。PR のコメントも `issues/<番号>/comments` で読める）。そこから最新の `仕様化判断:` コメント（1 行目が `^仕様化判断: (する|しない)$`）を取る。PR コメントへの記録が許されるのは **PR 本文に issue 参照が無い場合に限る**（issue 参照があれば issue 側が正。issue 側に記録が無ければ issue に投稿する）。`$ISSUE` が空のまま `issues/$ISSUE/comments` を叩くと `issues//comments` で 404 になるので、`$REC` を経由する:"
     },
     {
       "source": "skills/pr-review-gate/stages/pass.md",
@@ -1435,7 +1435,7 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 64,
-      "text": "**順 5（主に切り出すかを聞く）**: 主への質問は「この欠陥を残して切り出すか」の形にし、次の 4 点を必ず書く: 欠陥がマージ後に何を起こすか、直す見積もり（行数・触るファイル・spec を変えるか）、別 issue にする固定費、推奨。2 周目の終わりまで待たず、指摘を受け取ったその周で聞く。G は PR に `needs-approval` を付けて保留で return し、復帰は手順6の表の「切り出しの確認」行に従う。無人運用（loop-dev-agent）でも同じく止まる。"
+      "text": "**順 5（主に切り出すかを聞く）**: 主への質問は「この欠陥を残して切り出すか」の形にし、次の 4 点を書く: 欠陥がマージ後に何を起こすか、直す見積もり（行数・触るファイル・spec を変えるか）、別 issue にする固定費、推奨。2 周目の終わりまで待たず、指摘を受け取ったその周で聞く。G は PR に `needs-approval` を付けて保留で return し、復帰は手順6の表の「切り出しの確認」行に従う。無人運用（loop-dev-agent）でも同じく止まる。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
@@ -1530,7 +1530,7 @@
     {
       "source": "skills/pr-review-gate/stages/triage.md",
       "line": 196,
-      "text": "failed の return には**必ず原因分類**を含める（本体はこれを見て、決める役と実行役のどちらを上げるかを決める。分類の定義は pr-review-gate 手順 2-2 が正本。モデルを上げるのは実装品質起因のときだけで、「段 A だけ（昇格なし）」では W のモデルを据え置く）。"
+      "text": "failed の return には**原因分類**を含める（本体はこれを見て、決める役と実行役のどちらを上げるかを決める。分類の定義は pr-review-gate 手順 2-2 が正本。モデルを上げるのは実装品質起因のときだけで、「段 A だけ（昇格なし）」では W のモデルを据え置く）。"
     },
     {
       "source": "skills/pr-review-gate/stages/triage.md",
@@ -1565,7 +1565,7 @@
     {
       "source": "skills/pr-review-gate/stages/prepare.md",
       "line": 22,
-      "text": "   このとき **`needs-approval` の要否も判断する** — 保留理由が解消しているなら\n   `gh api -X DELETE repos/$R/issues/$N/labels/needs-approval` で外し、\n   まだ主の許容待ちが残っているなら**付けたまま**にして手順6を続行する。黙って持ち越さない。\n2. **stale な `agent-review:passed` を必ず外す**（理由はこのファイルの「前提と理由」の stale passed）。外してからレビューを始める（合格なら手順5で付け直す）。\n   passed を外したら、PR が Draft でなければ `gh pr ready --undo` で Draft に戻す（手順5の合格処理で Ready にした PR に commit が積まれた取り直しのあいだ、周回ごとに CI を走らせないため。次の合格で Ready に戻る）。\n   passed が付いていなかったとき（初回のゲート・failed からの再レビュー・保留からの再開）は Draft に戻さない（人間が非 Draft で作った PR を、failed や保留のまま Draft に残さないため）:"
+      "text": "   このとき **`needs-approval` の要否も判断する** — 保留理由が解消しているなら\n   `gh api -X DELETE repos/$R/issues/$N/labels/needs-approval` で外し、\n   まだ主の許容待ちが残っているなら**付けたまま**にして手順6を続行する。黙って持ち越さない。\n2. **stale な `agent-review:passed` を外す**（理由はこのファイルの「前提と理由」の stale passed）。外してからレビューを始める（合格なら手順5で付け直す）。\n   passed を外したら、PR が Draft でなければ `gh pr ready --undo` で Draft に戻す（手順5の合格処理で Ready にした PR に commit が積まれた取り直しのあいだ、周回ごとに CI を走らせないため。次の合格で Ready に戻る）。\n   passed が付いていなかったとき（初回のゲート・failed からの再レビュー・保留からの再開）は Draft に戻さない（人間が非 Draft で作った PR を、failed や保留のまま Draft に残さないため）:"
     },
     {
       "source": "skills/pr-review-gate/stages/pass.md",
@@ -1580,7 +1580,7 @@
     {
       "source": "skills/pr-review-gate/stages/hold.md",
       "line": 142,
-      "text": "- **`needs-approval` を黙って持ち越さない。** 上の表のどの経路を通っても、その時点で\n  「保留理由が解消したか」を必ず判断し、**外す / 付けたままにする のどちらかを明示的に選ぶ**。\n  判断を書かずに次の工程へ進むことを禁じる（放置すると、合格しても auto-merge されないスタック PR になる）。"
+      "text": "- **`needs-approval` を黙って持ち越さない。** 上の表のどの経路を通っても、その時点で\n  「保留理由が解消したか」を判断し、**外す / 付けたままにする のどちらかを明示的に選ぶ**。\n  判断を書かずに次の工程へ進むことを禁じる（放置すると、合格しても auto-merge されないスタック PR になる）。"
     }
   ],
   "commands": [

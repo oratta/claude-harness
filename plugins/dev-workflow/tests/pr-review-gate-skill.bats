@@ -872,7 +872,7 @@ $(nonblocking_para '段 C（')"
   r="$(nonblocking_para '振り分けの記録')"
   has_all "$r" '当てた段' '行き先' '合否に使わない'
   k="$(nonblocking_para '主が切り出すと答えた止める指摘')"
-  has_all "$k" '必ず issue で追跡する' '既存 issue の受け入れ条件に足す' '「follow-up issue に切る」は' '既存 issue で受ける' '「follow-up issue に切った」と書いて URL を添える' '捨てない' '段 C の表'
+  has_all "$k" 'issue で追跡する' '既存 issue の受け入れ条件に足す' '「follow-up issue に切る」は' '既存 issue で受ける' '「follow-up issue に切った」と書いて URL を添える' '捨てない' '段 C の表'
   # 保留の解除と合格条件は、置き場所の決め方を triage.md に向ける
   grep -F '**切り出しの確認**' "$HOLD" | grep -F '| 切り出す |' | grep -qF '主が切り出すと答えた止める指摘'
   grep -F '主が切り出すと答えて follow-up issue に切ったもの' "$PASS_STAGE" | grep -qF '主が切り出すと答えた止める指摘'
@@ -2285,7 +2285,7 @@ triage_line() {
     '実装品質起因 | 仕様が曖昧 | レビュアーの誤検出 | 段 A だけ（昇格なし）'
   has_all "$(triage_line '**段 A だけで戻した failed では昇格を当てない。**')" \
     '原因分類には「段 A だけ（昇格なし）」と書く'
-  has_all "$(triage_line 'failed の return には**必ず原因分類**を含める')" '「段 A だけ（昇格なし）」では W のモデルを据え置く'
+  has_all "$(triage_line 'failed の return には**原因分類**を含める')" '「段 A だけ（昇格なし）」では W のモデルを据え置く'
 }
 
 # 候補探しの検査は、手順に書かれた実物の引数をスクリプトに渡して受理されるかで見る。

@@ -20,7 +20,7 @@
 
 **一時書き込みが要る再実行（#1895）**: Codex の review / impl-review は Claude の PR レビュアーと同じく砂場なしで、親の一時領域（TMPDIR / TMPPREFIX、必要なら BATS_TMPDIR）を使い関連テストを自己再実行する。対象コード・仕様・Git 状態の編集、commit/push/GitHub 投稿は禁止する。自己再実行不能は理由付きの未完了として返し、CI/W の結果で代用しない。worker は開始前と終了後の対象 HEAD / status を比較する。差・取得失敗・比較欠落は合格にせず、本文や completed だけで有効としない。対象外・ignored・status 不変の内容変更・途中の変更と復元は検出しない。
 
-develop は `plugins/dev-workflow/references/codex-develop-exceptions.md`「通常レビューへの復帰」を必ず適用。旧一時書き込みレビュー待ちは同じ固定 HEAD の通常レビューへ戻し、主の再実行は求めない。他の読む役の read-only は維持する。
+develop は `plugins/dev-workflow/references/codex-develop-exceptions.md`「通常レビューへの復帰」を適用。旧一時書き込みレビュー待ちは同じ固定 HEAD の通常レビューへ戻し、主の再実行は求めない。他の読む役の read-only は維持する。
 
 **レビュアー向け指示ブロック**（Codex の指示文と Task サブエージェントへの指示に、下の `text` ブロックをそのまま貼る。指摘の書式と深刻度の定義はここにだけ置き、他のファイルには再掲しない）:
 

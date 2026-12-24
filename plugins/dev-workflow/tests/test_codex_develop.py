@@ -2802,7 +2802,7 @@ class DocumentationContracts(unittest.TestCase):
             text = (self.root / path).read_text()
             with self.subTest(path=path):
                 self.assertIn('references/codex-develop-exceptions.md', text)
-                self.assertIn('必ず適用', text)
+                self.assertIn('を適用', text)
                 self.assertIn(heading, text)
         for value in ('一時書き込みレビュー待ち', '独立レビュー完了結果', 'fresh G',
                       '--request-kind temp-write-review',
