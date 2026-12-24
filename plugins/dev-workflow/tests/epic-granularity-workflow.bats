@@ -27,7 +27,7 @@ PY
   grep -q 'route/launch/wait/adopt' "$REF/epic-granularity.md"
 }
 
-@test "size tripwire stops only for another experience, repo or approval wait, never for capacity or counts" {
+@test "size tripwire stops only for another experience, repo, approval wait or device-check wait, never for capacity or counts" {
   run python3 - "$PLUGIN" <<'PY'
 from pathlib import Path
 import sys
@@ -36,7 +36,7 @@ for file in ['templates/escalation-tripwires.md', 'skills/develop/references/rol
     text = (p/file).read_text()
     assert 'epic-granularity.md' in text
     line = text.split('規模超過', 1)[1][:400] if file != 'skills/develop/SKILL.md' else text.split('規模超過を W が return したら', 1)[1][:400]
-    for term in ['別のユーザー体験', '別リポジトリ', '承認待ち', '容量', '量の不明']:
+    for term in ['別のユーザー体験', '別リポジトリ', '承認待ち', '段のあいだの実機の確認待ち', '容量', '量の不明']:
         assert term in line, (file, term)
     for old in ['配置不能', '容量超過／', '編集対象ファイルが5個を超えた', '編集対象ファイルが 5 個を超えた',
                 '編集対象5ファイル超', '作業項目が2回増えた']:
@@ -72,6 +72,28 @@ for file in ['skills/develop/references/epic.md', 'skills/develop/references/spe
     text = (p/file).read_text()
     assert '<!-- unit-criteria -->' not in text, file
     assert 'epic-granularity.md' in text, file
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "device-check wait: item creation, regroup recheck and mid-run return name it (#2273)" {
+  run python3 - "$REF" <<'PY'
+from pathlib import Path
+import sys
+r = Path(sys.argv[1])
+wait = '段のあいだの実機の確認待ち'
+def line(file, head):
+    found = [l for l in (r/file).read_text().splitlines() if head in l]
+    assert len(found) == 1, (file, head, len(found))
+    return found[0]
+entry = line('spec-decision.md', '- 分けるのは')
+assert wait in entry and 'device_check_after' in entry, entry
+for file, head, phrase in [
+    ('spec-decision.md', '- 逸脱するなら', '別リポジトリ・承認待ち・' + wait + 'の境界と非循環'),
+    ('epic-granularity.md', '異なる所属にするなら', '別リポジトリ・承認待ち・' + wait + 'の境界と DAG'),
+    ('epic-granularity.md', '実行中に作業が増えたら', '別リポジトリ・承認待ち・' + wait + 'に当たるか'),
+]:
+    assert phrase in line(file, head), (file, head)
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

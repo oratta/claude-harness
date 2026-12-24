@@ -609,10 +609,10 @@ refute() {
   root="${SKILL_DIR}/../../../.."
   ! grep -qF '独立してマージできる PR' "$root/README.md" || return 1
   ! grep -qF '独立してマージできる PR' "${SKILL_DIR}/SKILL.md" || return 1
-  grep -qF '単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ちで' "$root/README.md" || return 1
+  grep -qF '単独で取り消せるユーザー体験の変更・別リポジトリ・承認待ち・段のあいだの実機の確認待ちで' "$root/README.md" || return 1
   # #2077: SKILL.md はエピックの定義を短くし、分ける基準は epic.md と epic-granularity.md が持つ
   grep -qF 'エピック（複数の子 issue に分けて回す依頼）' "${SKILL_DIR}/SKILL.md" || return 1
-  grep -qF '増えた作業が別のユーザー体験・別リポジトリ・承認待ちのときだけ組み直す' "${SKILL_DIR}/SKILL.md" || return 1
+  grep -qF '増えた作業が別のユーザー体験・別リポジトリ・承認待ち・段のあいだの実機の確認待ちのときだけ組み直す' "${SKILL_DIR}/SKILL.md" || return 1
   grep -qF '単独で取り消せるユーザー体験の変更（例外を除く）と' "${SKILL_DIR}/references/epic.md" || return 1
   g="${SKILL_DIR}/references/epic-granularity.md"
   head -1 "$g" | grep -qF '途中の合流' || return 1
