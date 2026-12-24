@@ -352,7 +352,3 @@ no_flow_rule() {
   grep -F '**周の終わりの止める指摘の条件**' "$f" | grep -qF -- "$sentence"
   grep -E '^1\. \*\*残った指摘ごとに、違反する文を引用する。\*\*' "$f" | grep -qF -- "$sentence"
 }
-
-# --- openspec/specs/dev-workflow-scenario-flow/spec.md ---
-
-# --- openspec/specs/README.md ---
