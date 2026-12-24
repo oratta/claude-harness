@@ -4,7 +4,7 @@
 #
 # spec: dev-workflow-issueify, dev-workflow-issue-entry（issueify フォールバックの解決先）
 #
-# SKILL.md は実行コードではないため、規定の記述が存在することを grep で検証する。
+# 起票前に承認を取ることは evals/owner-approval-before-apply が見る。
 # テスト名は ASCII のみ。
 
 setup() {
@@ -27,19 +27,3 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$SKILL";
   desc="$(frontmatter | sed -n 's/^description:[[:space:]]*//p')"
   [ -n "$desc" ]
 }
-
-# --- Requirement: 原子化・測定可能な受け入れ条件・不足だけヒアリング・承認ゲート ---
-
-@test "skill: hearing is limited to gaps and approval precedes filing" {
-  grep -q 'AskUserQuestion' "$SKILL"
-  grep -qE '導出できた項目は質問しない' "$SKILL"
-  grep -q '承認を得てから' "$SKILL"
-  grep -q 'gh issue create' "$SKILL"
-  grep -qE '承認なしに.*(起票|編集)しない' "$SKILL"
-}
-
-# --- Requirement: ラベル提案と issue 依存関係の張り方 ---
-
-# --- Requirement: 解散プラグインへの依存を持たない ---
-
-# --- Requirement (dev-workflow-issue-entry): フォールバックは同プラグイン内の issueify を Read ---

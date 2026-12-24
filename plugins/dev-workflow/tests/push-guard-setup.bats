@@ -133,7 +133,3 @@ PY
 @test "hook: runs gh with stdin detached" {
   grep -q '</dev/null' "$HOOK"
 }
-
-# --- Requirement: 層の優先関係と副作用の明文化 ---
-
-# --- Requirement: 導入の冪等性と既存設定の保護 ---

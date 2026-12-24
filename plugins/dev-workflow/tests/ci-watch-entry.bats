@@ -2,7 +2,7 @@
 #
 # /ci-watch <PR> [--merge]: ゲート未通過の PR の CI を見張る入口。ci-watch.sh target が PR の URL か番号と
 # --merge の有無を決め、コマンドの手順は共有 reference（references/ci-watch.md）の見張りを呼ぶ。
-# ready のあとは --merge の有無で分かれ、--merge が無ければゲートに進まずに見張りを終える。
+# ready のあとが --merge の有無で分かれることは evals/ci-watch-ready-and-fix が見る。
 #
 # spec: openspec/changes/ci-watch-entry（dev-workflow-ci-watch）
 
@@ -12,7 +12,6 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/ci-watch.sh"
   CMD="${PLUGIN_DIR}/commands/ci-watch.md"
-  REF="${PLUGIN_DIR}/references/ci-watch.md"
   WORK="$(cd "$(mktemp -d)" && pwd -P)"
   GH_LOG="${WORK}/gh.log"
   mkdir -p "${WORK}/bin"
@@ -134,26 +133,3 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$1"; }
   frontmatter "$CMD" | grep -q '^description: '
   frontmatter "$CMD" | grep -q '^argument-hint: .*--merge'
 }
-
-@test "command: ready without --merge ends the watch without the gate or label changes" {  # --merge なしの ready
-  grep -q '`merge` が `false`.*`ready`.*ゲートを実施しない' "$CMD"
-  grep -qF 'CI が通った。マージ依頼が無いのでゲートとマージには進まない' "$CMD"
-  grep -q 'PR の URL を添えて.*CI が通ったこと' "$CMD"
-}
-
-@test "command: ready with --merge runs the gate and goes on only after it passes" {  # --merge 付きの ready
-  grep -q '`merge` が `true`.*`ready`.*pr-review-gate' "$CMD"
-  grep -q '合格が確定するまで.*マージ待ち・マージ依頼に進まない' "$CMD"
-  grep -qF '「`ready` を受けたあと」' "$CMD"
-}
-
-@test "command: --merge is the only merge request and its scope is limited" {  # 承認範囲
-  grep -q 'マージ依頼の有無は `--merge` の有無だけで決め' "$CMD"
-  grep -q '会話の文面からマージ依頼を推定しない' "$CMD"
-  local w
-  for w in 'ゲート省略' '別の PR' '別の HEAD' 'main への直接 push' 'rebase' 'force-push' 'gh pr merge'; do
-    grep -qF -- "$w" "$CMD" || { echo "missing: $w"; return 1; }
-  done
-}
-
-# ── references/ci-watch.md から入口への参照 ────────────────

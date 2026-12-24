@@ -69,7 +69,3 @@ setup() {
   run bash -c "cd '${REPO_ROOT}' && grep -rn 'loops/references/\|longrun/references/' plugins rules docs README.md .github 2>/dev/null | grep -vE '^(plugins/dev-workflow/CHANGELOG\.md|plugins/dev-workflow/tests/[^/]+\.bats|tests/marketplace-sync\.bats):'"
   [ -z "$output" ] || { echo "$output"; return 1; }
 }
-
-# --- Requirement: アンインストール手順と契約の移設先を CHANGELOG に書く ---
-
-# --- Requirement: 憲法の正本は flatmate 側と宣言する ---

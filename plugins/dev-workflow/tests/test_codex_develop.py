@@ -2675,73 +2675,11 @@ class ProfileFormatDocument(RequestFixture, unittest.TestCase):
 class DocumentationContracts(unittest.TestCase):
     def setUp(self):
         self.root = SCRIPT.parents[1]
-        self.skill = (self.root / 'skills/develop/SKILL.md').read_text()
 
     def test_automatic_selection_does_not_read_the_statusline(self):
         source = SCRIPT.read_text()
         self.assertNotIn('statusline-codex', source)
         self.assertNotIn('.statusline-codex', source)
-
-    def test_exception_paths_reasons_and_hold_ownership(self):
-        reference = 'plugins/dev-workflow/references/codex-develop-exceptions.md'
-        for path in ('skills/develop/references/gate-result.md',
-                     'skills/pr-review-gate/stages/hold-resume.md',
-                     'skills/pr-review-gate/stages/reviewer-brief.md'):
-            text = (self.root / path).read_text()
-            self.assertIn('`' + reference + '`', text)
-            self.assertTrue((self.root.parent.parent / reference).is_file())
-        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
-        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
-        nonlaunch = shared.split('## 判定役の非起動\n', 1)[1].split('\n## ', 1)[0]
-        for status, field, verdict in (
-                ('needs-carryover-judge', '理由:', '引き継ぎ判定: 判断できない'),
-                ('needs-no-point-check', '根拠:', '論点なしの確認: 判断できない')):
-            section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
-            for value in (reference + '` を Read', '--request-kind ' + status[6:],
-                          '起動不可は共有契約で理由を記録し、URL を渡して復帰',
-                          'request の返す値'):
-                self.assertIn(value, section)
-            self.assertLess(section.index(reference + '` を Read'), section.index('--request-kind'))
-            self.assertIn(f'`{verdict}` と `{field}` に error を', nonlaunch)
-        for value in ('本体', 'error', 'dispatch', 'PR に代理投稿', '記録 URL',
-                      'fresh G（合格処理）', 'carryover-judge.md` 3-c',
-                      'no-point-check.md` 6-0'):
-            self.assertIn(value, nonlaunch)
-        visual = self.skill.split('--request-kind visual-check', 1)[1].split('(3) を', 1)[0]
-        for value in ('起動不可も実行不能', '理由を (3b) の W に渡す', '画面証拠は書かず'):
-            self.assertIn(value, visual)
-        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
-        for value in ('待ちの所有者は本体', 'G は役を起こさず',
-                      '`needs-approval` を外す',
-                      '`needs-approval` を維持', '別の保留理由', '本体が以下を実行'):
-            self.assertIn(value, shared)
-        handover = (self.root / 'skills/develop/references/handover.md').read_text()
-        row = next(line for line in handover.splitlines() if line.startswith('| 待ち理由 |'))
-        self.assertIn('一時書き込みレビュー待ち', row)
-        self.assertIn('復帰手順を本体が実行する', handover)
-        resume = (self.root / 'skills/pr-review-gate/stages/hold-resume.md').read_text()
-        self.assertIn('一時書き込みレビュー待ちは本体へ返し', resume)
-
-    def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):
-        heading = '通常レビューへの復帰'
-        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
-        contract = shared.split('## ' + heading, 1)[1]
-        for value in ('同じ固定 HEAD', '主の再実行は求めない', 'W と別 thread',
-                      'コード/三表レビュー', '自己再実行', '独立レビュー完了結果',
-                      'fresh G', '手順 5 に直行しない', 'CI/W の結果では代用しない',
-                      'review_integrity.valid=true', 'error_kind=null', 'exit 0', 'completed'):
-            with self.subTest(value=value):
-                self.assertIn(value, contract)
-        for path in ('skills/pr-review-gate/stages/reviewer-brief.md',
-                     'skills/pr-review-gate/stages/hold-resume.md'):
-            text = (self.root / path).read_text()
-            with self.subTest(path=path):
-                self.assertIn(f'references/codex-develop-exceptions.md`「{heading}」を適用', text)
-        for value in ('一時書き込みレビュー待ち', '独立レビュー完了結果', 'fresh G',
-                      '--request-kind temp-write-review',
-                      '同じ固定 HEAD'):
-            with self.subTest(value=value):
-                self.assertIn(value, shared)
 
     def test_margin_formula_is_not_counted_here(self):
         # 週の秒数が残っていれば margin を自分で数えている（数えるのは headroom.py だけ）

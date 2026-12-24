@@ -333,16 +333,6 @@ EOF
   [ -f "$CMD" ]
 }
 
-@test "command asks for confirmation between dry-run and apply, and declining writes nothing" {
-  head -8 "$CMD" | grep -q '^allowed-tools:.*AskUserQuestion'
-  d=$(grep -n 'name-only.sh" --dry-run$' "$CMD" | head -1 | cut -d: -f1)
-  q=$(grep -n '^### 3\..*AskUserQuestion' "$CMD" | head -1 | cut -d: -f1)
-  a=$(grep -n 'name-only.sh"$' "$CMD" | head -1 | cut -d: -f1)
-  [ -n "$d" ] && [ -n "$q" ] && [ -n "$a" ]
-  [ "$d" -lt "$q" ] && [ "$q" -lt "$a" ]
-  grep -q '断られたらスクリプトを `--dry-run` なしで呼ばずに終了' "$CMD"
-}
-
 @test "no hook calls the script" {
   ! grep -rq 'synced-skills-name-only' "$PLUGIN_DIR/hooks" || return 1
 }

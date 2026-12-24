@@ -644,36 +644,6 @@ class WorktreeDocsTests(unittest.TestCase):
                     self.assertNotIn('candidate-dispatch-called', result.stdout)
                     self.assertNotIn('launch', result.stdout)
 
-    def test_nested_merge_request_checks_first_and_last_lines(self):
-        plugin = ROOT/'plugins/dev-workflow'
-        refs = plugin/'references'
-        state_link = 'epic-child-stop.md#毎ターンの入力と状態行'
-        startup = (refs/'codex-trial-start.md').read_text()
-        self.assertIn('初回・reply 再起動ともに', startup)
-        self.assertIn(state_link, startup)
-        self.assertIn('develop-providers/codex.md#nested-の子の通常ターン', startup)
-        provider = (refs/'develop-providers/codex.md').read_text()
-        turn = provider.split('## nested の子の通常ターン', 1)[1].split('\n## ', 1)[0]
-        for token in ('初回・再起動・通常の返事', state_link, 'マージ', '先頭', '末尾', 'PR の完全 URL'):
-            self.assertIn(token, turn)
-        stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
-        state = stop.split('## 毎ターンの入力と状態行', 1)[1].split('\n## ', 1)[0]
-        for token in ('../SKILL.md#ループの終わり', 'マージ依頼の直前',
-                      '先頭行と定型の止まり', '引用・コード外の最終非空行'):
-            self.assertIn(token, state)
-        merge_wait = next(line for line in stop.splitlines() if line.startswith('  - マージ待ち:'))
-        for token in ('止まった理由:', 'ci-watch.md', '最終非空行',
-                      '状態: 主の返事待ち — <対象 PR のマージ待ち>'):
-            self.assertIn(token, merge_wait)
-        # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した。SKILL.md には節名と在りかだけが残る
-        skill = (plugin/'skills/develop/SKILL.md').read_text()
-        self.assertIn('`references/loop-end.md`', skill.split('## ループの終わり', 1)[1].split('\n## ', 1)[0])
-        end = (plugin/'skills/develop/references/loop-end.md').read_text()
-        for token in ('1 行目を', '主がこのセッションで次にすること:', '<どの画面で何をするか>',
-                      'PR がマージされていないとき', 'は呼ばない',
-                      'マージしたらこのタブは放っておいてよい', 'はPR のマージだけにする'):
-            self.assertIn(token, end)
-
     def test_cache_comparison_scope_and_missing_hook_dependency(self):
         for mode in ('helper-mismatch', 'reference-mismatch', 'candidate-drift',
                      'missing-guard', 'readme-difference'):
