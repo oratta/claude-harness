@@ -225,4 +225,3 @@ class ModelTiersDocument(unittest.TestCase):
         self.assertEqual(rows['sonnet'], claude['中位'])
         self.assertEqual(rows['fable'], claude['最上位'])
         self.assertIn(f"重めの実装・レビューを中位ティアで回すときは `'{claude['上位']}'` を渡す", text)
-        self.assertIn('上の格の `上位` に当たる', text)

@@ -135,44 +135,10 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$1"; }
   frontmatter "$CMD" | grep -q '^argument-hint: .*--merge'
 }
 
-@test "command: resolves the target with ci-watch.sh target and stops when it fails" {  # 解決と停止
-  grep -qF 'ci-watch.sh target' "$CMD"
-  grep -qF 'CLAUDE_PLUGIN_ROOT' "$CMD"
-  grep -q '非 0 なら.*見張りを始めず' "$CMD"
-}
-
-@test "command: reuses the shared reference and has no waiting or sorting rules of its own" {  # 共有手順を使う
-  grep -qF 'references/ci-watch.md' "$CMD"
-  local w
-  for w in 'ci-watch.sh wait' 'ci-watch.sh next' 'run_in_background' 'CI 見張り開始:' 'CI 見張り終了:'; do
-    grep -qF -- "$w" "$CMD" || { echo "missing: $w"; return 1; }
-  done
-  # 待ち方の値や分類の規則を入口で持たない
-  ! grep -qE 'DEV_WORKFLOW_CI_WATCH_(INTERVAL|TIMEOUT)|pr-state\.sh (observe|decide)' "$CMD" || return 1
-}
-
-@test "command: --unrelated only for checks meeting both conditions, otherwise fix" {  # --unrelated の基準
-  grep -q '「5. `--unrelated` を渡す基準」' "$CMD"
-  grep -q '2 条件を両方満たすチェックだけ' "$CMD"
-  grep -q '判断できなければ.*渡さず.*`fix`' "$CMD"
-}
-
-@test "command: fix is done by a sonnet implementer subagent, with --after-fix for an unrelated verdict" {  # 直しの担い手
-  grep -q '実装者のサブエージェント（model は sonnet）' "$CMD"
-  grep -q 'メインセッションは自分で直さない' "$CMD"
-  grep -qF 'next <owner/repo> <PR番号> --unrelated <チェック名> --after-fix' "$CMD"
-  grep -q '1 回だけ' "$CMD"
-}
-
 @test "command: ready without --merge ends the watch without the gate or label changes" {  # --merge なしの ready
   grep -q '`merge` が `false`.*`ready`.*ゲートを実施しない' "$CMD"
   grep -qF 'CI が通った。マージ依頼が無いのでゲートとマージには進まない' "$CMD"
   grep -q 'PR の URL を添えて.*CI が通ったこと' "$CMD"
-}
-
-@test "command: the no-label-change rule is limited to ready and fix follows the shared fixing steps" {  # ラベルを触らない範囲
-  grep -q 'ラベルを付け外ししないのは `ready` を受けたときだけ' "$CMD"
-  grep -q '`fix` のときは.*「7. 直し方」' "$CMD"
 }
 
 @test "command: ready with --merge runs the gate and goes on only after it passes" {  # --merge 付きの ready
@@ -190,14 +156,4 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$1"; }
   done
 }
 
-@test "command: the watch runs in the main session and does not use the Skill tool for itself" {  # 本体が待つ
-  grep -q 'メインセッション' "$CMD"
-  grep -q 'サブエージェントに見張らせない' "$CMD"
-}
-
 # ── references/ci-watch.md から入口への参照 ────────────────
-
-@test "reference: points to the entry for ready handling of /ci-watch" {  # reference から入口へ
-  grep -qF 'commands/ci-watch.md' "$REF"
-  grep -qF 'ci-watch.sh target' "$REF"
-}

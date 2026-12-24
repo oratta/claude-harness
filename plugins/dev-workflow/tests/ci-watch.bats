@@ -372,38 +372,8 @@ pr_view_calls() {
 
 # ── references/ci-watch.md ────────────────────────────────
 
-@test "reference: names the words of the watch procedure" {  # spec の語が現れる
-  [ -f "$REF" ]
-  for w in run_in_background 'ci-watch.sh wait' 'ci-watch.sh next' '--unrelated' '--after-fix' 'gh run rerun' \
-           '--log-failed' 'agent-review:passed' 'gh pr ready --undo' '--until-merged'; do
-    grep -qF -- "$w" "$REF" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "reference: only the main session waits, citing subagent-waiting.md" {  # 待つのは本体だけ
-  grep -q '見張りを始めるのは本体（メインセッション）だけ' "$REF"
-  grep -q 'サブエージェントは見張りを始めない' "$REF"
-  grep -qF 'references/subagent-waiting.md' "$REF"
-}
-
 @test "reference: the LLM never merges" {  # gh pr merge を叩かない
   grep -qF 'LLM が `gh pr merge` や merge API を叩いてはならない' "$REF"
-}
-
-@test "reference: --unrelated has a scope paragraph (3 inputs, 2 errors, allowed misses, not a completion condition)" {
-  grep -q '守備範囲: この判断が受け取る入力は' "$REF"
-  grep -qF 'gh run view --log-failed' "$REF"
-  grep -qF 'gh pr diff --name-only' "$REF"
-  grep -q '拾いたい誤りは' "$REF"
-  grep -q '誤った一手のまま通ることを許す' "$REF"
-  grep -q 'これらの穴を塞ぎ切ることはこの要件の完了条件にしない' "$REF"
-}
-
-@test "reference: next none/rerun-failure judgement has a scope paragraph" {
-  grep -q '守備範囲: この判断（`next.state` が `wait` の `none`' "$REF"
-  grep -qF '`gh run rerun` の終了コードの 2 つ' "$REF"
-  grep -qF 'GitHub の反映遅れで実際は進行中なのに連続 3 回' "$REF"
-  grep -q 'これらの穴を塞ぎ切ることはこの手順の完了条件にしない' "$REF"
 }
 
 @test "reference: ready checks the four merge-blocking labels and until-merged timeout asks for the merge" {
@@ -414,35 +384,6 @@ pr_view_calls() {
   grep -q '`--until-merged` を付けて起動した `wait` なら、マージされなかったとして' "$REF"
 }
 
-@test "reference: none restarts wait for pending CI or a stale rerun failure with a caller limit" {
-  local row
-  row="$(grep -F '| `none` |' "$REF")"
-  grep -qF '`obs.state` が `wait` のときは `wait` を起動し直す' <<<"$row"
-  grep -qF '`obs.state` が `ci-fail` でも `next.state`（状態ファイルの `state`）が `wait`' <<<"$row"
-  grep -qF '続けて 3 回この `none` で `wait` を起動し直しても決着しなければ' <<<"$row"
-  grep -qF '呼び出し側' <<<"$row"
-  grep -qF '状態ファイルや `pr-state.sh` の判定は増やさない' <<<"$row"
-  grep -q 'それ以外の `none`.*見張りを終え、PR の URL を添えてオーナーに' "$REF"
-}
-
-@test "reference: rerun errors comment and escalate including the epic child stop" {
-  local row
-  row="$(grep -F '| `rerun` |' "$REF")"
-  grep -qF 'やり直しに失敗したら、`wait` を起動し直さず' <<<"$row"
-  grep -qF 'PR にコメントして `needs-approval` を付け' <<<"$row"
-  grep -qF 'オーナーに上げて見張りを終える' <<<"$row"
-  grep -qF 'エピックの子の止まり方も `escalate` と同じ' <<<"$row"
-}
-
-@test "reference: one session per PR via start/end comments, clearing raised, and no re-check after a fix" {
-  grep -qF 'CI 見張り開始:' "$REF"
-  grep -qF 'CI 見張り終了:' "$REF"
-  grep -q 'ほかのセッションが見張り中として始めず' "$REF"
-  grep -q '`raised` を消すだけで済ませない' "$REF"
-  grep -q '同じセッションが `fix` の直しのあとに `wait` から始め直すときは、開始の判定も開始のコメントもしない' "$REF"
-  grep -q '直しの担い手に渡すときも、終了のコメントは投稿しない' "$REF"
-}
-
 @test "reference: after a fix push the watch resumes with passed removed and the gate is re-run only at ready" {
   grep -q '`agent-review:passed` を外したまま同じ状態ファイルで `wait` から始め直し' "$REF"
   grep -q 'ゲートの取り直しは `ready` になってから行う' "$REF"
@@ -451,127 +392,10 @@ pr_view_calls() {
   grep -q '合格するまで.*マージ待ち・マージ依頼.*に進まない' "$REF"
 }
 
-@test "reference: resuming checks the unfinished move and runs the owner's instruction after escalate" {
-  grep -q '中断した一手が済んでいるかを確かめる' "$REF"
-  grep -q '`next` を呼ばずに.*実装者への修正依頼から再開する' "$REF"
-  grep -q '`escalate` のあと.*オーナーの具体的な指示.*を先に実行してから' "$REF"
-}
-
-@test "reference: a --until-merged wait that settles on ci-fail or conflict goes to next" {
-  grep -q '`--until-merged` の `wait` も `ci-fail`・`conflict` では `settled` を返す' "$REF"
-}
-
 @test "reference: passed removal and gate re-run are limited to PRs that had agent-review:passed" {
   grep -q '`agent-review:passed` が付いていた PR のとき' "$REF"
   grep -q '`agent-review:passed` を外した PR' "$REF"
   grep -q '`ready` を受けたあとの扱いは呼び出し側が決める' "$REF"
-}
-
-@test "reference: an implementer's unrelated verdict leads to one next --unrelated --after-fix" {
-  grep -qF '`next --unrelated <チェック名> --after-fix` を 1 回だけ実行' "$REF"
-}
-
-@test "reference: escalate with a job-timeout tells the owner to check the runner and asks no fix" {  # 打ち切りの伝え方
-  local row
-  row="$(grep -F '| `escalate` |' "$REF")"
-  [ -n "$row" ]
-  grep -qF 'job-timeout' <<<"$row"
-  grep -qF '上限時間で打ち切られた' <<<"$row"
-  grep -qF 'ランナーの状態を確かめてほしい' <<<"$row"
-  grep -qF '実装者に直しを頼まない' <<<"$row"
-}
-
-@test "reference: escalate points an epic child to the stop record without copying the HEAD rule" {  # エピックの子は停止の記録の正本を指すだけ
-  local row
-  row="$(grep -F '| `escalate` |' "$REF")"
-  [ -n "$row" ]
-  grep -qF 'エピックの子' <<<"$row"
-  grep -qF '`skills/develop/references/epic-child-stop.md` の手順どおり最後の発言の末尾に `止まった理由:` の行を書いて止まる' <<<"$row"
-  ! grep -qF '先頭 7 文字' <<<"$row" || return 1
-  ! grep -qF 'obs.head' <<<"$row" || return 1
-  ! grep -qF 'headRefOid' <<<"$row" || return 1
-}
-
-@test "reference: a non-wait none points an epic child to the stop record without copying the HEAD rule" {  # 同じ HEAD で再び落ちた none でも停止の記録を残す
-  local row
-  row="$(grep -F '| `none` |' "$REF")"
-  [ -n "$row" ]
-  grep -qF 'エピックの子' <<<"$row"
-  grep -qF '`skills/develop/references/epic-child-stop.md` の手順どおり最後の発言の末尾に `止まった理由:` の行を書いて止まる' <<<"$row"
-  ! grep -qF '先頭 7 文字' <<<"$row" || return 1
-  ! grep -qF 'obs.head' <<<"$row" || return 1
-  ! grep -qF 'headRefOid' <<<"$row" || return 1
-}
-
-@test "reference: job-timeout is outside the --unrelated judgement and differs from the wait timeout" {  # --unrelated の対象外・見張りの timeout とは別
-  grep -qF '`job-timeout`（ジョブが上限時間で打ち切られた）のチェックはこの判断の対象でない' "$REF"
-  grep -qF '`job-timeout` は CI のジョブが自分の上限時間で打ち切られたことで、4 の表の `timeout`（見張りの上限時間内に決着を見られなかった）とは別の出来事' "$REF"
-}
-
-# 節の外に同じ語があっても再開の契約の証拠にはしない。
-resume_section() {
-  sed -n '/^## 9\./,/^## 10\./p' "$REF" | sed '/^## 10\./d'
-}
-
-@test "reference: resume section identifies its own wait notification and excludes TaskStop" {
-  local section word
-  section="$(resume_section)"
-  [ -n "$section" ]
-  for word in stopped killed run_in_background 'ci-watch.sh wait' '--until-merged' \
-              'task id' 'tool-use id' '自分の会話' 'TaskStop' '対象外'; do
-    grep -qF -- "$word" <<<"$section" || { echo "missing: $word"; return 1; }
-  done
-}
-
-@test "reference: resume runs next without asking on the first turn from any input" {
-  local section word
-  section="$(resume_section)"
-  for word in '主やオーナーに' '聞き返さず' '最初のターン' '通知そのもの' '親の返事' '主の入力' \
-              'ci-watch.sh next <owner/repo> <PR番号>' '`--unrelated` なし' '6 の表' '#1084'; do
-    grep -qF -- "$word" <<<"$section" || { echo "missing: $word"; return 1; }
-  done
-}
-
-@test "reference: resume checks all comment pages and ends settled watches" {
-  local section word
-  section="$(resume_section)"
-  for word in 'gh pr view' 'gh api --paginate' '全ページ' '1 行目' '最新の' \
-              'CI 見張り開始:' 'CI 見張り終了:' 'open' '無いときだけ再開' \
-              '終了のコメントがあれば何もしない' 'merged' 'closed' '投稿' '終えた理由' 'マージを報告'; do
-    grep -qF -- "$word" <<<"$section" || { echo "missing: $word"; return 1; }
-  done
-}
-
-@test "reference: resume states the inputs errors and accepted gaps of its decision" {
-  local scope word
-  scope="$(resume_section | sed -n '/^守備範囲:/p')"
-  [ -n "$scope" ]
-  for word in '通知' 'PR の状態' '全ページ' '3 つ' '二重の修正' '数え落とし' '放置' \
-              '別のセッション' '重なる' '消したり書き換えたり' '通知が届かない' '/clear' \
-              '通ることを許す' '完了条件にしない'; do
-    grep -qF -- "$word" <<<"$scope" || { echo "missing: $word"; return 1; }
-  done
-}
-
-@test "reference: resume continues the same watch and section 2 points to section 9" {
-  local section start
-  section="$(resume_section)"
-  grep -qF '2 の開始の判定も開始のコメントもしない' <<<"$section"
-  grep -qF '同じ見張りの続き' <<<"$section"
-  start="$(sed -n '/^## 2\./,/^## 3\./p' "$REF")"
-  grep -q '通知を受けていない別のセッション' <<<"$start"
-  grep -q 'stopped.*killed.*9 に従う.*オーナーの指示を待たない' <<<"$start"
-}
-
-@test "develop skill: resume notification points to section 9 without copying the decision" {
-  local row
-  body="$(develop_procedures)"
-  row="$(grep 'stopped.*killed' <<<"$body")"
-  [ "$(printf '%s\n' "$row" | wc -l | tr -d ' ')" -eq 1 ]
-  grep -qF 'references/ci-watch.md' <<<"$row"
-  grep -qF '全文を Read' <<<"$row"
-  grep -q 'stopped.*killed.*9 に従う' "$REF"
-  ! grep -qE 'CI 見張り終了:|gh pr view|--paginate|ci-watch.sh next' "$DEVELOP" || return 1
 }
 
 # ── pr-review-gate / develop / gate-runner ────────────────

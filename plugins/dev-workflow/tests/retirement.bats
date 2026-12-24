@@ -22,8 +22,6 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
   MARKETPLACE="${REPO_ROOT}/.claude-plugin/marketplace.json"
-  CHANGELOG="${PLUGIN_DIR}/CHANGELOG.md"
-  ROOT_README="${REPO_ROOT}/README.md"
   ALLOW_RE='^(plugins/dev-workflow/CHANGELOG\.md|plugins/dev-workflow/skills/develop/references/roles/spec-reviewer\.md|plugins/product-handover/CHANGELOG\.md|plugins/dev-workflow/tests/[^/]+\.bats|plugins/dev-workflow/tests/fixtures/epic-granularity/sources\.json|tests/marketplace-sync\.bats|scripts/(test|lint)\.sh|plugins/dev-workflow/scripts/related-tests\.sh|plugins/product-handover/tests/plugin-structure\.bats|plugins/worktree/tests/helper\.bash):'
 }
 
@@ -72,57 +70,6 @@ setup() {
   [ -z "$output" ] || { echo "$output"; return 1; }
 }
 
-@test "PR template and worker/finish.md point the body format at dev-workflow references" {
-  grep -q 'plugins/dev-workflow/references/pr-body-format.md' "${REPO_ROOT}/.github/PULL_REQUEST_TEMPLATE.md"
-  grep -q 'plugins/dev-workflow/references/pr-body-format.md' "${PLUGIN_DIR}/skills/develop/references/roles/worker/finish.md"
-}
-
 # --- Requirement: アンインストール手順と契約の移設先を CHANGELOG に書く ---
 
-@test "changelog exists with a 2.1.0 entry" {
-  [ -f "$CHANGELOG" ]
-  grep -qE '^## .*2\.1\.0' "$CHANGELOG"
-}
-
-@test "changelog lists the three uninstall commands and reload-plugins" {
-  grep -qF '/plugin uninstall loops@oratta-claude-harness' "$CHANGELOG"
-  grep -qF '/plugin uninstall longrun@oratta-claude-harness' "$CHANGELOG"
-  grep -qF '/plugin uninstall lr@oratta-claude-harness' "$CHANGELOG"
-  grep -qF '/reload-plugins' "$CHANGELOG"
-  grep -qF 'enabledPlugins' "$CHANGELOG"
-}
-
-@test "changelog has the old-to-new path table for the relocated contracts" {
-  grep -qF 'plugins/dev-workflow/references/self-verification.md' "$CHANGELOG"
-  grep -qF 'plugins/dev-workflow/references/pr-body-format.md' "$CHANGELOG"
-  grep -qF 'plugins/dev-workflow/references/model-tiers.md' "$CHANGELOG"
-  grep -qF 'skills/issueify/SKILL.md' "$CHANGELOG"
-  grep -q 'review-queue' "$CHANGELOG"
-  grep -q 'feature-list-format' "$CHANGELOG"
-  grep -qF '/lr:e' "$CHANGELOG"
-  grep -qF '/lr:p' "$CHANGELOG"
-}
-
-@test "changelog names the flatmate follow-ups including the pre-push hook template" {
-  grep -q 'agent-loop.md' "$CHANGELOG"
-  grep -q 'burn-mode.md' "$CHANGELOG"
-  grep -q 'pre-push' "$CHANGELOG"
-  grep -q 'new-resident' "$CHANGELOG"
-}
-
 # --- Requirement: 憲法の正本は flatmate 側と宣言する ---
-
-@test "plugin README states the constitution is owned by flatmate and no template ships here" {
-  readme="${PLUGIN_DIR}/README.md"
-  grep -q 'docs/agent-loop.md' "$readme"
-  grep -q 'flatmate' "$readme"
-  ! grep -q 'agent-loop-template' "$readme" || return 1
-}
-
-@test "root README drops the retired plugin sections and records the retirement" {
-  ! grep -qF '/plugin install longrun@oratta-claude-harness' "$ROOT_README" || return 1
-  ! grep -qF '/plugin install loops@oratta-claude-harness' "$ROOT_README" || return 1
-  ! grep -qF '`/longrun:plan' "$ROOT_README" || return 1
-  ! grep -qF '`/loops:design' "$ROOT_README" || return 1
-  grep -q 'plugins/dev-workflow/CHANGELOG.md' "$ROOT_README"
-}

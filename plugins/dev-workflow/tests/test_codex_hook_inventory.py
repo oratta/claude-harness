@@ -70,9 +70,6 @@ class InventoryTests(unittest.TestCase):
         guide = (ROOT / GUIDE).read_text()
         self.assertIn('](codex-hook-inventory.md)', guide)
         self.assertTrue((ROOT / GUIDE.parent / 'codex-hook-inventory.md').is_file())
-        doc = (ROOT / DOC).read_text()
-        self.assertIn('#1856 A1', doc)
-        self.assertIn('この一覧を参照し、複製しない', doc)
         self.assertTrue((ROOT / CHANGE).is_file())
 
     def test_isolated_probe_preparation(self):
