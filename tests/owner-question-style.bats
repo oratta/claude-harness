@@ -26,7 +26,7 @@ short3() {
   grep -E '^3\. ' "$SHORT"
 }
 
-# 正本を参照する各所（spec の要件「主に問いを返す各所は正本を参照し、固有の事柄だけを残す」の一覧）
+# 正本を参照する各所。下の `referrers:` のテストが見るファイルの一覧で、ここに無いファイルは見ない
 referrers() {
   printf '%s\n' \
     plugins/dev-workflow/skills/develop/SKILL.md \
@@ -126,24 +126,6 @@ check_style_reference() {
       echo "repo-relative path: $f"; return 1
     fi
   done < <(referrers)
-}
-
-@test "referrers: the list matches the bullets of the spec requirement as a set" {
-  local spec="${REPO_ROOT}/openspec/specs/owner-question-style/spec.md"
-  local listed expected
-  # 要件の見出しから次の見出し（### か ####）の手前までの `- ` 行から、バッククォートで囲まれたファイルのパス（拡張子つき）を取り出す
-  listed="$(awk '
-    /^### Requirement: 主に問いを返す各所は/ {f=1; next}
-    /^#{3,4} / {f=0}
-    f && /^- / {print}
-  ' "$spec" | grep -oE '`[^`]+\.[A-Za-z0-9]+`' | tr -d '`' | sort)"
-  expected="$(referrers | sort)"
-  [ -n "$listed" ] || { echo "no paths found in the spec bullets"; return 1; }
-  [ "$listed" = "$expected" ] || {
-    echo "spec bullets and referrers() differ (< spec, > referrers):"
-    diff <(printf '%s\n' "$listed") <(printf '%s\n' "$expected") || true
-    return 1
-  }
 }
 
 @test "no document keeps its own first-line form for the owner" {

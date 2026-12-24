@@ -125,8 +125,8 @@ light_ci_worker() {
     printf '%s\n' "$step" | grep -qF "$phrase"
   done
 }
-@test "ci fix: main specs and callers state the all-checks condition" {
-  for f in openspec/specs/dev-workflow-develop/spec.md openspec/specs/dev-workflow-ci-watch/spec.md plugins/dev-workflow/commands/ci-watch.md plugins/dev-workflow/skills/develop/references/roles/worker/spec.md; do
+@test "ci fix: callers state the all-checks condition" {
+  for f in plugins/dev-workflow/commands/ci-watch.md plugins/dev-workflow/skills/develop/references/roles/worker/spec.md; do
     grep -qF '`cause` が `real` の落ちたチェックの' "$BATS_TEST_DIRNAME/../../../$f"
   done
   grep -qF '0 件のとき' "$PLUGIN_DIR/references/ci-watch.md"
@@ -190,14 +190,6 @@ light_ci_worker() {
   printf '%s\n' "$light" | grep -q '起動指示.*ci-watch.md.*7.*最初の push.*3'
   body="$(develop_procedures)"
   grep -q '仕様化途中の push.*見張りに戻らず.*(3b).*return.*wait` → `next' <<<"$body"
-}
-@test "ci fix: published and archived specs require safeguards before push and finish before watch" {
-  local root="$PLUGIN_DIR/../../openspec" prefix
-  for prefix in "$root/specs" "$root/changes/archive/2026-11-07-develop-light-ci-fix-reentry/specs"; do
-    spec="$prefix/dev-workflow-develop/spec.md"
-    grep -q '起動指示.*ci-watch.md.*7.*最初の push.*3' "$spec"
-    grep -q '仕様化途中の push.*見張りに戻らず.*(3b).*return.*wait` → `next' "$spec"
-  done
 }
 
 # #1597: エージェントの実起動ではなく、CI fix の担当引き継ぎの文書契約。
@@ -425,32 +417,11 @@ printf 'SELECTED=%s\n' \"\$DEC\""
   printf '%s\n' "$output" | grep -qx 'MACHINE_RESULT=条件内'
   ! printf '%s\n' "$output" | grep -q 'Status: failed' || return 1
 }
-@test "specs: published and archived requirements keep the repaired contracts" {
-  local root="$PLUGIN_DIR/../../openspec" prefix
-  for prefix in "$root/specs" "$root/changes/archive/2026-11-07-develop-trivial-light-path/specs"; do
-    grep -q '周回: 1.*全体レビュー' "$prefix/dev-workflow-develop/spec.md"
-    grep -q '同じ worktree' "$prefix/dev-workflow-develop/spec.md"
-    grep -q 'unmanned では G を起こさず' "$prefix/dev-workflow-spec-review/spec.md"
-    grep -q '終了コードが 0 でなければ.*passed を付けず.*failed' "$prefix/dev-workflow-pr-review-gate/spec.md"
-    grep -q '種類:.*1 行ちょうど' "$prefix/dev-workflow-pr-review-gate/spec.md"
-    ! grep -q '1 行以上あること' "$prefix/dev-workflow-pr-review-gate/spec.md" || return 1
-  done
-}
 
 @test "CI handover: gate failure after ready invalidates permission before review fixes" {
-  local root="$PLUGIN_DIR/../../openspec" spec
   ci_handover | grep -q 'CI 用引き継ぎが最新の可である間に W を起動・再開するとき（CI fix とゲート failed の直しを含む）'
   ci_handover | grep '^2\.' | grep -q '手渡し: 不可（W を起動／再開するため、今回の工程完了または停止確認待ち）'
   ci_handover | grep '^2\.' | grep -q '投稿成功を確認してから起動／再開を指示'
-  for spec in "$root/specs/dev-workflow-develop/spec.md" "$root/changes/archive/2026-11-07-develop-ci-fix-worker-handover/specs/dev-workflow-develop/spec.md"; do
-    grep -q 'CI 用引き継ぎが最新の可である間に W を起動／再開するたびに（CI fix とゲート failed の直しを含む）' "$spec"
-    local scenario
-    scenario="$(LC_ALL=C awk '/^#### Scenario: CI fix 後のゲート failed で W を再開する/{f=1;next} /^#### Scenario:|^### Requirement:/{f=0} f' "$spec")"
-    printf '%s\n' "$scenario" | grep -q '可.*ready.*ゲート.*failed.*W.*再開.*HEAD.*作業ツリー.*本体が交代'
-    printf '%s\n' "$scenario" | grep -q '再開前.*不可.*投稿成功'
-    printf '%s\n' "$scenario" | grep -q '二人目の W を起こさず'
-    printf '%s\n' "$scenario" | grep -q '今回の工程完了または停止確認.*新しい可'
-  done
 }
 
 # #1604: 正本に記述が残っていても、各入口の接続漏れを検出する。

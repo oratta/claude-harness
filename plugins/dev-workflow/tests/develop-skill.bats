@@ -799,6 +799,7 @@ refute() {
   grep -qF 'needs-approval' <<<"$sec"
   grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF '続けるか、範囲外として閉じるか'
   grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF '実物の行つき'
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF 'エピックの外は主に知らせる'
   grep -F 'それ以外' <<<"$sec" | grep -F 'parent-pass-criteria.md` の上限の判断基準の節' | grep -qF '主にも親にも聞かない'
   grep -qF '全モデル週次枠が depleted でも止まらない' <<<"$sec"
   grep -q 'unmanned' <<<"$sec"
