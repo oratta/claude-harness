@@ -404,8 +404,10 @@ other_allowed() { EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check "$
     printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.deny) exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v $c)" > "$T/fail/$c"
     chmod +x "$T/fail/$c"
   done
+  before="$(cat "$DL/epic.txt" "$DL/preset" "$DL"/o.r-*.txt)"
   PATH="$T/fail:$PATH" run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
   [ "$status" -ne 0 ]
+  [ "$(cat "$DL/epic.txt" "$DL/preset" "$DL"/o.r-*.txt)" = "$before" ]
   EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-merge
   [ "$status" -eq 1 ]
   PATH="$T/fail:$PATH" run dl check pr-merge --epic 9 --repo o/r --child 5

@@ -164,8 +164,12 @@ repo="$(es_lower "$repo")"
 EDIR="$ES_ROOT/$(es_name "$repo" "$epic")"
 DL="$EDIR/denylist"
 # 読めない保留を「保留なし」と扱わない。何も書き換える前に止める（check は exit 1 = 禁止）
+# 保留はここで全部読み切り、以後は写し（SNAP）だけを読む。読めなければ何も書き換えていないうちに止まる
+SNAP="$(mktemp -d)" || die "cannot create a temporary directory"
+trap 'rm -rf "$SNAP"' EXIT
 for h in "$DL"/*.deny; do
-  [ ! -e "$h" ] || { [ -f "$h" ] && [ -r "$h" ]; } || die "cannot read the hold file $h"
+  [ -e "$h" ] || continue
+  { [ -f "$h" ] && cat "$h" > "$SNAP/${h##*/}"; } || die "cannot read the hold file $h"
 done
 
 child_name=""; child_label=""
@@ -183,7 +187,7 @@ render_child() {
   local name="$1" a="$DL/$1.allow" whole="" held="" i
   [ -f "$a" ] && whole="$(awk -F'\t' '$2 == "" { printf "%s ", $1 }' "$a")"
   # 読み取りに失敗したら中身を出さずに失敗を返す（呼び出し側は元のコピーを残す）
-  if [ -e "$DL/$name.deny" ]; then held="$(cat "$DL/$name.deny")" || return 1; held="${held//$'\n'/ }"; fi
+  if [ -e "$SNAP/$name.deny" ]; then held="$(cat "$SNAP/$name.deny")" || return 1; held="${held//$'\n'/ }"; fi
   printf '# エピック %s#%s の禁止の一覧の子 %s のコピー（epic-denylist.sh が書く。手で書き換えない）\n' "$repo" "$epic" "$name"
   awk -F'\t' -v w="$whole" 'BEGIN { n = split(w, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !/^#/ && !($1 in s)' "$DL/epic.txt" || return 1
   # 保留した項目は、エピック全体で許してあってもこの子には残す
@@ -230,10 +234,10 @@ comment_body() {
   if [ -n "$lines" ]; then printf '子ごとの許し:\n%s\n' "$lines"; else printf '子ごとの許し: なし\n'; fi
   local holds=""
   for c in $(children); do
-    [ -s "$DL/$c.deny" ] || continue
+    [ -s "$SNAP/$c.deny" ] || continue
     read -r crepo cnum <<<"$(es_split_name "$c")"
     if [ "$crepo" = "$repo" ]; then lbl="#$cnum"; else lbl="$crepo#$cnum"; fi
-    holds="$holds${holds:+$'\n'}$(awk -v l="$lbl" '{ print "- 子 " l ": " $0 }' "$DL/$c.deny")"
+    holds="$holds${holds:+$'\n'}$(awk -v l="$lbl" '{ print "- 子 " l ": " $0 }' "$SNAP/$c.deny")"
   done
   [ -z "$holds" ] || printf '子ごとの保留:\n%s\n' "$holds"
 }
@@ -274,10 +278,11 @@ case "$cmd" in
       { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new" || exit 1
       mv "$a.new" "$a" || die "cannot write $a"
       # 子を名指しした項目ごとの許しだけが保留を解く
-      h="$DL/$child_name.deny"
-      if [ -z "$target" ] && [ -e "$h" ]; then
-        left="$(awk -v k="$item" '$0 != k' "$h")" || die "cannot read the hold file $h"
-        { [ -z "$left" ] || printf '%s\n' "$left"; } | wfile "$h" || exit 1
+      h="$DL/$child_name.deny"; sn="$SNAP/$child_name.deny"
+      if [ -z "$target" ] && [ -e "$sn" ]; then
+        left="$(awk -v k="$item" '$0 != k' "$sn")" || die "cannot read the hold file $h"
+        { [ -z "$left" ] || printf '%s\n' "$left"; } | wfile "$sn" || exit 1
+        wfile "$h" < "$sn"
       fi
     elif [ -n "$target" ]; then
       a="$DL/epic.allow"
@@ -294,10 +299,11 @@ case "$cmd" in
     [ -z "$target" ] || usage_err "deny does not take --target"
     if [ -n "$child" ]; then
       # 子ごとの deny は子の許しを戻し、保留を残す（後のエピック全体の許しもこの子には効かない）
-      h="$DL/$child_name.deny"
+      h="$DL/$child_name.deny"; sn="$SNAP/$child_name.deny"
       left=""
-      if [ -e "$h" ]; then left="$(awk -v k="$item" '$0 != k' "$h")" || die "cannot read the hold file $h"; fi
-      { [ -z "$left" ] || printf '%s\n' "$left"; printf '%s\n' "$item"; } | wfile "$h" || exit 1
+      if [ -e "$sn" ]; then left="$(awk -v k="$item" '$0 != k' "$sn")" || die "cannot read the hold file $h"; fi
+      { [ -z "$left" ] || printf '%s\n' "$left"; printf '%s\n' "$item"; } | wfile "$sn" || exit 1
+      wfile "$h" < "$sn"
       a="$DL/$child_name.allow"
       [ ! -f "$a" ] || awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a" || exit 1
     else
