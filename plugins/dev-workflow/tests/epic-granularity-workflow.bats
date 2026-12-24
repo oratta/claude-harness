@@ -76,6 +76,28 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "device-check wait: item creation, regroup recheck and mid-run return name it (#2273)" {
+  run python3 - "$REF" <<'PY'
+from pathlib import Path
+import sys
+r = Path(sys.argv[1])
+wait = '段のあいだの実機の確認待ち'
+def line(file, head):
+    found = [l for l in (r/file).read_text().splitlines() if head in l]
+    assert len(found) == 1, (file, head, len(found))
+    return found[0]
+entry = line('spec-decision.md', '- 分けるのは')
+assert wait in entry and 'device_check_after' in entry, entry
+for file, head, phrase in [
+    ('spec-decision.md', '逸脱する所属を選ぶなら', '別リポジトリ・承認待ち・' + wait + 'の境界と非循環'),
+    ('epic-granularity.md', '異なる所属にするなら', '別リポジトリ・承認待ち・' + wait + 'の境界と DAG'),
+    ('epic-granularity.md', '実行中に作業が増えたら', '別リポジトリ・承認待ち・' + wait + 'に当たるか'),
+]:
+    assert phrase in line(file, head), (file, head)
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "merge fixtures: exactly six cases with fixed destinations" {
   run python3 - "$REF/epic-granularity.md" "$PLUGIN/references/epic-granularity-coefficients.json" <<'PY'
 import json
