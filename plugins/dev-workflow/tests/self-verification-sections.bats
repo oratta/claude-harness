@@ -174,13 +174,14 @@ _artifact_kw() {
 # S48: 自己検証節が merge-base から書き換えられていない（追記は可、削除・書き換えは不可）。
 # 参照行（self-verification.md を含む行）は比較対象から除く — #205 で旧 loops パスから
 # 新パスへ差し替えるのは spec が要求する変更であり、守りたいのは固有手順の非書き換え。
+# wt-clean の節の名前「絶対禁則」→「禁則」（#2301）は呼び名だけの変更なので、同じ語として比べる。
 @test "S48: self-verification section is not rewritten vs merge-base (reference line excluded)" {
   base="$(cd "$REPO_ROOT" && git merge-base HEAD main 2>/dev/null)" || skip "no merge-base"
   [ -n "$base" ] || skip "no merge-base"
   for rel in "${TARGETS[@]}"; do
-    old_section="$(cd "$REPO_ROOT" && git show "$base:$rel" 2>/dev/null | awk '/^## 自己検証[[:space:]]*$/{f=1} f&&/^## /&&!/^## 自己検証[[:space:]]*$/{f=0} f{print}' | grep -v 'self-verification\.md')"
+    old_section="$(cd "$REPO_ROOT" && git show "$base:$rel" 2>/dev/null | awk '/^## 自己検証[[:space:]]*$/{f=1} f&&/^## /&&!/^## 自己検証[[:space:]]*$/{f=0} f{print}' | grep -v 'self-verification\.md' | sed 's/絶対禁則/禁則/g')"
     [ -n "$old_section" ] || continue
-    new_section="$(_section_with_heading "$REPO_ROOT/$rel")"
+    new_section="$(_section_with_heading "$REPO_ROOT/$rel" | sed 's/絶対禁則/禁則/g')"
     while IFS= read -r line; do
       [ -z "$line" ] && continue
       grep -qxF -- "$line" <<<"$new_section" || { echo "${rel}: line dropped: ${line}"; return 1; }
