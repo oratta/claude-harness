@@ -35,8 +35,7 @@
 # exit: check は 0 = 許可（一覧に無い・対象を限った許しに当たる）/ 1 = 禁止（一覧にある・一覧のファイルが無い・読めない・
 #       EPIC_DENYLIST_FILE が未設定）/ 2 = 知らない項目 ID・プリセット名・使い方の誤り。引数なしの show は EPIC_DENYLIST_FILE が
 #       無い・読めなければ 1。
-#       ほかは 0 = 完了 / 1 = 読み書きの失敗 / 2 = 使い方の誤り（allow sanctuary に --child が無い・--standing で消せない項目を含む・
-#       エピック全体で許されている項目の deny --child）
+#       ほかは 0 = 完了 / 1 = 読み書きの失敗 / 2 = 使い方の誤り（allow sanctuary に --child が無い・--standing で消せない項目を含む）
 #       / 3 = --standing の置き場が未設定か空か git の作業ツリーの中（書かない）/ 4 = ファイルは書いたがコメントの投稿に失敗
 #       （親は post で投稿し直す）。
 # 緩める側（allow・preset・default 以外の init --preset。--standing を含む）は、--said の原文を owner-reply-check.sh [--codex <home> <cwd>] --locate <--session> <--said> で
@@ -164,6 +163,10 @@ repo="$(es_lower "$repo")"
 [[ "$repo" =~ ^[a-z0-9-]+/[a-z0-9._-]+$ ]] || usage_err "--repo must be <owner>/<repo>"
 EDIR="$ES_ROOT/$(es_name "$repo" "$epic")"
 DL="$EDIR/denylist"
+# 読めない保留を「保留なし」と扱わない。何も書き換える前に止める（check は exit 1 = 禁止）
+for h in "$DL"/*.deny; do
+  [ ! -e "$h" ] || { [ -f "$h" ] && [ -r "$h" ]; } || die "cannot read the hold file $h"
+done
 
 child_name=""; child_label=""
 if [ -n "$child" ]; then

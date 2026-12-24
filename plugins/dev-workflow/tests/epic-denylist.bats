@@ -378,6 +378,22 @@ other_allowed() { EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check "$
   grep -qx -- '- 子 #5: pr-merge' "$POSTED-9"
 }
 
+@test "hold: an unreadable hold file is not treated as no hold" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny pr-merge --epic 9 --repo o/r --child 5
+  chmod 000 "$DL/o.r-5.deny"
+  run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -ne 0 ]
+  run dl check pr-merge --epic 9 --repo o/r --child 5
+  [ "$status" -eq 1 ]
+  run dl deny policy --epic 9 --repo o/r --child 5
+  [ "$status" -ne 0 ]
+  chmod 600 "$DL/o.r-5.deny"
+  [ "$(cat "$DL/o.r-5.deny")" = pr-merge ]
+  [ "$(cat "$DL/preset")" = default ]
+}
+
 @test "check: exit 0 allowed, 1 denied or no file or unset EPIC_DENYLIST_FILE, 2 unknown item" {
   dl init --epic 9 --repo o/r
   run bash "$SCRIPT" check pr-risk
