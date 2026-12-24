@@ -84,8 +84,7 @@ refute() {
 
 @test "frontmatter: description says the skill is mandatory for code/skill/command/normative changes" {
   d="$(frontmatter | awk '/^description:/{print; exit}')"
-  grep -q '規範文書' <<<"$d"
-  grep -q '必ず' <<<"$d"
+  grep -q '規範文書.*変えるときに通す' <<<"$d"
 }
 
 # --- いつ使うか ---

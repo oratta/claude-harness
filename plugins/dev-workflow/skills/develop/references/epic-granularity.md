@@ -127,7 +127,7 @@ CLI 実行→記録先へ入力・出力を保存→代表子の作成の順。�
 3. main の変更: `triggers` に `main_touched` がある
 4. PR トークン上限: `pr-token-measure.sh` が上限超（終了コード 2）を返した（上限を上げる前に見る。`references/pr-token-budget.md`）
 
-W の return の `区切りのきっかけ:` に `段の切れ目` があれば、ほかのきっかけが無くても必ず出す。上限の数値は `plugins/dev-workflow/references/pr-split-thresholds.json` にだけ置く。
+W の return の `区切りのきっかけ:` に `段の切れ目` があれば、ほかのきっかけが無くても出す。上限の数値は `plugins/dev-workflow/references/pr-split-thresholds.json` にだけ置く。
 
 **確かめ方**: W の return に `区切り:` の行があったら、本体は worktree で `bash scripts/pr-split-check.sh`（dev-workflow の scripts） を走らせ直す（終了コードは 0 = きっかけなし／2 = きっかけあり／1 = 測れない）。切れる区切りは、出力の `head_is_boundary` が true・`impl_lines` が 0 より大きい・残りの項目がある、の 3 つがそろうこと。そろわなければ区切りの PR は出さない。待ちなら今までどおり主に問う。実装の差分が上限（`impl_lines_limit`）を超えているなら W を進めず、親（エピックの外は主）の `続ける` か `範囲外として閉じる` の返事を待って止まる（`references/pr-token-budget.md`「上限超」の手順）。それ以外は W を残りの項目へ進める。
 

@@ -104,7 +104,7 @@ npm run dev
 
 バックグラウンドではなくフォアグラウンドで起動し、URL（通常 `http://localhost:3000`）をユーザーに案内。接続確認できたら Ctrl+C で止めてもらう。
 
-**重要**: `supabase start` は**絶対に実行しない**。local は dev リモート DB を参照する前提。
+**重要**: `supabase start` は**実行しない**。local は dev リモート DB を参照する前提。
 
 ### Step 5: 既存 `supabase-project-setup` スキル削除確認
 
@@ -165,7 +165,7 @@ staging 環境は **本番 DB（prod Supabase）** を参照します。これ�
 - staging で実行した`supabase db reset` や `DELETE FROM` も prod に反映されます
 - テストデータ投入も prod に残ります
 
-必ず**可逆的な操作のみ**を staging で試すか、開発時は local（dev DB）を使ってください。
+**可逆的な操作のみ**を staging で試すか、開発時は local（dev DB）を使ってください。
 
 ## ⚠️ 警告: local は dev DB を直接参照します
 
@@ -233,10 +233,10 @@ Draft / Ready for review の状態は問いません（Draft のままでも貼�
 
 ## 重要な注意事項
 
-- **`supabase start` は絶対に実行しない**。設計の根幹なので、コマンドを提案することも避ける。
+- **`supabase start` は実行しない**。設計の根幹なので、コマンドを提案することも避ける。
 - **`.env.production.local` に prod 値が分離保存されている前提**を崩さない。staging/prod は Vercel env vars 側で管理されるため、`.env.local` にアクティブな prod 接続情報を置いてはいけない（prod 値は `.env.production.local` にのみ active に保存する）。
 - **警告メッセージを省略しない**。完了サマリーの2つの警告はユーザーが後で事故らないための重要情報。
-- **既存スキル削除は必ず AskUserQuestion**。勝手に `rm -rf` しない。
+- **既存スキル削除は、消す前に AskUserQuestion で承認を取る**。勝手に `rm -rf` しない。
 
 ## トラブルシューティング
 

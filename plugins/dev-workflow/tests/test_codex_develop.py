@@ -2730,12 +2730,11 @@ class DocumentationContracts(unittest.TestCase):
     def test_exception_reference_is_required_at_each_call_site(self):
         reference = 'references/codex-develop-exceptions.md'
         for text in (self.claude, self.skill):
-            self.assertRegex(text, r'[^\n]*' + re.escape(reference) + r'[^\n]*必ず Read')
+            self.assertRegex(text, r'[^\n]*' + re.escape(reference) + r'` を Read')
         gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
         for status in ('needs-carryover-judge', 'needs-no-point-check'):
             section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
-            self.assertIn(reference, section)
-            self.assertIn('必ず Read', section)
+            self.assertIn(reference + '` を Read', section)
             self.assertIn('起動不可', section)
             self.assertIn('理由', section)
             self.assertIn('URL', section)
@@ -2755,11 +2754,11 @@ class DocumentationContracts(unittest.TestCase):
                 ('needs-carryover-judge', '理由:', '引き継ぎ判定: 判断できない'),
                 ('needs-no-point-check', '根拠:', '論点なしの確認: 判断できない')):
             section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
-            for value in (reference, '必ず Read', '--request-kind ' + status[6:],
+            for value in (reference + '` を Read', '--request-kind ' + status[6:],
                           '起動不可は共有契約で理由を記録し、URL を渡して復帰',
                           'request の返す値'):
                 self.assertIn(value, section)
-            self.assertLess(section.index('必ず Read'), section.index('--request-kind'))
+            self.assertLess(section.index(reference + '` を Read'), section.index('--request-kind'))
             self.assertIn(f'`{verdict}` と `{field}` に error を', nonlaunch)
         for value in ('本体', 'error', 'dispatch', 'PR に代理投稿', '記録 URL',
                       'fresh G（合格処理）', 'carryover-judge.md` 3-c',
@@ -2802,9 +2801,7 @@ class DocumentationContracts(unittest.TestCase):
                      'skills/pr-review-gate/stages/hold-resume.md'):
             text = (self.root / path).read_text()
             with self.subTest(path=path):
-                self.assertIn('references/codex-develop-exceptions.md', text)
-                self.assertIn('必ず適用', text)
-                self.assertIn(heading, text)
+                self.assertIn(f'references/codex-develop-exceptions.md`「{heading}」を適用', text)
         for value in ('一時書き込みレビュー待ち', '独立レビュー完了結果', 'fresh G',
                       '--request-kind temp-write-review',
                       '同じ固定 HEAD'):
@@ -2838,7 +2835,7 @@ class DocumentationContracts(unittest.TestCase):
                       'SHARED_BUDGET_MODE'):
             self.assertIn(value, self.claude)
         self.assertIn('references/codex-develop.md', self.skill)
-        self.assertIn('必ず Read', self.skill)
+        self.assertIn('を Read', self.skill)
         self.assertIn('exhausted', self.claude)
         self.assertIn('depleted', self.claude)
         self.assertIn('requested model / applied model / reason', self.claude)

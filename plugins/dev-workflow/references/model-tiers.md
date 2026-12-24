@@ -1,6 +1,6 @@
 # モデルティア → `opts.model` 対応表（Workflow 実行のロール別ティア）
 
-Workflow ツールのスクリプトで `agent(prompt, opts)` に渡す `opts.model` を、**ティア名からエイリアスに解決する唯一の対応表**。あわせて、Agent / Task ツールで直接立てるサブエージェントのティア選択の詳細（経緯・適用範囲・強制層）もここが持つ。常時注入される `rules/subagent-model-selection.md` は「`model` を必ず明示する」と対応表だけの短い版で、判断に迷ったときはこのファイルを読む。
+Workflow ツールのスクリプトで `agent(prompt, opts)` に渡す `opts.model` を、**ティア名からエイリアスに解決する唯一の対応表**。あわせて、Agent / Task ツールで直接立てるサブエージェントのティア選択の詳細（経緯・適用範囲・強制層）もここが持つ。常時注入される `rules/subagent-model-selection.md` は「`model` を明示する」と対応表だけの短い版で、判断に迷ったときはこのファイルを読む。
 
 ## なぜ 1 箇所に集約するか
 
@@ -27,7 +27,7 @@ Claude entry は account=`current` と非空の effort を要求する。別 Cla
 
 ## `inherit` の意味
 
-`inherit` は **`opts.model` キー自体を省略する**ことを指す（値として `'inherit'` を渡すのではない）。キーを省略すると Workflow ツールの既定の解決順（agent 定義 frontmatter `model:` → 親セッションのモデル）がそのまま働く。何らかの値を渡すと agent frontmatter の指定を意図せず上書きするので、`inherit` ティアでは必ずキーを省略する。
+`inherit` は **`opts.model` キー自体を省略する**ことを指す（値として `'inherit'` を渡すのではない）。キーを省略すると Workflow ツールの既定の解決順（agent 定義 frontmatter `model:` → 親セッションのモデル）がそのまま働く。何らかの値を渡すと agent frontmatter の指定を意図せず上書きするので、`inherit` ティアではキーを省略する。
 
 ## 残量モードによる降格（`fable` のみ対象）
 

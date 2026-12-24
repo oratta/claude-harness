@@ -242,7 +242,7 @@ assert '上限を上げるのは切れる区切りが無いときだけ' in plan
 sec = plan.split('### 動いている時の PR の区切り', 1)[1]
 for k in ['1. 待ち', '2. 実装の差分', '3. main の変更', '4. PR トークン上限',
           'pr-split-check.sh', '`head_is_boundary` が true', '`impl_lines` が 0 より大きい', '残りの項目がある',
-          '`段の切れ目` があれば、ほかのきっかけが無くても必ず出す',
+          '`段の切れ目` があれば、ほかのきっかけが無くても出す',
           'pr-split-thresholds.json', '`画面確認: 要る` だけでは区切らない',
           '`区切りの PR: <k> 本目`', '`PR の区切り: <k> 本目`', '最後の PR には書かない',
           'W を残りの項目へ再開しない', 'git merge origin/main', 'rebase・reset・force-push',

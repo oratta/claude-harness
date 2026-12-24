@@ -57,7 +57,7 @@ case "$nonce" in ''|*[!A-Za-z0-9]*) printf 'nonce invalid: %s\n' "$nonce" >&2; e
 cat > "${dir}/prompt.txt" <<'PROMPT_EOF'
 <レビュー指示をそのまま書く。" ` $(...) を含んでよい（クォート付きヒアドキュメントなので展開されない）。
  固定した HEAD・diff 範囲・受け入れ条件に加え、`skills/pr-review-gate/stages/reviewer-brief.md` の手順 2-1 のレビュアー向け指示ブロックをそのまま貼る（指摘の書式はそのブロックが正本で、ここには再掲しない）。
- 「該当する指摘を全部列挙するまで止まらない」の 1 文を必ず含める>
+ 「該当する指摘を全部列挙するまで止まらない」の 1 文を含める>
 PROMPT_EOF
 printf 'dir=%s\nnonce=%s\n' "$dir" "$nonce"   # ← この 2 値を手順 2 / 3 に literal で書き写す
 ```
@@ -102,7 +102,7 @@ timeout: 540000
 
 ### (b) `codex-companion.mjs` 経由
 
-`task … --effort medium --background --json` でジョブを投げ、起動 JSON の `.jobId` を取得して、`status <job-id> --wait --timeout-ms 540000` で待つ。`--timeout-ms` の既定は 4 分しかないので必ず明示する。
+`task … --effort medium --background --json` でジョブを投げ、起動 JSON の `.jobId` を取得して、`status <job-id> --wait --timeout-ms 540000` で待つ。`--timeout-ms` の既定は 4 分しかないので明示する。
 
 **exit code ではタイムアウトと完了を区別できない。** companion の `handleStatus` は結果を出力して return するだけで `process.exitCode` を設定しないため、**タイムアウトでも完了でも 0 で返る**（`process.exitCode` を設定するのは `exec` 経路とエラー経路だけ）。区別は **`--json` を付けて出力の `waitTimedOut` を見る**。
 

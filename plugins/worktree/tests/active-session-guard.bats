@@ -49,10 +49,11 @@ teardown() {
 }
 
 @test "skill: wt-clean SKILL.md keeps the later prohibitions renumbered (branch name, LLM escrow)" {
-  grep -Eq '^4\. \*\*削除判定は必ず実ブランチ名で行う' "$WT_CLEAN_SKILL"
+  grep -Eq '^4\. \*\*削除判定は実ブランチ名で行う' "$WT_CLEAN_SKILL"
   grep -Eq '^5\. \*\*破壊操作の前に LLM 保全を済ませ' "$WT_CLEAN_SKILL"
-  # 本文中の参照も 5 に揃っていること（絶対禁則 4 という古い参照が残っていない）
-  run grep -q '絶対禁則 4' "$WT_CLEAN_SKILL"
+  # 本文中の参照も 5 に揃っていること（LLM 保全を禁則 4 と呼ぶ古い参照が残っていない）
+  grep -q '退避検証（禁則 5）' "$WT_CLEAN_SKILL"
+  run grep -qE '退避検証（(絶対)?禁則 4' "$WT_CLEAN_SKILL"
   [ "$status" -ne 0 ]
 }
 

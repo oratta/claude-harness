@@ -31,7 +31,7 @@ def check(root, mode, budget=None):
                      '仕様宣言', 'G', 'コンパクト', 'Read']:
             assert term in prefix, term
         for ref, trigger in [('worker-recovery.md', '通常 return')]:
-            assert re.search(rf'[^\n]*{re.escape(trigger)}[^\n]*必ず[^\n]*{ref}[^\n]*Read', skill), ref
+            assert re.search(rf'[^\n]*{re.escape(trigger)}[^\n]*前に `references/{ref}` を Read', skill), ref
         assert '空 return' in skill
         assert 'Status → 読むファイル' in skill
         for status in ['次の段へ', 'passed', 'needs-reviewer', '重複で降りた',

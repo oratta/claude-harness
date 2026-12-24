@@ -10,7 +10,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 
 ## このスキルがメインセッションで動く理由
 
-このSkillはメインセッションでInline実行される。これにより `Agent` ツールで各 Phase のサブエージェント（`infra-phase-1-hearing` ～ `infra-phase-5-finalize`）を呼び出せる。サブエージェントはサブエージェントを生成できないため、orchestrator は必ずメインセッション側で動く。
+このSkillはメインセッションでInline実行される。これにより `Agent` ツールで各 Phase のサブエージェント（`infra-phase-1-hearing` ～ `infra-phase-5-finalize`）を呼び出せる。サブエージェントはサブエージェントを生成できないため、orchestrator はメインセッション側で動く。
 
 ## アーキテクチャ
 
@@ -160,7 +160,7 @@ ELSE
    Agent({
      description: "Phase N: <Phase名>",
      subagent_type: "infra-phase-N-<name>",
-     prompt: "state ファイル /tmp/infra-setup-state.md を参照して Phase N を実行してください。完了時は state ファイルの該当セクションを必ず更新してください。"
+     prompt: "state ファイル /tmp/infra-setup-state.md を参照して Phase N を実行してください。完了時は state ファイルの該当セクションを更新してください。"
    })
 2. Agent 完了後、state ファイルの該当セクションが更新されているか検証
 3. AskUserQuestion で「次に進む」「見直す」「中断」を確認
@@ -208,7 +208,7 @@ Agent({
 - 中断する (state を保持したまま終了 → 次回再開可能)
 ```
 
-確認なしで進むと、Supabase プロジェクト作成ミスや Vercel 環境変数設定ミスなど、後戻りコストの大きい操作が連続実行されるため、必ず各 Phase 終わりで止まる。
+確認なしで進むと、Supabase プロジェクト作成ミスや Vercel 環境変数設定ミスなど、後戻りコストの大きい操作が連続実行されるため、各 Phase 終わりで止まる。
 
 ## 中断時の挙動
 
@@ -231,7 +231,7 @@ Agent({
 
 - **Gmail +エイリアス**: `user+tag@gmail.com` は `user@gmail.com` に配信される。Supabase は `+` エイリアスを別アドレスとして扱うので、Free tier 2プロジェクト制限を回避できる。
 - **Supabase Free tier 制限**: アクティブ 2 プロジェクトまで（アカウント単位）。だから「1プロジェクト = 1アカウント」運用にする。
-- **`.env.local` と `.mcp.json` は必ず `.gitignore` に含める**。Phase 2 でこれを検証する。
+- **`.env.local` と `.mcp.json` は `.gitignore` に含める**。Phase 2 でこれを検証する。
 - **DB パスワード**: `openssl rand -base64 24 | tr -d '/+='` で生成する。Supabase CLI の `--db-password` で指定。
 - **Vercel Token**: ダッシュボード手動生成のみ（`vercel login` では取得できない）。Playwright MCP でダッシュボードを自動操作するか、ユーザーに案内する。CLI 化は検証済み: 2026-07-03 時点で Vercel CLI 48.x に `tokens`/`token` サブコマンドは存在せず、CLI 化不可と確認済み。
 
