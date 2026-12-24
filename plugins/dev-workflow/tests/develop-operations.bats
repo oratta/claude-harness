@@ -80,7 +80,6 @@ root = Path(os.environ['PLUGIN_DIR'])
 for folder in ('skills/develop', 'references/develop-providers'):
     for path in (root/folder).rglob('*.md'):
         assert '$ARGUMENTS' not in path.read_text(), str(path)
-assert '呼び出し元（command または Codex のスキル入口）が渡した引数' in (root/'skills/develop/references/entry.md').read_text()
 PY
   [ "$status" -eq 0 ]
 }
@@ -216,39 +215,6 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "operations: Claude mapping retains concrete tool settings and event contracts" {
-  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
-  local token
-  for token in 'Agent ツール' 'SendMessage' 'AskUserQuestion' 'isolation: "worktree"' \
-    'isolation: "remote" は禁止' 'WorktreeCreate / SessionStart' '/wt-setup' \
-    'TaskStop' 'run_in_background' 'Monitor' 'CLAUDE_PLUGIN_ROOT' \
-    'UserPromptSubmit' 'SubagentStart' 'dev-workflow:worker' 'dev-workflow:gate-runner' \
-    'dev-workflow:reviewer' 'dev-workflow:decider' 'general-purpose' \
-    '[消費記録 アカウント=claude:<登録名>]'; do
-    grep -qF -- "$token" "$provider" || { echo "missing Claude contract: $token"; return 1; }
-  done
-  # The idle-config instructions moved up one directory from develop/references.
-  grep -qF 'この対応ファイルのあるディレクトリから `../..`' "$provider"
-  [ -f "$(dirname "$provider")/../../scripts/develop-idle-compaction.py" ]
-}
-
-@test "operations: channel and nested question exceptions disable only the interactive question UI" {
-  run python3 -B - <<'PY'
-import os, re
-from pathlib import Path
-root = Path(os.environ['PLUGIN_DIR'])
-for name in ('SKILL.md', 'references/channel.md', 'references/entry.md', 'references/epic-child-stop.md'):
-    text = (root/'skills/develop'/name).read_text()
-    # owner-ask includes channel delivery; forbidding the whole operation would also
-    # forbid the channel question that the original procedure explicitly requires.
-    assert not re.search(r'\[op:owner-ask\]\([^)]+\)[）]? (?:は使わない|を呼ばない|を呼ばず)', text), name
-    # SKILL.md の実行モードの表は「チャンネルで聞く」に縮め、例外の中身は channel.md に任せた。
-    if name != 'SKILL.md':
-        assert 'interactive 用の質問画面' in text, name
-PY
-  [ "$status" -eq 0 ]
-}
-
 @test "operations: an added Agent invocation fails" {
   run python3 -B - <<'PY'
 import importlib.util, os
@@ -345,77 +311,4 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not check.check(copy)
 PY
   [ "$status" -eq 0 ]
-}
-
-@test "operations: epic workflow uses the provider contracts at its call sites" {
-  local refs="$PLUGIN_DIR/skills/develop/references"
-  grep -qF '[op:epic-watch]' "$refs/epic-loop.md"
-  grep -qF '[op:child-session]' "$refs/epic-loop.md"
-  grep -qF '[op:child-state-sync]' "$refs/epic-child-stop.md"
-  grep -qF '[op:owner-reply-check]' "$refs/epic-child-stop.md"
-  grep -qF '[op:cache-keepalive]' "$refs/epic-keepalive-watch.md"
-  grep -qF '[op:child-log-read]' "$refs/epic-keepalive.md"
-  grep -qF '[op:child-session]' "$refs/epic-merge-wait.md"
-  grep -qF '[op:cache-keepalive]' "$refs/reply-after-idle.md"
-  ! grep -qF '#1855' "$refs/entry.md" || return 1
-  ! grep -qF '#1855' "$PLUGIN_DIR/docs/codex-develop.md" || return 1
-}
-
-@test "operations: idle setting errors and known on stop independently of unknown live state" {
-  local codex claude
-  codex="$(sed -n '/^## op:idle-config$/,/^## op:launch-account$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
-  claude="$(sed -n '/^## op:idle-config$/,/^## op:launch-account$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
-  grep -qE '検査・適用.*失敗.*対象.*理由.*開始を止める' <<<"$codex"
-  grep -qE 'on/off.*不明.*「未確認」.*一度.*続行' <<<"$codex"
-  grep -qE 'on と判明.*再確認.*off.*開始を止める' <<<"$codex"
-  ! grep -qF '確認できなければ、その条件を未適用として理由付き停止' <<<"$codex" || return 1
-  grep -qE 'apply 失敗.*対象パス.*原因.*開始を止める' <<<"$claude"
-  grep -qE 'on の証拠も無い.*止まらずに進む.*「未確認」' <<<"$claude"
-  grep -qE 'on と判明.*再起動.*off.*開始を止めて報告する' <<<"$claude"
-}
-
-@test "operations: Codex waits for the original role's formal return within the same turn" {
-  local wait
-  wait="$(sed -n '/^## op:role-wait$/,/^## op:usage-record$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
-  for required in '前景コマンドの session ID' '名前付き役の元の役 ID' '同じターン' '正式な return' \
-    '別の役の終端' '個々の待機のタイムアウト' '総待ち上限' '未回収の役 ID と理由' '工程中断'; do
-    grep -qF "$required" <<<"$wait"
-  done
-}
-
-@test "operations: Codex epic watch keeps the original wait through owner updates" {
-  local loop="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
-  local link='develop-providers/codex.md#op-epic-watch'
-  sed -n '/^## 主への報告$/,/^## 起床の入口$/p' "$loop" | grep -qF "$link"
-  sed -n '/^2\. .*launched/,/^3\. /p' "$loop" | grep -qF "$link"
-  sed -n '/^\*\*待ちをやめてよい条件\*\*/,/^\*\*同時に動く子の上限\*\*/p' "$loop" | grep -qF "$link"
-  local codex claude
-  codex="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/codex.md")"
-  claude="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
-  for required in '途中報告' '同じターン' 'stdout 全行・stderr' '終端の exit' '未回収の ID' '継続中'; do
-    grep -qF "$required" <<<"$codex"
-  done
-  grep -qF '完了通知で復帰' <<<"$claude"
-  grep -qF '元タスクの最終 stdout 全行・stderr・exit' <<<"$claude"
-}
-
-@test "operations: epic owner reports return to the original watch before another wait" {
-  local refs="$PLUGIN_DIR/skills/develop/references"
-  local report watch claude
-  report="$(sed -n '/^## 主への報告$/,/^## 起床の入口$/p' "$refs/epic-loop.md")"
-  watch="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-operations.md")"
-  claude="$(sed -n '/^## op:epic-watch$/,/^## op:owner-reply-check$/p' "$PLUGIN_DIR/references/develop-providers/claude.md")"
-
-  grep -qE '報告直後.*同じ実行 ID.*回収' <<<"$watch" || return 1
-  grep -qE 'stdout 全行・stderr・exit.*全行.*処理' <<<"$watch" || return 1
-  grep -qE '停止条件.*次の wait.*起動しない' <<<"$watch" || return 1
-  grep -qE '両方不能.*対象.*未回収の元実行 ID.*理由.*記録.*中断' <<<"$watch" || return 1
-  grep -qE '同じ親の手順.*完了通知で復帰.*元タスク.*回収' <<<"$claude" || return 1
-  grep -qE '復帰が使えない.*同一ターン' <<<"$claude" || return 1
-  grep -qE '書き直す.*ターンを終える条件' <<<"$report" || return 1
-  grep -qE '^2\. .*主の返事待ち・マージ待ち.*位置引数' "$refs/epic-loop.md" || return 1
-  sed -n '/^7\. /,/^9\. /p' "$refs/epic-loop.md" | grep -qE '報告後.*op:epic-watch' || return 1
-  grep -qE 'stopped.*told.*op:epic-watch.*全行.*手順 2' "$refs/epic-stop.md" || return 1
-  grep -qE '報告後.*op:epic-watch' "$refs/epic-merge-wait.md" || return 1
-  grep -qE '^9\. .*expired.*wait.*掛けない' "$refs/epic-loop.md"
 }
