@@ -11,7 +11,7 @@ worktree セットアップ済み / `gh pr list` で過去 PR あり / PR テン
 | PR 運用 | 作業完了（テスト・lint 済み。worktree なら `/wt-clean` 完了）後、feature branch への push と `gh pr create` まで | マージ（`gh pr merge` / main 更新） |
 | ローカル main 運用 | feature branch での commit まで。PR は作らない | feature → main のマージと `git push origin main` |
 
-## PR を作成したら pr-review-gate を必ず通す
+## PR を作成したら pr-review-gate を通す
 
 PR 運用のリポでは、PR を作成し**変更が出揃った時点**で `dev-workflow:pr-review-gate` スキルを読み込んでゲート（別コンテキストのレビュー・リスク宣言・動作確認の証拠添付・ドキュメント文字列の整合確認・`agent-review:passed`）を通す。ゲート通過後に commit を積んだら、宣言・証拠・`agent-review:passed` を取り直す（手順の正本はスキル側）。
 

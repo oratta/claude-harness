@@ -37,10 +37,8 @@ step4() { develop_procedures; }
 startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 
 @test "review (#1649): temp-writing tests use the shared exception contract" {
-  for file in "$CODEX_DEVELOP" "$REVIEWER_BRIEF"; do
-    grep -qF 'references/codex-develop-exceptions.md' "$file"
-    grep -qF '必ず' "$file"
-  done
+  grep -qF '`references/codex-develop-exceptions.md` を Read' "$CODEX_DEVELOP"
+  grep -q 'references/codex-develop-exceptions\.md`.*適用' "$REVIEWER_BRIEF"
   contract="$PLUGIN_DIR/references/codex-develop-exceptions.md"
   for token in 'bats' '`mktemp`' 'bash' 'TMPDIR' 'BATS_TMPDIR' 'pytest' '--request-kind temp-write-review'; do
     grep -qF -- "$token" "$contract"

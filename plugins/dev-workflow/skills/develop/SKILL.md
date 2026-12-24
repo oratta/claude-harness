@@ -1,6 +1,6 @@
 ---
 name: develop
-description: コード・スキル・コマンド・規範文書（openspec / docs / CLAUDE.md 等）を変えるときは必ず通す標準開発ワークフロー。記録先 → 仕様化判断 → 仕様レビュー → TDD 実装 → pr-review-gate を 1 ループで回す。issue 番号・issue URL・「この issue 対応して」等の自然文、issue の無い会話依頼・cron・エピックの子のいずれからでも起動する。人間依頼（interactive）と無人サイクル（`--unmanned`）の両対応。
+description: コード・スキル・コマンド・規範文書（openspec / docs / CLAUDE.md 等）を変えるときに通す標準開発ワークフロー。記録先 → 仕様化判断 → 仕様レビュー → TDD 実装 → pr-review-gate を 1 ループで回す。issue 番号・issue URL・「この issue 対応して」等の自然文、issue の無い会話依頼・cron・エピックの子のいずれからでも起動する。人間依頼（interactive）と無人サイクル（`--unmanned`）の両対応。
 version: 2.1.0
 ---
 
@@ -114,7 +114,7 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
 (3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前に [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応で計測する）
       (3a) `段: implement`。仕様シナリオをテストにしてから実装 → `changed-tests-check.py` → return「工程完了: 実装＋verify」
            （検査コマンドと各 exit code、`changed-tests-check.py` の exit code、`画面確認:` の行）
-           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を必ず Read し、`request --request-kind visual-check` を通す。返った status で V を Claude か Codex（全部 Codex の構成）で起こす（起こし方はそのファイル）。起動不可も実行不能で、V を起こさず理由を (3b) の W に渡す（画面証拠は書かず保留経路へ）
+           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を Read し、`request --request-kind visual-check` を通す。返った status で V を Claude か Codex（全部 Codex の構成）で起こす（起こし方はそのファイル）。起動不可も実行不能で、V を起こさず理由を (3b) の W に渡す（画面証拠は書かず保留経路へ）
            `区切り:` の行か `pr-token-measure.sh` の exit 2 があれば `references/epic-granularity.md`「動いている時の PR の区切り」を Read
       (3b) `段: finish`。紙に決まりを足す → PR を Draft のまま用意 → 仕様宣言を PR コメントに書く → return「工程完了: archive＋PR＋仕様宣言」
       (3) をこれより細かく切らない（手渡しごとに読み直しの固定分を払い、実装の途中で交代すると設計意図を再発明する）
@@ -151,7 +151,7 @@ W の起動・再開・手渡しの指示には `段: spec` / `段: implement` /
 
 `工程中断:` の return を受け取ったら、次の手渡し・spawn・サイクルの終了・worktree の撤去より先に、return に書かれた作業ツリー（強制停止なら hook の拒否理由の `cwd`）で `git -C <path> status --porcelain` を見て、残っている差分を本体が commit する。強制停止中のサブエージェントは `Bash` を拒否されて commit できず、手渡しが起きない経路では誰も拾わないため。return にレビュー結果が含まれていたら、本体が記録先に代理投稿する。
 
-W の空 return、または通常 return（`工程完了:` / `工程中断:`）を含む破壊的 git 操作の拒否報告を受けたら、再開や許可を書く前に必ず `references/worker-recovery.md` を Read して従う。
+W の空 return、または通常 return（`工程完了:` / `工程中断:`）を含む破壊的 git 操作の拒否報告を受けたら、再開や許可を書く前に `references/worker-recovery.md` を Read して従う。
 
 複数 change に割れたら、interactive では change ごとに worktree を分けて (1)〜(3) を回す（エピックの子は `references/epic-worker-slots.md` の枠に従う）。
 

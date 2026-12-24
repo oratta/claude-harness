@@ -30,7 +30,7 @@ R1 は develop の本体が spawn するサブエージェント（W とは別�
 ## R1 の spawn（本体が行う。R1 は確認だけ）
 
 - R1 が起こされるのは、記録先の最新の仕様化判断が `仕様化判断: する` で、W が `仕様シナリオ` のコメントを投稿したあと
-- **モデルは必ず明示する**（[op:role-start](../../../../references/develop-operations.md#op-role-start)の `model` パラメータ）。値は `codex-develop.py request --phase spec-review` が返す `model` を使う。既定は [op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `general-purpose`） に `model: opus`。仕様が `references/pre-classification.md` の「重要実装の事前分類」表の分類（マージ権限・層間契約・課金/法務。正本はそこ）に当たる場合は `--pre-class` を渡し、`request` が返す `role: decider` で **[op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で spawn する**（`general-purpose` に `model: fable` を付けない。`scripts/agent-model-guard.sh` が拒否する）。聖域パスだけでは上げない。ただし共有枠モードが上限を先に決める（次項）
+- **モデルは明示する**（[op:role-start](../../../../references/develop-operations.md#op-role-start)の `model` パラメータ）。値は `codex-develop.py request --phase spec-review` が返す `model` を使う。既定は [op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `general-purpose`） に `model: opus`。仕様が `references/pre-classification.md` の「重要実装の事前分類」表の分類（マージ権限・層間契約・課金/法務。正本はそこ）に当たる場合は `--pre-class` を渡し、`request` が返す `role: decider` で **[op:role-start](../../../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`） で spawn する**（`general-purpose` に `model: fable` を付けない。`scripts/agent-model-guard.sh` が拒否する）。聖域パスだけでは上げない。ただし共有枠モードが上限を先に決める（次項）
 - 残量モードと共有枠モードの適用は `codex-develop.py request` が行う。優先順位の表は `skills/develop/references/decision-criteria.md`
 - R1 は**読み取り専用**。仕様ファイル・コードを一切変更しない（修正は本体が W を再開して行わせる）
 

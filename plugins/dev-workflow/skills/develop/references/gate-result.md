@@ -12,17 +12,17 @@ Status の処理前に読む。以下の references/ は skills/develop/ が基�
 
 passed → 本体が [ci-watch.md](../../../references/ci-watch.md) の手順で CI の見張りを始める（G は見張りを始めない）。
 G の return に `issue で承認済み:` があれば、CI の見張りの前に主へその行（宣言 URL・分類・引用）を1回伝える（pr-review-gate `stages/issue-approved.md`）。
-見張り・修正担当の引き継ぎ・`stopped` / `killed` 通知は、開始前に [ci-watch.md](../../../references/ci-watch.md) 全文を必ず Read して従う。同正本の7が `references/handover.md`「CI 見張りの修正担当の引き継ぎ」へ接続する。
-`fix` の担当と段は `references/light-path.md`「CI 見張りの fix からの戻し方」を必ず Read する。通常経路のゲート取り直しは前提確認と重さ判定の新しい G から。unmanned は (4) を回さないので対象外。
+見張り・修正担当の引き継ぎ・`stopped` / `killed` 通知は、開始前に [ci-watch.md](../../../references/ci-watch.md) 全文を Read して従う。同正本の7が `references/handover.md`「CI 見張りの修正担当の引き継ぎ」へ接続する。
+`fix` の担当と段は `references/light-path.md`「CI 見張りの fix からの戻し方」を Read する。通常経路のゲート取り直しは前提確認と重さ判定の新しい G から。unmanned は (4) を回さないので対象外。
 区切りの PR（最初の参照が `Refs` で `## この PR で満たす受け入れ条件` の節がある）も CI の見張り・マージ待ち・親のマージ判断をそのまま通し、マージされるか閉じられるまで W を残りの項目へ再開しない（そのあいだの直しの push はその区切りの PR の直しだけ）。`--until-merged` でマージを見届けたらループを終えず、`references/epic-granularity.md`「動いている時の PR の区切り」の手順 5（`git fetch origin` → `git merge origin/main` → W を `段: implement` で再開）に戻る。
 
 
 ## needs-reviewer
 
 needs-reviewer → adapter 経路では G は full でも light でもこれを返す。エピックの子も本体が次の順で進める:
-     ① `plugins/dev-workflow/references/codex-develop.md`「起動と role 解決」を必ず Read し、phase `review` の投げ先を選び直す。
+     ① `plugins/dev-workflow/references/codex-develop.md`「起動と role 解決」を Read し、phase `review` の投げ先を選び直す。
      ② 同正本の監査項目を dispatch 記録として投稿する。投稿に成功するまでレビュアーを起動しない
-     ③ 同正本の provider 操作でレビュアーを起動する。Codex は plugin の `references/codex-develop-exceptions.md` を必ず Read して従う。
+     ③ 同正本の provider 操作でレビュアーを起動する。Codex は plugin の `references/codex-develop-exceptions.md` を Read して従う。
         一周目で payload に区画があり executor が claude なら、区画ごとに 1 体ずつ並列に起こす。description は
         `Reviewer: 区画 <k>/<n> for PR #<N> (#<issue>)` とする。executor が codex なら区画を使わず差分全体を 1 つの request に渡す。
      ④ 要約と executor / model・dispatch 記録のコメント URL を G に渡す。Codex は同じ worker JSON の `execution.model_resolution.requested` / `execution.model_resolution.resolved` / `execution.effective.model` / `execution.evidence.model` を fresh G 入力に明示する。欠測は null とし、推測や他欄・本文で補完しない。Claude の G は照合と振り分けの G を新しく起こし、前の Gate Result も渡す（prepare-reviewer.md）。Codex の G は新しい phase gate の入力に渡す。
@@ -50,7 +50,7 @@ review-incomplete → reviewer を再起動しない。`agent-review:pending` �
 
 failed 後の W 起動／再開前に、最新 CI 用引き継ぎが可なら `references/handover.md`「起動／再開前の無効化と再許可」に従い不可を投稿し、投稿成功後だけ指示する
 軽い通し方の failed → W を `段: spec` で新規起動。条件外と通常の failed の戻し方は `references/light-path.md`。以後 G は前提確認と重さ判定から
-failed → 原因分類（実装品質起因／仕様が曖昧／レビュアーの誤検出／段 A だけ（昇格なし））で決める。モデルを上げるのは実装品質起因のときだけで、上げるのは決める役か実行役の一方だけ（実行側は `request --phase implement --failure executor`、判断側は `request --phase decider --failure judgment`（ゲートの 1 回目は `first`）の返す model で起こし、model が変われば新しい thread に手渡す。操作前に plugin の `references/codex-develop.md`「起動と role 解決」を必ず Read する）。
+failed → 原因分類（実装品質起因／仕様が曖昧／レビュアーの誤検出／段 A だけ（昇格なし））で決める。モデルを上げるのは実装品質起因のときだけで、上げるのは決める役か実行役の一方だけ（実行側は `request --phase implement --failure executor`、判断側は `request --phase decider --failure judgment`（ゲートの 1 回目は `first`）の返す model で起こし、model が変われば新しい thread に手渡す。操作前に plugin の `references/codex-develop.md`「起動と role 解決」を Read する）。
      仕様が曖昧なら仕様修正、誤検出なら反証で返す（どちらもモデルを上げない）。段 A だけなら W を据え置きで再開する
      → W を再開（再開指示に `段: implement`。再開前に測る。上限超のあとの扱いは (3) と同じく正本に従う）→ W の修正のあと、failed の Gate Result の `次の段:` どおりの G を新しく起こして再レビュー（順 3 だけなら照合と振り分け、それ以外は前提確認と重さ判定。
      2 周キャップ。範囲と 3 周目の扱いは pr-review-gate の収束ルールに従う）
@@ -70,7 +70,7 @@ needs-fix-check → 2 周目以降の周の終わりに残った指摘の直し�
 ## needs-carryover-judge
 
 needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover-check.sh が終了コード 4 を返した（条件は `stages/carryover-judge.md` 3-c）。
-     本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind carryover-judge` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、`stages/carryover-judge.md` 手順 3-c の依頼の書き方で [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider）・model: `opus`（request の返す値）の判定役を起こし
+     本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を Read し、そのあと `request --phase decider --request-kind carryover-judge` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、`stages/carryover-judge.md` 手順 3-c の依頼の書き方で [op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider）・model: `opus`（request の返す値）の判定役を起こし
      判定の記録を PR に 3-c の書式で代理投稿し、
      合格処理の G を新しく起こす（判定と記録の URL を渡す）。SHARED_BUDGET_MODE=depleted なら起こさず、3-c の書式で
      `引き継ぎ判定: 判断できない` を投稿し、記録の URL を fresh G に渡す（G が手順 6 で主に聞く）。
@@ -80,7 +80,7 @@ needs-carryover-judge → 許容済みの PR で HEAD が動き、risk-carryover
 
 ## needs-no-point-check
 
-needs-no-point-check → 論点なしの宣言を決める役が確認する（`stages/no-point-check.md` 6-0 が正本）。本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を必ず Read。`request --phase decider --request-kind no-point-check` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider）・model: `opus`（request の返す値）の確認役に
+needs-no-point-check → 論点なしの宣言を決める役が確認する（`stages/no-point-check.md` 6-0 が正本）。本体は `plugins/dev-workflow/references/codex-develop-exceptions.md` を Read し、そのあと `request --phase decider --request-kind no-point-check` を通す。起動不可は共有契約で理由を記録し、URL を渡して復帰。許可時は PR トークン上限を測り、[op:role-start](../../../references/develop-operations.md#op-role-start)（担当種別 dev-workflow:decider）・model: `opus`（request の返す値）の確認役に
      宣言の本文と PR の差分だけを渡し、確認の記録を PR に投稿する。SHARED_BUDGET_MODE=depleted なら起こさず `論点なしの確認: 判断できない` を投稿する。どちらも合格処理の G を新しく起こす（記録の URL を渡す）。
      ラベルを付けず、主に聞かない。同じ宣言・同じ HEAD で再び返ったら起こし直さず、記録の URL を添えて主に聞く
 

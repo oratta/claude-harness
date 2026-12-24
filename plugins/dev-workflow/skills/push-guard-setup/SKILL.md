@@ -38,7 +38,7 @@ git config --global --get core.hooksPath    # 既存値の確認（後述）
 ls -la ~/.githooks 2>/dev/null              # 既存ディレクトリの確認
 ```
 
-**`git config --global --get core.hooksPath` に既に別の値が入っている場合は、上書きする前に必ず
+**`git config --global --get core.hooksPath` に既に別の値が入っている場合は、上書きする前に
 利用者へ確認する**（他のツールのフック集を無言で置き換えないため）。既存値を活かしたい場合は、
 このスキルのフック本体を既存ディレクトリの `pre-push` にマージする方針を提案し、利用者の判断を仰ぐ。
 既に `~/.githooks` が設定されている場合は再導入（上書き）でよい。
