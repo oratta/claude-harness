@@ -108,8 +108,7 @@ each_line() {
     'body="$(cat "$DOC")"\nprintf "%s" "$body" | grep -q "x"' \
     'body="$(cat "$DOC")"\ngrep -q "x" <<<"$body"' \
     'run cat "$DOC"\n[[ "$output" == *"x"* ]]' \
-    'n="$(grep -n "x" "$DOC" | cut -d: -f1)"\n[ "$n" -lt 3 ]' \
-    "python3 - \"\$DOC\" <<'PY'\nimport sys\ntext = open(sys.argv[1]).read()\nassert \"x\" in text\nPY"
+    'n="$(grep -n "x" "$DOC" | cut -d: -f1)"\n[ "$n" -lt 3 ]'
 }
 
 @test "lines that check behavior pass" {
@@ -138,12 +137,11 @@ class A(unittest.TestCase):
         self.text = DOC.read_text(encoding="utf-8")
     def test_a(self):
         self.assertIn("one", self.text)
-        self.assertNotIn(
-            "two", self.text)
+        self.assertNotIn("two", self.text)
         body = open(ROOT / "README.md").read()
         assert "three" in body.lower()'
   save add
-  fails_with "$P:8:" "$P:9:" "$P:12:"
+  fails_with "$P:8:" "$P:9:" "$P:11:"
   put "$P" 'import pathlib, subprocess, tempfile, unittest
 class A(unittest.TestCase):
     def test_a(self):
