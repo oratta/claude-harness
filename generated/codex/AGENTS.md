@@ -182,13 +182,12 @@ Claude Code プラグイン（コマンド・スキル・エージェント・�
 
 ## PR 運用ルール
 
-Draft PR は早い段階で作る。目的は作業のバックアップではなく、レビューと可視化（何が進行中かを remote 側から見える状態にすること）。
+Draft PR は早い段階で作る。目的はレビューと可視化（進行中の作業を remote 側から見えるようにすること）。
 
 - worktree 作成と同時に **Draft PR を作る**（`/wt-setup --with-pr` 推奨）
 - 細かい単位で commit → push し、PR を逐次更新する
 - 動作確認まで終わったら **Ready for Review** に切り替えて merge する
 - main への直接 push は禁止（明示承認が必要）
-- PR はマージ前ならクローズしても取り戻せる。Draft 状態は破壊的でない
 
 ## LLM ログ保存先
 
@@ -209,7 +208,7 @@ CI の設計指針は `docs/ci-design.md` を参照。
 
 指示文の決まりを足す前に、`CONTRIBUTING.md`「決まりを足す前に回数を数える」を読む。
 
-openspec の変更フォルダ（`openspec/changes/`）と archive は作らず、古い仕様（`openspec/specs/`）も更新せず、決まりは `specs/` の紙とテストに残す（破った PR は CI が落とす）。
+openspec の変更フォルダ（`openspec/changes/`）と archive は作らず、古い仕様（`openspec/specs/`）は更新しない（CI が落とす）。決まりは `specs/` の紙とテストに残す。
 
 ## 常時注入の予算
 
