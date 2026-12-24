@@ -27,7 +27,7 @@ PY
   grep -q 'route/launch/wait/adopt' "$REF/epic-granularity.md"
 }
 
-@test "size tripwire stops only for another experience, repo or approval wait, never for capacity or counts" {
+@test "size tripwire stops only for another experience, repo, approval wait or device-check wait, never for capacity or counts" {
   run python3 - "$PLUGIN" <<'PY'
 from pathlib import Path
 import sys
@@ -36,7 +36,7 @@ for file in ['templates/escalation-tripwires.md', 'skills/develop/references/rol
     text = (p/file).read_text()
     assert 'epic-granularity.md' in text
     line = text.split('規模超過', 1)[1][:400] if file != 'skills/develop/SKILL.md' else text.split('規模超過を W が return したら', 1)[1][:400]
-    for term in ['別のユーザー体験', '別リポジトリ', '承認待ち', '容量', '量の不明']:
+    for term in ['別のユーザー体験', '別リポジトリ', '承認待ち', '段のあいだの実機の確認待ち', '容量', '量の不明']:
         assert term in line, (file, term)
     for old in ['配置不能', '容量超過／', '編集対象ファイルが5個を超えた', '編集対象ファイルが 5 個を超えた',
                 '編集対象5ファイル超', '作業項目が2回増えた']:
@@ -89,7 +89,7 @@ def line(file, head):
 entry = line('spec-decision.md', '- 分けるのは')
 assert wait in entry and 'device_check_after' in entry, entry
 for file, head, phrase in [
-    ('spec-decision.md', '逸脱する所属を選ぶなら', '別リポジトリ・承認待ち・' + wait + 'の境界と非循環'),
+    ('spec-decision.md', '- 逸脱するなら', '別リポジトリ・承認待ち・' + wait + 'の境界と非循環'),
     ('epic-granularity.md', '異なる所属にするなら', '別リポジトリ・承認待ち・' + wait + 'の境界と DAG'),
     ('epic-granularity.md', '実行中に作業が増えたら', '別リポジトリ・承認待ち・' + wait + 'に当たるか'),
 ]:
