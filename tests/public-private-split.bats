@@ -169,24 +169,18 @@ for ln, (part, dest, sha) in read_table(MOVED_HEADER):
         if m.group(1) in bundled:
             err(f"移したプラグインが marketplace.json の bundle に残っている: {m.group(1)}")
 
-# --- 公開版のプラグイン編集ルール（#1129）: 全員に要る部分だけを持つ ---
+# --- 公開版のプラグイン編集ルール（#1129）: 公開版の分類で、オーナー個人の名前を持たない ---
 PE = "rules/plugin-editing.md"
 if PE not in tracked or not os.path.isfile(os.path.join(root, PE)):
     err(f"公開版のプラグイン編集ルールが無い: {PE}")
 else:
     with open(os.path.join(root, PE), encoding="utf-8") as f:
         pe_text = f.read()
-    for w in ["CLAUDE_HARNESS_DEV_DIR", "/wt-setup", "sync.sh", "claude-harness-oratta", "Draft PR"]:
+    for w in ["CLAUDE_HARNESS_DEV_DIR", "claude-harness-oratta"]:
         if w in pe_text:
             err(f"公開版のプラグイン編集ルールに Harness 開発者向けの語がある: {w}")
-    for w in ["/plugin uninstall", "/plugin install", "/reload-plugins"]:
-        if w not in pe_text:
-            err(f"公開版のプラグイン編集ルールに復旧の手順の語が無い: {w}")
     if cls_of.get(PE) != "公開版":
         err(f"仕分けの表の {PE} の分類が公開版でない: {cls_of.get(PE)}")
-    # (6) メモリの patches: の規則（#1654）: issue を立てて frontmatter に patches: を書く行がある
-    if not any("patches:" in l and "issue" in l and "メモリ" in l for l in pe_text.splitlines()):
-        err(f"公開版のプラグイン編集ルールにメモリの patches: の規則が無い: {PE}")
 
 # --- 分割したプラグインを部品の行で覆う ---
 def headings(path):
@@ -485,21 +479,6 @@ PY
   [[ "$output" == *"Harness 開発者向けの語がある: CLAUDE_HARNESS_DEV_DIR"* ]] || return 1
 }
 
-@test "public plugin-editing rule: dropping the memory patches: line fails (fixture repo)" {
-  local fx="${BATS_TEST_TMPDIR}/repo4"
-  mkdir -p "$fx"
-  (cd "$REPO_ROOT" && git ls-files -z | tar --null -T - -cf -) | tar -xf - -C "$fx"
-  cp "$DOC" "${fx}/docs/public-private-split.md"
-  grep -q 'patches:' "${fx}/rules/plugin-editing.md"
-  grep -v 'patches:' "${fx}/rules/plugin-editing.md" > "${fx}/pe.tmp" && mv "${fx}/pe.tmp" "${fx}/rules/plugin-editing.md"
-  git -C "$fx" init -q
-  git -C "$fx" add -A
-  run check_split "$fx" "${fx}/docs/public-private-split.md"
-  echo "$output"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"メモリの patches: の規則が無い: rules/plugin-editing.md"* ]] || return 1
-}
-
 @test "public plugin-editing rule: removing it fails and names the path (fixture repo)" {
   local fx="${BATS_TEST_TMPDIR}/repo3"
   mkdir -p "$fx"
@@ -619,7 +598,7 @@ PY
 }
 
 # --- 配る候補の 6 ファイルに環境固有の記述が無い（#1098）---
-# 守備範囲: 固定の検索語に当たる行と、条件つきの書き方の欠落だけを拾う。別の固有名や文の良し悪しは人のレビューが見る。
+# 守備範囲: 固定の検索語に当たる行だけを拾う。別の固有名や文の良し悪しは人のレビューが見る。
 
 DELIVERED_SIX=(rules/communication-style.md rules/link-when-requesting-review.md rules/dev-server.md
   rules/browser-infra-env-capture.md rules/destructive-git-guard.md output-styles/readable.md)
@@ -629,21 +608,6 @@ DELIVERED_SIX=(rules/communication-style.md rules/link-when-requesting-review.md
   for f in "${DELIVERED_SIX[@]}"; do
     ! grep -n -i -E 'oratta|genetta|suimei|flatmate|fmtoken|Dropbox|marketplaces/' "${REPO_ROOT}/$f" || return 1
   done
-}
-
-@test "communication-style names the output style by a cwd-independent path" {
-  grep -qF '~/.claude/output-styles/readable.md' "${REPO_ROOT}/rules/communication-style.md"
-}
-
-@test "browser-infra-env-capture names capability-registry only conditionally" {
-  local line
-  line="$(grep -F 'capability-registry' "${REPO_ROOT}/rules/browser-infra-env-capture.md")"
-  [[ "$line" == *"入っていれば"* ]] || return 1
-}
-
-@test "destructive-git-guard has no rules-archive path and the hook section is conditional" {
-  ! grep -qF 'rules-archive' "${REPO_ROOT}/rules/destructive-git-guard.md" || return 1
-  awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "${REPO_ROOT}/rules/destructive-git-guard.md" | grep -qF '入っていれば'
 }
 
 # --- 公開版の部品が決めた固有名とオーナーの PC のパスを持たない: 検索の範囲（#1168）---

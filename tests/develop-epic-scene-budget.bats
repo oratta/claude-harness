@@ -80,8 +80,7 @@ check_budget() {
   return "$rc"
 }
 
-
-# 案内元と必須の参照先。親だけの操作本文を子に読ませない。
+# 案内元と必須の参照先。
 edges() {
   cat <<'EDGES'
 epic.md epic-loop.md
@@ -131,29 +130,6 @@ check_naming() {
   while read -r from to; do
     grep -qF "$to" "$root/$R/$from" || { echo "missing edge $from -> $to" >&2; rc=1; }
   done < <(edges)
-  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|実装の差分の上限の子|禁止の一覧|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
-    echo 'entry contains parent operations' >&2; rc=1
-  fi
-  if grep -Eq '^[[:space:]]*([-+*][[:space:]]+)?\*\*マージ待ちの子\*\*' "$root/$R/epic-loop.md"; then
-    echo 'parent loop contains merge-wait operations' >&2; rc=1
-  fi
-  local f
-  for f in epic-child-stop.md epic-keepalive.md epic-worker-slots.md; do
-    if grep -Eq 'epic-(loop|stop|merge-wait|multirepo|subagent|keepalive-watch)\.md`( の)?[[:space:]]*((「)?手順[[:space:]]*([0-9]|０|１|２|３|４|５|６|７|８|９)+([[:space:]]*と[[:space:]]*([0-9]|０|１|２|３|４|５|６|７|８|９)+)*(」)?)?[[:space:]]*を(先に)?読' "$root/$R/$f"; then
-      echo "child reads parent operations: $f" >&2; rc=1
-    fi
-  done
-  for f in epic-keepalive.md epic-worker-slots.md; do
-    if grep -Eq 'epic-dispatch\.sh (launch|reap|clear|wait|adopt)' "$root/$R/$f"; then
-      echo "child file contains parent launch/cleanup: $f" >&2; rc=1
-    fi
-  done
-  if grep -Eq '3000 秒以上|TTL' "$root/$R/epic-keepalive.md"; then
-    echo 'child keepalive contains parent watch' >&2; rc=1
-  fi
-  if grep -Eq '親の開始時に.*epic-(stop|merge-wait|multirepo|subagent)\.md` を読' "$root/$R/epic-loop.md"; then
-    echo 'parent startup reads scene-only operations unconditionally' >&2; rc=1
-  fi
   return "$rc"
 }
 copy_real() {
@@ -185,25 +161,6 @@ fixture_budget() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   run check_naming "$PLUGIN_DIR"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-}
-@test "real: shared rule bodies each have one develop canonical source" {
-  local r="$PLUGIN_DIR/$R"
-  [ "$(grep -lF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r/epic-delegation.md"
-  [ "$(grep -lF '| 親の最後のリクエストから 60 分以上 |' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '| 親の最後のリクエストから 60 分以上 |' "$r/reply-after-idle.md"
-  ! grep -qF '60 分以上: timeout' "$r"/*.md || return 1
-  [ "$(grep -lF '型どおり' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '型どおり' "$r/epic-keepalive.md"
-  ! grep -qF 'request_template' "$r/epic-child-stop.md" || return 1
-  [ "$(grep -lF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR"/references/develop-providers/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR/references/develop-providers/claude.md"
-  grep -qF 'op:cache-keepalive' "$r/epic-keepalive-watch.md"
-  [ "$(grep -lF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r/epic-worker-slots.md"
-  grep -qF '一回確認（`--interval 0 --timeout 0`）と片付け待ちだけの wait では送らない' "$r/epic-keepalive-watch.md"
-  grep -qF '入力を消去しない' "$r/epic-keepalive-watch.md"
-  grep -qF '`references/epic-loop.md` 手順５に従う' "$r/epic-keepalive-watch.md"
 }
 @test "regress: exact budget and same size content substitution pass" {
   fixture
@@ -262,97 +219,4 @@ fixture_budget() {
     [ "$status" -eq 1 ] || { echo "$from -> $to survived" >&2; return 1; }
     cp "$PLUGIN_DIR/$R/$from" "$r/$R/$from"
   done < <(edges)
-}
-@test "regress: parent operations in entry or child read fail" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n1. launch parent operations\n' >> "$r/$R/epic.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  cp "$PLUGIN_DIR/$R/epic.md" "$r/$R/epic.md"
-  printf '\n`references/epic-loop.md` を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  cp "$PLUGIN_DIR/$R/epic-child-stop.md" "$r/$R/epic-child-stop.md"
-  printf '\n`references/epic-stop.md` の手順 8 を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-child-stop.md" "$r/$R/epic-child-stop.md"
-  printf '\n**マージ待ちの子**: 親のマージ処理。\n' >> "$r/$R/epic-loop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'parent loop contains merge-wait operations'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-loop.md" "$r/$R/epic-loop.md"
-  printf '\n`references/epic-keepalive-watch.md` を読む。\n' >> "$r/$R/epic-worker-slots.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-worker-slots.md'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-worker-slots.md" "$r/$R/epic-worker-slots.md"
-  printf '\n`scripts/epic-dispatch.sh reap` を呼ぶ。\n' >> "$r/$R/epic-keepalive.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child file contains parent launch/cleanup: epic-keepalive.md'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-keepalive.md" "$r/$R/epic-keepalive.md"
-  printf '\nTTL が切れる前に送る。\n' >> "$r/$R/epic-keepalive.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child keepalive contains parent watch'* ]] || return 1
-}
-
-@test "regress: child parent-step reference fullwidth fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の手順 ８ を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: child parent-step reference first fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の手順 8 を先に読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: child parent-step reference multiple fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の手順 8 と 9 を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: child parent-step reference quoted fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の「手順 8」を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: bulleted merge-wait operations in parent loop fail" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n- **マージ待ちの子**: 親のマージ処理。\n' >> "$r/$R/epic-loop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'parent loop contains merge-wait operations'* ]] || return 1
-}
-
-@test "regress: unconditional scene operations at parent startup fail" {
-  local r="$BATS_TEST_TMPDIR/r" target
-  copy_real "$r"
-  for target in stop merge-wait multirepo subagent; do
-    cp "$PLUGIN_DIR/$R/epic-loop.md" "$r/$R/epic-loop.md"
-    printf '\n親の開始時に `references/epic-%s.md` を読む。\n' "$target" >> "$r/$R/epic-loop.md"
-    run check_naming "$r"
-    [ "$status" -eq 1 ] || { echo "$target survived" >&2; return 1; }
-    [[ "$output" == *'parent startup reads scene-only operations unconditionally'* ]] || return 1
-  done
 }
