@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: develop-spec-review-fix-check
+context:
+  scaffold_script: fixture.sh
