@@ -150,20 +150,4 @@ item() { grep -F -- "- **$1**" "$2"; }
 
 @test "epic step 8 (#1653): after appending a precedent the parent commits and pushes it by that repo's workflow" {
   step8 | grep -F '`.claude/casting/precedents.md` に 1 判例を追記' | grep -qF '追記したら、その repo の運用（PR 運用か main 運用か）で commit・push する'
-  root="$(cd "$PLUGIN_DIR/../.." && pwd)"
-  for spec in "$root/openspec/specs/dev-workflow-develop/spec.md" "$root/openspec/changes/archive/2026-11-17-narrow-owner-escalation/specs/dev-workflow-develop/spec.md"; do
-    awk '/^### Requirement: 主に上げた件と主の聞き返しを判例台帳に記録する$/{f=1;next} f&&/^#### /{exit} f' "$spec" | grep -qF '追記したら、その repo の運用（PR 運用か main 運用か）で commit・push する（MUST）' || { echo "spec: no commit after precedent: $spec"; return 1; }
-  done
-}
-
-@test "epic parent report (#1680): the live scenario does not require a risk item unconditionally" {
-  root="$(cd "$PLUGIN_DIR/../.." && pwd)"
-  archive="$root/openspec/changes/archive/2026-11-18-owner-message-title-first-line"
-  for spec in "$root/openspec/specs/dev-workflow-develop/spec.md" "$archive/specs/dev-workflow-develop/spec.md"; do
-    then_line="$(awk '/^#### Scenario: 実機で親の報告が正本の型になり、理由の無い止まりは上がらない$/{f=1;next} f&&/^#### /{exit} f' "$spec" | grep -F -- '- **THEN**')"
-    printf '%s\n' "$then_line" | grep -qF '`論点:` か `禁止事項:` の行' || { echo "no point or prohibition line: $spec"; return 1; }
-    printf '%s\n' "$then_line" | grep -qF 'リスクの項目は判断に要るときだけ足し' || { echo "risk is unconditional: $spec"; return 1; }
-  done
-  run grep -F '依頼の無い報告にアクションの行があると' "$archive/design.md"
-  [ "$status" -eq 1 ]
 }

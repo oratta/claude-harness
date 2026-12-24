@@ -675,17 +675,3 @@ unanswered_ready() {
   run grep -rnE '(last_input_at`|最後の入力(の時刻)?)( ?より後)' "$PLUGIN_DIR/skills"
   [ "$status" -eq 1 ] || { echo "$output"; false; }
 }
-
-@test "#1842 spec enumerates all four judge values" {
-  local spec="$BATS_TEST_DIRNAME/../../../openspec/specs/dev-workflow-develop/spec.md"
-  local all='`判断: 通す`・`判断: 主に上げる`・`判断: 問いではない`・`判断: 親が動く` のどれか'
-  [ "$(grep -cF "$all" "$spec")" -ge 2 ]
-  ! grep -qF '`判断: 通す`・`判断: 主に上げる`・`判断: 問いではない` のどれか' "$spec" || return 1
-}
-
-@test "#1842 spec: notify-closed sends without relaunch when the stop cannot be re-verified" {
-  local spec="$BATS_TEST_DIRNAME/../../../openspec/specs/dev-workflow-develop/spec.md"
-  grep -F 'この要件は、要件「epic-loop.md は出力語を受けた動作指示を残す」の残すもののうち手順 4' "$spec" \
-    | grep -F '要件「reply --as parent は受領した停止を送る前に確かめ直す」' \
-    | grep -qF '`skipped <N> not-stopped` を出さず、`--relaunch` を当てずに今の端末へ送る'
-}

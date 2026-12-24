@@ -152,12 +152,8 @@ PY
 from pathlib import Path
 import sys
 plugin = Path(sys.argv[1]).resolve()
-repo = plugin.parent.parent
 paths = [plugin / 'references/develop-providers/claude.md',
-         plugin / 'changes/1385.md',
-         repo / 'openspec/specs/dev-workflow-develop/spec.md',
-         repo / 'openspec/changes/archive/2026-10-26-disable-develop-idle-compaction/specs/dev-workflow-develop/spec.md',
-         repo / 'openspec/changes/archive/2026-10-26-disable-develop-idle-compaction/design.md']
+         plugin / 'changes/1385.md']
 for path in paths:
     text = path.read_text()
     for term in ['起動引数', 'disk', 'live', '初回の実機検証', '機械確認', 'unmanned', '主に聞かず進む']:

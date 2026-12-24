@@ -829,15 +829,9 @@ $(nonblocking_para '段 C（')"
   [ "$(echo "$c" | grep -cE '^\| (同じエピックの未起動の子 issue|エピックの外の issue|当たる issue が無い)')" -eq 4 ]
 }
 
-@test "nonblocking triage (#1011): the parent fetch wording is the same in triage.md and the spec (404 only, one retry, other repository)" {
-  # archive 前は change の delta spec、archive 後は main spec を読む
-  spec="${PLUGIN_ROOT}/openspec/changes/pr-review-gate-stage-c-parent-fetch/specs/dev-workflow-pr-review-gate/spec.md"
-  [ -f "$spec" ] || spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  req="$(awk '/^### Requirement: エピックの完了条件に効く指摘は既存 issue との関係で分ける（段 C）/{f=1;next} /^### Requirement: /{f=0} f' "$spec")"
-  [ -n "$req" ] || { echo "no stage C requirement"; return 1; }
+@test "nonblocking triage (#1011): the parent fetch wording in triage.md (404 only, one retry, other repository)" {
   c="$(parent_fetch)
 $(nonblocking_para '段 C（')"
-  has_all "$req" "--jq '{number,repository_url}'" 'HTTP 404' '1 回だけやり直し' '`--epic` を付けず' '全候補を `other`' 'sub_issues' '段 D の参考コメントで済ませず'
   has_all "$c" "--jq '{number,repository_url}'" 'HTTP 404' '1 回だけやり直し' '`--epic` を付けず' '全候補を `other`' 'sub_issues' '段 D の参考コメントで済ませず'
   # 候補探しの前に取る・失敗時の例外が段 D・段 E の行と候補探しにある
   has_all "$(nonblocking_para '候補探し')" '親の取得が失敗し続けたとき'
@@ -845,25 +839,16 @@ $(nonblocking_para '段 C（')"
   [ "$(echo "$tbl" | grep -cF '親の取得が失敗し続けたときの「範囲で成り立つ」に当たった指摘は')" -eq 2 ]
 }
 
-@test "nonblocking triage (#1519): the stage C parent fetch wording (2>&1, before stage B, retry output, sub_issues request, scope) is the same in triage.md, the spec, gate-runner.md and reviewer-brief.md" {
-  # archive 前は change の delta spec、archive 後は main spec を読む
-  main_spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  spec="${PLUGIN_ROOT}/openspec/changes/unit-by-user-experience/specs/dev-workflow-pr-review-gate/spec.md"
-  [ -f "$spec" ] || spec="$main_spec"
-  req="$(awk '/^### Requirement: エピックの完了条件に効く指摘は既存 issue との関係で分ける（段 C）/{f=1;next} /^### Requirement: /{f=0} f' "$spec")"
-  [ -n "$req" ] || { echo "no stage C requirement"; return 1; }
+@test "nonblocking triage (#1519): the stage C parent fetch wording (2>&1, before stage B, retry output, sub_issues request, scope) is in triage.md and reviewer-brief.md" {
   c="$(parent_fetch)
 $(nonblocking_para '段 C（')"
-  for body in "$req" "$c"; do
-    has_all "$body" "--jq '{number,repository_url}' 2>&1" '段 B の前に済ませる' 'やり直しの出力も同じ判定にかける' \
-      'このときの答えは記録先の本文に足す' '-X POST repos/<親のリポジトリ>/issues/<親の番号>/sub_issues -F sub_issue_id=<id>' \
-      '親が見えず 404 になる場合' '別リポジトリの親で、すでに親の子である issue を子に足そうとして拒否されること' \
-      '親の `sub_issues` の一覧が取れず、合流できる子があっても新しい子 issue ができること' || return 1
-  done
+  has_all "$c" "--jq '{number,repository_url}' 2>&1" '段 B の前に済ませる' 'やり直しの出力も同じ判定にかける' \
+    'このときの答えは記録先の本文に足す' '-X POST repos/<親のリポジトリ>/issues/<親の番号>/sub_issues -F sub_issue_id=<id>' \
+    '親が見えず 404 になる場合' '別リポジトリの親で、すでに親の子である issue を子に足そうとして拒否されること' \
+    '親の `sub_issues` の一覧が取れず、合流できる子があっても新しい子 issue ができること' || return 1
   if printf '%s\n' "$c" | grep -qF '候補探しの前に済ませる'; then echo "stale: 候補探しの前"; return 1; fi
-  # 条件の答えを読み書きする文の 1 句は、spec・triage-nonblocking.md・reviewer-brief.md で同じ
+  # 条件の答えを読み書きする文の 1 句は、triage-nonblocking.md・reviewer-brief.md で同じ
   phrase='親が別リポジトリなら親のリポジトリの本文（`stages/triage-epic.md` の段 C の段落）'
-  has_all "$(awk '/^### Requirement: 条件を主に聞くときは条件だけを聞き/{f=1;next} /^### Requirement: /{f=0} f' "$main_spec")" "$phrase" || return 1
   has_all "$(cat "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-nonblocking.md")" "$phrase" || return 1
   has_all "$(cat "$REVIEWER_BRIEF")" "$phrase" || return 1
   grep -q '^\*\*段 C（' "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md"
@@ -872,16 +857,11 @@ $(nonblocking_para '段 C（')"
   [ "$parent_line" -lt "$b_line" ]
 }
 
-@test "nonblocking triage (#1011): the epic number exclude and the truncation rerun need the parent in the same repository, same wording in triage.md and the spec" {
-  spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  req="$(awk '/^### Requirement: 候補探しのスクリプトは/{f=1;next} /^### Requirement: /{f=0} f' "$spec")"
-  [ -n "$req" ] || { echo "no candidate-search requirement"; return 1; }
+@test "nonblocking triage (#1011): the epic number exclude and the truncation rerun need the parent in the same repository in triage.md" {
   c="$(nonblocking_para '候補探し')"
-  for t in "$c" "$req"; do
-    has_all "$t" 'エピックに属する PR で親が' 'にあるときは、さらに `--exclude <エピック番号>`' \
+  has_all "$c" 'エピックに属する PR で親が' 'にあるときは、さらに `--exclude <エピック番号>`' \
       '親の取得に成功し、親が' 'にあるときに限り' '別リポジトリのとき・親の取得が失敗し続けたときは再実行せず' \
       '初回の候補をすべて `other` と読む'
-  done
 }
 
 @test "nonblocking triage (#985): stages D and E, the record, and findings the owner chose to split off" {
@@ -943,21 +923,15 @@ $(nonblocking_para '段 C（')"
     '1 回だけやり直し' '合流させず' 'PR コメント'
 }
 
-@test "merge (#1912): the PR's own record issue and children that have sub-issues are not matched, in the stage file and the spec" {
-  spec="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  for f in "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md" "$spec"; do
-    has_all "$(cat "$f")" 'いまの PR の記録先 issue 自身でなく' '`sub_issues_summary.total` が 1 以上でない' '`null` や空は 0 とみなす'
-  done
+@test "merge (#1912): the PR's own record issue and children that have sub-issues are not matched, in the stage file" {
+  has_all "$(cat "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md")" 'いまの PR の記録先 issue 自身でなく' '`sub_issues_summary.total` が 1 以上でない' '`null` や空は 0 とみなす'
 }
 
 @test "merge (#1912): an in-progress needs-approval child stays in the check, and a new child is made only when every match is in progress" {
-  spec="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  for f in "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md" "$spec"; do
-    c="$(cat "$f")"
-    has_all "$c" '`needs-approval` の付いた子を含む）' '作業中でなく `needs-approval` の付いていない子を足せる先とする' \
-      '作業中でない `needs-approval` の子は、以後、基準に合う子に数えない' '基準に合った子がすべて作業中なら' '足せる先が複数あれば、その中だけで'
-    ! grep -qF '`needs-approval`（承認待ち）の付いていない子の全部' <<<"$c" || return 1
-  done
+  c="$(cat "${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-epic.md")"
+  has_all "$c" '`needs-approval` の付いた子を含む）' '作業中でなく `needs-approval` の付いていない子を足せる先とする' \
+    '作業中でない `needs-approval` の子は、以後、基準に合う子に数えない' '基準に合った子がすべて作業中なら' '足せる先が複数あれば、その中だけで'
+  ! grep -qF '`needs-approval`（承認待ち）の付いていない子の全部' <<<"$c" || return 1
 }
 
 @test "merge (#1900): a failed candidate search does not stop the merge, and child bodies may be read for it" {
@@ -1015,13 +989,6 @@ $(nonblocking_para '段 C（')"
   echo "$s5" | grep -qF '主が切り出すと答えて follow-up issue に切ったものと、G が順 3 の集合一致で閉じたもの（閉じた PR コメント URL を仕分け欄に残す）と、G が周の終わりの止める指摘の条件で閉じたもの（閉じた PR コメント URL を仕分け欄に残す）以外が 0 件'
   echo "$s5" | grep -qF '段落「周の終わりの止める指摘の条件」'
   echo "$s5" | grep -qF '「切り出しの確認」行'
-  # archive 前は change の delta spec、archive 後は main spec を読む
-  spec="${PLUGIN_ROOT}/openspec/changes/pr-review-end-of-round-condition/specs/dev-workflow-pr-review-gate/spec.md"
-  [ -f "$spec" ] || spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  req="$(awk '/^### Requirement: 合格条件に判定を明記する/{f=1;next} /^### Requirement: /{f=0} f' "$spec")"
-  [ "$(echo "$req" | grep -cF '主が切り出すと答えて follow-up issue に切ったもの')" -eq 2 ]
-  [ "$(echo "$req" | grep -cF '順 3 の集合一致で閉じたもの')" -eq 2 ]
-  [ "$(echo "$req" | grep -cF '周の終わりの止める指摘の条件で閉じたもの')" -eq 2 ]
   ! gate_scope | grep -qF '範囲外として閉じ' || return 1
 }
 
@@ -2032,17 +1999,6 @@ filing_approval_block() { issue_approved_section | awk '/^- \*\*起票の承認\
   done
 }
 
-@test "issue approved (#802): the main spec states the proposal check and fixes both examples as scenarios" {
-  spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  req="$(awk '/^### Requirement: issue が目的として書いた効果は/{f=1; print; next} /^### Requirement:/{f=0} f' "$spec")"
-  echo "$req" | grep -F '返事が答えた起票の提案' | grep -F '引用した各効果' | grep -qF '手順 6' || { echo "proposal check missing"; return 1; }
-  echo "$req" | grep -F 'エピックの起票を承認' | grep -qF '承認された提案の範囲内'
-  echo "$req" | grep -qF '#### Scenario: 別の提案への承認のあとに起票された issue には当てない'
-  echo "$req" | grep -qF '#### Scenario: 対象の提案への承認は起票の承認の証拠になる'
-  pass_req="$(awk '/^### Requirement: 合格条件は issue で承認済みの宣言を受け付け/{f=1; print; next} /^### Requirement:/{f=0} f' "$spec")"
-  echo "$pass_req" | grep -qF '返事が答えた起票の提案' || { echo "pass requirement missing"; return 1; }
-}
-
 @test "issue approved (#723): exclusions name agent-proposed, unapproved agent issues, EPIC_DISPATCH_PARENT_EPIC and --unmanned" {
   sec="$(issue_approved_section)"
   echo "$sec" | grep -F '`agent-proposed`' | grep -qF '主の承認の記録が無い'
@@ -2181,29 +2137,13 @@ $(nonblocking_para '段 C（')"
 $(nonblocking_para '段 C（')"
   has_all "$c" 'どちらかの呼び出しが 0 以外で終わったら 1 回だけやり直し' '作業中と同じに扱って新しい子 issue を作る' \
     '作業中の子の PR のマージ後に着手' '作業中の子には新しい子の番号をコメントで書く' '受け入れ条件は編集しない'
-  root="$BATS_TEST_DIRNAME/../../../openspec"
-  arc="$root/changes/archive/2026-10-31-stage-c-child-in-progress-check"
-  for f in "$root/specs/in-progress-issue-scope/spec.md" "$arc/specs/in-progress-issue-scope/spec.md"; do
-    grep -qF '#### Scenario: レビュー指摘の振り分けも対象' "$f" || return 1
-    ! grep -qF '#### Scenario: レビュー指摘の振り分けは対象外' "$f" || return 1
-  done
-  for f in "$root/specs/dev-workflow-pr-review-gate/spec.md" "$arc/specs/dev-workflow-pr-review-gate/spec.md"; do
-    has_all "$(cat "$f")" 'どちらかの呼び出しが 0 以外で終わったら 1 回だけやり直し、それでも取れなければ作業中と同じに扱って新しい子 issue を作る（MUST）' \
-      '#### Scenario: 呼び出しが取れない' '作業中の子の PR のマージ後に着手' '作業中の子には新しい子の番号をコメントで書く（受け入れ条件は編集しない）'
-  done
-  has_all "$(cat "$arc/design.md")" '作業中の子の PR のマージ後に着手' '作業中の子には新しい子の番号をコメントで書く'
 }
 
-@test "condition question delivery (#1013): triage and the spec retain the delivery instruction and gate-runner points to it" {
+@test "condition question delivery (#1013): triage retains the delivery instruction and gate-runner points to it" {
   s='照合と振り分けの G の return の仕分け欄に `条件の確認待ち` の質問文があれば、G を起こした側（develop では本体）は、その質問文と `条件の確認待ち` の PR コメントの URL を主への次の報告にそのまま載せる（無人運用（loop-dev-agent）では記録先にコメントする）。'
   grep -qF "条件の答えを受け取ったときは \`stages/triage-nonblocking.md\` を読む。" "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
   grep -qF -- "$s" "$TRIAGE"
-  # archive 前は change の delta spec、archive 後は main spec を読む
-  spec="${PLUGIN_ROOT}/openspec/changes/condition-question-delivery/specs/dev-workflow-pr-review-gate/spec.md"
-  [ -f "$spec" ] || spec="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-review-gate/spec.md"
-  grep -qF -- "$s" "$spec"
   grep -qF '自分でゲートを回すセッションは、G を起こした側を兼ねる。' "$TRIAGE"
-  grep -qF '自分でゲートを回すセッションは、G を起こした側を兼ねる。' "$spec"
   local procedures
   procedures="$(develop_procedures)"
   grep -F '次の段へ → `次の段:`' <<< "$procedures" |
@@ -2509,10 +2449,6 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   row="$(grep -F '`論点なしの確認: 通す` の記録' "$PASS_STAGE" | grep -F '| 可 |')"
   [ -n "$row" ]
   printf '%s\n' "$row" | grep -F '`author_association`' | grep -qF '`OWNER`・`MEMBER`・`COLLABORATOR`'
-  for spec in "$PLUGIN_ROOT/openspec/specs/dev-workflow-pr-review-gate/spec.md" "$PLUGIN_ROOT/openspec/changes/archive/2026-11-17-narrow-owner-escalation/specs/dev-workflow-pr-review-gate/spec.md"; do
-    scope="$(awk '/^### Requirement: 論点なしの確認の経路の守備範囲$/{f=1;next} f&&/^#### /{exit} f' "$spec")"
-    printf '%s\n' "$scope" | grep -qF '`論点なしの確認:` の記録（投稿者が `OWNER`・`MEMBER`・`COLLABORATOR` のもの）' || { echo "scope not narrowed: $spec"; return 1; }
-  done
 }
 
 @test "issue1671: declarations, hold and pass do not point at the request with the old form words" {

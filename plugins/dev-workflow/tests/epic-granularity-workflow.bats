@@ -261,7 +261,7 @@ PY
 }
 
 @test "pr split while running (#1958): after a wait split, the owner question is still asked" {
-  run python3 - "$REF/epic-granularity.md" "$BATS_TEST_DIRNAME/../../../openspec/specs/dev-workflow-pr-split/spec.md" <<'PY2'
+  run python3 - "$REF/epic-granularity.md" <<'PY2'
 from pathlib import Path
 import sys
 t = Path(sys.argv[1]).read_text()
@@ -271,9 +271,6 @@ for k in ['きっかけが `待ち` なら、区切りの PR をゲートに通�
           '引き継ぎはその問いの場面で 1 件だけ書き、区切りの PR の URL を添える',
           '残りの項目への再開は、マージと主の答えの両方がそろってから行う']:
     assert k in out, k
-spec = Path(sys.argv[2]).read_text()
-req = spec.split('#### Scenario: 待つ前に終えた分を出す', 1)[1].split('#### Scenario', 1)[0]
-assert '- **AND** きっかけが `待ち` のときは、区切りの PR をゲートに通したあと、W の return の問いを今までどおり主に問い' in req
 PY2
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

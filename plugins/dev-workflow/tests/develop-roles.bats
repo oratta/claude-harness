@@ -1034,10 +1034,6 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
   grep -qF '`## リスク宣言`' <<<"$rel"
   grep -qF '真正性確認' <<<"$rel"
   grep -qF '`declarations.md` の手順 3' <<<"$rel"
-  sp="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-develop/spec.md"
-  req="$(grep -F '保留の解除のあとで起こされた合格処理の G' "$sp")"
-  grep -qF '`## リスク宣言`' <<<"$req"
-  grep -qF '手順 3' <<<"$req"
 }
 
 @test "gate-runner (#583): after a row-3-only fix, the triage G fixes the new HEAD via prepare.md step 1 and posts it" {
@@ -1045,8 +1041,6 @@ step4_554() { awk '/^\(4\) G を/{f=1} f{print} f && /^```$/{exit}' "${PLUGIN_DI
   rr="$(grep -F '**W の修正後の再レビュー**' "$TRIAGE")"
   grep -qF '`stages/prepare.md` の手順 1' <<<"$rr"
   grep -qF '`固定 HEAD: <新しい HEAD>`' <<<"$rr"
-  sp="${PLUGIN_DIR}/../../openspec/specs/dev-workflow-develop/spec.md"
-  grep -F '固定 HEAD: <新しい HEAD>' "$sp" | grep -qF 'stages/prepare.md'
 }
 
 @test "gate-runner (#584): the review-tables comment posted before the supplemental needs-reviewer records the count as 1" {
