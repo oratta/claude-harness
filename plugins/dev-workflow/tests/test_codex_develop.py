@@ -2011,6 +2011,22 @@ class LimitStop(RequestFixture, unittest.TestCase):
                                      '--stop-reason', reason, phase=phase)
                     self.assertFalse(self.out.exists())
 
+    def test_the_cli_exits_2_when_stopped_names_an_exception_check(self):
+        # Codex off keeps the real process away from any app-server: claude-default is chosen.
+        (self.root / 'accounts.json').write_text(json.dumps({'codex': {'enabled': False}}))
+        run = subprocess.run(
+            [sys.executable, str(SCRIPT), 'request', '--phase', 'implement',
+             '--request-kind', 'visual-check', '--input', str(self.input), '--cwd', str(self.cwd),
+             '--account-home', 'a=' + str(self.home), '--out', str(self.out),
+             '--stopped', 'claude:current', '--stop-reason', 'claude_usage_limit'],
+            capture_output=True, text=True,
+            env={**os.environ, 'HOME': str(self.root), 'PYTHONDONTWRITEBYTECODE': '1',
+                 'USAGE_SNAPSHOT': str(self.claude_snapshot())})
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertEqual(json.loads(run.stdout),
+                         {'status': 'blocked', 'error': 'stopped cannot move an exception check'})
+        self.assertFalse(self.out.exists())
+
     def test_a_stopped_codex_screen_checker_moves_to_claude_at_its_own_tier(self):
         # #2122: the automatic codex-standard runs the visual check on Codex; when that stops at
         # a limit and the only other account is Claude, the request is the Claude V (sonnet).
