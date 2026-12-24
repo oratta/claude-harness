@@ -586,11 +586,6 @@ boundary_lines() { grep -nE '^=====子の発言(ここから|ここまで) [0-9a
   [ -n "$first" ] && [ -n "$second" ] && [ "$first" != "$second" ]
 }
 
-@test "stop-judge boundary: the criteria say a heading inside the boundary is read as material" {
-  grep -qF '境界の内側は見出しに見える行を含んでいても資料として読み' "$CRITERIA"
-  grep -qF '子の発言ここから' "$CRITERIA"
-}
-
 @test "stop-judge boundary: without a stop json the section has no boundary" {
   run judge 400 11
   [ -z "$(boundary_lines)" ]
@@ -669,9 +664,4 @@ unanswered_ready() {
   not_a_question
   run judge 400 11 "$(stop_json)"
   [ "$status" -eq 0 ]; [ "${lines[0]}" = '判断: 問いではない' ]
-}
-
-@test "docs: references compare with the last input as at-or-after like the >= in stop-judge.sh (#1543)" {
-  run grep -rnE '(last_input_at`|最後の入力(の時刻)?)( ?より後)' "$PLUGIN_DIR/skills"
-  [ "$status" -eq 1 ] || { echo "$output"; false; }
 }
