@@ -963,6 +963,9 @@ EOF
   printf 'x\n' > "$TMPD/repo/.claude/commands/c/a.md"
   [ "$(REPO_ROOT="$TMPD/repo"; list_local_skills | count_z)" -eq 1 ]
   [ "$(REPO_ROOT="$TMPD/repo"; list_local_commands | count_z)" -eq 1 ]
+  local output; output="$(REPO_ROOT="$TMPD/repo"; list_all_description_files | lines_of)"
+  [[ "$output" == *"/.claude/skills/b/SKILL.md"* ]] || return 1
+  [[ "$output" == *"/.claude/commands/c/a.md"* ]] || return 1
   # 合計は description を集計する対象と一致する。
   [ "$(list_all_description_files | count_z)" -eq "$(( $(list_plugin_skills | count_z) + $(list_plugin_agents | count_z) + $(list_plugin_commands | count_z) + $(list_local_skills | count_z) + $(list_local_commands | count_z) ))" ]
 }
