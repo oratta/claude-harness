@@ -2801,9 +2801,7 @@ class DocumentationContracts(unittest.TestCase):
                      'skills/pr-review-gate/stages/hold-resume.md'):
             text = (self.root / path).read_text()
             with self.subTest(path=path):
-                self.assertIn('references/codex-develop-exceptions.md', text)
-                self.assertIn('を適用', text)
-                self.assertIn(heading, text)
+                self.assertIn(f'references/codex-develop-exceptions.md`「{heading}」を適用', text)
         for value in ('一時書き込みレビュー待ち', '独立レビュー完了結果', 'fresh G',
                       '--request-kind temp-write-review',
                       '同じ固定 HEAD'):
