@@ -1,6 +1,6 @@
 # claude plugin eval の使い方と読み方
 
-プラグインのスキル・フック・エージェントを書き換えたあと、Claude が実際にそのとおり動くかを、手で `claude -p --plugin-dir` を叩かずに数字で確かめるための手順。お題は `plugins/dev-workflow/evals/`（9 件のうち 7 件）と `plugins/casting/evals/`（2 件）に置いてある。仕様は `openspec/changes/dev-workflow-behavior-evals/`（archive 後は `openspec/specs/dev-workflow-behavior-evals/`）。
+プラグインのスキル・フック・エージェントを書き換えたあと、Claude が実際にそのとおり動くかを、手で `claude -p --plugin-dir` を叩かずに数字で確かめるための手順。お題は `plugins/dev-workflow/evals/`（39 件）・`plugins/casting/evals/`（4 件）・`plugins/capability-registry/evals/`（3 件）・`plugins/worktree/evals/`（2 件）・`plugins/product-handover/evals/`（1 件）に置いてある。仕様は `openspec/changes/dev-workflow-behavior-evals/`（archive 後は `openspec/specs/dev-workflow-behavior-evals/`）。
 
 確かめた Claude Code の版: 2.1.293（2026-10-08）。公式 docs は https://code.claude.com/docs/en/plugin-evals 。
 
