@@ -88,6 +88,21 @@ EOF
   diff <(printf '%s\n' "$(cat "${WORK}/expected")") <(printf '%s\n' "$(cat "${WORK}/actual")")
 }
 
+@test "summary: table 1 takes the median, not an end value, in the bands of 400 lines and more" {
+  n=0
+  for lines in 500 900 2000; do
+    for k in 3 1 2; do
+      n=$((n + 1))
+      setrec 1 "{\"record\":$n,\"impl_lines\":$lines,\"tokens_main\":${k}000,\"tokens_sub\":0,\"tokens_codex\":0,\"idle_sec\":${k}0,\"idle_count\":$k}"
+    done
+  done > "${WORK}/r.txt"
+  run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}"
+  [ "$status" -eq 0 ]
+  has '| 400〜800 | 3 | 2,000 | 20 | 2 |'
+  has '| 800〜1,600 | 3 | 2,000 | 20 | 2 |'
+  has '| 1,600 以上 | 3 | 2,000 | 20 | 2 |'
+}
+
 @test "summary: a merged child whose total is missing gets no estimate in the sum" {
   sed 's/"tokens_codex":2000/"tokens_codex":"欠測"/' "${FIX}/records.txt" > "${WORK}/r.txt"
   run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}"
@@ -218,11 +233,11 @@ EOF
   mkdir -p "${WORK}/bin"
   cat > "${WORK}/bin/gh" <<'SH'
 #!/usr/bin/env bash
-[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "unexpected gh call: $*" >&2; exit 9; }
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "$*" >> "$(dirname "$0")/unexpected"; echo "unexpected gh call: $*" >&2; exit 9; }
 case "$4" in
   "repos/o/r/issues/comments?per_page=100") cat "${GH_PAGES}" ;;
   repos/o/r/issues/*/timeline\?per_page=100) printf '[[]]' ;;
-  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+  *) echo "$*" >> "$(dirname "$0")/unexpected"; echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 SH
   chmod +x "${WORK}/bin/gh"
@@ -238,6 +253,7 @@ PY
   has '## o/r（記録 1 件）'
   has '| 100〜200 | 1 | 6,000 | 1,200 | 2 |'
   has '| 1,600 以上 | 0 | - | - | - |'
+  [ ! -e "${WORK}/bin/unexpected" ]
 }
 
 @test "summary: reads the record lines from repository comments through gh and never writes" {
@@ -245,11 +261,11 @@ PY
   cat > "${WORK}/bin/gh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> "${GH_CALLS}"
-[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "unexpected gh call: $*" >&2; exit 9; }
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "$*" >> "$(dirname "$0")/unexpected"; echo "unexpected gh call: $*" >&2; exit 9; }
 case "$4" in
   "repos/o/r/issues/comments?per_page=100&since=2026-11-01T00:00:00Z") cat "${GH_PAGES}" ;;
   repos/o/r/issues/*/timeline\?per_page=100) printf '[[]]' ;;
-  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+  *) echo "$*" >> "$(dirname "$0")/unexpected"; echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 SH
   chmod +x "${WORK}/bin/gh"
@@ -267,6 +283,7 @@ PY
   has '| o/r#3 | 2 | 300 | 10,000 | 12,000 | -2,000 |'
   grep -qF 'repos/o/r/issues/comments' "${WORK}/calls"
   grep -qF -- '--paginate' "${WORK}/calls"
+  [ ! -e "${WORK}/bin/unexpected" ]
 }
 
 @test "summary: the config files are left unchanged" {
@@ -415,10 +432,10 @@ mkgit() {
   cat > "${WORK}/bin/gh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> "${GH_CALLS}"
-[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "unexpected gh call: $*" >&2; exit 9; }
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "$*" >> "$(dirname "$0")/unexpected"; echo "unexpected gh call: $*" >&2; exit 9; }
 case "$4" in
   "repos/o/r/issues/comments?per_page=100"|repos/o/r/issues/*/timeline\?per_page=100) ;;
-  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+  *) echo "$*" >> "$(dirname "$0")/unexpected"; echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 ep="${4%%\?*}"
 key="$(printf '%s' "$ep" | tr '/' '_')"
@@ -459,6 +476,7 @@ PY
   has '| 200〜400 | 1 | 1 | 2 | -（欠測 1） | -（欠測 1） |'
   grep -qF 'repos/o/r/issues/1/timeline' "${WORK}/calls"
   ! grep -qF 'repos/o/r/issues/2/timeline' "${WORK}/calls" || return 1
+  [ ! -e "${WORK}/bin/unexpected" ]
 }
 
 # レビュー指摘 F3: harness_sha は 40 桁の 16 進（大文字も可）か欠測だけ。末尾の改行は通さない。範囲との照合は小文字で

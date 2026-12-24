@@ -326,7 +326,7 @@ PY2
   printf '%s' "$sec" | grep -qF 'scripts/develop-record.py write --repo <owner/repo> --record <記録先番号> --pr <最後の PR の URL>'
   printf '%s' "$sec" | grep -qF '区切りの PR（最初の参照が `Refs`）のマージでは呼ばない'
   printf '%s' "$sec" | grep -qF '記録先が Draft PR ならその PR の番号と URL で呼ぶ'
-  printf '%s' "$sec" | grep -qF '記録先が Draft PR のときは `epic-dispatch.sh mark` を呼ばない'
+  printf '%s' "$sec" | grep -qF '記録先が Draft PR のときは `epic-dispatch.sh mark <done|waiting>` を呼ばない'
   printf '%s' "$sec" | grep -qF '止まらずに'
   # 記録の行が mark の行より前にある
   rec_line="$(printf '%s\n' "$sec" | grep -nF 'develop-record.py write' | head -1 | cut -d: -f1)"
@@ -340,7 +340,7 @@ PY2
   printf '%s' "$step4" | grep -qF 'develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>'
   printf '%s' "$step4" | grep -qF 'completed ごとに `gh pr list'
   printf '%s' "$step4" | grep -qF 'exit 1 はエピックに 1 行残して続ける'
-  printf '%s' "$step4" | grep -qF '子を閉じた PR が無い子'
+  printf '%s' "$step4" | grep -qF '子を閉じた PR が無い子（PR を伴わない調査・主が手で閉じた子）では `write` を呼ばず、区切りの PR（`Refs`）の URL も渡さない'
 }
 
 @test "procedure: the subagent epic parent records a merged child" {
