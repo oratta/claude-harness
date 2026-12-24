@@ -70,3 +70,24 @@ PY
   grep -q 'SendMessage' "$SKILL"
   grep -q 'git-guard-permit' "$SKILL"
 }
+
+@test "step 1 lists every file and counts section characters outside code fences" {
+  ! grep -q 'head -40' "$SKILL" || return 1
+  cmd="$(grep -o "LC_ALL=C awk '.*' <ファイル> | sort -rn" "$SKILL")"
+  printf '## 見出し\n日本語\n```sh\n# not a heading\n```\n## b\n' > "$BATS_TEST_TMPDIR/s.md"
+  run bash -c "${cmd/<ファイル>/$BATS_TEST_TMPDIR/s.md}"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"30 ## 見出し"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"# not a heading"* ]] || return 1
+}
+
+@test "step 5 fetches beyond the default limit and reads issue bodies" {
+  grep -q 'gh pr list --state open --limit 1000' "$SKILL"
+  grep -q 'gh issue list --state open --limit 1000 --json number,title,body' "$SKILL"
+}
+
+@test "skill and command allow SendMessage" {
+  for f in "$SKILL" "${SKILL%/skills/*}/commands/procedure-diet.md"; do
+    grep -q '^allowed-tools:.*SendMessage' "$f" || { echo "$f"; return 1; }
+  done
+}

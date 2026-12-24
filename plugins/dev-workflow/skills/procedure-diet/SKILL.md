@@ -1,7 +1,7 @@
 ---
 name: procedure-diet
 description: 手順書の見直しを計画し、主の OK 後にエピックと子 issue を作る。
-allowed-tools: Read, Bash, Grep, Glob, Agent
+allowed-tools: Read, Bash, Grep, Glob, Agent, SendMessage
 ---
 
 # procedure-diet — 手順書の見直しを計画する
@@ -37,10 +37,16 @@ allowed-tools: Read, Bash, Grep, Glob, Agent
 字数はバイトでなく文字数で、次の 1 行を対象ごとに打つ（新しいスクリプトは作らない）。
 
 ```bash
-find <対象> -name '*.md' -print0 | xargs -0 wc -m | sort -rn | head -40
+find <対象> -name '*.md' -exec wc -m {} \; | sort -rn
 ```
 
-節ごとの字数は `awk '/^#/{if(h)print n, h; h=$0; n=0; next}{n+=length($0)}END{print n, h}' <ファイル> | sort -rn | head -10`。前回の見直しからの増え方は `git log --since=<前回のエピックの日付> --stat -- <対象>` と、前回のエピック（#1682 など）の本文に書かれた測定値との比較で見る。測った結果は表にして主への案に載せる。
+節ごとの字数は次の 1 行で測る（`LC_ALL=C` で UTF-8 の 2 バイト目以降を除いて文字数にする。コードブロック内の `#` の行は見出しに数えない）。
+
+```bash
+LC_ALL=C awk '/^[ \t]*```/{f=!f} !f&&/^#+ /{if(h)print n, h; h=$0; n=0; next}{c=$0; gsub(/[\200-\277]/,"",c); n+=length(c)+1}END{print n, h}' <ファイル> | sort -rn
+```
+
+前回の見直しからの増え方は `git log --since=<前回のエピックの日付> --stat -- <対象>` と、前回のエピック（#1682 など）の本文に書かれた測定値との比較で見る。測った結果は表にして主への案に載せる。
 
 ### 2. 最新の仕様と公式の推奨を調べる
 
@@ -70,7 +76,7 @@ find <対象> -name '*.md' -print0 | xargs -0 wc -m | sort -rn | head -40
 
 ### 5. 先後を決める
 
-`gh pr list --state open --json number,title,files` と `gh issue list --state open` のうち、同じファイルを触るものを手順 3 で出た対象のファイルと突き合わせる。重なるものは、どちらを先にするかと理由を 1 行ずつ書く。順番が主の判断（開発スピードなど）に効くなら論点として手順 7 で聞く。
+`gh pr list --state open --limit 1000 --json number,title,files` と `gh issue list --state open --limit 1000 --json number,title,body` で全件を取り、PR は変更ファイル、issue は本文の「触るファイル」を、手順 3 で出た対象のファイルと突き合わせる。重なる issue は、着手のコメント（`develop 開始`・`burn 着手`）と、本文で参照している開いた PR の有無で未着手かを見分ける。重なるものは、どちらを先にするかと理由を 1 行ずつ書く。順番が主の判断（開発スピードなど）に効くなら論点として手順 7 で聞く。
 
 ### 6. 子 issue に分ける
 

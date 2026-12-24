@@ -1,7 +1,7 @@
 ---
 name: procedure-diet
 description: 手順書の見直しを計画する（procedure-diet スキルを起動する）
-allowed-tools: Read, Bash, Grep, Glob, Agent
+allowed-tools: Read, Bash, Grep, Glob, Agent, SendMessage
 ---
 
 `procedure-diet` スキルの薄いラッパー。手順の正本は **`skills/procedure-diet/SKILL.md` の 1 箇所にのみ存在する**。このコマンドはそれを Read tool で読み込み、その指示に従ってメインセッションでそのまま実行する。引数 `$ARGUMENTS` は見直しの対象（ディレクトリかファイルの並び）。引数なしなら対象は develop の手順書。
