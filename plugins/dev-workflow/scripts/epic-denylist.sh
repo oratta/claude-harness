@@ -117,7 +117,7 @@ case "$cmd" in preset) is_preset "$item" || usage_err "unknown preset: $item" ;;
 check_file() {
   local f="$1" it="$2" tg="$3"
   [ -n "$f" ] && [ -f "$f" ] && [ -r "$f" ] || return 1
-  has_item "$f" "$it" || return 0
+  has_item "$f" "$it" || { [ $? -eq 1 ]; return; }  # 1 は項目なし（許可）。読み取りの失敗は禁止
   [ -n "$tg" ] || return 1
   awk -F'\t' -v k="+$it" -v t="$tg" '$1 == k && $2 == t { f = 1 } END { exit !f }' "$f"
 }

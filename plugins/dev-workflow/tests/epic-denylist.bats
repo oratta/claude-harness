@@ -418,6 +418,16 @@ other_allowed() { EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check "$
   [ "$(cat "$DL/o.r-5.deny")" = pr-merge ]
 }
 
+@test "check: a failure while reading the list is denied, not allowed" {
+  children
+  dl init --epic 9 --repo o/r
+  mkdir -p "$T/fail"
+  printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */o.r-5.txt) exit 2 ;; esac; done\nexec %s "$@"\n' "$(command -v awk)" > "$T/fail/awk"
+  chmod +x "$T/fail/awk"
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" PATH="$T/fail:$PATH" run bash "$SCRIPT" check pr-merge
+  [ "$status" -eq 1 ]
+}
+
 @test "check: exit 0 allowed, 1 denied or no file or unset EPIC_DENYLIST_FILE, 2 unknown item" {
   dl init --epic 9 --repo o/r
   run bash "$SCRIPT" check pr-risk
