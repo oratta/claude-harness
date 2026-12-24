@@ -378,3 +378,23 @@ PY
     echo "$output" | grep -q -- "$word"
   done
 }
+
+@test "role cap: the guard refuses a worker over the cap on Python 3.9" {
+  # tier_caps.py が 3.9 で読めないと guard は上限の判定を黙って飛ばすので、3.9 で拒否を確かめる。
+  local py="" c p
+  for c in /usr/bin/python3 python3.9 python3; do
+    p="$(command -v "$c" 2>/dev/null)" || continue
+    if [ "$("$p" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" = "3.9" ]; then
+      py="$p"
+      break
+    fi
+  done
+  [ -n "$py" ] || skip "Python 3.9 が無い（/usr/bin/python3・python3.9・python3 のどれも 3.9 でない）"
+  mkdir -p "${WORK}/bin39"
+  ln -s "$py" "${WORK}/bin39/python3"
+  run env PATH="${WORK}/bin39:/usr/bin:/bin" USAGE_SNAPSHOT="${WORK}/none.json" /bin/bash "$SCRIPT" \
+    <<<'{"tool_name":"Agent","tool_input":{"subagent_type":"dev-workflow:worker","model":"fable","prompt":"x"}}'
+  [ "$status" -eq 0 ]
+  denied
+  echo "$output" | grep -q 'role_caps' # Fable の拒否ではなく、役の上限の拒否であること
+}
