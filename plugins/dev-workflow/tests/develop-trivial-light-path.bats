@@ -133,7 +133,7 @@ light_ci_worker() {
 }
 @test "ci fix: spec entry exits unrelated branch before general decision recording" {
   spec="$PLUGIN_DIR/skills/develop/references/roles/worker/spec.md"
-  entry="$(sed '/^## 仕様化判断（opsx /,$d' "$spec")"
+  entry="$(sed '/^## 仕様化判断と記録$/,$d' "$spec")"
   printf '%s\n' "$entry" | grep -q '軽い通し方.*ci-fail.*新しい W'
   printf '%s\n' "$entry" | grep -qF 'light-path.md'
   printf '%s\n' "$entry" | grep -qF 'CI 見張りの fix からの戻し方'

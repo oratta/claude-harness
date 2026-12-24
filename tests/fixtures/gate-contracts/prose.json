@@ -150,7 +150,7 @@
     {
       "source": "skills/pr-review-gate/declarations.md",
       "line": 14,
-      "text": "- **仕様宣言**: 「仕様（openspec）を更新したか／不要と判断したか」は、develop スキルの W（`references/roles/worker/spec.md`）が記録先（元 issue。issue が無い依頼では Draft PR 自身）に `仕様化判断: する|しない` として記録する（契約の正本は develop スキルの `references/roles/spec-reviewer.md`「判断記録の契約」）。スキルを通らずに実装された PR はこの記録を持たないので、出口のこのゲートで手順3の仕様宣言と手順5の照合で fail-closed に止める。仕様宣言も `対象 HEAD:` 規約に乗せてあるので auto-merge workflow の合格条件に組み込めるが、配備済みリポへの伝播を伴うため**本スキルの範囲外（別 issue）**とし、当面はこのスキルの手順5だけが照合する。"
+      "text": "- **仕様宣言**: 「仕様書（`specs/`）に決まりを残すと判断したか／不要と判断したか」は、develop スキルの W（`references/roles/worker/spec.md`）が記録先（元 issue。issue が無い依頼では Draft PR 自身）に `仕様化判断: する|しない` として記録する（契約の正本は develop スキルの `references/roles/spec-reviewer.md`「判断記録の契約」）。スキルを通らずに実装された PR はこの記録を持たないので、出口のこのゲートで手順3の仕様宣言と手順5の照合で fail-closed に止める。仕様宣言も `対象 HEAD:` 規約に乗せてあるので auto-merge workflow の合格条件に組み込めるが、配備済みリポへの伝播を伴うため**本スキルの範囲外（別 issue）**とし、当面はこのスキルの手順5だけが照合する。"
     },
     {
       "source": "skills/pr-review-gate/declarations.md",

@@ -596,7 +596,7 @@ parent-merge-approved'
   [ -n "$sacred" ]
   # 指示文・手順書だけの差分は聖域に一致しない（自動マージに乗る）
   for p in CLAUDE.md plugins/dev-workflow/CLAUDE.md rules/perspective-casting.md docs/agent-loop.md \
-    .claude/skills/openspec-explore/SKILL.md .claude/commands/opsx/apply.md .claude/casting/project.md; do
+    .claude/skills/cron-triggers/SKILL.md .claude/commands/deploy.md .claude/casting/project.md; do
     if printf '%s\n' "$p" | grep -qiE "$sacred"; then echo "unexpected sacred: $p"; return 1; fi
   done
   # エージェントの権限とマージの条件を決めるファイルは聖域に一致する

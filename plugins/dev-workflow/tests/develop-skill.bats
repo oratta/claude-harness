@@ -460,7 +460,7 @@ refute() {
 }
 
 @test "mode: the unmanned split paragraph is one sentence pointing to worker/spec.md (#1239 C11)" {
-  para="$(section '実行モード' | grep '^unmanned で複数 change')"
+  para="$(section '実行モード' | grep '^unmanned で複数の PR')"
   [ -n "$para" ]
   grep -qF '`references/roles/worker/spec.md`「分割判定」' <<<"$para"
   for k in '子 issue' 'blocked_by' 'サイクルを終える'; do

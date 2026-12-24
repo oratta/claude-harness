@@ -24,6 +24,6 @@ setup() {
   for f in rules/git-commit-policy.md plugins/dev-workflow/references/commit-and-pr-operations.md rules/README.md; do
     n="$(LC_ALL=C grep -oF -- "$marker" "$REPO_ROOT/$f" | wc -l | tr -d '[:space:]')"
     [ "$n" = "1" ] || { echo "$f: $n" >&2; return 1; }
-    if LC_ALL=C grep -qF 'archive' "$REPO_ROOT/$f"; then echo "$f に archive が残っている" >&2; return 1; fi
+    if LC_ALL=C grep -F -- "$marker" "$REPO_ROOT/$f" | LC_ALL=C grep -qF 'archive'; then echo "$f の合図の行に archive が残っている" >&2; return 1; fi
   done
 }
