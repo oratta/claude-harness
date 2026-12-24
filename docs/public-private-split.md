@@ -65,7 +65,7 @@
 | `rules/subagent-model-selection.md` | 公開版 | サブエージェントのモデルの選び方で、誰の環境でも意味がある（下書きの「開発用」） |
 | `output-styles/readable.md` | 公開版 | 住人の書き方に効く Output Style（下書きの「配る」） |
 | `scripts/lint.sh` | 公開版 | このリポジトリの lint で、公開版の CI が使う |
-| `scripts/openspec-changes-guard.sh` | 公開版 | 廃止した openspec の変更フォルダへの追加を止める検査で、公開版の CI が使う |
+| `scripts/openspec-changes-guard.sh` | 公開版 | 廃止した openspec の変更フォルダへの追加と、古い仕様の追加・書き換えを止める検査で、公開版の CI が使う |
 | `scripts/sync.sh` | 公開版 | marketplace の clone を最新にして rules の symlink を張る道具で、誰の環境でも意味がある |
 | `scripts/codex-shared-instructions.py` | 公開版 | 公開 rules の生成と明示された Codex ホームへの配布・容量検査を担う。個人本文は配布時だけローカルへ生成する |
 | `scripts/test.sh` | 公開版 | このリポジトリのテストの入口で、公開版の CI が使う |

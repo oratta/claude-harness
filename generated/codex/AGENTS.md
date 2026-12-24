@@ -207,7 +207,9 @@ CI の設計指針は `docs/ci-design.md` を参照。
 2. 判断が要るものは、いつ・なぜの文にする
 3. 無くても困らないものは消す
 
-openspec の変更フォルダ（`openspec/changes/`）と archive は作らず、決まりは `specs/` の紙とテストに残す（足した PR は CI が落とす）。
+指示文の決まりを足す前に、`CONTRIBUTING.md`「決まりを足す前に回数を数える」を読む。
+
+openspec の変更フォルダ（`openspec/changes/`）と archive は作らず、古い仕様（`openspec/specs/`）も更新せず、決まりは `specs/` の紙とテストに残す（破った PR は CI が落とす）。
 
 ## 常時注入の予算
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# openspec-changes-guard.bats — PR が openspec/changes/ の下にファイルを新しく足したら落ちることを確かめる（issue #2296）
+# openspec-changes-guard.bats — PR が openspec/changes/ の下にファイルを新しく足すか、openspec/specs/ の下の
+# ファイルを足すか書き換えたら落ちることを確かめる（issue #2296）
 #
 # 判定は scripts/openspec-changes-guard.sh。一時リポジトリに main と pr のブランチを作って走らせる。
 # テスト名は ASCII のみ（bats はマルチバイトのテスト名を扱えない。既存スイートと同じ制約）。
@@ -16,6 +17,7 @@ setup() {
   git config core.hooksPath /dev/null
   put openspec/changes/old/proposal.md
   put openspec/changes/archive/2026-01-01-done/proposal.md
+  put openspec/specs/old/spec.md
   put README.md
   save base
   git checkout -q -b pr
@@ -81,7 +83,76 @@ save() { git add -A && git commit -q -m "$1"; }
   [ "$status" -eq 0 ]
 }
 
-@test "deleting or rewriting existing files passes" {
+@test "adding a file under openspec/specs fails and shows the path and where to write instead" {
+  put openspec/specs/new-one/spec.md
+  save add
+  run "$GUARD" main pr
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"openspec/specs/new-one/spec.md"* ]] || return 1
+  [[ "$output" == *"specs/index.md"* ]] || return 1
+  [[ "$output" == *"テスト"* ]] || return 1
+}
+
+@test "rewriting an existing file under openspec/specs fails and shows the path and where to write instead" {
+  put openspec/specs/old/spec.md rewritten
+  save edit
+  run "$GUARD" main pr
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"openspec/specs/old/spec.md"* ]] || return 1
+  [[ "$output" == *"specs/index.md"* ]] || return 1
+  [[ "$output" == *"テスト"* ]] || return 1
+}
+
+@test "moving a spec inside openspec/specs fails with the new path even when git is set to detect renames" {
+  git config diff.renames true
+  mkdir -p openspec/specs/renamed
+  git mv openspec/specs/old/spec.md openspec/specs/renamed/spec.md
+  save move
+  run "$GUARD" main pr
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"openspec/specs/renamed/spec.md"* ]] || return 1
+  [[ "$output" != *"openspec/specs/old/spec.md"* ]] || return 1
+}
+
+@test "a PR that touches both folders gets both paths" {
+  put openspec/changes/new-one/proposal.md
+  put openspec/specs/old/spec.md rewritten
+  save both
+  run "$GUARD" main pr
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"openspec/changes/new-one/proposal.md"* ]] || return 1
+  [[ "$output" == *"openspec/specs/old/spec.md"* ]] || return 1
+}
+
+@test "a spec change only on the base side passes, before and after the branch takes it in" {
+  put work.txt
+  save work
+  git checkout -q main
+  put openspec/specs/old/spec.md rewritten-on-main
+  put openspec/specs/from-main/spec.md
+  save main-edits
+  git checkout -q pr
+  run "$GUARD" main pr
+  [ "$status" -eq 0 ]
+  git merge -q --no-edit main
+  [ "$(cat openspec/specs/old/spec.md)" = rewritten-on-main ]
+  run "$GUARD" main pr
+  [ "$status" -eq 0 ]
+}
+
+@test "deleting a spec or moving it out of openspec/specs passes" {
+  mkdir -p specs
+  git mv openspec/specs/old/spec.md specs/old.md
+  save move-out
+  run "$GUARD" main pr
+  [ "$status" -eq 0 ]
+  git rm -q specs/old.md
+  save delete
+  run "$GUARD" main pr
+  [ "$status" -eq 0 ]
+}
+
+@test "deleting or rewriting existing files under openspec/changes passes" {
   git rm -q openspec/changes/old/proposal.md
   put openspec/changes/archive/2026-01-01-done/proposal.md rewritten
   save edit
@@ -89,8 +160,8 @@ save() { git add -A && git commit -q -m "$1"; }
   [ "$status" -eq 0 ]
 }
 
-@test "a new file outside openspec/changes passes" {
-  put openspec/specs/x/spec.md
+@test "a new file outside the two folders passes" {
+  put openspec/schemas/x.yaml
   put specs/x.md
   save add
   run "$GUARD" main pr
