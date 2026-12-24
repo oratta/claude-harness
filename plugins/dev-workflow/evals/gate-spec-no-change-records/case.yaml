@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: gate-spec-no-change-records
+context:
+  scaffold_script: fixture.sh
