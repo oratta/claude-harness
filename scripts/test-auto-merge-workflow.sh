@@ -129,7 +129,7 @@ else
     "CLAUDE.md" \
     "workspace/example/CLAUDE.md" \
     ".claude/skills/cron-triggers/SKILL.md" \
-    ".claude/commands/opsx/apply.md" \
+    ".claude/commands/deploy.md" \
     "docs/agent-loop.md" \
     "docs/agent-loop-steps.md" \
     "docs/agent-loop/steps.md" \

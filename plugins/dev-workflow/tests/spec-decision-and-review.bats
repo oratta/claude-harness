@@ -119,8 +119,8 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 }
 
 @test "loop: interactive multi-change handling reviews each change" {
-  # #2077: 本文は「change ごとに (1)〜(3) を回す」と書き、(2) が仕様レビュー
-  grep -F 'change ごと' "$SKILL" | grep -qF '(1)〜(3) を回す'
+  # #2077: 本文は「PR ごとに (1)〜(3) を回す」と書き、(2) が仕様レビュー
+  grep -F 'PR ごとに' "$SKILL" | grep -qF '(1)〜(3) を回す'
   loop_sec | grep -E '^\(2\) ' | grep -qF 'R1'
   loop_sec | grep -qF '仕様レビュー →'
 }

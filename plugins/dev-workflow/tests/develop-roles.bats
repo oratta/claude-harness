@@ -239,7 +239,7 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '編集前に該当範囲を読む' <<<"$s"
   grep -qF 'return に書く' <<<"$s"
   if grep -qF 'tasks.md' "$W_SPEC"; then echo "worker/spec.md still writes tasks.md"; return 1; fi
-  section "$W_SPEC" '仕様化判断（opsx / openspec の要否）と記録' \
+  section "$W_SPEC" '仕様化判断と記録' \
     | grep -F '仕様化しないと判定した場合は' | grep -qF '触る範囲:'
 }
 
