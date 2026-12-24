@@ -182,9 +182,10 @@ wfile() { local t="$1.tmp.$$"; cat > "$t" && mv "$t" "$1" || die "cannot write $
 render_child() {
   local name="$1" a="$DL/$1.allow" whole="" held="" i
   [ -f "$a" ] && whole="$(awk -F'\t' '$2 == "" { printf "%s ", $1 }' "$a")"
-  [ -f "$DL/$name.deny" ] && held="$(tr '\n' ' ' < "$DL/$name.deny")"
+  # 読み取りに失敗したら中身を出さずに失敗を返す（呼び出し側は元のコピーを残す）
+  if [ -e "$DL/$name.deny" ]; then held="$(cat "$DL/$name.deny")" || return 1; held="${held//$'\n'/ }"; fi
   printf '# エピック %s#%s の禁止の一覧の子 %s のコピー（epic-denylist.sh が書く。手で書き換えない）\n' "$repo" "$epic" "$name"
-  grep -v '^#' "$DL/epic.txt" | awk -F'\t' -v w="$whole" 'BEGIN { n = split(w, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !($1 in s)'
+  awk -F'\t' -v w="$whole" 'BEGIN { n = split(w, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !/^#/ && !($1 in s)' "$DL/epic.txt" || return 1
   # 保留した項目は、エピック全体で許してあってもこの子には残す
   for i in $held; do has_item "$DL/epic.txt" "$i" || desc_of "$i"; done
   [ -f "$DL/epic.allow" ] && awk -F'\t' -v h="$held" 'BEGIN { n = split(h, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !($1 in s) { print "+" $1 "\t" $2 }' "$DL/epic.allow"
@@ -201,7 +202,13 @@ children() {
     done; } | sort -u
 }
 
-copy_all() { local c; for c in $(children); do render_child "$c" | wfile "$DL/$c.txt"; done; }
+# 作りきれたときだけ置き換える
+write_child() {
+  local t="$DL/$1.txt.tmp.$$"
+  render_child "$1" > "$t" || { rm -f "$t"; die "cannot make the copy of $1"; }
+  mv "$t" "$DL/$1.txt" || die "cannot write $DL/$1.txt"
+}
+copy_all() { local c; for c in $(children); do write_child "$c"; done; }
 
 # 区切りの「、」は awk でつなぐ（paste -d は C ロケールや GNU paste で区切りを 1 バイトずつ使い、「、」が割れる）
 parent_ids() { grep -v '^#' "$DL/epic.txt" | cut -f1 | awk 'NR > 1 { printf "、" } { printf "%s", $0 } END { print "" }'; }
@@ -268,7 +275,10 @@ case "$cmd" in
       mv "$a.new" "$a" || die "cannot write $a"
       # 子を名指しした項目ごとの許しだけが保留を解く
       h="$DL/$child_name.deny"
-      [ -n "$target" ] || [ ! -f "$h" ] || awk -v k="$item" '$0 != k' "$h" | wfile "$h"
+      if [ -z "$target" ] && [ -e "$h" ]; then
+        left="$(awk -v k="$item" '$0 != k' "$h")" || die "cannot read the hold file $h"
+        { [ -z "$left" ] || printf '%s\n' "$left"; } | wfile "$h"
+      fi
     elif [ -n "$target" ]; then
       a="$DL/epic.allow"
       { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new"
@@ -285,8 +295,9 @@ case "$cmd" in
     if [ -n "$child" ]; then
       # 子ごとの deny は子の許しを戻し、保留を残す（後のエピック全体の許しもこの子には効かない）
       h="$DL/$child_name.deny"
-      { [ -f "$h" ] && awk -v k="$item" '$0 != k' "$h"; printf '%s\n' "$item"; } | wfile "$h.new"
-      mv "$h.new" "$h" || die "cannot write $h"
+      left=""
+      if [ -e "$h" ]; then left="$(awk -v k="$item" '$0 != k' "$h")" || die "cannot read the hold file $h"; fi
+      { [ -z "$left" ] || printf '%s\n' "$left"; printf '%s\n' "$item"; } | wfile "$h"
       a="$DL/$child_name.allow"
       [ ! -f "$a" ] || awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a"
     else
@@ -322,12 +333,12 @@ case "$cmd" in
   copy)
     [ -n "$child" ] || usage_err "copy needs --child"
     need_list
-    render_child "$child_name" | wfile "$DL/$child_name.txt"
+    write_child "$child_name"
     printf '%s\n' "$DL/$child_name.txt"
     ;;
   show)
     need_list
-    if [ -n "$child" ]; then render_child "$child_name"; else cat "$DL/epic.txt"; [ ! -f "$DL/epic.allow" ] || awk -F'\t' '{ print "+" $1 "\t" $2 }' "$DL/epic.allow"; fi
+    if [ -n "$child" ]; then render_child "$child_name" || die "cannot make the copy of $child_name"; else cat "$DL/epic.txt"; [ ! -f "$DL/epic.allow" ] || awk -F'\t' '{ print "+" $1 "\t" $2 }' "$DL/epic.allow"; fi
     printf 'comment: %s\n' "$(cat "$DL/comment-url" 2>/dev/null || echo なし)"
     ;;
   post)
@@ -337,7 +348,7 @@ case "$cmd" in
   check)
     [ -f "$DL/epic.txt" ] || exit 1
     tmp="$(mktemp)" || exit 1
-    if [ -n "$child" ]; then render_child "$child_name" > "$tmp"
+    if [ -n "$child" ]; then render_child "$child_name" > "$tmp" || { rm -f "$tmp"; exit 1; }
     else { cat "$DL/epic.txt"; [ ! -f "$DL/epic.allow" ] || awk -F'\t' '{ print "+" $1 "\t" $2 }' "$DL/epic.allow"; } > "$tmp"; fi
     check_file "$tmp" "$item" "$target"; rc=$?
     rm -f "$tmp"

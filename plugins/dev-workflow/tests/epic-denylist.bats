@@ -394,6 +394,30 @@ other_allowed() { EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check "$
   [ "$(cat "$DL/preset")" = default ]
 }
 
+@test "hold: a read failure after the readability check keeps the hold and the child copy" {
+  children
+  dl init --epic 9 --repo o/r
+  dl deny pr-merge --epic 9 --repo o/r --child 5
+  mkdir -p "$T/fail"
+  # .deny を読むコマンドだけを失敗させる
+  for c in cat awk; do
+    printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.deny) exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v $c)" > "$T/fail/$c"
+    chmod +x "$T/fail/$c"
+  done
+  PATH="$T/fail:$PATH" run dl preset delegate --epic 9 --repo o/r "${SAID[@]}"
+  [ "$status" -ne 0 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check pr-merge
+  [ "$status" -eq 1 ]
+  PATH="$T/fail:$PATH" run dl check pr-merge --epic 9 --repo o/r --child 5
+  [ "$status" -eq 1 ]
+  PATH="$T/fail:$PATH" run dl deny policy --epic 9 --repo o/r --child 5
+  [ "$status" -ne 0 ]
+  [ "$(cat "$DL/o.r-5.deny")" = pr-merge ]
+  PATH="$T/fail:$PATH" run dl allow pr-merge --epic 9 --repo o/r --child 5 "${SAID[@]}"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$DL/o.r-5.deny")" = pr-merge ]
+}
+
 @test "check: exit 0 allowed, 1 denied or no file or unset EPIC_DENYLIST_FILE, 2 unknown item" {
   dl init --epic 9 --repo o/r
   run bash "$SCRIPT" check pr-risk
