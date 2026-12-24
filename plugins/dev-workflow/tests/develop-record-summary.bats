@@ -35,12 +35,57 @@ has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
   # 表 3: 倍率 [0.75, 1.5, 2.0]
   has '| 3 | 0.75 | 0.75 | 1.50 | 2.00 | 2.00 |'
   has '見積もりが欠測か 0 で外した記録: 0 本'
+  has '見積もりはあるが実装の行数が欠測で外した記録: 0 本'
+  has '合計に足したまとめた子: 1 本・外した子: 0 本'
   # 表 4
   has '| まとめる上限 merge_line_limit | 500 | 200〜400: 1 本（少ない） | 400〜800: 0 本（少ない） | 800〜1,600: 0 本（少ない） |'
   has '| 区切る上限 impl_lines_limit | 800 | 400〜800: 0 本（少ない） | 800〜1,600: 0 本（少ない） | 1,600 以上: 0 本（少ない） |'
   # 4 表がこの順に出る
   order="$(printf '%s\n' "$output" | grep -E '^### [1-4]\.' | cut -c5-6 | tr -d '\n')"
   [ "$order" = "1.2.3.4." ]
+  # 表 1〜4 は全行が一致する（余分な行・帯ごとの値の誤りを落とす）
+  cat > "${WORK}/expected" <<'EOF'
+### 1. 実装の行数の帯ごと
+| 帯 | 本数 | 総トークンの中央値 | 止まっていた時間の中央値（秒） | 停止の回数の中央値 |
+|---|---|---|---|---|
+| 20 未満 | 0 | - | - | - |
+| 20〜50 | 0 | - | - | - |
+| 50〜100 | 0 | - | - | - |
+| 100〜200 | 2 | 6,000（欠測 1） | 1,200 | 2 |
+| 200〜400 | 1 | 10,000 | 300 | 0 |
+| 400〜800 | 0 | - | - | - |
+| 800〜1,600 | 0 | - | - | - |
+| 1,600 以上 | 0 | - | - | - |
+
+実装の行数が欠測で外した記録: 0 本
+
+### 2. まとめた子の見込みとの差（見込み = 実装の行数を体験の数で等分した帯の、体験 1 つの総トークンの中央値 × 体験の数）
+| 記録先 | 体験 | 実装の行数 | 実際の総トークン | 見込み | 差 |
+|---|---|---|---|---|---|
+| o/r#3 | 2 | 300 | 10,000 | 12,000 | -2,000 |
+| 合計 |  |  | 10,000 | 12,000 | -2,000 |
+
+合計に足したまとめた子: 1 本・外した子: 0 本
+
+### 3. 実装の倍率（実装の行数 ÷ 見積もり）
+| 本数 | 最小 | 25% | 中央値 | 75% | 最大 |
+|---|---|---|---|---|---|
+| 3 | 0.75 | 0.75 | 1.50 | 2.00 | 2.00 |
+
+見積もりが欠測か 0 で外した記録: 0 本
+見積もりはあるが実装の行数が欠測で外した記録: 0 本
+
+### 4. 今の 2 つの数字と近くの帯の本数
+| 数字 | 値 | 前の帯 | 入る帯 | 次の帯 |
+|---|---|---|---|---|
+| まとめる上限 merge_line_limit | 500 | 200〜400: 1 本（少ない） | 400〜800: 0 本（少ない） | 800〜1,600: 0 本（少ない） |
+| 区切る上限 impl_lines_limit | 800 | 400〜800: 0 本（少ない） | 800〜1,600: 0 本（少ない） | 1,600 以上: 0 本（少ない） |
+
+表 4 は見積もりの上限を実際の実装の行数の帯に当てはめているので、表 3 の倍率と合わせて読む。
+EOF
+  printf '%s\n' "$output" | awk '/^### 5\./{exit} /^### 1\./{p=1} p' > "${WORK}/actual"
+  # 末尾の空行は $(...) で落として比べる
+  diff <(printf '%s\n' "$(cat "${WORK}/expected")") <(printf '%s\n' "$(cat "${WORK}/actual")")
 }
 
 @test "summary: a merged child whose total is missing gets no estimate in the sum" {
@@ -48,7 +93,31 @@ has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
   run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}"
   [ "$status" -eq 0 ]
   has '| o/r#3 | 2 | 300 | 欠測 | 12,000 | 欠測 |'
-  has '| 合計 |  |  | 0 | 0 | 0 |'
+  has '| 合計 |  |  | - | - | - |'
+  has '合計に足したまとめた子: 0 本・外した子: 1 本'
+}
+
+@test "summary: with no merged child at all the sum is a dash, not zero" {
+  sed -n '/"record":3,/!p' "${FIX}/records.txt" > "${WORK}/r.txt"
+  run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}"
+  [ "$status" -eq 0 ]
+  has '| 合計 |  |  | - | - | - |'
+  has '合計に足したまとめた子: 0 本・外した子: 0 本'
+}
+
+@test "summary: table 3 counts a missing estimate and a missing implementation size separately" {
+  {
+    setrec 1 '{"record":1,"estimate_lines":"欠測"}'
+    setrec 1 '{"record":2,"estimate_lines":0}'
+    setrec 1 '{"record":3,"estimate_lines":"欠測","impl_lines":"欠測"}'  # 両方欠けたら見積もりの側だけ
+    setrec 1 '{"record":4,"impl_lines":"欠測"}'
+    setrec 1 '{"record":5}'
+  } > "${WORK}/r.txt"
+  run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}"
+  [ "$status" -eq 0 ]
+  has '| 1 | 2.00 | 2.00 | 2.00 | 2.00 | 2.00 |'
+  has '見積もりが欠測か 0 で外した記録: 3 本'
+  has '見積もりはあるが実装の行数が欠測で外した記録: 1 本'
 }
 
 @test "summary: no single-experience baseline in the band leaves the estimate missing" {
@@ -121,13 +190,67 @@ has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
   ! printf '%s\n' "$output" | grep -qF '## 全部' || return 1
 }
 
+@test "summary: with several repos every table of each set is built from the right records" {
+  { cat "${FIX}/records.txt"; sed -n '/"record":[13],/p' "${FIX}/records.txt" | sed 's#"repo":"o/r"#"repo":"x/y"#'; } > "${WORK}/r.txt"
+  # "## <名前>（" の節の中身（見出しの行を除く）
+  section() { awk -v h="## $1（" 'index($0, "## ") == 1 { p = (index($0, h) == 1); next } p'; }
+  run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}" --repo o/r --repo x/y
+  [ "$status" -eq 0 ]
+  multi="$output"
+  for r in o/r x/y; do
+    run python3 "$SCRIPT" --records "${WORK}/r.txt" "${CONF[@]}" --repo "$r"
+    a="$(printf '%s\n' "$multi" | section "$r")"; b="$(printf '%s\n' "$output" | section "$r")"  # 末尾の空行は落ちる
+    [ -n "$a" ]
+    diff <(printf '%s\n' "$a") <(printf '%s\n' "$b")
+  done
+  output="$(printf '%s\n' "$multi" | section 全部)"
+  has '| 100〜200 | 3 | 6,000（欠測 1） | 1,200 | 2 |'
+  has '| 200〜400 | 2 | 10,000 | 300 | 0 |'
+  has '| o/r#3 | 2 | 300 | 10,000 | 12,000 | -2,000 |'
+  has '| x/y#3 | 2 | 300 | 10,000 | 12,000 | -2,000 |'
+  has '| 合計 |  |  | 20,000 | 24,000 | -4,000 |'
+  has '| 5 | 0.75 | 0.75 | 0.75 | 2.00 | 2.00 |'
+  has '| まとめる上限 merge_line_limit | 500 | 200〜400: 2 本（少ない） | 400〜800: 0 本（少ない） | 800〜1,600: 0 本（少ない） |'
+  has '| 200〜400 | 2 | 1 | 2 | -（欠測 2） | -（欠測 2） |'
+}
+
+@test "summary: through gh the line with the earliest created_at wins, whatever order gh returns" {
+  mkdir -p "${WORK}/bin"
+  cat > "${WORK}/bin/gh" <<'SH'
+#!/usr/bin/env bash
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "unexpected gh call: $*" >&2; exit 9; }
+case "$4" in
+  "repos/o/r/issues/comments?per_page=100") cat "${GH_PAGES}" ;;
+  repos/o/r/issues/*/timeline\?per_page=100) printf '[[]]' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+esac
+SH
+  chmod +x "${WORK}/bin/gh"
+  python3 - "${FIX}/records.txt" "${WORK}/pages.json" <<'PY'
+import json, sys
+first = open(sys.argv[1], encoding="utf-8").readline().rstrip("\n")
+later = first.replace('"impl_lines":100', '"impl_lines":5000')
+json.dump([[{"body": later, "created_at": "2026-12-09T00:00:00Z"}], [{"body": first, "created_at": "2026-12-01T00:00:00Z"}]],
+          open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False)
+PY
+  GH_PAGES="${WORK}/pages.json" PATH="${WORK}/bin:${PATH}" run python3 "$SCRIPT" --repo o/r "${CONF[@]}"
+  [ "$status" -eq 0 ]
+  has '## o/r（記録 1 件）'
+  has '| 100〜200 | 1 | 6,000 | 1,200 | 2 |'
+  has '| 1,600 以上 | 0 | - | - | - |'
+}
+
 @test "summary: reads the record lines from repository comments through gh and never writes" {
   mkdir -p "${WORK}/bin"
   cat > "${WORK}/bin/gh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> "${GH_CALLS}"
-case "$*" in *-X*|*POST*|*PATCH*|*--input*) echo "write attempted" >&2; exit 9 ;; esac
-cat "${GH_PAGES}"
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "unexpected gh call: $*" >&2; exit 9; }
+case "$4" in
+  "repos/o/r/issues/comments?per_page=100&since=2026-11-01T00:00:00Z") cat "${GH_PAGES}" ;;
+  repos/o/r/issues/*/timeline\?per_page=100) printf '[[]]' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+esac
 SH
   chmod +x "${WORK}/bin/gh"
   python3 - "${FIX}/records.txt" "${WORK}/pages.json" <<'PY'
@@ -292,9 +415,12 @@ mkgit() {
   cat > "${WORK}/bin/gh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> "${GH_CALLS}"
-case "$*" in *-X*|*POST*|*PATCH*|*--input*) echo "write attempted" >&2; exit 9 ;; esac
-ep=""; for a in "$@"; do case "$a" in repos/*) ep="$a" ;; esac; done
-ep="${ep%%\?*}"
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || { echo "unexpected gh call: $*" >&2; exit 9; }
+case "$4" in
+  "repos/o/r/issues/comments?per_page=100"|repos/o/r/issues/*/timeline\?per_page=100) ;;
+  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+esac
+ep="${4%%\?*}"
 key="$(printf '%s' "$ep" | tr '/' '_')"
 [ -e "${GH_S}/${key}.json" ] || { echo "no stub for ${key}" >&2; exit 1; }
 cat "${GH_S}/${key}.json"

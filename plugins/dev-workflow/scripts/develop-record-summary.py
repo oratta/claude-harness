@@ -250,6 +250,7 @@ def table2(recs):
         if r["experiences"] == 1 and is_num(r["impl_lines"]) and t is not None:
             base[band_index(r["impl_lines"])].append(t)
     sums = [0, 0, 0]
+    added = left_out = 0
     for r in recs:
         if not (is_num(r["experiences"]) and r["experiences"] >= 2):
             continue
@@ -260,14 +261,21 @@ def table2(recs):
             if m is not None:
                 expected = m * r["experiences"]
         diff = actual - expected if actual is not None and expected is not None else None
-        if diff is not None:
+        if diff is None:
+            left_out += 1
+        else:
+            added += 1
             sums[0] += actual
             sums[1] += expected
             sums[2] += diff
         print(f"| {r['_repo']}#{r['record']} | {fmt(r['experiences'])} | {fmt(r['impl_lines'])} | "
               f"{fmt(actual if actual is not None else MISSING)} | "
               f"{fmt(expected if expected is not None else MISSING)} | {fmt(diff if diff is not None else MISSING)} |")
-    print(f"| 合計 |  |  | {fmt(sums[0])} | {fmt(sums[1])} | {fmt(sums[2])} |")
+    # 1 本も足していない合計は 0 ではなく -（「測って差 0」と読ませない）
+    total = [fmt(v) if added else "-" for v in sums]
+    print("| 合計 |  |  | " + " | ".join(total) + " |")
+    print()
+    print(f"合計に足したまとめた子: {added} 本・外した子: {left_out} 本")
     print()
 
 
@@ -276,12 +284,14 @@ def table3(recs):
     print("| 本数 | 最小 | 25% | 中央値 | 75% | 最大 |")
     print("|---|---|---|---|---|---|")
     ratios = []
-    excluded = 0
+    no_estimate = no_impl = 0
     for r in recs:
-        if is_num(r["estimate_lines"]) and r["estimate_lines"] > 0 and is_num(r["impl_lines"]):
-            ratios.append(r["impl_lines"] / r["estimate_lines"])
+        if not (is_num(r["estimate_lines"]) and r["estimate_lines"] > 0):
+            no_estimate += 1
+        elif not is_num(r["impl_lines"]):
+            no_impl += 1
         else:
-            excluded += 1
+            ratios.append(r["impl_lines"] / r["estimate_lines"])
 
     def f2(v):
         return "-" if v is None else f"{v:.2f}"
@@ -289,7 +299,8 @@ def table3(recs):
              f2(quantile(ratios, 0.75)), f2(max(ratios) if ratios else None)]
     print(f"| {len(ratios)} | " + " | ".join(cells) + " |")
     print()
-    print(f"見積もりが欠測か 0 で外した記録: {excluded} 本")
+    print(f"見積もりが欠測か 0 で外した記録: {no_estimate} 本")
+    print(f"見積もりはあるが実装の行数が欠測で外した記録: {no_impl} 本")
     print()
 
 
