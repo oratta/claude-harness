@@ -432,7 +432,7 @@ wt_spawn_sleep() {
 # SIGTERM で終わったプロセスを回収してから生死を見る（回収前のゾンビは kill -0 に応える）
 wt_is_dead() {
   wait "$1" 2>/dev/null || true
-  ! kill -0 "$1" 2>/dev/null
+  if kill -0 "$1" 2>/dev/null; then return 1; fi
 }
 
 wt_kill_helpers() {

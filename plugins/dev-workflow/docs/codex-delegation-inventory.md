@@ -55,6 +55,7 @@ Codex を呼ぶ、または呼び方を書いている手順書・スクリプ�
 | `plugins/dev-workflow/evals/develop-main-delegates-by-criteria/prompt.md` | 3 基準に当たる変更で本体が W を起こすのお題の文。`codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
 | `plugins/dev-workflow/evals/develop-spec-review-request-changes/prompt.md` | R1 の REQUEST_CHANGES のあとに W を `段: spec` で再開するのお題の文。`codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
 | `plugins/dev-workflow/evals/develop-hard-stop-main-commits/prompt.md` | 強制停止の `工程中断:` のあとに本体が commit するのお題の文。`codex-develop.py request` を実行しないと伝えるだけで、呼び出しは行わない | 言及のみ |
+| `plugins/dev-workflow/evals/codex-trial-operator/prompt.md` | Codex を本体にした候補試験の操作者のお題の文。場面の説明に `codex app-server` のプロセス名が出るだけで、呼び出しは行わない | 言及のみ |
 | `plugins/worktree/references/wt-clean-orphan-detection.md` | 居残りプロセスの判定。`ps` の出力例に `codex app-server` が出る | 言及のみ |
 | `specs/dev-workflow-role-selection.md` | 自動選択の仕様から実装を参照 | 言及のみ |
 | `plugins/statusline/scripts/statusline-codex.py` | ステータスラインの Codex 行。使用量の取得で App Server を起動する | 委譲外 |
