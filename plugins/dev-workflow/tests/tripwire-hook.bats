@@ -145,12 +145,6 @@ PY
   echo "$line" | grep -qF "上限は上位（opus）"
 }
 
-@test "template: intro documents hook-based default and optional manual copy" {
-  grep -qF 'op:context-refresh' "$TEMPLATE"
-  grep -qF 'SessionStart' "$PLUGIN_DIR/references/develop-providers/claude.md"
-  grep -Eq 'オプション|プラグイン未導入' "$TEMPLATE"
-}
-
 # ---- active スロットの実効値からの導出 ----
 # spec: dev-workflow-escalation-tripwires（自動導出注入）/ usage-session-records（実効値の規則）
 

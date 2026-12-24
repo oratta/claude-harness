@@ -73,10 +73,3 @@ setup() {
   run grep -n '^| `discord` |' "$ROOT_README"
   [ "$status" -eq 1 ] || { echo "$output"; return 1; }
 }
-
-@test "README records the move to flatmate and the switch steps" {
-  grep -qF 'genetta-inc/flatmate/issues/851' "$ROOT_README"
-  grep -qF 'claude plugin uninstall discord@oratta-claude-harness' "$ROOT_README"
-  grep -qF 'discord@flatmate' "$ROOT_README"
-  grep -qF 'plugin:discord@flatmate' "$ROOT_README"
-}

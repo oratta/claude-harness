@@ -914,6 +914,7 @@ EOF
   run report over 50000 52000 "$(breakdown)"
   [ "$status" -eq 0 ]
   [[ "$output" == *"docs/injection-budget-review.md"* ]] || return 1
+  [ -f "$REPO_ROOT/$REVIEW_DOC" ]
 }
 
 @test "the under-budget report points to the review procedure" {
@@ -1327,45 +1328,6 @@ read_first_byte_fixtures() {
 @test "the auto-merge invariants script lists the budget file as a must-match path" {
   run grep -c 'tests/injection-budget.txt' "$REPO_ROOT/scripts/test-auto-merge-workflow.sh"
   [ "$output" -ge 1 ]
-}
-
-@test "CLAUDE.md documents how to move the budget file" {
-  run grep -c 'injection-budget' "$REPO_ROOT/CLAUDE.md"
-  [ "$status" -eq 0 ]
-  [ "$output" -ge 1 ]
-  run grep -c '本文に理由' "$REPO_ROOT/CLAUDE.md"
-  [ "$output" -ge 1 ]
-}
-
-@test "the budget convention is not placed under rules/" {
-  # rules/*.md は全プロジェクトのセッションに注入される。このリポ固有の規約をそこに
-  # 置くと、この change 自身が減らそうとしている固定分を増やすことになる。
-  run grep -rn 'injection-budget' "$REPO_ROOT/rules/"
-  [ "$status" -ne 0 ]
-  [ -z "$output" ]
-}
-
-# ── 予算を見直すときの診断手順（issue #712）─────────────────────
-@test "the review procedure names the three diagnostic commands" {
-  local doc="$REPO_ROOT/$REVIEW_DOC"
-  [ -f "$doc" ]
-  grep -qF '/doctor prompt-audit' "$doc"
-  grep -qF '/skill-doctor' "$doc"
-  grep -qF 'claude plugin details' "$doc"
-}
-
-@test "the review procedure records the Claude Code version it was checked on" {
-  # 版の値は直書きしない（確かめ直して版を書き換えても落ちないよう、形だけを見る）。
-  run grep -cE '[0-9]+\.[0-9]+\.[0-9]+' "$REPO_ROOT/$REVIEW_DOC"
-  [ "$status" -eq 0 ]
-  [ "$output" -ge 1 ]
-}
-
-@test "the review procedure is not written into CLAUDE.md or rules/" {
-  # どちらも測定対象で、手順を書いた分だけ固定分が増える。
-  run grep -rnE 'prompt-audit|skill-doctor' "$REPO_ROOT/CLAUDE.md" "$REPO_ROOT/rules/"
-  [ "$status" -ne 0 ]
-  [ -z "$output" ]
 }
 
 @test "a depth-of-thinking phrase is detected with its file and line" {

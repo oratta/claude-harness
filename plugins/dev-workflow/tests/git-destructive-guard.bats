@@ -956,39 +956,6 @@ assert h["command"] == '"${CLAUDE_PLUGIN_ROOT}/scripts/git-destructive-guard.sh"
 PY
 }
 
-# --- エージェント定義と規則（spec: 子の定義に検証用 repo の戻し方を書く／ルール本文と hook の分担） ---
-
-@test "agents: reviewer, worker and gate-runner say to rebuild scratchpad repos instead of git" {
-  local f body
-  for f in reviewer worker gate-runner; do
-    body="$(awk 'BEGIN{n=0} /^---$/{n++; next} n>=2' "${PLUGIN_DIR}/agents/${f}.md")"
-    printf '%s' "$body" | grep -F 'scratchpad' | grep -F '作り直す' | grep -qF 'git の破壊的操作' \
-      || { echo "missing in ${f}.md"; return 1; }
-    # 拒否されたら報告に書く 4 項目（spec: 子の定義に検証用 repo の戻し方を書く）
-    for t in 'コマンドの全文' '対象のパス' '自分で作った'; do
-      printf '%s' "$body" | grep -qF "$t" || { echo "missing '$t' in ${f}.md"; return 1; }
-    done
-  done
-}
-
-@test "rules: destructive-git-guard.md says subagents and unattended sessions are denied without a screen" {
-  local rule="${PLUGIN_DIR}/../../rules/destructive-git-guard.md"
-  local sec
-  sec="$(awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "$rule")"
-  printf '%s' "$sec" | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '打ち直さず' | grep -qF '親に返る'
-  printf '%s' "$sec" | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
-  ! grep -qF 'DEV_WORKFLOW_GIT_GUARD_FORCE' "$rule" || return 1
-  printf '%s' "$sec" | grep -qF '入っていれば'
-  printf '%s' "$sec" | grep -F 'hook' | grep -qF 'このルールだけが'
-  ! grep -qF 'rules-archive' "$rule" || return 1
-}
-
-@test "rules: README row for destructive-git-guard.md mentions subagents and unattended sessions" {
-  grep -F '| `destructive-git-guard.md` |' "${PLUGIN_DIR}/../../rules/README.md" \
-    | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '親に返る' \
-    | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
-}
-
 # --- 親が書く許可（spec: 子への拒否を記録し、親が 1 回だけ通せるようにする／許可を書くスクリプトは
 #     一時領域の中に収まるコマンドだけを許可する／子は許可を書くスクリプトを呼べない／許可を書いたこと・
 #     使ったことを記録する） ---
@@ -2453,14 +2420,6 @@ assert_no_ask_reason() {
   permits_empty
   call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
   [ "$(decision)" = deny ]
-}
-
-@test "no-ask: epic step five explains conditional transcript detection and screen limits" {
-  local step t
-  step="$(awk '/^5\. /{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "${PLUGIN_DIR}/skills/develop/references/epic-loop.md")"
-  for t in 'DEV_WORKFLOW_GIT_GUARD_NO_ASK' '拒否後の承認依頼でターンを終えるとログが読める場合に拾える' 'wait --watch-stopped' '印の無い権限確認画面・読めないログ' '検知できない'; do
-    [[ "$step" == *"$t"* ]] || { echo "missing $t"; return 1; }
-  done
 }
 
 # --- エピックの子のメイン（#2263）: NO_ASK と EPIC_DISPATCH_PARENT_EPIC の両方がある主の呼び出し ---

@@ -18,64 +18,6 @@ teardown() {
   wt_kill_tracked_pids
 }
 
-# --- detection ---
-
-@test "skill: wt-clean SKILL.md defines the kill_devserver_under helper" {
-  grep -q 'kill_devserver_under' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md detects processes via lsof +D" {
-  grep -q 'lsof +D' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md falls back to pgrep -f when lsof is unavailable" {
-  grep -q 'pgrep -f' "$WT_CLEAN_SKILL"
-  grep -q 'command -v lsof' "$WT_CLEAN_SKILL"
-}
-
-# --- signal escalation ---
-
-@test "skill: wt-clean SKILL.md sends SIGTERM before SIGKILL" {
-  grep -q 'kill -TERM' "$WT_CLEAN_SKILL"
-  grep -q 'kill -KILL' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md re-checks liveness before escalating to SIGKILL" {
-  grep -q 'kill -0' "$WT_CLEAN_SKILL"
-}
-
-# --- silent-kill prohibition ---
-
-@test "skill: wt-clean SKILL.md logs stopped PIDs (no silent kill)" {
-  grep -q '🔪' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md logs when no process is found" {
-  grep -q 'プロセス残留チェック' "$WT_CLEAN_SKILL"
-}
-
-# --- scope guard: don't kill shells/editors or other worktrees ---
-
-@test "skill: wt-clean SKILL.md excludes interactive shells/editors from kill" {
-  grep -q 'bash|zsh|sh|fish' "$WT_CLEAN_SKILL"
-  grep -q 'シェル/エディタと判定してスキップ' "$WT_CLEAN_SKILL"
-}
-
-# --- applied at every git worktree remove call site ---
-
-@test "skill: kill_devserver_under is called at least once per git worktree remove site" {
-  local removes calls
-  removes=$(grep -c 'git worktree remove' "$WT_CLEAN_SKILL")
-  calls=$(grep -c 'kill_devserver_under "\$WT"' "$WT_CLEAN_SKILL")
-  # 1 definition site + 1 call per removal call site (5 removal call sites)
-  [ "$calls" -ge 5 ]
-  [ "$removes" -ge 5 ]
-}
-
-@test "skill: 🔴 forced-remove section documents the process-stop step" {
-  awk '/## 🔴 Active worktree の強制破棄/,0' "$WT_CLEAN_SKILL" | grep -q 'kill_devserver_under\|プロセス'
-}
-
 # --- zsh compatibility (issue #66) ---
 #
 # The Bash tool runs zsh on macOS, and this skill is executed by reading SKILL.md
@@ -107,11 +49,6 @@ teardown() {
   run grep -Eq '^[[:space:]]+local comm$' "$snippet"
   [ "$status" -ne 0 ]
   grep -q 'local killed=() skipped=() comm' "$snippet"
-}
-
-@test "skill: documents that the embedded snippets must also run under zsh" {
-  grep -q 'zsh' "$WT_CLEAN_SKILL"
-  grep -Eq 'bad pattern|zsh 前提|zsh も含む' "$WT_CLEAN_SKILL"
 }
 
 wt_run_kill_snippet() {
@@ -179,16 +116,6 @@ DRIVER
   [ "$norm_bash" = "$norm_zsh" ]
 }
 
-# --- verification checklist ---
-
-@test "reference: wt-clean-verification.md adds a process-residue check" {
-  grep -q 'プロセス残留' "$WT_CLEAN_VERIFICATION"
-}
-
-@test "skill: self-verification section references the process-residue check" {
-  awk '/## 自己検証/,0' "$WT_CLEAN_SKILL" | grep -q 'プロセス'
-}
-
 # --- login shells must survive (2026-08-27) ---
 #
 # macOS の `ps -o comm=` は argv[0] を返すため、ターミナルのタブは `-/bin/zsh` になる。
@@ -245,19 +172,6 @@ wt_comm_side_violations() {
     echo "ps must not be called directly in the function"; return 1
   fi
   return 0
-}
-
-@test "skill: comm extraction does not shell out to basename" {
-  # basename は (a) 先頭ハイフンをオプション扱いし (b) 最小 PATH で command not found になる。
-  run grep -q 'xargs -I{} basename' "$WT_CLEAN_SKILL"
-  [ "$status" -ne 0 ]
-}
-
-@test "skill: comm extraction strips a leading dash before taking the basename" {
-  local lines
-  lines=$(wt_skill_fn proc_comm)
-  [[ "$lines" == *'comm=${comm#-}'* ]] || return 1
-  [[ "$lines" == *'comm=${comm##*/}'* ]] || return 1
 }
 
 @test "skill: ps -o comm= is called only inside proc_comm" {

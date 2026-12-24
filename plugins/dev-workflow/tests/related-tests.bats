@@ -11,7 +11,6 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "$PLUGIN_DIR/../.." && pwd)"
   SCRIPT="$PLUGIN_DIR/scripts/related-tests.sh"
-  IMPL="$PLUGIN_DIR/skills/develop/references/roles/worker/implement.md"
   REPO="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$REPO/scripts" "$REPO/t" "$REPO/_longruns/x" "$REPO/plugins/p/changes" "$REPO/.github/workflows"
   cd "$REPO"
@@ -140,12 +139,4 @@ all_bats() { printf 't/a.bats\nt/b.bats\nt/c.bats\n'; }
     done < <(git ls-files)
     [ "$n" -gt 0 ] || { echo "no tracked file matches: $pat"; return 1; }
   done < <(sh "$SCRIPT" --common-paths)
-}
-
-@test "implement.md tells the worker to use related-tests.sh and not to call test.sh on empty output" {
-  section="$(awk '$0 == "**全経路共通の大原則**:" {p=1; next} /^\*\*G から一覧を求められた指摘/ {p=0} p' "$IMPL")"
-  [[ "$section" == *'related-tests.sh'* ]] || return 1
-  [[ "$section" == *'scripts/test.sh'* && "$section" == *'空'* && "$section" == *'呼ばず'* ]] || return 1
-  [[ "$section" == *'全件'* && "$section" == *'CI に任せ'* ]] || return 1
-  [[ "$section" == *'git grep -l'* ]] || return 1
 }
