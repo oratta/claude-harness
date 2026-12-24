@@ -26,7 +26,7 @@ short3() {
   grep -E '^3\. ' "$SHORT"
 }
 
-# 正本を参照する各所（spec の要件「主に問いを返す各所は正本を参照し、固有の事柄だけを残す」の一覧）
+# 正本を参照する各所。下の `referrers:` のテストが見るファイルの一覧で、ここに無いファイルは見ない
 referrers() {
   printf '%s\n' \
     plugins/dev-workflow/skills/develop/SKILL.md \
