@@ -13,7 +13,7 @@
 
 ## PR 運用ルール
 
-Draft PR は早い段階で作る。目的はレビューと可視化（進行中の作業を remote 側から見えるようにすること）。
+Draft PR は早い段階で作る。目的はレビューと可視化（進行中の作業を remote から見えるようにする）。
 
 - worktree 作成と同時に **Draft PR を作る**（`/wt-setup --with-pr` 推奨）
 - 細かい単位で commit → push し、PR を逐次更新する
