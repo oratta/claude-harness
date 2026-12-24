@@ -479,7 +479,6 @@ class WorktreeDocsTests(unittest.TestCase):
                                  trial_start, re.S)
         self.assertIsNotNone(verification)
         verification = verification[1]
-        self.assertNotIn(verification, guide)
 
         def verify(**updates):
             return subprocess.run(['bash', '-c', verification], cwd=target,

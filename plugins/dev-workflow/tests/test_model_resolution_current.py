@@ -224,4 +224,5 @@ class ModelTiersDocument(unittest.TestCase):
         self.assertEqual(rows['haiku'], claude['最安'])
         self.assertEqual(rows['sonnet'], claude['中位'])
         self.assertEqual(rows['fable'], claude['最上位'])
-        self.assertIn(f"重めの実装・レビューを中位ティアで回すときは `'{claude['上位']}'` を渡す", text)
+        # 文言テストではない: まわりの文は固定せず、対応表の値が書かれているかだけを見る
+        self.assertIn(f"`'{claude['上位']}'`", text)
