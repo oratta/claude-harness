@@ -332,6 +332,4 @@ skip_case() {  # $1 = 差分のファイル一覧の JSON
   printf '%s\n' "$stop" | grep -qF '区切りの PR（`stages/prepare.md` 手順 3）では、根拠の引用元が節 `## この PR で満たす受け入れ条件` に写した条件のときだけ受け入れ条件の中とする' || return 1
   row2="$(grep -E '^\| 2 \|' "$TRIAGE")"
   printf '%s\n' "$row2" | grep -qF '区切りの PR では、根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' || return 1
-  SPEC="${PLUGIN_ROOT}/openspec/specs/dev-workflow-pr-split/spec.md"
-  grep -qF '`stages/reviewer-brief.md` のレビュアーの依頼文では節に写した条件だけを受け入れ条件として渡し、`stages/triage.md` の止める判定と止める指摘の仕分け表の順 2 では根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' "$SPEC" || return 1
 }

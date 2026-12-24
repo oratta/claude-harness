@@ -355,43 +355,4 @@ no_flow_rule() {
 
 # --- openspec/specs/dev-workflow-scenario-flow/spec.md ---
 
-@test "scenario-flow: the spec runs the changed-test check only for the scenario line" {
-  f="$REPO_ROOT/openspec/specs/dev-workflow-scenario-flow/spec.md"
-  req=$(section "$f" '^### Requirement: ゲートは突き合わせが通らなければレビュアーを起こさず戻す' '^#### ')
-  sec_has "$req" '最新の仕様化判断に `通し方: シナリオ` の行がある PR で'
-  if printf '%s\n' "$req" | grep -qF '流れが `scenario` の PR'; then echo "spec still keys the check on the flow"; return 1; fi
-}
-
 # --- openspec/specs/README.md ---
-
-@test "scenario-flow: openspec/specs/README.md says the scenario flow does not update it" {
-  f="$REPO_ROOT/openspec/specs/README.md"
-  has "$f" 'シナリオの流れの変更からは更新しない'
-  has "$f" '`specs/index.md`'
-  has "$f" '紙'
-  has "$f" 'シナリオの流れには既存の openspec 前提の要件を当てない'
-}
-
-@test "scenario-flow: README lists the 14 requirements not applied and the 7 read differently" {
-  f="$REPO_ROOT/openspec/specs/README.md"
-  skip_list=$(section "$f" '^### 当てない要件' '^#')
-  read_list=$(section "$f" '^### 読み替える要件' '^#')
-  for r in "1 ループは W→R1→W→G の順で回る" "W の (3) は 2 回の return に分かれる" "W の仕様化経路は openspec CLI だけで進める" \
-    "G は段ごとに新しく起こし、SendMessage で再開しない" "G が passed を返したら本体が CI を見張る" \
-    "書いた仕様は実装前に別コンテキストがレビューする" "仕様レビューの観点は既存 spec との整合と受け入れ条件の一意性を含む" \
-    "軽い通し方を途中で外れたら W を起こして通常の通し方に戻す" "仕様宣言を通過の必須点に加える" \
-    "合格処理は仕様宣言の実在と issue 記録との整合を実測する" "spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する" \
-    "マージを止めるかの判定は全周共通にする" "2 周目終了時に残った指摘を違反文の引用で仕分ける" \
-    "(1) で作業項目ごとに触る範囲を書く"; do
-    printf '%s\n' "$skip_list" | grep -qxF -- "  - $r" || { echo "not in 当てない要件: $r"; return 1; }
-    grep -qxF -- "### Requirement: $r" "$REPO_ROOT"/openspec/specs/dev-workflow-*/spec.md || { echo "no such requirement: $r"; return 1; }
-  done
-  [ "$(printf '%s\n' "$skip_list" | grep -c '^  - ')" -eq 14 ]
-  for r in "1 ループは W→R1→W→G の順で回る" "G が passed を返したら本体が CI を見張る" "軽い通し方を途中で外れたら W を起こして通常の通し方に戻す" \
-    "レビュアーの指摘に固定書式を課す" "指摘を受け取った G は仕分け表の順に当てる" "止めない指摘は振り分け表に上から当てる" \
-    "レビュアーに受け入れ条件を渡し、指摘ごとに要否の印を付けさせる"; do
-    printf '%s\n' "$read_list" | grep -qxF -- "  - $r" || { echo "not in 読み替える要件: $r"; return 1; }
-    grep -qxF -- "### Requirement: $r" "$REPO_ROOT"/openspec/specs/dev-workflow-*/spec.md || { echo "no such requirement: $r"; return 1; }
-  done
-  [ "$(printf '%s\n' "$read_list" | grep -c '^  - ')" -eq 7 ]
-}

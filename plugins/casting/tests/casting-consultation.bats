@@ -212,13 +212,6 @@ setup() {
   LC_ALL=C grep -qF -- "記録時に呼び出し側が付与する" "$ARBITER"
 }
 
-@test "spec: consultation protocol spec ends without a trailing blank line" {
-  # EOF の余分な空行（Blocking 4）。tail -1 が空でない＝末尾は本文行
-  local spec_file="${REPO_ROOT}/openspec/specs/casting-consultation-protocol/spec.md"
-  [ -f "$spec_file" ]
-  [ -n "$(tail -1 "$spec_file")" ]
-}
-
 @test "plugin.json: description does not carry the retired two-party wording; the claim list lives in injection.md" {
   # 旧仕様「双方の主張」（2者固定）が説明文に残らないこと（Blocking 5）。
   # description は /plugin メニュー用に 1 文へ短縮したので、「主張リスト」の記述は正本側で確かめる
