@@ -62,7 +62,7 @@ diagnose() {
     cat "$s.part" >>"$s"
   done
   (cd / && MAIN_REPO="$REPO" MAIN_BRANCH=main BRANCH_NAME=feat WT="$WT" "$1" -c '
-    lsof() { :; }
+    lsof() { [ -z "${LSOF_PID:-}" ] || printf "COMMAND PID\nx %s\n" "$LSOF_PID"; }
     . "$1"
     echo "merged=[$SQUASHED] reason=[$NOT_MERGED_REASON] signal=[$ACTIVE_SIGNAL] dirty=[$EFFECTIVE_DIRTY] harmless=[$HARMLESS_DIRTY]"' _ "$s")
 }
@@ -118,6 +118,20 @@ squash_into_main() {
   assert_diagnosis '*signal=\[*agent session*\] dirty=\[\] harmless=\[dirty=lockfile*'
   echo x >"$WT/app.ts"
   assert_diagnosis '*dirty=\[*app.ts*\] harmless=\[\]*'
+}
+
+@test "diagnosis: a running process alone, or a recent session log alone, is a signal on a merged worktree" {
+  local log
+  squash_into_main
+  sleep 60 3>&- &
+  export LSOF_PID=$!
+  assert_diagnosis "*merged=\[squash*signal=\[稼働中プロセス: $LSOF_PID(sleep)\] dirty=\[\]*" || { kill "$LSOF_PID"; return 1; }
+  kill "$LSOF_PID"
+  unset LSOF_PID
+  log="$HOME/.claude/projects/$(cd "$WT" && pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"
+  mkdir -p "$log"
+  echo '{}' >"$log/ab12.jsonl"
+  assert_diagnosis '*merged=\[squash*signal=\[直近セッションログ: *ab12.jsonl*\] dirty=\[\]*'
 }
 
 @test "lock: an unreadable lock state is a signal and stops the unlock; an unlock happens only for a locked worktree" {
