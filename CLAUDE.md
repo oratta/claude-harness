@@ -9,7 +9,7 @@
 
 - 開発用 clone は marketplace dir の外に置く。場所は PC ごとに違うのでパスを文書やスクリプトに固定で書かず、環境変数 **`CLAUDE_HARNESS_DEV_DIR`**（`~/.claude/settings.json` の `env`）で解決する。worktree はその clone から生やす
 - marketplace dir では **feature ブランチを checkout しない・編集しない**。常に main のまま自動更新に任せる（feature ブランチにすると自動更新や `scripts/sync.sh` の pull がそのブランチ上で走り、実行時に読まれる `~/.claude/plugins/cache/` にマージ前の内容が入る）
-- 他のプロジェクトで作業中に harness を直したくなったときの手順、マージ前の `claude --plugin-dir` での動作確認、マージ後の反映、変更の記録（`plugins/<name>/changes/`）、状態が壊れたときの復旧は `docs/worktree-recovery.md` を参照
+- 他のプロジェクトで作業中に harness を直したくなったときの手順、マージ前の `claude --plugin-dir` での動作確認、マージ後の反映、変更の記録（`plugins/<name>/changes/`）、状態が壊れたときの復旧、旧運用からの移行は `docs/worktree-recovery.md` を参照
 
 ## PR 運用ルール
 
@@ -21,8 +21,6 @@ Draft PR は早い段階で作る。目的は作業のバックアップでは�
 - main への直接 push は禁止（明示承認が必要）
 - PR はマージ前ならクローズしても取り戻せる。Draft 状態は破壊的でない
 
-旧運用（marketplace dir 配下で checkout し worktree を生やす形）からの移行と、marketplace dir に残った worktree の扱いは `docs/worktree-recovery.md` を参照。
-
 ## LLM ログ保存先
 
 **LLM 会話ログはこのリポジトリの配下に置かない**（`./LLM/` を含む。marketplace dir 側・開発用 clone 側とも）。marketplace dir は自動更新で再 clone されると untracked ファイルごと消えるし、開発用 clone でもログは tracked の対象ではない。
@@ -30,7 +28,17 @@ Draft PR は早い段階で作る。目的は作業のバックアップでは�
 - 保存先は環境変数 **`LLM_LOG_DIR`** を参照する。未設定なら **ユーザーに保存先を確認する**（デフォルトパスを勝手に決めて書き込まない。個人のディレクトリ構成を git に残さないため）
 - 日報・週報など LLM ログを扱う skill を呼び出すときも、この優先順位でパスを解決する
 
-CI を将来追加する場合の設計指針（Draft PR では skip するパターン）は `docs/ci-design.md` を参照。
+CI の設計指針は `docs/ci-design.md` を参照。
+
+## AI への指示文の直し方
+
+指示文（`rules/`・`CLAUDE.md`・スキル・手順書）は、強調語（必ず・絶対・MUST）を足さず、次の 3 段で直す。強調しても破られたときに止まらないため。
+
+1. 破られると困り、機械で判定できるものは、hook か CI で止めて文の強調を外す
+2. 判断が要るものは、いつ・なぜの文にする
+3. 無くても困らないものは消す
+
+openspec の変更フォルダ（`openspec/changes/`）と archive は作らず、決まりは `specs/` の紙とテストに残す（足した PR は CI が落とす）。
 
 ## 常時注入の予算
 
@@ -39,5 +47,3 @@ CI を将来追加する場合の設計指針（Draft PR では skip するパ�
 ## 適用範囲
 
 この開発場所と PR 運用のルールは **「Claude Code プラグインの配布元リポジトリ（install 先が自動更新される）」** だから必要なもので、一般の作業 repo には適用しない。
-
-関連: `~/.claude/rules/git-commit-policy.md`（細かい commit 推奨、main 直 push 禁止）、`~/.claude/rules/plugin-editing.md`（プラグインをどこで編集するか）。

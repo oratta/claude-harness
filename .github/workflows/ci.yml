@@ -13,6 +13,7 @@
 #
 # ジョブの構成（issue #990）:
 #   lint（チェック名 shellcheck）   scripts/lint.sh と auto-merge workflow の不変条件の検査
+#                                   PR では openspec/changes/ へのファイルの追加も落とす
 #   test（matrix で 4 つに分ける）  bats の全スイートを 4 組に分け、1 組ずつ別のジョブで回す
 #                                   （scripts/test.sh の TEST_SHARD=k/N）。1 本で回すと
 #                                   10 分前後かかるので、同時に走らせて PR の待ちを縮める
@@ -75,7 +76,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # actions/checkout は GitHub 公式 action なので SHA 固定の対象外（方針は上記コメント参照）
+      # PR では取り込み先と合わせたマージコミットが取れる。下の openspec/changes の検査が
+      # 1 つ目の親（取り込み先の先頭）と比べるので、親まで取る
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       # ubuntu-latest には shellcheck がプリインストールされている
       - name: shellcheck (scripts/lint.sh)
         run: scripts/lint.sh
@@ -85,6 +90,10 @@ jobs:
       # （落ちたときは必須チェック shellcheck が失敗になる。ステップ名で見分ける）。
       - name: auto-merge workflow invariants
         run: scripts/test-auto-merge-workflow.sh
+      # 廃止した変更フォルダと archive（openspec/changes/）に、PR が新しいファイルを足したら落とす
+      - name: no new files under openspec/changes
+        if: github.event_name == 'pull_request'
+        run: scripts/openspec-changes-guard.sh HEAD^1 HEAD
 
   test:
     # bats suites とは別の名前にする（bats suites は下の test-result ジョブが名乗る必須チェック名）
