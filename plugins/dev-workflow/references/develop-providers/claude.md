@@ -27,7 +27,7 @@ account 名から CODEX_HOME への対応は `--account-home NAME=PATH` の繰�
 
 この入口は人間が手動で使うためのもので、burn 窓や cron/tick を要求しない。利用上限以外の失敗（Codex worker の認証失敗・権限拒否・`turn_failed`・`quota_unknown` など）は、そのまま停止理由とし、別 provider/account へ代行しない。同じ thread を別 account で続けない。
 
-利用上限で止まった役（codex-worker の `error_kind` が `quota_headroom_insufficient`・`quota_exhausted`・`quota_exhausted_during_run` のどれか、または Claude の役が利用上限のエラーで止まった）は、自動選択のときだけ枠の戻りを待たずに起こし直す。同じ phase と格の入力に `--stopped <provider>:<止まった account>`（繰り返し可。Claude は `claude:current` でもよい）と `--stop-reason <理由>`（codex-worker の `error_kind`、Claude なら `claude_usage_limit`）を足して `request` を呼び直し、返った回し先で同じ工程を新しく起こす。`request` は止まった account を除き、動かす直前の確認（Codex は codex-worker と同じ判定で、余白はその `request` の `--quota-margin-pct`、無指定なら 5。Claude は週次と 5 時間枠のどちらも 100 未満）を通る account を、止まった役と同じ provider から先に、margin の大きい順に選び、止まった phase の実行先（provider と account）だけを差し替えて model を格の表から引き直す（selection は `selection_mode: limit-stop`・`reason: limit-stop:<理由>`・`stopped`・`switched_to`。`configuration` は止まる前の構成）。候補が無ければ blocked・exit 2 で、停止理由として報告する。明示 profile・旧形式では `--stopped` を拒否するので回さない。次の phase には `--stopped` を引き継がず、今の表で選び直す。実行中に止まった役は前の return が無いので、止まった thread を再開せず、起動指示に「前の担い手が利用上限で途中で止まった。git status / git diff と記録先から再出発する」と書く。
+利用上限で止まった役（codex-worker の `error_kind` が `quota_headroom_insufficient`・`quota_exhausted`・`quota_exhausted_during_run` のどれか、または Claude の役が利用上限のエラーで止まった）は、自動選択のときだけ枠の戻りを待たずに起こし直す。同じ phase と格の入力に `--stopped <provider>:<止まった account>`（繰り返し可。Claude は `claude:current` でもよい）と `--stop-reason <理由>`（codex-worker の `error_kind`、Claude なら `claude_usage_limit`）を足して `request` を呼び直し、返った回し先で同じ工程を新しく起こす。`request` は止まった account を除き、動かす直前の確認（Codex は codex-worker と同じ判定で、余白はその `request` の `--quota-margin-pct`、無指定なら 5。Claude は週次と 5 時間枠のどちらも 100 未満）を通る account を、止まった役と同じ provider から先に、margin の大きい順に選び、止まった phase の実行先（provider と account）だけを差し替えて model を格の表から引き直す（selection は `selection_mode: limit-stop`・`reason: limit-stop:<理由>`・`stopped`・`switched_to`。`configuration` は止まる前の構成）。候補が無ければ blocked・exit 2 で、停止理由として報告する。明示 profile・旧形式では `--stopped` を拒否するので回さない。回し先で動いている役を同じ phase で再開・差し戻すときは、[op:role-resume](#op-role-resume) の `request` にも同じ `--stopped` と `--stop-reason` を付ける（付けないと止まる前の実行先と model が返る）。次の phase には `--stopped` を引き継がず、今の表で選び直す。例外の点検（Claude の経路で起こす V と判定役）に `--stopped` を付けると exit 2 で拒否するので回さない。実行中に止まった役は前の return が無いので、止まった thread を再開せず、起動指示に「前の担い手が利用上限で途中で止まった。git status / git diff と記録先から再出発する」と書く。
 
 develop 開始時の profile の指定（`--profile NAME`・`--profile-file PATH`・旧形式の account/model・無指定のどれか）は、develop の終わりまで同じ値で `request` に渡し、工程の途中で変えない。無指定のときに phase ごとに構成を選び直す上の規則は変わらない（無指定から明示へ、明示から別の明示へ変えることを禁じる）。変える必要があるときは主に承認を求め、記録先に `profile 変更: <変更前の指定> → <変更後の指定>` の行と主の承認の発言を引いたコメントを残してから変える。この規則を `request` が機械的に拒否する仕組みは #615 の範囲で、ここでは文の規則だけを置く。
 
@@ -87,7 +87,7 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 <a id="op-role-resume"></a>
 ## op:role-resume
 
-同じ phase/格入力/実行先で request を再実行する。tier/model だけを比較し、同一 model かつ tier 低下なしの W は名前付き SendMessage で再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従う。model 相違・tier 低下・役境界・独立レビュー・G は前任完了/停止確認後、返った model で fresh Agent を起こす。
+同じ phase/格入力/実行先で request を再実行する（利用上限で回し先に移した役は、同じ `--stopped` と `--stop-reason` も付ける）。tier/model だけを比較し、同一 model かつ tier 低下なしの W は名前付き SendMessage で再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従う。model 相違・tier 低下・役境界・独立レビュー・G は前任完了/停止確認後、返った model で fresh Agent を起こす。
 
 <a id="op-owner-ask"></a>
 ## op:owner-ask

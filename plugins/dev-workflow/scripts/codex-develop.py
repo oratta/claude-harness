@@ -996,25 +996,6 @@ def build_request(args):
                 and switches_to_decider(args.phase, args.pre_class))
     # The gate runs on the selected configuration's implement entry like any other phase (#2123).
     execution = resolve_execution(state, 'decider' if switched else role)
-    if args.stopped:
-        # Only the stopped phase's executor and account change; the configuration stays the
-        # evidence for later phases, which select again without --stopped.
-        stopped = list(args.stopped)
-        target = limit_stop_target(
-            set(stopped), execution['executor'], inputs, mapping,
-            margin=DEFAULT_QUOTA_MARGIN if args.quota_margin_pct is None else args.quota_margin_pct,
-            claude_available=claude_available)
-        selection = {'selection_mode': 'limit-stop', 'configuration': selected,
-                     'reason': 'limit-stop:' + args.stop_reason, 'stopped': stopped,
-                     'switched_to': target}
-        if target is None:
-            return {'status': 'blocked', 'launchable': False, 'phase': args.phase,
-                    'request_kind': args.request_kind, 'role': execution['role'],
-                    'error': 'limit-stop: no account passes the pre-launch check',
-                    'selection': selection}
-        provider, _, account = target.partition(':')
-        execution = dict(execution, executor=provider,
-                         account='current' if provider == 'claude' else account)
     # Decide before constructing a prompt or writing an executable request. An all-Codex
     # configuration (including the legacy pair) cannot silently launch a Claude exception.
     exception = args.request_kind in EXCEPTION_KINDS
@@ -1031,6 +1012,30 @@ def build_request(args):
     codex_judge = args.request_kind in JUDGE_KINDS and not uses_claude
     if codex_visual_check or codex_judge:
         exception = False
+    if args.stopped and exception:
+        # The exception route always runs the current Claude, so a --stopped request would
+        # report a switched_to account and still launch the stopped Claude again (#2098).
+        raise RuntimeError('stopped cannot move an exception check')
+    if args.stopped:
+        # Only the stopped phase's executor and account change; the configuration stays the
+        # evidence for later phases, which select again without --stopped.
+        stopped = list(args.stopped)
+        target = limit_stop_target(
+            set(stopped), execution['executor'], inputs, mapping,
+            margin=DEFAULT_QUOTA_MARGIN if args.quota_margin_pct is None else args.quota_margin_pct,
+            claude_available=claude_available)
+        # Keep both margins and fetched_at: every dispatch record carries them.
+        selection = {**selection, 'selection_mode': 'limit-stop', 'configuration': selected,
+                     'reason': 'limit-stop:' + args.stop_reason, 'stopped': stopped,
+                     'switched_to': target}
+        if target is None:
+            return {'status': 'blocked', 'launchable': False, 'phase': args.phase,
+                    'request_kind': args.request_kind, 'role': execution['role'],
+                    'error': 'limit-stop: no account passes the pre-launch check',
+                    'selection': selection}
+        provider, _, account = target.partition(':')
+        execution = dict(execution, executor=provider,
+                         account='current' if provider == 'claude' else account)
     error = None
     if (exception or execution['executor'] == 'claude') and not claude_available:
         error = args.request_kind + ': claude CLI is unavailable on PATH'

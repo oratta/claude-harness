@@ -15,7 +15,7 @@ develop の (3a) の return が `画面確認: 要る — <開く URL か起動�
 
 - `status: agent-required`（Claude を使う構成）: V を [op:role-start](develop-operations.md#op-role-start)（担当種別 `general-purpose`）・返却 model、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。`isolation` は付けない。V の return の 1 行目を読む
 - `status: request-written`（Claude を使わない構成）: 他の Codex role と同じく `codex-worker.py run --request <依頼ファイル>` を前景で起動し、結果 JSON の `text` の 1 行目を V の return の 1 行目として読む。worker が exit 2・`error_kind` 付きで終わったら実行不能とし、理由に `error_kind` を書く。exit 0 でも `text` の 1 行目が `画面確認結果: (合格|不合格|実行不能)` に当たらなければ実行不能とし、合格にしない
-- 上限で止まった V を `--stopped` で回し直したときも、返った status に従ってどちらかで起こす
+- 上限で止まった V は、Claude を使わない構成なら `--stopped` で回し直し、返った status に従ってどちらかで起こす。Claude を使う構成の V は `--stopped` を exit 2 で拒否するので回し直せない。止まったのが Claude なら実行不能にし、Codex なら `--stopped` を外して request し直す
 
 V の合格は観測を (3b) の W に渡す。実行不能は起動不可と同じく理由を (3b) の W に渡し、画面証拠を作らず動作確認の保留へ進む。不合格なら (3a) に戻し、同じ画面確認の 2 回目の不合格は本体が失敗ループと数える。V は再開せず、再確認は新しい V を起こす。
 
@@ -26,7 +26,7 @@ V の合格は観測を (3b) の W に渡す。実行不能は起動不可と同
 - `status: agent-required`（Claude を使う構成。decider の entry が Codex の `claude-write-codex-review` も含む）: 今までどおり [op:role-start](develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`）・返却 model で起こし、return を読む
 - `status: request-written`（Claude を使わない構成。旧形式の account・model を含む）: `codex-worker.py run --request <依頼ファイル>` を前景で起動し、結果 JSON の `text` を判定役の return として読む。依頼は role `decider`（読み取り専用）で、prompt は正本の文書を付けず、REQUEST だけから判定して 1 行目を 3 形のどれかにするよう求める。worker が exit 2・`error_kind` 付きで終わったとき、または `text` の 1 行目が `引き継ぎ判定: (同じ|変わった|判断できない)`／`判定: (論点なし|論点あり|判断できない)` のどれにも当たらないときは、依頼し直さず `判断できない` として、`理由:`／`根拠:` に `error_kind` か「1 行目が書式に当たらない」を書いて投稿する
 - 記録は Claude の判定役と同じく 3-c／6-0 の書式で PR に代理投稿する。1 行目と `前 HEAD:`・`新しい HEAD:`・`根拠ファイル:`・`対象 HEAD:`・`宣言:` の行と記録の選び方は変わらず、担い手の欄だけ `判定役: dev-workflow:decider 相当（Codex decider・read-only） / <model> / 代理投稿 本体`、`確認者: dev-workflow:decider 相当（Codex decider・<request_id>）` と書く（model・request_id は request の返す値）
-- 上限で止まった判定役は、自動選択で `codex-standard` が選ばれたときだけ `--stopped`・`--stop-reason` で request し直し、返った status に従ってどちらかで起こす（Claude に回れば `dev-workflow:decider`・`opus`）。明示の profile と旧形式は回し直さない。回し直し先が無ければ起動不可として下の「判定役の非起動」に倒す
+- 上限で止まった判定役は、自動選択で `codex-standard` が選ばれたときだけ `--stopped`・`--stop-reason` で request し直し、返った status に従ってどちらかで起こす（Claude に回れば `dev-workflow:decider`・`opus`）。Claude を使う構成の判定役への `--stopped` は exit 2 で拒否する。明示の profile と旧形式は回し直さない。回し直し先が無ければ起動不可として下の「判定役の非起動」に倒す
 
 守備範囲（Codex の判定役の結果の振り分け）: 入力の出どころは `codex-worker.py run` の結果 JSON（exit・`error_kind`・`text`）と、それを起こした request の返す値（model・request_id）。拾いたい誤りは、worker の失敗や書式外の返答を `同じ`・`論点なし` と取り違えて主の許容を飛ばすこと。1 行目が書式どおりで理由が的外れな返答、Codex が差分を読み違えて `同じ`・`論点なし` と返した返答、読み取り専用でも cwd は読めるため REQUEST の外を読んで出した返答は止めない（Claude の判定役でも同じく通している。守備範囲は `carryover-judge.md` の「守備範囲」の項のまま）。穴が見つかるたびに塞ぎ切ることを完了条件にしない。
 
