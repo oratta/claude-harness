@@ -1944,7 +1944,12 @@ class LimitStop(RequestFixture, unittest.TestCase):
         self.assertEqual(result['selection'], {
             'selection_mode': 'limit-stop', 'configuration': 'claude-write-codex-review',
             'reason': 'limit-stop:quota_headroom_insufficient', 'stopped': ['codex:a'],
-            'switched_to': 'claude:default'})
+            'switched_to': 'claude:default',
+            'claude': first['selection']['claude'], 'codex': first['selection']['codex']})
+        for provider in ('claude', 'codex'):
+            self.assertLessEqual({'margin', 'fetched_at'}, set(result['selection'][provider]))
+            self.assertIsNotNone(result['selection'][provider]['margin'])
+            self.assertIsNotNone(result['selection'][provider]['fetched_at'])
         self.assertEqual(result['model'], m.tier_model('claude', result['tier'])['model'])
         self.assertFalse(self.out.exists())
 
@@ -1991,6 +1996,36 @@ class LimitStop(RequestFixture, unittest.TestCase):
                 self.assertEqual((result['status'], result['executor'], result['account']),
                                  ('request-written', 'codex', 'a'))
                 self.assertEqual(result['selection']['switched_to'], 'codex:a')
+
+    def test_an_exception_check_on_the_claude_route_refuses_stopped(self):
+        # #2098: the route always launches the current Claude, so moving it would only lie.
+        usages = {'a': self.codex_usage(30, elapsed=60)}
+        for kind, phase in (('visual-check', 'implement'), ('carryover-judge', 'decider'),
+                            ('no-point-check', 'decider')):
+            for stopped, reason in (('claude:current', 'claude_usage_limit'),
+                                    ('codex:a', 'quota_exhausted')):
+                with self.subTest(kind=kind, stopped=stopped):
+                    with self.assertRaisesRegex(RuntimeError,
+                                                'stopped cannot move an exception check'):
+                        self.request(usages, '--request-kind', kind, '--stopped', stopped,
+                                     '--stop-reason', reason, phase=phase)
+                    self.assertFalse(self.out.exists())
+
+    def test_the_cli_exits_2_when_stopped_names_an_exception_check(self):
+        # Codex off keeps the real process away from any app-server: claude-default is chosen.
+        (self.root / 'accounts.json').write_text(json.dumps({'codex': {'enabled': False}}))
+        run = subprocess.run(
+            [sys.executable, str(SCRIPT), 'request', '--phase', 'implement',
+             '--request-kind', 'visual-check', '--input', str(self.input), '--cwd', str(self.cwd),
+             '--account-home', 'a=' + str(self.home), '--out', str(self.out),
+             '--stopped', 'claude:current', '--stop-reason', 'claude_usage_limit'],
+            capture_output=True, text=True,
+            env={**os.environ, 'HOME': str(self.root), 'PYTHONDONTWRITEBYTECODE': '1',
+                 'USAGE_SNAPSHOT': str(self.claude_snapshot())})
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertEqual(json.loads(run.stdout),
+                         {'status': 'blocked', 'error': 'stopped cannot move an exception check'})
+        self.assertFalse(self.out.exists())
 
     def test_a_stopped_codex_screen_checker_moves_to_claude_at_its_own_tier(self):
         # #2122: the automatic codex-standard runs the visual check on Codex; when that stops at

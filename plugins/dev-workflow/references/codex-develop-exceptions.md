@@ -15,7 +15,7 @@ develop の (3a) の return が `画面確認: 要る — <開く URL か起動�
 
 - `status: agent-required`（Claude を使う構成）: V を [op:role-start](develop-operations.md#op-role-start)（担当種別 `general-purpose`）・返却 model、名前 `V-<記録先番号>-<n>`、description `V: screen check for #N` で起こす。`isolation` は付けない。V の return の 1 行目を読む
 - `status: request-written`（Claude を使わない構成）: 他の Codex role と同じく `codex-worker.py run --request <依頼ファイル>` を前景で起動し、結果 JSON の `text` の 1 行目を V の return の 1 行目として読む。worker が exit 2・`error_kind` 付きで終わったら実行不能とし、理由に `error_kind` を書く。exit 0 でも `text` の 1 行目が `画面確認結果: (合格|不合格|実行不能)` に当たらなければ実行不能とし、合格にしない
-- 上限で止まった V を `--stopped` で回し直したときも、返った status に従ってどちらかで起こす
+- 上限で止まった V を `--stopped` で回し直したら、返った status で起こす。Claude を使う構成は exit 2 なので実行不能にする
 
 V の合格は観測を (3b) の W に渡す。実行不能は起動不可と同じく理由を (3b) の W に渡し、画面証拠を作らず動作確認の保留へ進む。不合格なら (3a) に戻し、同じ画面確認の 2 回目の不合格は本体が失敗ループと数える。V は再開せず、再確認は新しい V を起こす。
 
