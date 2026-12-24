@@ -157,11 +157,12 @@ class A(unittest.TestCase):
 }
 
 @test "a mark with a reason passes and is listed, and a mark without one fails" {
-  suite tests/new.bats 'grep -q "x" "$DOC"  # 文言テストではない: 表の形を読む' \
+  # 理由にスクリプトの名前があっても、行が一覧から消えない
+  suite tests/new.bats 'grep -q "x" "$DOC"  # 文言テストではない: foo.sh の定数と照合' \
     '# 文言テストではない: 値の一致' 'grep -q "y" "$DOC"'
   save add
   passes
-  [[ "$output" == *'tests/new.bats:7: '*'表の形を読む'* ]] || return 1
+  [[ "$output" == *'tests/new.bats:7: '*'理由: foo.sh の定数と照合'* ]] || return 1
   [[ "$output" == *'tests/new.bats:9: '*'値の一致'* ]] || return 1
   suite tests/new.bats 'grep -q "x" "$DOC"  # 文言テストではない:'
   save empty
@@ -279,6 +280,17 @@ $D $((LIMIT + 5)) 実物の応答の全体を読む"
   put "$L" "$D $((LIMIT + 5))"
   save no-reason
   fails_with "$D" '理由'
+  # 空白を含むパスはタブで区切って書く
+  git rm -q "$D"
+  D='plugins/x/tests/fixtures/my data.json'
+  size "$D" "$((LIMIT + 5))"
+  put "$L" "$(printf '%s\t%s\t%s' "$D" "$((LIMIT + 5))" '実物の 応答を読む')"
+  save spaced
+  passes
+  [[ "$output" == *"$D"*'理由: 実物の 応答を読む'* ]] || return 1
+  put "$L" "$(printf '%s\t%s\t%s' "$D" "$((LIMIT + 4))" '実物の 応答を読む')"
+  save spaced-too-small
+  fails_with "$D" "許す大きさ $((LIMIT + 4))"
 }
 
 @test "commits or a list that cannot be read exit 2 instead of passing" {

@@ -128,6 +128,7 @@ def python_line(row, env, _):
 
 def phrase_lines(path, rows):
     """該当行の番号。変数は setup とファイルの直下の代入を先に集め、テストごとにその続きから追う"""
+    rows = [MARK.sub("", row) for row in rows]  # 理由の文に出てくる .sh などで判定を変えない
     shell = path.endswith(".bats")
     judge, block = (shell_line, SH_BLOCK) if shell else (python_line, PY_BLOCK)
     executed = {n for row in rows if shell and SH_EXECUTES.search(row) for n in SH_NAME.findall(row)}
@@ -210,9 +211,12 @@ def allowed_data(src):
     for number, row in enumerate(src.split("\n"), 1):
         if not row.strip() or row.lstrip().startswith("#"):
             continue
-        fields = row.split(None, 2)
+        fields = [field.strip() for field in row.split("\t", 2)]
         if len(fields) < 2 or not re.fullmatch(r"[0-9]+", fields[1]):
-            raise RuntimeError("%s:%d を読めない（<パス> <許す大きさ（バイト）> <理由> を 1 行に 1 件）: %s" % (LIST, number, row))
+            fields = row.split(None, 2)
+        if len(fields) < 2 or not re.fullmatch(r"[0-9]+", fields[1]):
+            raise RuntimeError("%s:%d を読めない（<パス> <許す大きさ（バイト）> <理由> を 1 行に 1 件。空白を含むパスはタブで区切る）: %s"
+                               % (LIST, number, row))
         allowed[fields[0]] = (int(fields[1]), fields[2].strip() if len(fields) > 2 else "")
     return allowed
 
@@ -261,7 +265,7 @@ def compare(limit, base, head):
               "文を確かめる行ではないのに拾われたなら、行末か直前の行に次の印を書く: # 文言テストではない: <理由>")
     if over:
         print("test-growth-guard: テスト用データが 1 ファイルの大きさの目安（%d バイト）を超えて増えている:" % limit, *over, sep="\n")
-        print("代わりに、判定が読む分だけに縮める。縮められないなら %s に次の行を足す: <パス> <許す大きさ（バイト）> <理由>" % LIST)
+        print("代わりに、判定が読む分だけに縮める。縮められないなら %s に次の行を足す: <パス> <許す大きさ（バイト）> <理由>（空白を含むパスはタブで区切る）" % LIST)
     if failed or over:
         return 1
     print("test-growth-guard: 手順書の文を確かめる行と、目安を超えるテスト用データの追加なし")

@@ -12,7 +12,7 @@
 #   (a) plugins/dev-workflow/CHANGELOG.md（解散記録・新旧パス対応表）
 #   (b) plugins/dev-workflow/skills/develop/references/roles/spec-reviewer.md（由来説明）
 #   (c) plugins/product-handover/CHANGELOG.md（「loops の解散は #205」）
-#   (d) ルートの過去実行アーカイブ _longruns/ に言及する 4 ファイル（scripts/test.sh, scripts/lint.sh,
+#   (d) ルートの過去実行アーカイブ _longruns/ に言及する 5 ファイル（scripts/test.sh, scripts/lint.sh, scripts/test-growth-guard.sh,
 #       plugins/product-handover/tests/plugin-structure.bats, plugins/worktree/tests/helper.bash）。
 #       文字列一致ではなくパス列挙にして、本物の残存参照が同じ行に同居しても素通りしないようにする
 #   (e) この掃除と解散を検査する bats 自身（plugins/dev-workflow/tests/*.bats, tests/marketplace-sync.bats）
@@ -22,7 +22,7 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
   MARKETPLACE="${REPO_ROOT}/.claude-plugin/marketplace.json"
-  ALLOW_RE='^(plugins/dev-workflow/CHANGELOG\.md|plugins/dev-workflow/skills/develop/references/roles/spec-reviewer\.md|plugins/product-handover/CHANGELOG\.md|plugins/dev-workflow/tests/[^/]+\.bats|plugins/dev-workflow/tests/fixtures/epic-granularity/sources\.json|tests/marketplace-sync\.bats|scripts/(test|lint)\.sh|plugins/dev-workflow/scripts/related-tests\.sh|plugins/product-handover/tests/plugin-structure\.bats|plugins/worktree/tests/helper\.bash):'
+  ALLOW_RE='^(plugins/dev-workflow/CHANGELOG\.md|plugins/dev-workflow/skills/develop/references/roles/spec-reviewer\.md|plugins/product-handover/CHANGELOG\.md|plugins/dev-workflow/tests/[^/]+\.bats|plugins/dev-workflow/tests/fixtures/epic-granularity/sources\.json|tests/marketplace-sync\.bats|scripts/(test|lint|test-growth-guard)\.sh|plugins/dev-workflow/scripts/related-tests\.sh|plugins/product-handover/tests/plugin-structure\.bats|plugins/worktree/tests/helper\.bash):'
 }
 
 # --- Requirement: 3 ディレクトリの git 追跡削除 ---

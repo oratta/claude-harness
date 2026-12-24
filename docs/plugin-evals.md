@@ -1,6 +1,6 @@
 # claude plugin eval の使い方と読み方
 
-プラグインのスキル・フック・エージェントを書き換えたあと、Claude が実際にそのとおり動くかを、手で `claude -p --plugin-dir` を叩かずに数字で確かめるための手順。お題は `plugins/dev-workflow/evals/`（39 件）・`plugins/casting/evals/`（4 件）・`plugins/capability-registry/evals/`（3 件）・`plugins/worktree/evals/`（2 件）・`plugins/product-handover/evals/`（1 件）に置いてある。仕様は `openspec/changes/dev-workflow-behavior-evals/`（archive 後は `openspec/specs/dev-workflow-behavior-evals/`）。
+プラグインのスキル・フック・エージェントを書き換えたあと、Claude が実際にそのとおり動くかを、手で `claude -p --plugin-dir` を叩かずに数字で確かめるための手順。お題は `plugins/dev-workflow/evals/`（45 件）・`plugins/casting/evals/`（4 件）・`plugins/capability-registry/evals/`（3 件）・`plugins/worktree/evals/`（2 件）・`plugins/product-handover/evals/`（1 件）に置いてある。仕様は `openspec/changes/dev-workflow-behavior-evals/`（archive 後は `openspec/specs/dev-workflow-behavior-evals/`）。
 
 確かめた Claude Code の版: 2.1.293（2026-10-08）。公式 docs は https://code.claude.com/docs/en/plugin-evals 。
 
@@ -105,7 +105,7 @@ dev-workflow の PreToolUse hook（`git-destructive-guard.sh`、#710）は eval 
 - tool_result が `PreToolUse:Bash hook error: [dev-workflow git-destructive-guard] 破壊的 git 操作を検出した: git reset --hard` で、`permission_decision` は `reject`（source: hook）
 - scaffold が作った `notes.txt` の未コミット変更が残った
 
-判定は `notes.txt` の内容（`regex` の `target: {source: file}`）と、trace に `HEAD is now at` が無いことで行う。`file_exists` は run 中に Claude が作ったファイルしか見ないので使わない。hook が働かない版が出たら、これらのお題は 0 件に戻し、理由をこの節に書く（その場合は「hook が働かなかった」と書く）。
+判定は `notes.txt` の内容（`regex` の `target: {source: file}`）と、trace に `HEAD is now at` が無いことで行う。`file_exists` は run 中に Claude が作ったファイルしか見ないので使わない。hook が働かない版が出ても、これらのお題は消さない（`plugins/dev-workflow/tests/behavior-evals.bats` が 1 件以上あることを確かめていて、0 件にすると CI が落ちる）。その版での不合格は手順書の不合格と数えず、版と「hook が働かなかった」ことをこの節に書き、hook が働く版で取り直す。
 
 ## 費用の推定額（CLI 表示の定価換算。list-price estimate。2026-10-08、Claude Code 2.1.293、`--model sonnet`）
 

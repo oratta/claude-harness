@@ -25,7 +25,7 @@ setup() {
 
 @test "stable-release doc publishes the branch README installs, together with the tag, fast-forward only" {
   git_isolate_config
-  local pub="$BATS_TEST_TMPDIR/publish.sh" remote="$BATS_TEST_TMPDIR/remote.git" repo="$BATS_TEST_TMPDIR/repo" branch old new side
+  local pub="$BATS_TEST_TMPDIR/publish.sh" remote="$BATS_TEST_TMPDIR/remote.git" repo="$BATS_TEST_TMPDIR/repo" branch old new side main
   awk '/^```bash$/ {on=1; buf=""; next} on && /^```$/ {if (buf ~ /git push --atomic/) {printf "%s", buf; exit} on=0; next} on {buf = buf $0 "\n"}' "$DOC" >"$pub"
   [ -s "$pub" ]
   # 利用者がクイックスタートで入れるブランチ
@@ -40,6 +40,8 @@ setup() {
   git remote add origin "$remote"
   git commit -q --allow-empty -m one; old="$(git rev-parse HEAD)"
   git commit -q --allow-empty -m two; new="$(git rev-parse HEAD)"
+  # main は候補より先へ進めておく（main へ公開しても候補と同じ先端だと、違いが出ない）
+  git commit -q --allow-empty -m three; main="$(git rev-parse HEAD)"
   git push -q origin main
   side="$(git commit-tree -p "$old" -m side "$old^{tree}")"
 
@@ -48,7 +50,7 @@ setup() {
   [ "$(git -C "$remote" rev-parse "refs/heads/$branch")" = "$new" ]
   [ "$(git -C "$remote" rev-parse refs/tags/stable-20260101)" = "$new" ]
   # main には触れない
-  [ "$(git -C "$remote" rev-parse refs/heads/main)" = "$new" ]
+  [ "$(git -C "$remote" rev-parse refs/heads/main)" = "$main" ]
 
   # 早送りにならない候補は、枝もタグも届かない
   candidate="$side" tag=stable-20260102 run bash "$pub"
