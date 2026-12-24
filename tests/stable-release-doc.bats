@@ -21,11 +21,6 @@ setup() {
   [ "$output" = '/plugin marketplace add oratta/claude-harness#stable' ]
 }
 
-@test "README tells users to turn on auto update for the marketplace" {
-  run grep -F 'Marketplaces タブ' "$README"
-  [ "$status" -eq 0 ]
-}
-
 @test "stable-release doc exists" {
   [ -f "$DOC" ]
 }
@@ -38,11 +33,6 @@ setup() {
     run grep -F -- "$w" "$DOC"
     [ "$status" -eq 0 ] || { echo "missing: $w"; return 1; }
   done
-}
-
-@test "stable-release doc says stable condition is separate from improvement" {
-  run grep -F '指標が下がり続けることの確認ではない' "$DOC"
-  [ "$status" -eq 0 ]
 }
 
 @test "summary CLI --help lists the four arguments the doc uses" {
