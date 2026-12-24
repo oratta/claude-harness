@@ -120,7 +120,7 @@ unmanned（`--unmanned`）と channel は `route` を呼ばずサブエージェ
 
    `notified <N>`・`skipped <N> <理由>` は対応不要。`skipped <N> busy` は報告せず `--watch-done` の推定に任せる。届かなかった子も片付け待ちで止まった後の `done <N>` 推定を待ち、主に状態変更を頼まない。`unrecorded <N>` は stderr の再投稿コマンドで記録し主に上げない。`failed <N> <段>` は stderr の送り直し・作り直しの情報を添えて報告する。
 
-   completed ごとに `gh pr list -R <子のリポジトリ> --state merged --search "<N> in:body"` から、最初の参照が子への `Closes` か `Fixes` の PR を選ぶ。`scripts/develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>` を 1 回呼び、子のタブでマージを確認しなかった子の実績を残す。`skipped` は既存、exit 1 はエピックに 1 行残して続ける。`PR トークン上限:` があれば `references/parent-pass-criteria.md` の「PR トークン上限の判断基準」に従い、実物の行を G の仕分け欄と `pr-split-check.sh` 出力に照合する（子の要約・見込みは使わない）。
+   completed ごとに `gh pr list -R <子のリポジトリ> --state merged --search "<N> in:body"` から、最初の参照が子への `Closes` か `Fixes` の PR を選ぶ。子を閉じた PR が無い子（PR を伴わない調査・主が手で閉じた子）では `write` を呼ばず、区切りの PR（`Refs`）の URL も渡さない。あれば `scripts/develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>` を 1 回呼び、子のタブでマージを確認しなかった子の実績を残す。`skipped` は既存、exit 1 はエピックに 1 行残して続ける。`PR トークン上限:` があれば `references/parent-pass-criteria.md` の「PR トークン上限の判断基準」に従い、実物の行を G の仕分け欄と `pr-split-check.sh` 出力に照合する（子の要約・見込みは使わない）。
 
    `completed` 以外（`not_planned` など）は `子 #N 見送り（<state_reason>）→ 残り k 件` を残し、`notify-closed` は呼ばない。依存 API は閉じた理由を問わず blocked を外すので、この子を前提とした後続を起動せず、主に報告する。
 
