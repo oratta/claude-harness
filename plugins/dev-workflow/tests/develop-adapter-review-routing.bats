@@ -55,6 +55,41 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
   grep -qF '親の一時領域' "$REVIEWER_BRIEF"
 }
 
+# #1891: 例外契約の検査は、対応する文・段落・節だけを取り出して読む。別の文に同じ語があっても通さない
+exceptions_line() { grep -F -- "$1" "$PLUGIN_DIR/references/codex-develop-exceptions.md"; }
+
+# 文は「。」区切りの何番目かで取り出して全文を比べる（語の有無だけでは否定・条件の反転が通る）
+nth_sentence() { awk -F'。' -v n="$1" '{print $n}' <<<"$2"; }
+same_sentence() {
+  [ "$(nth_sentence "$1" "$2")" = "$3" ] || { echo "sentence $1 differs: $(nth_sentence "$1" "$2")"; return 1; }
+}
+
+@test "review (#1891): the launch-allowed and launch-refused rules are checked on their own sentence" {
+  line="$(exceptions_line '残る 3 例外は V の')"
+  [ "$(wc -l <<<"$line")" -eq 1 ] && [ -n "$line" ] || { echo "three-exception sentence missing or duplicated"; return 1; }
+  # 起動不可の文
+  same_sentence 2 "$line" '開始時の指定を保持して request を通し、`status: blocked` / `launchable: false`（exit 2）なら起こさず、dispatch に phase・request_kind・role・理由（error）・selection と構成/hash を記録する'
+  # 起動許可の文
+  same_sentence 3 "$line" 'Claude 不使用の構成では、V はその構成の implement の entry の Codex で、判定役の 2 つは decider の entry の Codex（読み取り専用の判定役）で起こす（Claude を使う構成では Claude で起こす）'
+  same_sentence 4 "$line" '未実行を合格にしない'
+}
+
+@test "review (#1891): V's non-launch contract is checked in the V paragraph" {
+  para="$(exceptions_line 'V が起動不可（')"
+  [ "$(wc -l <<<"$para")" -eq 1 ] && [ -n "$para" ] || { echo "V non-launch paragraph missing or duplicated"; return 1; }
+  same_sentence 1 "$para" 'V が起動不可（claude が使えない Claude の構成、上限で止まった V の回し直し先が無いとき）なら本体は「実行不能」と request の error を (3b) の W に渡す'
+  same_sentence 2 "$para" '画面証拠を作らず既存の動作確認の保留へ進む'
+}
+
+@test "review (#1891): the judge non-launch section keeps both verdict forms and the depleted separation" {
+  s="$(section "$PLUGIN_DIR/references/codex-develop-exceptions.md" '判定役の非起動')"
+  [ -n "$s" ] || { echo "no 判定役の非起動 section"; return 1; }
+  grep -qF '`引き継ぎ判定: 判断できない` と `理由:` に error を' <<<"$s"
+  grep -qF '`論点なしの確認: 判断できない` と `根拠:` に error を' <<<"$s"
+  grep -qF 'fresh G（合格処理）に渡す' <<<"$s"
+  grep -qF 'request の拒否を共有枠 depleted の理由に置き換えない' <<<"$s"
+}
+
 @test "docs (#405): model example and explanation accept families and exact IDs" {
   grep -qF '<sol|luna|astra などの系統名、または完全なCodexモデルID>' "$USER_DOC"
   grep -qF '系統名（worker が呼ぶ直前に model/list の最新版へ解決する）か完全なモデル ID' "$USER_DOC"
