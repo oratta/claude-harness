@@ -84,7 +84,7 @@ AskUserQuestion: 既存のワークフローファイル {ファイル名} が�
 - ci.yml / weekly-full.yml / deploy-staging.yml / deploy-preview.yml / deploy-production.yml は**生成しない**。
   ローカルの pre-push hook（Tier 0）が防衛線であることをユーザーに明示する
 - 完了報告に「本番リリース時は `/infra-setup` を再実行して released に昇格
-  （deploy-on-merge.yml は削除され、フルセットに置き換わる）」を必ず含める
+  （deploy-on-merge.yml は削除され、フルセットに置き換わる）」を含める
 
 **`released`（リリース済み = 実利用者あり）** — フルセット:
 - `ci.yml.template` → `.github/workflows/ci.yml`（軽量 1 job。actionlint 内包・concurrency・runs-on 切替）
@@ -119,7 +119,7 @@ AskUserQuestion: 既存のワークフローファイル {ファイル名} が�
 ### Step 4.5: `preview` ラベルの作成
 
 `deploy-preview.yml` は PR に `preview` ラベルが貼られたときだけ発火する opt-in 方式のため、
-ラベルがリポジトリに存在しないとユーザーが貼れない。必ず作成する（既存なら成功扱い）:
+ラベルがリポジトリに存在しないとユーザーが貼れない。作成する（既存なら成功扱い）:
 
 ```bash
 gh label create preview \

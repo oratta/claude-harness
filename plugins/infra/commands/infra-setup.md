@@ -16,4 +16,4 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 
 ## 実行
 
-`infra-setup` スキルを呼び出して Phase 0（前提条件チェック）→ Phase 1〜5 を順に進める。各 Phase 完了時に必ずユーザー確認を挟む。
+`infra-setup` スキルを呼び出して Phase 0（前提条件チェック）→ Phase 1〜5 を順に進める。各 Phase 完了時にユーザー確認を挟む。
