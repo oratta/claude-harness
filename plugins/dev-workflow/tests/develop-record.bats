@@ -194,6 +194,22 @@ val() { posted | python3 -c 'import json,sys;b=sys.stdin.read();print(json.dumps
   [ ! -e "${STUB}/measure-called" ]
 }
 
+@test "write: a different origin or a directory outside any repository marks the log-based values missing" {
+  git -C "$OTHER" remote add origin https://github.com/x/y.git
+  mkdir -p "${WORK}/plain"
+  for d in "$OTHER" "${WORK}/plain"; do
+    rm -f "${STUB}/posted.json" "${STUB}/measure-called"
+    cd "$d"
+    run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+    [ "$status" -eq 0 ]
+    for k in tokens_main tokens_sub tokens_codex active_sec idle_sec idle_count owner_messages; do
+      [ "$(val "$k")" = '"欠測"' ]
+    done
+    [ "$(val impl_lines)" = 55 ]
+    [ ! -e "${STUB}/measure-called" ]
+  done
+}
+
 @test "write: an existing record line prints skipped, exits 0 and posts nothing" {
   stub repos_o_r_issues_7_comments '[[{"body":"develop 実績: {\"v\":1}","author_association":"MEMBER","created_at":"2026-12-05T11:00:00Z"}]]'
   run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
@@ -308,7 +324,9 @@ PY2
   # #2077: ループの終わりは references/loop-end.md へ移した
   sec="$(cat "${PLUGIN_DIR}/skills/develop/references/loop-end.md")"
   printf '%s' "$sec" | grep -qF 'scripts/develop-record.py write --repo <owner/repo> --record <記録先番号> --pr <最後の PR の URL>'
-  printf '%s' "$sec" | grep -qF '区切りの PR'
+  printf '%s' "$sec" | grep -qF '区切りの PR（最初の参照が `Refs`）のマージでは呼ばない'
+  printf '%s' "$sec" | grep -qF '記録先が Draft PR ならその PR の番号と URL で呼ぶ'
+  printf '%s' "$sec" | grep -qF '記録先が Draft PR のときは `epic-dispatch.sh mark <done|waiting>` を呼ばない'
   printf '%s' "$sec" | grep -qF '止まらずに'
   # 記録の行が mark の行より前にある
   rec_line="$(printf '%s\n' "$sec" | grep -nF 'develop-record.py write' | head -1 | cut -d: -f1)"
@@ -320,6 +338,9 @@ PY2
   f="${PLUGIN_DIR}/skills/develop/references/epic-loop.md"
   step4="$(awk '/^4\. `closed <N>\.\.\.`/{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "$f")"
   printf '%s' "$step4" | grep -qF 'develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>'
+  printf '%s' "$step4" | grep -qF 'completed ごとに `gh pr list'
+  printf '%s' "$step4" | grep -qF 'exit 1 はエピックに 1 行残して続ける'
+  printf '%s' "$step4" | grep -qF '子を閉じた PR が無い子（PR を伴わない調査・主が手で閉じた子）では `write` を呼ばず、区切りの PR（`Refs`）の URL も渡さない'
 }
 
 @test "procedure: the subagent epic parent records a merged child" {
