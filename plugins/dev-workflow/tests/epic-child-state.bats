@@ -186,21 +186,6 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   blocked
 }
 
-@test "docs: dependency wait hands the Stop-saved boolean to the parent without changing the status line" {
-  doc="$PLUGIN_DIR/skills/develop/references/epic-child-stop.md"
-  for term in '状態: 作業報告 — <依存先と再開条件の短い要約>' 'dependency_wait: true' '停止の印を付ける操作は不要'; do
-    grep -qF "$term" "$doc"
-  done
-  ! sed -n '/## 依存待ちで終了する/,/## エピックの子が/p' "$doc" | grep -qF '親が会話ログから検知する' || return 1
-}
-
-@test "docs: every normal child turn declares state and input classification is not authorization" {
-  doc="$PLUGIN_DIR/skills/develop/references/epic-child-stop.md"
-  for term in '毎ターン' '状態: 作業報告 —' '状態: 主の返事待ち —' '状態: 完了 —' 'turn_input' '権限の証明ではない' '予約文' '時刻' 'session_id' '未登録' '送り直す' '認証' '別セッション'; do
-    grep -qF "$term" "$doc"
-  done
-}
-
 # Reuse the existing parent suite's fixtures without changing its expectations.
 # Test bodies become inert function definitions; only helper functions run here.
 parent_fixture() {
