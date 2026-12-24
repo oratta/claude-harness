@@ -24,7 +24,7 @@
 | `init --epic <E> [--preset <名>]` | 親の一覧が無ければプリセット（既定 `default`）から作る。最初の `launch` も呼ぶ。`default` 以外は `--said … --session …` が要る |
 | `preset <名> --epic <E> --said … --session …` | 親の一覧をプリセットの中身に置き換える（子ごとの許しは残る） |
 | `allow <項目> --epic <E> [--child <N>] [--target <対象>] --said … --session …` | `--child` なしは親の一覧から、ありはその子のコピーからだけ消す。`--target` は対象を限る許しで、項目は残り `check <項目> --target <同じ対象>` だけが許可になる。`allow sanctuary` は `--child` が無ければ exit 2（聖域はエピック全体では許さない） |
-| `deny <項目> --epic <E> [--child <N>]` | 項目を戻す。`--child` なしなら全部の子のその項目の許しも消す。狭める側なので `--said` は要らない |
+| `deny <項目> --epic <E> [--child <N>]` | 項目を戻す。`--child` なしなら全部の子のその項目の許しも消す。`--child` ありはその子の保留になり、後のエピック全体の許しもその子には効かない（`--target` の無い `allow <項目> --child <N>` でだけ解ける）。狭める側なので `--said` は要らない |
 | `check <項目> [--target <対象>]` | exit 0 許可（一覧に無い）／1 禁止（一覧にある・ファイルが無い・読めない・`EPIC_DENYLIST_FILE` が未設定）／2 知らない項目 ID |
 | `show` | 一覧の行、対象を限った許しの `+<項目><TAB><対象>` の行、最後に投稿した `禁止の一覧` のコメントの URL の `comment:` の行を出す。子と G は引数なしで `EPIC_DENYLIST_FILE` を読む（無い・読めなければ exit 1） |
 | `post --epic <E>` | コメントの投稿をやり直す |
@@ -47,6 +47,7 @@
 
 - 「委任モードにする」「このエピックは任せる」→ そのターンで `preset delegate` を呼ぶ（記録のコメントだけ書いて default のまま残さない）
 - 「#N の PR のリスクは許容する」「これは任せる」のような 1 件 → `allow <項目> --child <N>`（対象を限るなら `--target`）
+- 「#N はまだ待って」「#N の PR のリスクは許容しない」のような子を名指しした保留・不許容 → そのターンで `deny <項目> --child <N>` を呼ぶ（呼ばないと後の「全部任せる」がその子にも効く）。項目を言わない保留は `pr-risk`・`pr-merge`・`review-narrow`・`policy`・`add-child` とその子が止まっている項目の全部に呼ぶ。保留した子の止まりは、任せる発言があっても返事を送らず、事後の報告に保留中として挙げる
 - 「今後のエピックでもこれは親がやって」→ `allow <項目> --standing`。`DEV_WORKFLOW_DENYLIST_PRESET_DIR` が未設定か空、または書き込み先が git の作業ツリーの中なら exit 3 で書かないので、主に置き場を聞く。禁止事項の 7 項目と `pr-risk`・`pr-merge` は `--standing` で消せない（exit 2）。主の回答の記録か決まった返事が要るため
 
 前の仕組みの `主の委任:` は読み替えず `default` から始める（任せると言われたら `preset delegate`）。親は初回報告の前に `epic-denylist.sh notice --epic <E>` を呼び出力を載せる。
