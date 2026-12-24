@@ -779,7 +779,8 @@ $slug_c
 
   # 置き場の親を辿れないと、下の `[ -d "$dir" ]` が偽になり「置き場が無い」と見分けられない
   for parent in "$HOME/.claude" "$HOME/.claude/projects"; do
-    if [ -d "$parent" ] && [ ! -x "$parent" ]; then
+    # リンク先を辿れないと `-d` が偽になるので、リンクそのもの（`-L`）も見る
+    if { [ -d "$parent" ] || [ -L "$parent" ]; } && [ ! -x "$parent" ]; then
       echo "セッションログ検査不能: $parent を読めない（安全のため稼働扱い）"
       return 0
     fi
