@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: casting-main-routing
+context:
+  scaffold_script: fixture.sh
