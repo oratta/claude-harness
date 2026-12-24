@@ -177,6 +177,31 @@ save() { git add -A && git commit -q -m "$1"; }
   [ "$status" -eq 2 ]
 }
 
+@test "an omitted head means HEAD, and an empty string for either commit exits 2" {
+  put openspec/specs/old/spec.md rewritten
+  save edit
+  run "$GUARD" main
+  [ "$status" -eq 1 ]
+  run "$GUARD" main ''
+  [ "$status" -eq 2 ]
+  [ -n "$output" ]
+  run "$GUARD" '' pr
+  [ "$status" -eq 2 ]
+}
+
+@test "the paths are shown when the PATH has nothing but git" {
+  put openspec/changes/new-one/proposal.md
+  put openspec/specs/old/spec.md rewritten
+  save both
+  mkdir "$BATS_TEST_TMPDIR/bin"
+  ln -s "$(command -v git)" "$BATS_TEST_TMPDIR/bin/git"
+  run env PATH="$BATS_TEST_TMPDIR/bin" "$GUARD" main pr
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"openspec/changes/new-one/proposal.md"* ]] || return 1
+  [[ "$output" == *"openspec/specs/old/spec.md"* ]] || return 1
+  [[ "$output" != *"not found"* ]] || return 1
+}
+
 # CI の checkout と同じ形（取り込み先と PR を合わせたマージコミットを浅く取る）を file:// の clone で作る。
 @test "on a shallow checkout of the PR merge commit, depth 2 judges and depth 1 exits 2" {
   put openspec/changes/new-one/proposal.md

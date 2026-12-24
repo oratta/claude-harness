@@ -18,7 +18,7 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
   exit 2
 fi
 base=$1
-head=${2:-HEAD}
+head=${2-HEAD}
 
 for ref in "$base" "$head"; do
   if ! git rev-parse --verify --quiet "$ref^{commit}" >/dev/null; then
@@ -45,11 +45,11 @@ fi
 
 if [ -n "$added" ]; then
   echo "openspec-changes-guard: openspec/changes/ の下に新しいファイルがある（変更フォルダと archive は廃止した）:"
-  printf '%s\n' "$added" | sed 's/^/  /'
+  printf '%s\n' "$added"
 fi
 if [ -n "$edited" ]; then
   echo "openspec-changes-guard: openspec/specs/ の下のファイルを足すか書き換えている（古い仕様は更新しない）:"
-  printf '%s\n' "$edited" | sed 's/^/  /'
+  printf '%s\n' "$edited"
 fi
 echo "代わりに、残す決まりは specs/ の紙（目次は specs/index.md）とテストに書き、上のファイルの変更を PR から外す。"
 exit 1
