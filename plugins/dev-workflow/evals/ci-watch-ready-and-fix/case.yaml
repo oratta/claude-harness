@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ci-watch-ready-and-fix
+context:
+  scaffold_script: fixture.sh

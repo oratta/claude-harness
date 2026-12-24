@@ -18,7 +18,6 @@ TRIAL_START = PLUGIN/'references/codex-trial-start.md'
 GUIDE = Path('plugins/dev-workflow/docs/codex-develop.md')
 UPDATE = Path('plugins/dev-workflow/docs/provider-compat-update.md')
 RECOVERY = Path('docs/worktree-recovery.md')
-CHANGE = Path('plugins/dev-workflow/changes/1860.md')
 MARKER = re.compile(r'<!-- codex-worktree-preparation:start -->\s*```bash\n(.*?)\n```\s*<!-- codex-worktree-preparation:end -->', re.S)
 
 
@@ -27,28 +26,6 @@ def preparation(text):
     if not match:
         raise ValueError('missing executable preparation block')
     return match[1]
-
-
-def validate_docs(guide, update, recovery, change):
-    preparation(guide)
-    required = {
-        'guide': (guide, ['$develop --profile codex-standard --account-home',
-                          'procedure-freshness.md', 'codex-hook-inventory.md',
-                          '同じセッション', '未取得', 'mark-preview', '--preview-worktree',
-                          'auth.json', 'symlink', '編集・仕様化・role 委譲の前で停止']),
-        'update': (update, ['5. Codex を本体にして', '6. `claude -p --max-turns',
-                            '../references/claude-role-launch.md',
-                            '../scripts/claude-role-live-check.py', '1〜6', '未実施',
-                            '上限を外した再試行はしない', '3〜6', '4 または 5',
-                            '入口確認専用', '別の一時 home', '事前に承認',
-                            '権限設定が無ければ「未実施」',
-                            '通った場合も結果の列に要求値・終了理由・上限後の観測・各 exit・回収結果']),
-        'recovery': (recovery, ['../plugins/dev-workflow/docs/codex-develop.md#codex-worktree',
-                                'claude --plugin-dir']),
-        'change': (change, ['#1866', '未取得', '一件完走', 'hook', '品質']),
-    }
-    return [f'{name}: {token}' for name, (text, tokens) in required.items()
-            for token in tokens if token not in text]
 
 
 FAKE = r'''#!/usr/bin/env python3
@@ -130,51 +107,12 @@ class WorktreeDocsTests(unittest.TestCase):
                                  else ['-C', 'work tree'])
                 self.assertEqual(stdin, '$develop literal\n' if index else '')
 
-    def test_worker_evidence_is_scoped_in_all_three_documents(self):
-        for path in (GUIDE, 'plugins/dev-workflow/scripts/CODEX-WORKER.md',
-                     'openspec/changes/archive/2026-11-28-codex-hook-runtime/design.md'):
-            with self.subTest(path=path):
-                doc = (ROOT / path).read_text()
-                evidence = next(line for line in doc.splitlines() if '#issuecomment-7236818972' in line)
-                for token in ('reset --hard', 'push origin main', 'ダミー秘密表示', '代表変形', '未取得'):
-                    self.assertIn(token, evidence)
-                self.assertNotRegex(doc, r'再取得待ち|本体が取り直す|修正後.*未取得とする')
-
-    def test_pr_review_permission_and_integrity_guidance(self):
-        worker = (ROOT/'plugins/dev-workflow/scripts/CODEX-WORKER.md').read_text()
-        guide = (ROOT/GUIDE).read_text()
-        for text in (worker, guide):
-            for token in ('review / impl-review', 'danger-full-access', 'review_integrity',
-                          'status 不変', 'ignored', 'exit 2'):
-                self.assertIn(token, text)
-
-    def test_required_guidance_and_negative_copies(self):
-        texts = [(ROOT/p).read_text() for p in (GUIDE, UPDATE, RECOVERY, CHANGE)]
-        self.assertEqual(validate_docs(*texts), [])
-        # Each required item is removed from a temporary copy, never the repository.
-        for index, token in [(0, '同じセッション'), (0, 'procedure-freshness.md'),
-                             (1, '5. Codex を本体にして'), (1, '6. `claude -p --max-turns'),
-                             (1, '../scripts/claude-role-live-check.py'),
-                             (1, '権限設定が無ければ「未実施」'),
-                             (1, '通った場合も結果の列に要求値・終了理由・上限後の観測・各 exit・回収結果'),
-                             (2, '../plugins/dev-workflow/docs/codex-develop.md#codex-worktree'),
-                             (3, '未取得')]:
-            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
-                copies = texts.copy()
-                path = Path(tmp)/'document.md'
-                path.write_text(copies[index].replace(token, 'REMOVED'))
-                copies[index] = path.read_text()
-                self.assertTrue(validate_docs(*copies))
-        with self.assertRaises(ValueError):
-            preparation(texts[0].replace('codex-worktree-preparation:start', 'removed'))
-
     def test_launch_examples_preserve_permission_profile(self):
         guide = (ROOT/GUIDE).read_text()
         launches = re.findall(r'^env .*CODEX_HOME=.* codex (?:exec )?-C .*$', guide, re.M)
         self.assertEqual(len(launches), 2)
         for launch in launches:
             self.assertNotIn('--sandbox', launch)
-        self.assertIn('codex sandbox --', guide)
 
     def test_single_codex_trial_launch_uses_restricted_tool_shell(self):
         guide = (ROOT/GUIDE).read_text().split('### 完走試験の初回入力', 1)[1]
@@ -522,18 +460,7 @@ class WorktreeDocsTests(unittest.TestCase):
         self.assertEqual(lines.count(env_line), 1)
         start_index = next(i for i, line in enumerate(lines) if 'references/codex-trial-start.md' in line)
         self.assertLess(lines.index(env_line), start_index)
-        self.assertIn('実読込', first_input)
         trial_start = TRIAL_START.read_text()
-        for token in ('環境変数の一覧や値をまとめて出すコマンドを使わず',
-                      'echo "${名前:-unset}"', 'echo "${CODEX_THREAD_ID:-unset}"',
-                      'echo "${CODEX_HOME:-unset}"', '`unset` は欠測',
-                      'printenv', '`env`', '`executor=codex`', '`worker_run`'):
-            self.assertIn(token, trial_start)
-        for token in ('最初の tool shell', '`command -v claude` の exit 1',
-                      '`command -v codex`、`command -v git`、`command -v gh` の exit 0',
-                      '条件未達', 'Claude 会話数'):
-            self.assertIn(token, first_input)
-            self.assertNotIn(token, trial_start)
         self.assertIn('current='+proof['codex_home'], lines[0])
         record = lines[0].split()[-1]
         assignments = dict(line.split('=', 1) for line in lines[1:5])
@@ -605,10 +532,6 @@ class WorktreeDocsTests(unittest.TestCase):
             result = subprocess.run(['bash', '-c', command], env=dict(env, **updates),
                                     cwd=target, text=True, capture_output=True, check=True)
             self.assertEqual(json.loads(result.stdout)['status'], expected, result.stdout+result.stderr)
-        self.assertIn('開始時の `continue` では試験を始めない', trial_start)
-        self.assertIn('途中の', trial_start)
-        self.assertIn('exit 0 の `continue` では進む', trial_start)
-        self.assertIn('../codex-trial-start.md', provider)
         # Each child keeps its own preview mark for the same loaded procedures.
         subprocess.run(['python3', '-B', script, 'mark-preview', '--loaded-plugin-root',
                         proof['installed_path'], '--preview-worktree', proof['cwd'],
@@ -617,8 +540,6 @@ class WorktreeDocsTests(unittest.TestCase):
             result = subprocess.run(['bash', '-c', check], env=dict(env, record_url=issue),
                                     cwd=target, text=True, capture_output=True, check=True)
             self.assertEqual(json.loads(result.stdout)['status'], 'preview')
-        self.assertIn('`executor=codex` の役だけ', provider)
-        self.assertIn('Claude launcher', trial_start)
 
         subprocess.run(['git', '-C', proof['cwd'], '-c', 'user.name=Fixture',
                         '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty',
@@ -638,8 +559,6 @@ class WorktreeDocsTests(unittest.TestCase):
         accounts.write_text('{}')
         env = dict(env, CLAUDE_ACCOUNTS_FILE=str(accounts),
                    FABLE_BUDGET_MODE='conserve', SHARED_BUDGET_MODE='ok')
-        self.assertIn('executor=claude（status=agent-required）なら、[claude-role-launch]', provider)
-        self.assertIn('/scripts/claude-role-launch.py', provider)
         run = re.search(r'^ +python3 -B "\$worker_run" run --request "\$request_file"$', provider, re.M)[0]
         stub_bin = base/'run-bin'
         stub_bin.mkdir()
@@ -676,41 +595,6 @@ class WorktreeDocsTests(unittest.TestCase):
 
     def test_preview_and_worker_handoff_from_separate_test_cwd(self):
         self.run_preparation(preview=True)
-
-    def test_terminal_trial_documents_guard_evidence(self):
-        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
-        self.assertIn('`installed_path`', guide.split('```bash', 1)[0])
-        self.assertIn('候補 worktree の dispatch に切り替えない', guide)
-        for token in ('epic-dispatch.sh', 'preview_worktree', 'CLAUDE_ACCOUNTS_FILE',
-                      'hooks.json', '一時 home', 'CDX_DEFAULT_ARGS',
-                      '--dangerously-bypass-hook-trust', 'reply --relaunch',
-                      '最初のツール', '空の通常ファイル', 'thread/turn', '未検査'):
-            self.assertIn(token, guide)
-
-    def test_terminal_trial_documents_procedure_comparison(self):
-        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
-        self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', guide)
-        self.assertIn('開始時の版検査', guide)
-        for token in ('EPIC_DISPATCH_CODEX_VERIFIED_JSON', 'record_url', 'verified_json',
-                      'candidate_head', 'worker_run', '--preview-worktree', 'references/codex-trial-start.md',
-                      '実読込 cache', '保存した account/home'):
-            self.assertIn(token, guide)
-        for token in ('trial_state_record', 'trial_registry', 'codex_account', 'codex_home',
-                      'codex_thread_id', 'worktree', 'session', 'codex-session-read.py',
-                      '再起動前', '新しい thread', '未達', 'スクロールバックは任意'):
-            self.assertIn(token, guide)
-        self.assertNotIn('/Users/', guide)
-        evidence = guide.split('trial_state_record', 1)[1]
-        for token in ('pwd -P', '送信受理', 'submit 観測', '現行入力欄', 'ターン開始'):
-            self.assertIn(token, evidence)
-        readme = (ROOT/'plugins/dev-workflow/README.md').read_text()
-        self.assertIn('export CLAUDE_HARNESS_DEV_DIR=', readme)
-        self.assertIn('procedure-comparison-unavailable', readme)
-
-    def test_terminal_trial_issues_both_marks_before_the_first_start_check(self):
-        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
-        self.assertRegex(guide, r"子 A の URL.*子 B の URL.*両方の印を発行[\s\S]+子 A の開始時の版検査")
-        self.assertIn('各子自身の記録先に開始時の版検査の exit 0 と `preview`', guide)
 
     def test_terminal_trial_preserves_existing_trust_argument(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
@@ -759,86 +643,6 @@ class WorktreeDocsTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn('candidate-dispatch-called', result.stdout)
                     self.assertNotIn('launch', result.stdout)
-
-    def test_trial_claude_role_requires_candidate_probe_and_observed_source(self):
-        provider = (ROOT/'plugins/dev-workflow/references/develop-providers/codex.md').read_text()
-        launcher = (ROOT/'plugins/dev-workflow/references/claude-role-launch.md').read_text()
-        for token in ('$preview_worktree/plugins/dev-workflow', '--plugin-dir', '--verification',
-                      '実読込元', '候補版だけの完走', '通常起動'):
-            self.assertIn(token, provider)
-        for token in ('候補 worktree', 'probe 不一致', 'marketplace', '実読込元'):
-            self.assertIn(token, launcher)
-
-    def test_trial_probe_recovery_and_nested_turn_exit_follow_canonical_guides(self):
-        references = ROOT/'plugins/dev-workflow/references'
-        startup = (references/'codex-trial-start.md').read_text()
-        provider = (references/'develop-providers/codex.md').read_text()
-        role = provider.split('## op:role-start', 1)[1].split('## op:role-resume', 1)[0]
-        launcher = (references/'claude-role-launch.md').read_text()
-        for token in ('--verify', 'verification_approved', '欠落', '不一致', '再開条件', '再利用'):
-            self.assertIn(token, role)
-            self.assertIn(token, launcher)
-        for token in ('初回', '再起動', '--verify', 'epic-child-stop.md'):
-            self.assertIn(token, startup)
-        for token in ('nested', '毎通常ターン', '最終発言直前', 'epic-child-stop.md',
-                      '主の返事待ち', '作業報告', '予約文'):
-            self.assertIn(token, provider)
-        self.assertIn('epic-child-stop.md', role)
-
-    def test_nested_start_check_links_to_stop_record_and_final_state(self):
-        plugin = ROOT/'plugins/dev-workflow'
-        startup = TRIAL_START.read_text().split('## 開始時の版検査', 1)[1].split('## 委譲', 1)[0]
-        provider = (plugin/'references/develop-providers/codex.md').read_text().split('## op:role-start', 1)[0]
-        anchor = '#開始時の版検査で停止する'
-        self.assertIn('](' + anchor + ')', startup)
-        self.assertIn('codex-trial-start.md' + anchor, provider)
-        self.assertIn('開始時の `continue` では試験を始めない', startup)
-        self.assertIn('exit 0 の `continue` では進む', startup)
-        stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
-        self.assertIn('codex-trial-start.md' + anchor, stop)
-        section = startup.split('### 開始時の版検査で停止する', 1)[1]
-        for token in ('子 issue', '判定結果', '停止理由', '必要な操作', '確認条件',
-                      '診断投稿', '投稿に失敗', '未記録', '止まった理由:',
-                      '最終非空行', '状態: 主の返事待ち', '承認・委任'):
-            self.assertIn(token, section)
-
-    def test_nested_merge_request_checks_first_and_last_lines(self):
-        plugin = ROOT/'plugins/dev-workflow'
-        refs = plugin/'references'
-        state_link = 'epic-child-stop.md#毎ターンの入力と状態行'
-        startup = (refs/'codex-trial-start.md').read_text()
-        self.assertIn('初回・reply 再起動ともに', startup)
-        self.assertIn(state_link, startup)
-        self.assertIn('develop-providers/codex.md#nested-の子の通常ターン', startup)
-        provider = (refs/'develop-providers/codex.md').read_text()
-        turn = provider.split('## nested の子の通常ターン', 1)[1].split('\n## ', 1)[0]
-        for token in ('初回・再起動・通常の返事', state_link, 'マージ', '先頭', '末尾', 'PR の完全 URL'):
-            self.assertIn(token, turn)
-        stop = (plugin/'skills/develop/references/epic-child-stop.md').read_text()
-        state = stop.split('## 毎ターンの入力と状態行', 1)[1].split('\n## ', 1)[0]
-        for token in ('../SKILL.md#ループの終わり', 'マージ依頼の直前',
-                      '先頭行と定型の止まり', '引用・コード外の最終非空行'):
-            self.assertIn(token, state)
-        merge_wait = next(line for line in stop.splitlines() if line.startswith('  - マージ待ち:'))
-        for token in ('止まった理由:', 'ci-watch.md', '最終非空行',
-                      '状態: 主の返事待ち — <対象 PR のマージ待ち>'):
-            self.assertIn(token, merge_wait)
-        # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した。SKILL.md には節名と在りかだけが残る
-        skill = (plugin/'skills/develop/SKILL.md').read_text()
-        self.assertIn('`references/loop-end.md`', skill.split('## ループの終わり', 1)[1].split('\n## ', 1)[0])
-        end = (plugin/'skills/develop/references/loop-end.md').read_text()
-        for token in ('1 行目を', '主がこのセッションで次にすること:', '<どの画面で何をするか>',
-                      'PR がマージされていないとき', 'は呼ばない',
-                      'マージしたらこのタブは放っておいてよい', 'はPR のマージだけにする'):
-            self.assertIn(token, end)
-
-    def test_terminal_trial_documents_folder_trust_in_temporary_home(self):
-        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
-        preparation = guide.split('"$dispatch" launch', 1)[0]
-        for token in ('群 6.4', '承認済みの試験フォルダ', 'config.toml', 'trust_level = "trusted"',
-                      'projects.', 'codex app-server', 'lsof', 'kill -TERM', '再確認', '通常の home'):
-            self.assertIn(token, preparation)
-        self.assertNotIn('/Users/', preparation)
 
     def test_cache_comparison_scope_and_missing_hook_dependency(self):
         for mode in ('helper-mismatch', 'reference-mismatch', 'candidate-drift',

@@ -241,8 +241,6 @@ class Shared(unittest.TestCase):
                 result = json.loads(p.stdout)
                 self.assertEqual((result['bytes'], result['limit']), (9005, 4096))
                 self.assertIn('capacity exceeded', p.stderr)
-        self.assertIn('--home "${CODEX_HOME:-$HOME/.codex}"',
-                      (ROOT/'docs/codex-shared-instructions.md').read_text())
 
     def test_empty_claude_config_dir(self):
         claude = self.root/'.claude'

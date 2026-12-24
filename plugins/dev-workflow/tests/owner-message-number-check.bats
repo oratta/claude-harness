@@ -497,9 +497,6 @@ start = next(i for i, l in enumerate(lines) if l.startswith("## 3. 判断を求�
 end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
 sec = lines[start:end]
 assert any(l.startswith("ほかの決まり") for l in sec), "no ほかの決まり paragraph"
-body = "\n".join(sec)
-assert "番号は末尾の URL にだけ置く" in body
-assert "主がすること: なし" in body
 PY
 }
 

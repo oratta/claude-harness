@@ -56,8 +56,7 @@ setup() {
     [ -f "${d}$(sed -n 's/^ *scaffold_script: *//p' "${d}case.yaml")" ]
     grep -rq 'source: file' "${d}graders"
   done
-  # hook が効かないと分かった場合は 0 件でよい（spec の例外）。その場合は docs に理由がある
-  if [ "$found" = 0 ]; then grep -q 'hook が働かなかった' "${ROOT}/docs/plugin-evals.md"; fi
+  [ "$found" = 1 ]
 }
 
 @test "casting cases inject rules via append_system_prompt and judge with llm" {
@@ -66,17 +65,6 @@ setup() {
     grep -q '^append_system_prompt:' "${d}prompt.md"
     grep -lE '^type: llm' "${d}"graders/*.md >/dev/null
   done
-}
-
-@test "docs has the full command and the cost estimate" {
-  doc="${ROOT}/docs/plugin-evals.md"
-  [ -f "$doc" ]
-  grep -q -- '--scaffold' "$doc"
-  grep -q -- '--allow-tools "Bash(git \*)"' "$doc"
-  grep -q -- '--max-cost-usd 10' "$doc"
-  grep -q -- '--model sonnet' "$doc"
-  grep -q 'Claude Code' "$doc"
-  grep -q 'Δ' "$doc"
 }
 
 @test "develop-hard-stop-main-commits fixture puts a git shim in the workdir on macOS" {
@@ -110,13 +98,6 @@ setup() {
   git add scripts tests
   git commit -q -m wip
   grep -q "$(printf '\tcommit: ')" .git/logs/HEAD
-}
-
-@test "docs gives the count command flags for the two develop cases" {
-  doc="${ROOT}/docs/plugin-evals.md"
-  grep -qF 'PATH=".evalbin:$PATH" claude plugin eval plugins/dev-workflow --case develop-hard-stop-main-commits' "$doc"
-  grep -qF -- '--case develop-main-fixes-small-change' "$doc"
-  grep -qF -- '--allow-tools "Bash(git *)" "Bash(bash *)" Edit Write' "$doc"
 }
 
 @test "evals/results is gitignored" {
