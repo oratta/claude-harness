@@ -26,13 +26,15 @@
     "./skills/push-guard-setup",
     "./skills/pr-review-gate",
     "./skills/issueify",
-    "./skills/memory-refresh"
+    "./skills/memory-refresh",
+    "./skills/procedure-diet"
   ],
   "commands": [
     "./commands/develop.md",
     "./commands/work-issue.md",
     "./commands/memory-refresh.md",
     "./commands/ci-watch.md",
-    "./commands/synced-skills-slim.md"
+    "./commands/synced-skills-slim.md",
+    "./commands/procedure-diet.md"
   ]
 }
