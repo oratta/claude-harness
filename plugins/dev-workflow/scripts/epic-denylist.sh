@@ -17,6 +17,8 @@
 #   epic.txt          親の一覧（1 行 1 項目で <項目 ID>。# で始まる行は読まない）
 #   epic.allow        親の一覧の対象を限った許し（<項目><TAB><対象>）
 #   <o>.<r>-<N>.allow 子ごとの許し（<項目><TAB><対象>。対象が空なら項目ごと）
+#   <o>.<r>-<N>.deny  子の保留（1 行 1 項目）。deny --child が書き、--target の無い allow --child だけが消す。
+#                     保留した項目には、エピック全体の許し（項目ごと・対象を限ったもの）が効かない
 #   <o>.<r>-<N>.txt   子のコピー（子は起動時の EPIC_DENYLIST_FILE で読む）。親の一覧からその子の項目ごとの許しを除き、
 #                     対象を限った許しを `+<項目><TAB><対象>` の行で持つ
 #   notice-pending    init が default で一覧を作ったが、知らせをまだ確かめていない印（notice が消す）
@@ -33,8 +35,7 @@
 # exit: check は 0 = 許可（一覧に無い・対象を限った許しに当たる）/ 1 = 禁止（一覧にある・一覧のファイルが無い・読めない・
 #       EPIC_DENYLIST_FILE が未設定）/ 2 = 知らない項目 ID・プリセット名・使い方の誤り。引数なしの show は EPIC_DENYLIST_FILE が
 #       無い・読めなければ 1。
-#       ほかは 0 = 完了 / 1 = 読み書きの失敗 / 2 = 使い方の誤り（allow sanctuary に --child が無い・--standing で消せない項目を含む・
-#       エピック全体で許されている項目の deny --child）
+#       ほかは 0 = 完了 / 1 = 読み書きの失敗 / 2 = 使い方の誤り（allow sanctuary に --child が無い・--standing で消せない項目を含む）
 #       / 3 = --standing の置き場が未設定か空か git の作業ツリーの中（書かない）/ 4 = ファイルは書いたがコメントの投稿に失敗
 #       （親は post で投稿し直す）。
 # 緩める側（allow・preset・default 以外の init --preset。--standing を含む）は、--said の原文を owner-reply-check.sh [--codex <home> <cwd>] --locate <--session> <--said> で
@@ -162,6 +163,10 @@ repo="$(es_lower "$repo")"
 [[ "$repo" =~ ^[a-z0-9-]+/[a-z0-9._-]+$ ]] || usage_err "--repo must be <owner>/<repo>"
 EDIR="$ES_ROOT/$(es_name "$repo" "$epic")"
 DL="$EDIR/denylist"
+# 読めない保留を「保留なし」と扱わない。何も書き換える前に止める（check は exit 1 = 禁止）
+for h in "$DL"/*.deny; do
+  [ ! -e "$h" ] || { [ -f "$h" ] && [ -r "$h" ]; } || die "cannot read the hold file $h"
+done
 
 child_name=""; child_label=""
 if [ -n "$child" ]; then
@@ -175,18 +180,21 @@ wfile() { local t="$1.tmp.$$"; cat > "$t" && mv "$t" "$1" || die "cannot write $
 
 # 子のコピーの中身（親の一覧 − 子の項目ごとの許し、対象を限った許しは + の行）
 render_child() {
-  local name="$1" a="$DL/$1.allow" whole=""
+  local name="$1" a="$DL/$1.allow" whole="" held="" i
   [ -f "$a" ] && whole="$(awk -F'\t' '$2 == "" { printf "%s ", $1 }' "$a")"
+  [ -f "$DL/$name.deny" ] && held="$(tr '\n' ' ' < "$DL/$name.deny")"
   printf '# エピック %s#%s の禁止の一覧の子 %s のコピー（epic-denylist.sh が書く。手で書き換えない）\n' "$repo" "$epic" "$name"
   grep -v '^#' "$DL/epic.txt" | awk -F'\t' -v w="$whole" 'BEGIN { n = split(w, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !($1 in s)'
-  [ -f "$DL/epic.allow" ] && awk -F'\t' '{ print "+" $1 "\t" $2 }' "$DL/epic.allow"
+  # 保留した項目は、エピック全体で許してあってもこの子には残す
+  for i in $held; do has_item "$DL/epic.txt" "$i" || desc_of "$i"; done
+  [ -f "$DL/epic.allow" ] && awk -F'\t' -v h="$held" 'BEGIN { n = split(h, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !($1 in s) { print "+" $1 "\t" $2 }' "$DL/epic.allow"
   [ -f "$a" ] && awk -F'\t' '$2 != "" { print "+" $1 "\t" $2 }' "$a"
   return 0
 }
 
 # 状態ディレクトリにある子の記録（*.json）と、許しかコピーのある子すべて
 children() {
-  { for f in "$EDIR"/*.json "$DL"/*.allow "$DL"/*.txt; do
+  { for f in "$EDIR"/*.json "$DL"/*.allow "$DL"/*.deny "$DL"/*.txt; do
       [ -e "$f" ] || continue
       b="${f##*/}"; b="${b%.*}"
       [ "$b" = epic ] || printf '%s\n' "$b"
@@ -213,6 +221,14 @@ comment_body() {
     lines="$lines${lines:+$'\n'}$(awk -F'\t' -v l="$lbl" '{ if ($2 == "") print "- 子 " l ": " $1; else print "- 子 " l ": " $1 " " $2 }' "$DL/$c.allow")"
   done
   if [ -n "$lines" ]; then printf '子ごとの許し:\n%s\n' "$lines"; else printf '子ごとの許し: なし\n'; fi
+  local holds=""
+  for c in $(children); do
+    [ -s "$DL/$c.deny" ] || continue
+    read -r crepo cnum <<<"$(es_split_name "$c")"
+    if [ "$crepo" = "$repo" ]; then lbl="#$cnum"; else lbl="$crepo#$cnum"; fi
+    holds="$holds${holds:+$'\n'}$(awk -v l="$lbl" '{ print "- 子 " l ": " $0 }' "$DL/$c.deny")"
+  done
+  [ -z "$holds" ] || printf '子ごとの保留:\n%s\n' "$holds"
 }
 
 post() {
@@ -250,6 +266,9 @@ case "$cmd" in
       a="$DL/$child_name.allow"
       { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new"
       mv "$a.new" "$a" || die "cannot write $a"
+      # 子を名指しした項目ごとの許しだけが保留を解く
+      h="$DL/$child_name.deny"
+      [ -n "$target" ] || [ ! -f "$h" ] || awk -v k="$item" '$0 != k' "$h" | wfile "$h"
     elif [ -n "$target" ]; then
       a="$DL/epic.allow"
       { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new"
@@ -264,10 +283,10 @@ case "$cmd" in
     need_list
     [ -z "$target" ] || usage_err "deny does not take --target"
     if [ -n "$child" ]; then
-      # 子ごとの deny は子の許しを戻すだけ。対象を限らずエピック全体で許した項目は子 1 件では戻せないので断る
-      if ! has_item "$DL/epic.txt" "$item"; then
-        usage_err "$item はエピック全体で許されているので deny --child では戻せない（deny $item --epic $epic で親の一覧に戻す）"
-      fi
+      # 子ごとの deny は子の許しを戻し、保留を残す（後のエピック全体の許しもこの子には効かない）
+      h="$DL/$child_name.deny"
+      { [ -f "$h" ] && awk -v k="$item" '$0 != k' "$h"; printf '%s\n' "$item"; } | wfile "$h.new"
+      mv "$h.new" "$h" || die "cannot write $h"
       a="$DL/$child_name.allow"
       [ ! -f "$a" ] || awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a"
     else
