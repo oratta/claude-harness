@@ -418,3 +418,71 @@ wt_build_comm_normaliser() {
   [ "$victim_alive" = "0" ]
   [[ "$out" == *"${victim_pid}(perl)"* ]] || return 1
 }
+
+# --- 止める相手の範囲 ---
+
+# 実プロセスを 1 個立てて PID を FAKE_PID に入れる（$1 = cwd）
+wt_spawn_sleep() {
+  mkdir -p "$1"
+  ( cd "$1" && wt_close_inherited_fds && exec sleep 60 ) &
+  FAKE_PID=$!
+  wt_track_pid "$FAKE_PID"
+}
+
+# SIGTERM で終わったプロセスを回収してから生死を見る（回収前のゾンビは kill -0 に応える）
+wt_is_dead() {
+  wait "$1" 2>/dev/null || true
+  ! kill -0 "$1" 2>/dev/null
+}
+
+wt_kill_helpers() {
+  { wt_skill_fn abs_path; wt_skill_fn proc_comm; wt_skill_fn kill_devserver_under; } >"$1"
+  grep -q '^kill_devserver_under() {' "$1"
+}
+
+@test "kill_devserver_under: stops the process under the path and leaves the one outside running" {
+  wt_require_process_listing
+  command -v lsof >/dev/null 2>&1 || skip "lsof unavailable"
+  local snippet="${BATS_TEST_TMPDIR}/kill-scope.sh" inside outside
+  wt_kill_helpers "$snippet"
+  # 名前が前方一致する隣の worktree も対象の外
+  wt_spawn_sleep "${BATS_TEST_TMPDIR}/wt-a"; inside=$FAKE_PID
+  wt_spawn_sleep "${BATS_TEST_TMPDIR}/wt-a-next"; outside=$FAKE_PID
+  sleep 1
+  bash -c ". '$snippet'; kill_devserver_under '${BATS_TEST_TMPDIR}/wt-a'"
+  kill -0 "$outside"
+  wt_is_dead "$inside"
+}
+
+@test "kill_devserver_under: leaves editors, ssh and tmux running" {
+  local snippet="${BATS_TEST_TMPDIR}/kill-editors.sh" dir="${BATS_TEST_TMPDIR}/editors" name keep="" victim cases=""
+  wt_kill_helpers "$snippet"
+  for name in vim nvim code Cursor ssh tmux; do
+    wt_spawn_sleep "$dir"
+    keep="$keep $FAKE_PID"
+    cases="$cases $FAKE_PID) echo $name ;;"
+  done
+  wt_spawn_sleep "$dir"; victim=$FAKE_PID
+  bash -c ". '$snippet'
+    lsof() { echo HEADER; for p in $keep $victim; do echo \"x \$p\"; done; }
+    ps() { case \"\$4\" in $cases *) echo node ;; esac; }
+    kill_devserver_under '$dir'"
+  for name in $keep; do kill -0 "$name"; done
+  wt_is_dead "$victim"
+}
+
+@test "kill_devserver_under: without lsof it warns and searches by the absolute path with pgrep -f" {
+  local snippet="${BATS_TEST_TMPDIR}/kill-nolsof.sh" dir="${BATS_TEST_TMPDIR}/nolsof" log="${BATS_TEST_TMPDIR}/pgrep.log" abs victim
+  wt_kill_helpers "$snippet"
+  wt_spawn_sleep "$dir"; victim=$FAKE_PID
+  abs="$(cd "$dir" && pwd -P)"
+  run bash -c ". '$snippet'
+    command() { [ \"\$2\" = lsof ] && return 1; builtin command \"\$@\"; }
+    pgrep() { printf '%s\n' \"\$*\" >>'$log'; echo $victim; }
+    ps() { echo node; }
+    cd '$BATS_TEST_TMPDIR' && kill_devserver_under nolsof"
+  [ "$status" -eq 0 ]
+  grep -q 'lsof が見つかりません' <<<"$output"
+  [ "$(cat "$log")" = "-f $abs" ]
+  wt_is_dead "$victim"
+}

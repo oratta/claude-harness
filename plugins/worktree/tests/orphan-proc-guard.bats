@@ -301,3 +301,43 @@ wt_ppid_of() {
   v=$(wt_frontmatter "$WT_CLEAN_SKILL" | awk -F': *' '/^version:/{print $2}')
   printf '%s\n3.7.0\n' "$v" | sort -V | head -1 | grep -qx '3.7.0'
 }
+
+# --- 居残りと断定できないときは稼働中と扱う（ps / セッションログの検査不能） ---
+
+# lsof と ps を関数で差し替え、PID 4242（node、親は init）が配下に居る形を作る。
+# $1 = helpers のファイル、$2 = 対象、$3 = 差し替えのあとに足すシェルの行。
+wt_detect_with_fakes() {
+  HOME="${BATS_TEST_TMPDIR}/home" bash -c "
+    . '$1'
+    lsof() { printf 'COMMAND PID\nnode 4242\n'; }
+    ps() { case \"\$2\" in comm=) echo node ;; ppid=) echo 1 ;; esac; }
+    $3
+    detect_active_procs_under '$2'" 2>/dev/null
+}
+
+@test "detect_active_procs_under: a process whose parent ps cannot tell stays an active signal" {
+  local snippet dir
+  snippet="$(wt_load_orphan_helpers)"
+  dir="${BATS_TEST_TMPDIR}/no-ppid"
+  mkdir -p "${BATS_TEST_TMPDIR}/home"
+  wt_make_stale_dir "$dir"
+  # 対照: 親が init と分かれば居残りとして外れる
+  [ -z "$(wt_detect_with_fakes "$snippet" "$dir" ':')" ]
+  run wt_detect_with_fakes "$snippet" "$dir" 'ps() { case "$2" in comm=) echo node ;; *) return 1 ;; esac; }'
+  [ "$status" -eq 0 ]
+  [ "$output" = "4242(node)" ]
+}
+
+@test "detect_active_procs_under: an orphan stays an active signal when its session log cannot be checked" {
+  local snippet dir
+  snippet="$(wt_load_orphan_helpers)"
+  dir="${BATS_TEST_TMPDIR}/no-log-check"
+  mkdir -p "${BATS_TEST_TMPDIR}/home"
+  wt_make_stale_dir "$dir"
+  # 対照: 検査できてログが無ければ居残りとして外れる
+  [ -z "$(wt_detect_with_fakes "$snippet" "$dir" ':')" ]
+  # ヘルパだけが無い
+  [ "$(wt_detect_with_fakes "$snippet" "$dir" 'unset -f detect_recent_session_log')" = "4242(node)" ]
+  # ヘルパが検査不能を返した
+  [ "$(wt_detect_with_fakes "$snippet" "$dir" 'detect_recent_session_log() { echo "セッションログ検査不能"; }')" = "4242(node)" ]
+}
