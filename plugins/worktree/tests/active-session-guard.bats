@@ -221,3 +221,30 @@ wt_assert_underscore_slug_detected() {
   local link="${BATS_TEST_TMPDIR}/link_name/wt"
   wt_assert_underscore_slug_detected "$link" "$link"
 }
+
+@test "detect_active_procs_under: an unresolvable path is an active signal, not an idle one" {
+  local snippet out
+  snippet="$(wt_load_detect_helpers)"
+  out=$(bash -c ". '$snippet'; abs_path() { return 1; }; lsof() { :; }; detect_active_procs_under /x")
+  [ -n "$out" ]
+  # 対照: 解決できて配下に何も居なければ空
+  out=$(bash -c ". '$snippet'; lsof() { :; }; detect_active_procs_under '$BATS_TEST_TMPDIR'")
+  [ -z "$out" ]
+}
+
+@test "detect_active_procs_under: the diagnosis leaves the process it finds running" {
+  local snippet dir pid out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/diagnose"
+  mkdir -p "$dir"
+  ( cd "$dir" && wt_close_inherited_fds && exec sleep 30 ) &
+  pid=$!
+  wt_track_pid "$pid"
+  out=$(bash -c ". '$snippet'
+    lsof() { printf 'COMMAND PID\nnode $pid\n'; }
+    ps() { case \"\$2\" in comm=) echo node ;; *) return 1 ;; esac; }
+    detect_active_procs_under '$dir'")
+  [ "$out" = "$pid(node)" ]
+  sleep 1
+  kill -0 "$pid"
+}
