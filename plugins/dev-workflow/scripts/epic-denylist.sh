@@ -187,9 +187,9 @@ render_child() {
   printf '# エピック %s#%s の禁止の一覧の子 %s のコピー（epic-denylist.sh が書く。手で書き換えない）\n' "$repo" "$epic" "$name"
   awk -F'\t' -v w="$whole" 'BEGIN { n = split(w, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !/^#/ && !($1 in s)' "$DL/epic.txt" || return 1
   # 保留した項目は、エピック全体で許してあってもこの子には残す
-  for i in $held; do has_item "$DL/epic.txt" "$i" || desc_of "$i"; done
-  [ -f "$DL/epic.allow" ] && awk -F'\t' -v h="$held" 'BEGIN { n = split(h, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !($1 in s) { print "+" $1 "\t" $2 }' "$DL/epic.allow"
-  [ -f "$a" ] && awk -F'\t' '$2 != "" { print "+" $1 "\t" $2 }' "$a"
+  for i in $held; do has_item "$DL/epic.txt" "$i" || desc_of "$i" || return 1; done
+  [ -f "$DL/epic.allow" ] && { awk -F'\t' -v h="$held" 'BEGIN { n = split(h, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !($1 in s) { print "+" $1 "\t" $2 }' "$DL/epic.allow" || return 1; }
+  [ ! -f "$a" ] || awk -F'\t' '$2 != "" { print "+" $1 "\t" $2 }' "$a" || return 1
   return 0
 }
 
@@ -243,12 +243,12 @@ post() {
   url="$(gh issue comment "$epic" -R "$repo" --body "$(comment_body "$1")" 2>/dev/null)" && [ -n "$url" ] || {
     echo "epic-denylist: cannot post the 禁止の一覧 comment on #${epic}. retry: epic-denylist.sh post --epic ${epic} --repo ${repo}" >&2
     exit 4; }
-  printf '%s\n' "$url" | wfile "$DL/comment-url"
+  printf '%s\n' "$url" | wfile "$DL/comment-url" || exit 1
   echo "posted $url"
 }
 
 need_list() { [ -f "$DL/epic.txt" ] || die "no denylist for epic #$epic (run init first)"; }
-set_preset() { grep -v '^#' "$(preset_file "$1")" | wfile "$DL/epic.txt"; printf '%s\n' "$1" | wfile "$DL/preset"; }
+set_preset() { grep -v '^#' "$(preset_file "$1")" | wfile "$DL/epic.txt" || exit 1; printf '%s\n' "$1" | wfile "$DL/preset" || exit 1; }
 
 case "$cmd" in
   init)
@@ -271,20 +271,20 @@ case "$cmd" in
     [ "$item" != sanctuary ] || [ -n "$child" ] || usage_err "allow sanctuary needs --child (聖域はエピック全体では許さない)"
     if [ -n "$child" ]; then
       a="$DL/$child_name.allow"
-      { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new"
+      { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new" || exit 1
       mv "$a.new" "$a" || die "cannot write $a"
       # 子を名指しした項目ごとの許しだけが保留を解く
       h="$DL/$child_name.deny"
       if [ -z "$target" ] && [ -e "$h" ]; then
         left="$(awk -v k="$item" '$0 != k' "$h")" || die "cannot read the hold file $h"
-        { [ -z "$left" ] || printf '%s\n' "$left"; } | wfile "$h"
+        { [ -z "$left" ] || printf '%s\n' "$left"; } | wfile "$h" || exit 1
       fi
     elif [ -n "$target" ]; then
       a="$DL/epic.allow"
-      { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new"
+      { [ -f "$a" ] && awk -F'\t' -v k="$item" -v t="$target" '!($1 == k && $2 == t)' "$a"; printf '%s\t%s\n' "$item" "$target"; } | wfile "$a.new" || exit 1
       mv "$a.new" "$a" || die "cannot write $a"
     else
-      awk -F'\t' -v k="$item" '$1 != k' "$DL/epic.txt" | wfile "$DL/epic.txt"
+      awk -F'\t' -v k="$item" '$1 != k' "$DL/epic.txt" | wfile "$DL/epic.txt" || exit 1
     fi
     copy_all
     post "allow $item${child:+ --child $child_label}${target:+ --target $target}"
@@ -297,16 +297,16 @@ case "$cmd" in
       h="$DL/$child_name.deny"
       left=""
       if [ -e "$h" ]; then left="$(awk -v k="$item" '$0 != k' "$h")" || die "cannot read the hold file $h"; fi
-      { [ -z "$left" ] || printf '%s\n' "$left"; printf '%s\n' "$item"; } | wfile "$h"
+      { [ -z "$left" ] || printf '%s\n' "$left"; printf '%s\n' "$item"; } | wfile "$h" || exit 1
       a="$DL/$child_name.allow"
-      [ ! -f "$a" ] || awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a"
+      [ ! -f "$a" ] || awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a" || exit 1
     else
       if ! has_item "$DL/epic.txt" "$item"; then
         desc_of "$item" >> "$DL/epic.txt" || die "cannot write $DL/epic.txt"
       fi
       for a in "$DL"/*.allow; do
         [ -e "$a" ] || continue
-        awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a"
+        awk -F'\t' -v k="$item" '$1 != k' "$a" | wfile "$a" || exit 1
       done
     fi
     copy_all
