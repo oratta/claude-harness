@@ -957,8 +957,12 @@ EOF
   [ "$(list_plugin_skills | count_z)" -ge 1 ]
   [ "$(list_plugin_agents | count_z)" -ge 1 ]
   [ "$(list_plugin_commands | count_z)" -ge 1 ]
-  [ "$(list_local_skills | count_z)" -ge 1 ]
-  [ "$(list_local_commands | count_z)" -ge 1 ]
+  # .claude/ のスキルとコマンドは今のリポジトリに無いので、一時フォルダに同じ配置を作って数える。
+  mkdir -p "$TMPD/repo/.claude/skills/b" "$TMPD/repo/.claude/commands/c"
+  printf 'x\n' > "$TMPD/repo/.claude/skills/b/SKILL.md"
+  printf 'x\n' > "$TMPD/repo/.claude/commands/c/a.md"
+  [ "$(REPO_ROOT="$TMPD/repo"; list_local_skills | count_z)" -eq 1 ]
+  [ "$(REPO_ROOT="$TMPD/repo"; list_local_commands | count_z)" -eq 1 ]
   # 合計は description を集計する対象と一致する。
   [ "$(list_all_description_files | count_z)" -eq "$(( $(list_plugin_skills | count_z) + $(list_plugin_agents | count_z) + $(list_plugin_commands | count_z) + $(list_local_skills | count_z) + $(list_local_commands | count_z) ))" ]
 }
