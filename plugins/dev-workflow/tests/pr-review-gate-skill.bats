@@ -159,12 +159,17 @@ EOF
 @test "pass: the heading listing shows only comments that carry the current HEAD" {
   install_jq_gh
   export MOCK_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-  export MOCK_JSON='[{"body":"## リスク宣言\n対象 HEAD: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"body":"## 仕様宣言\n対象 HEAD: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]'
+  # declarations.md の許容が要る宣言の雛形を、1 つ前の HEAD と今の HEAD で埋めて投稿したことにする
+  template="$(awk '/^```/{ if (f && index(b, "主のリスク許容が必要。")) printf "%s", b; f=!f; b=""; next } f{ b = b $0 "\n" }' \
+    "${PLUGIN_DIR}/skills/pr-review-gate/declarations.md")"
+  MOCK_JSON="$(jq -n --arg t "$template" --arg now "$MOCK_HEAD" '[("a" * 40), $now | . as $sha
+    | {body: ($t | sub("<\\$HEAD_SHA 40桁フル>"; $sha) | sub("## リスク宣言"; "## リスク宣言 " + $sha[:1]))}]')"
+  export MOCK_JSON
   cmds="$(stage_block pass 'contains(')"
   [ -n "$cmds" ]
   run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" bash -c "$cmds"
   [ "$status" -eq 0 ]
-  [ "$(printf '%s' "$output" | jq -r '.[]')" = "## 仕様宣言" ]
+  [ "$(printf '%s' "$output" | jq -r '.[]')" = "## リスク宣言 b" ]
 }
 
 @test "authenticity: the author command returns the account that wrote the acceptance comment" {
@@ -204,6 +209,7 @@ reviewer_block() {
   [ -n "$floor" ] || { echo 'no SUMMARY_MIN_HITS'; return 1; }
   # まわりの文は固定せず、書いてある数だけを定数と比べる
   brief="$(reviewer_block | grep -oE '全ヒットが [0-9]+ 行' | grep -oE '[0-9]+' | sort -u)"
+  # 文言テストではない: 手順書に書いた数とスクリプトの定数が同じかを見る
   gate="$(grep -oE '[0-9]+ 行以下の語' "${PLUGIN_DIR}/skills/pr-review-gate/stages/gate-triage.md" | grep -oE '[0-9]+' | sort -u)"
   [ "$brief" = "$floor" ] || { echo "reviewer-brief: $brief / script: $floor"; return 1; }
   [ "$gate" = "$floor" ] || { echo "gate-triage: $gate / script: $floor"; return 1; }

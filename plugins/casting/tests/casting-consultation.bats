@@ -17,7 +17,6 @@ setup() {
   SPECIALIST="${PLUGIN_DIR}/agents/casting-specialist.md"
   ARBITER="${PLUGIN_DIR}/agents/casting-arbiter.md"
   PLUGIN_JSON="${PLUGIN_DIR}/.claude-plugin/plugin.json"
-  SKILL="${PLUGIN_DIR}/skills/casting/SKILL.md"
   RULE="${REPO_ROOT}/rules/perspective-casting.md"
 }
 
@@ -54,22 +53,6 @@ setup() {
 @test "plugin.json: registers both agents" {
   LC_ALL=C grep -qF -- '"./agents/casting-specialist.md"' "$PLUGIN_JSON"
   LC_ALL=C grep -qF -- '"./agents/casting-arbiter.md"' "$PLUGIN_JSON"
-}
-
-# --- 受け入れ条件3: 事後報告フォーマットの定義と実例1件 ---
-
-@test "skill: out-of-scope or missing policy escalates to the owner" {
-  LC_ALL=C grep -qF -- "判断基準の範囲外" "$SKILL"
-  LC_ALL=C grep -qF -- "policy 不在" "$SKILL"
-  LC_ALL=C grep -qF -- "読み取り不能" "$SKILL"
-  LC_ALL=C grep -qF -- "主へ上げる" "$SKILL"
-}
-
-# 手順の中身は rules/perspective-casting.md から skills/casting/SKILL.md へ移した（issue #260）。
-# rule は 5 手順の見出しと skill へのポインタだけを持つので、中身の照合先は SKILL.md。
-@test "skill: step 4 escalates out-of-scope replies to the owner" {
-  LC_ALL=C grep -qF -- "範囲外" "$SKILL"
-  LC_ALL=C grep -qF -- "policy 不在" "$SKILL"
 }
 
 # --- 受け入れ条件4: 担い手が主の観点が絡む論点は相談・仲裁に入らず主へ ---

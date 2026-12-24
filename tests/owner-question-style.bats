@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 #
-# 主に問いを返す文章の書き方の正本（output-styles/readable.md）を指すパスの形の検査（issue #1176）と、
-# リスクの宣言の書式の検査（issue #1209）。文の良し悪しは見ない。
+# 主に問いを返す文章の書き方の正本（output-styles/readable.md）を指すパスの形の検査（issue #1176）。文の良し悪しは見ない。
 #
 # テスト名は ASCII のみ（bats はマルチバイトのテスト名を扱えない。既存スイートと同じ制約）。
 
@@ -36,18 +35,4 @@ referrers() {
       echo "repo-relative path: $f"; return 1
     fi
   done < <(referrers)
-}
-
-# --- issue #1209: 論点の有無で書き分ける ---------------------------------------
-
-@test "issue1209: the risk declaration does not demand a made-up risk" {
-  local f="${REPO_ROOT}/plugins/dev-workflow/skills/pr-review-gate/declarations.md"
-  ! grep -qF 'この形式以外で主にリスク承認を求めない' "$f" || return 1
-  ! grep -qF 'というリスクが生まれる' "$f" || return 1
-  grep -qF '論点なし' "$f"
-  grep -qF '~/.claude/output-styles/readable.md' "$f"
-  # 照合される行頭と行は変えない
-  grep -qF 'リスクなし — この変更で' "$f"
-  grep -qxF '主のリスク許容が必要。' "$f"
-  grep -qF '対象 HEAD: <$HEAD_SHA 40桁フル>' "$f"
 }

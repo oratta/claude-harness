@@ -81,6 +81,7 @@ echo \"SCN=\$SCN\""
 # pass.md の合格判定のコマンド（SCN= から echo まで）を抜き出して実行する。合格に要る 2 行と今の HEAD が同じ出力に並ぶ
 @test "scenario-flow: pass.md commands show the latest changed-test check next to the current HEAD, not an older match" {
   cmds="$(awk '/^    SCN=/{f=1} f; f && /^    echo /{exit}' "$GATE/stages/pass.md")"
+  # 文言テストではない: 抜き出したコマンドを下で実行する前に、最後の行まで取れたかを見る
   [[ "$cmds" == *'echo "SCN='* ]] || return 1
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   cat > "$BATS_TEST_TMPDIR/bin/gh" <<'GH'
