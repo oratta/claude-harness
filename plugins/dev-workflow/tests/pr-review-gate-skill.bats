@@ -766,6 +766,22 @@ EOF
     echo "$block" | grep -qF "$token" || { echo "missing: $token"; return 1; }
   done
   grep -qF '区画ごとに 1 体' "$REVIEWER_BRIEF"
+
+@test "hit summary (#1457): the reviewer block has a separate paragraph with the pipeline, the full SHA and the floor" {
+  block="$(reviewer_block)"
+  summary="$(echo "$block" | awk '/^\*\*全ヒット要約/{f=1} f&&/^三表を自己点検/{exit} f')"
+  [ -n "$summary" ] || { echo 'no summary paragraph'; return 1; }
+  for token in '| wc -l' '| git hash-object --stdin' '`<rev>` には `修正前 SHA:` の 40 桁をそのまま入れる' \
+    '全ヒット要約: <行数> 行 <ハッシュ>' '標準出力だけで完結する' 'git grep -c' \
+    'PR の差分に関わるファイル' '`検索コマンド:` の行に持ち込まない' '順 3 の一覧は全行のまま' '出力をそのまま貼る' \
+    '食い違い: <finding ID>' 'review-hit-set.py'; do
+    echo "$summary" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
+  done
+  common="$(awk '/^\*\*共通一覧契約/{f=1} f&&/^\*\*/&&seen{exit} f{seen=1; print}' "$REVIEWER_BRIEF")"
+  run grep -qF '全ヒット要約' <<<"$common"
+  [ "$status" -ne 0 ]
+  echo "$block" | grep '^2\. `照合表`:' | grep -qF '全ヒット要約'
+  echo "$block" | grep '^三表を自己点検' | grep -qF '全ヒット要約で返した語の保証範囲は検索範囲と全ヒット集合の一致まで'
 }
 
 reviewer_block() {
@@ -885,6 +901,17 @@ step3c_body() {
   line="$(grep -F '| | 不許容 |' "$PLUGIN_DIR/skills/pr-review-gate/stages/hold-resume.md")"
   echo "$line" | grep -qF '`主の回答: 許容しない — <回答リンク>`'
   echo "$line" | grep -qF '追記'
+}
+
+@test "carryover (#441): 3-c states it is the only exception to 'do not reuse previous passes'" {
+  line="$(step3c_body | grep -F '唯一の例外')"
+  echo "$line" | grep -qF '主への質問だけ'
+  echo "$line" | grep -qF '前回の合格部分を流用しない'
+  echo "$line" | grep -qF '`stages/triage-convergence.md` の「W の修正後の再レビュー」'
+  echo "$line" | grep -qF 'W の修正後の再レビュー'
+  for w in '手順 2 のレビュー' '手順 4 の証拠' '仕様宣言'; do
+    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
+  done
 }
 
 @test "carryover (#441): 3-c has the 3 anti-fabrication conditions" {

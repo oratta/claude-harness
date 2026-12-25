@@ -259,6 +259,21 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
   done
 }
 
+
+@test "token budget: exit 2 stops before spawn / SendMessage / Codex, decides by the criteria, and asks only at the 800-line stop" {
+  s="$(develop_procedures)"
+  grep -q 'exit 2' <<<"$s"
+  grep -q 'spawn / .*op:role-resume.*/ Codex への委譲をせず' <<<"$s"
+  sec="$(awk '/\*\*exit 2（上限超）\*\*/{f=1} /^決めたあとの動き:/{f=0} f' <<<"$s")"
+  grep -qF 'needs-approval' <<<"$sec"
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF '続けるか、範囲外として閉じるか'
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF '実物の行つき'
+  grep -F '`triggers` に `impl_lines` があり' <<<"$sec" | grep -qF 'エピックの外は主に知らせる'
+  grep -F 'それ以外' <<<"$sec" | grep -F 'parent-pass-criteria.md` の上限の判断基準の節' | grep -qF '主にも親にも聞かない'
+  grep -qF '全モデル週次枠が depleted でも止まらない' <<<"$sec"
+  grep -q 'unmanned' <<<"$sec"
+}
+
 @test "token budget: measurement is not placed in the Codex adapter reference" {
   run grep -F 'pr-token-budget' "${PLUGIN_DIR}/scripts/codex-worker.py"
   [ "$status" -eq 1 ]
@@ -374,6 +389,18 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
   grep -qF 'G が子の一覧の `pr-risk` を確かめる' <<<"$item"
 }
 
+@test "parent reply (#2124): a reply on a relaunch or to a running child is handled before resume step 2" {
+  item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
+  grep -qF '止まらずに動いている今の端末へ届いたときも' <<<"$item"
+  grep -qF '「新しいセッションでの再開」の手順 2 より先に当てる' <<<"$item"
+}
+
+
+@test "parent reply (#2124): a reply that refuses the acceptance is followed without waking G" {
+  item="$(grep -F -- '- **親から届いた返事**' "$EPIC_CHILD_STOP")"
+  grep -qF '返事が許容しないと読めるときは、G を起こさずに返事の代わりの指示に従う' <<<"$item"
+}
+
 # spec: dev-workflow-develop（Orca 経路の親は止まった子を解決し、解決できないものを主に分かる形で上げる）
 @test "skill: step 8 reads child-log --last and matches the judgment by the stop's uuid, with the URL for an empty uuid" {
   p="$(grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC")"
@@ -455,6 +482,15 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
   printf '%s\n' "$parent" | grep -F '| 親の最後のリクエストから 60 分未満' | grep -qF '| そのまま続ける |'
   printf '%s\n' "$parent" | grep -F '| 親の最後のリクエストから 60 分以上' | grep -qF '| 起動し直す |'
   printf '%s\n' "$l" | grep -qF '旧親の再開案内'
+
+@test "epic: the merge wait and the implementation-diff cap read this stop's record, not the latest one" {
+  p="$(grep -F '**マージ待ちの子**' "$EPIC")"
+  printf '%s\n' "$p" | grep -qF 'のうち、今回の止まった理由が `PR のマージ待ち（` で始まる子は'
+  p="$(grep -F '**実装の差分の上限の子**' "$EPIC")"
+  printf '%s\n' "$p" | grep -qF '手順 8 で、今回の止まった理由が `実装の差分の上限（` で始まる子（'
+  ! grep -qF '最新の `子の停止: 主の返事待ち` の記録' "$EPIC" || return 1
+  grep -qF '今回の停止の記録' "$PLUGIN_DIR/skills/develop/references/parent-merge-criteria.md"
+  ! grep -qF '最新の `子の停止: 主の返事待ち` の記録' "$PLUGIN_DIR/skills/develop/references/parent-merge-criteria.md" || return 1
 }
 
 @test "parent-pass-criteria: tells how to read the child's last statement" {
@@ -589,4 +625,11 @@ sys.exit(1 if bad else 0)
 PY
   echo "$output"
   [ "$status" -eq 0 ]
+}
+
+@test "parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head" {
+  f="${SKILL_DIR}/references/epic-stop.md"
+  grep -qF '別のエピックの親も含め、子へ指示を送るときは頭の印が付く `reply` を使い、子の端末へ手で打ち込まない' "$f" || return 1
+  grep -qF '`reply --as parent` は本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする' "$f" || return 1
+  grep -qF 'この頭の無い本文は主が子のタブに打ち込んだ入力と同じに扱われ、そのターンの止まりは下の `owner-away` で知らせるだけになる' "$f" || return 1
 }

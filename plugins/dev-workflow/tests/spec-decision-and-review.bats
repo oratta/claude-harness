@@ -3,6 +3,7 @@
 # 仕様化判断の記録と、書いた仕様の実装前レビュー（issue #191 → #203 で develop 構造に移行）
 #
 # 仕様レビュー（references/roles/spec-reviewer.md の R1）まわりの決まりを検証する。
+# 事前分類に当たる変更は APPROVE まで実装せず、当たらなければ理由つきで省略すること、
 # 戻し経路での事前分類の当て直し、往復の上限、指摘の条件を決める段。
 # 既存文（事前分類節・残量モード行）で偽合格しないよう、節を切り出してから grep する。
 #
@@ -40,6 +41,12 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 
 # --- Requirement: 書いた仕様は実装前に別コンテキストがレビューする ---
 
+@test "loop: references spec-reviewer.md and blocks apply until APPROVE is recorded" {
+  loop_sec | grep -q 'references/roles/spec-reviewer.md'
+  loop_sec | grep -q 'APPROVE'
+  loop_sec | grep -qE 'まで.*(apply|実装).*(進まない|進めない|進んではならない|入らない|再開しない)'
+}
+
 @test "loop: recovery paths re-apply the pre-class before waiting for R1" {
   D="${PLUGIN_DIR}/skills"
   check() {
@@ -56,6 +63,15 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   check "$SKILL" '`原因: 変えるテストの記録漏れ` は W を `段: spec` で再開' no-skip
   check "$WORKER" 'ゲートが `原因: 変えるテストの記録漏れ` で戻したときは'
   check "$D/develop/references/light-path.md" '関係がある、または無関係と判断できない場合は'
+
+@test "loop: a yes-decision change outside the pre-classes skips R1 and records the skip with a reason" {
+  yes_line="$(loop_sec | grep -F '「する」なら')"
+  printf '%s' "$yes_line" | grep -qF '事前分類'
+  # #2077: 「当たれば R1 を起こし、外れれば省略」に言い換えた
+  printf '%s' "$yes_line" | grep -qF '事前分類に当たれば R1 を起こし'
+  printf '%s' "$yes_line" | grep -qF '外れれば `仕様レビュー: 省略`'
+  printf '%s' "$yes_line" | grep -qF '`理由:`'
+  loop_sec | grep -E 'まで.*実装.*進めない' | grep -qF '理由つきの省略'
 }
 
 # --- Requirement: 仕様レビューは 2 周で確定し結果を issue に記録する ---

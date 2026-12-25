@@ -53,6 +53,12 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -q 'needs-approval' "$REVIEWER"
   grep -qF 'op:owner-ask' "$REVIEWER"
   grep -qE 'unmanned.*(サイクル|終了)' "$REVIEWER"
+
+@test "reviewer: decision-record contract (latest one wins, Closes/Fixes/Refs, PR comments fallback)" {
+  section "$REVIEWER" '判断記録の契約' | grep -q '最新'
+  section "$REVIEWER" '判断記録の契約' | grep -qE 'Closes.*Fixes.*Refs|Refs.*Closes'
+  section "$REVIEWER" '判断記録の契約' | grep -q 'PR 自身のコメント'
+  section "$REVIEWER" '判断記録の契約' | grep -qF '^仕様化判断: (する|しない)$'
 }
 
 @test "gate-runner (#354): row-5 findings return as on-hold for split-off confirmation, not proposing a third round" {
