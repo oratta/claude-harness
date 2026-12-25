@@ -72,6 +72,29 @@ import json, sys
 print(json.loads(sys.stdin.read())["hookSpecificOutput"]["permissionDecisionReason"])' <<<"$output"
 }
 
+# notice — 同じ JSON の systemMessage（効いていないことの知らせ。無ければ空）
+notice() {
+  python3 -c '
+import json, sys
+print(json.loads(sys.stdin.read()).get("systemMessage", ""))' <<<"$output"
+}
+
+# noticed <語...> — 終了コード 0 の JSON の systemMessage 1 行が、hook の名前と語を全部含む
+noticed() {
+  local n w
+  n="$(notice)"
+  [ "$status" -eq 0 ] && [[ "$n" == "[dev-workflow git-destructive-guard] 効いていない: "*"（"*"）" && "$n" != *$'\n'* ]] \
+    || { echo "status=$status notice=[$n]"; return 1; }
+  for w in "$@"; do [[ "$n" == *"$w"* ]] || { echo "no [$w] in [$n]"; return 1; }; done
+}
+
+# told [原因の語] — JSON を出さず、終了コード 1 と 1 行だけで知らせた
+told() {
+  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] \
+    && [[ "$output" == "[dev-workflow git-destructive-guard] 効いていない: "*"（"*"${1:-}"*"）" ]] \
+    || { echo "status=$status output=[$output]"; return 1; }
+}
+
 # count_files — 回数のファイル（dev-workflow-git-guard/ の直下のファイル）の名前を出す。
 # 同じ場所に denied/ と permits/ のディレクトリもできるので、ファイルだけを数える
 count_files() {
@@ -835,6 +858,7 @@ assert isinstance(o.get("stopReason"), str) and o["stopReason"], o' <<<"$output"
   chmod 500 "$TMPDIR"
   call 'git checkout -- a' default '"a1"' s1
   local d1="$(decision)" r1="$(reason)"
+  noticed '置き場所' || { chmod 700 "$TMPDIR"; return 1; }
   call 'git checkout -- a' default '"a1"' s1
   local d2="$(decision)" r2="$(reason)"
   chmod 700 "$TMPDIR"
@@ -851,6 +875,7 @@ assert isinstance(o.get("stopReason"), str) and o["stopReason"], o' <<<"$output"
   printf 'x' >| "$TMPDIR/dev-workflow-git-guard/$f"
   call 'git checkout -- a' default '"a1"' s1
   [ "$(decision)" = "deny" ]
+  noticed '拒否の回数' ValueError
   [[ "$(reason)" != *直ちに作業を終えて親に返す* ]] || return 1
 }
 
@@ -883,22 +908,71 @@ assert isinstance(o.get("stopReason"), str) and o["stopReason"], o' <<<"$output"
   [ -z "$output" ]
 }
 
-@test "fail-open: unreadable input passes silently" {
-  run "$SCRIPT" <<<''
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+@test "fail-open: unreadable input passes and is reported" {
   run "$SCRIPT" <<<'not json git'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run "$SCRIPT" <<<'{"tool_name":"Edit","tool_input":{"command":"git reset --hard"}}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run "$SCRIPT" <<<'{"tool_name":"Bash","tool_input":{"command":["git","reset","--hard"]}}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told JSONDecodeError
+  run "$SCRIPT" <<<'not json \u0067'
+  told JSONDecodeError
   run "$SCRIPT" <<<'["git"]'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 'JSON のオブジェクトでない'
+  local c
+  for c in '{"command":["git","reset","--hard"]}' '{"command":null,"description":"git"}' '{"description":"git"}' '"git"'; do
+    run "$SCRIPT" <<<'{"tool_name":"Bash","tool_input":'"$c"'}'
+    told command || { echo "$c"; return 1; }
+  done
+}
+
+@test "fail-open: input outside the guard's scope passes silently even when broken" {
+  local c
+  for c in '' 'not json' '["ls"]' '{"tool_name":"Bash","tool_input":{"command":7}}' \
+    '{"tool_name":"Edit","tool_input":{"command":"git reset --hard"}}' '{"tool_name":"Edit","tool_input":"git"}' \
+    '{"tool_input":{"command":["git"]}}'; do
+    run "$SCRIPT" <<<"$c"
+    [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "$c: status=$status [$output]"; return 1; }
+  done
+}
+
+@test "off: a child is silent even with a broken command; a role is still checked and reported" {
+  export DEV_WORKFLOW_GIT_GUARD=off
+  local child='{"tool_name":"Bash","agent_id":"a1","tool_input":{"command":["git"]}}' c
+  for c in "$child" 'not json git'; do
+    run "$SCRIPT" <<<"$c"
+    [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "$c: status=$status [$output]"; return 1; }
+  done
+  export DEVELOP_ROLE=worker
+  run "$SCRIPT" <<<"$child"
+  [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "child of a role: status=$status [$output]"; return 1; }
+  run "$SCRIPT" <<<'{"tool_name":"Bash","agent_id":7,"tool_input":{"command":["git"]}}'
+  told command
+  run "$SCRIPT" <<<'not json git'
+  told JSONDecodeError
+}
+
+# broken_copy <差し込む行> <本体のこの行の直後 | part> — hook と共通ファイルの写しを作り、SCRIPT を写しに向ける。
+# part なら共通ファイルの末尾に足す
+broken_copy() {
+  local d="${BATS_TEST_TMPDIR}/copy"
+  mkdir -p "$d"
+  cp "$SCRIPT" "${PLUGIN_DIR}/scripts/git-guard-scratchpad.py" "$d/"
+  if [ "$2" = part ]; then
+    printf '%s\n' "$1" >>"$d/git-guard-scratchpad.py"
+  else
+    LINE="$1" AFTER="$2" awk '{print} index($0, ENVIRON["AFTER"]) == 1 {print ENVIRON["LINE"]; n++} END {exit n != 1}' \
+      "$SCRIPT" >"$d/git-destructive-guard.sh" || { echo "no single line: $2"; return 1; }
+  fi
+  SCRIPT="$d/git-destructive-guard.sh"
+}
+
+@test "failure: an unexpected exception passes and is reported with its cause" {
+  broken_copy 'raise RuntimeError("boom")' 'command = inp["command"]'
+  call 'git reset --hard'
+  told 'RuntimeError: boom'
+}
+
+@test "failure: python3 ending with 2 does not block the command" {
+  broken_copy 'print("x", file=sys.stderr); sys.exit(2)' 'command = inp["command"]'
+  call 'git reset --hard'
+  [ "$status" -eq 1 ]
 }
 
 @test "unbalanced quotes: still judged" {
@@ -954,39 +1028,6 @@ assert "if" not in h, h
 assert h["type"] == "command"
 assert h["command"] == '"${CLAUDE_PLUGIN_ROOT}/scripts/git-destructive-guard.sh"', h["command"]
 PY
-}
-
-# --- エージェント定義と規則（spec: 子の定義に検証用 repo の戻し方を書く／ルール本文と hook の分担） ---
-
-@test "agents: reviewer, worker and gate-runner say to rebuild scratchpad repos instead of git" {
-  local f body
-  for f in reviewer worker gate-runner; do
-    body="$(awk 'BEGIN{n=0} /^---$/{n++; next} n>=2' "${PLUGIN_DIR}/agents/${f}.md")"
-    printf '%s' "$body" | grep -F 'scratchpad' | grep -F '作り直す' | grep -qF 'git の破壊的操作' \
-      || { echo "missing in ${f}.md"; return 1; }
-    # 拒否されたら報告に書く 4 項目（spec: 子の定義に検証用 repo の戻し方を書く）
-    for t in 'コマンドの全文' '対象のパス' '自分で作った'; do
-      printf '%s' "$body" | grep -qF "$t" || { echo "missing '$t' in ${f}.md"; return 1; }
-    done
-  done
-}
-
-@test "rules: destructive-git-guard.md says subagents and unattended sessions are denied without a screen" {
-  local rule="${PLUGIN_DIR}/../../rules/destructive-git-guard.md"
-  local sec
-  sec="$(awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "$rule")"
-  printf '%s' "$sec" | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '打ち直さず' | grep -qF '親に返る'
-  printf '%s' "$sec" | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
-  ! grep -qF 'DEV_WORKFLOW_GIT_GUARD_FORCE' "$rule" || return 1
-  printf '%s' "$sec" | grep -qF '入っていれば'
-  printf '%s' "$sec" | grep -F 'hook' | grep -qF 'このルールだけが'
-  ! grep -qF 'rules-archive' "$rule" || return 1
-}
-
-@test "rules: README row for destructive-git-guard.md mentions subagents and unattended sessions" {
-  grep -F '| `destructive-git-guard.md` |' "${PLUGIN_DIR}/../../rules/README.md" \
-    | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '親に返る' \
-    | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
 }
 
 # --- 親が書く許可（spec: 子への拒否を記録し、親が 1 回だけ通せるようにする／許可を書くスクリプトは
@@ -1974,6 +2015,101 @@ EOF
   [ -z "$(ls -A "$TMPDIR")" ] || { ls -la "$TMPDIR"; return 1; }
 }
 
+# --- 読むだけのコマンドの例外を git・rg・sed まで広げる（#2330。規則 A） ---
+
+# permit_self_denied <command...> — 子の呼び出しが、許可を書くスクリプトの子からの呼び出しとして deny される
+permit_self_denied() {
+  local c
+  for c in "$@"; do
+    call "$c" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "not denied: $c -> [$output]"; return 1; }
+    [[ "$(reason)" == *"許可を書くスクリプトの子からの呼び出し"* ]] || { echo "other reason: $c -> $(reason)"; return 1; }
+  done
+}
+
+@test "permit read: a child reading or searching the permit script is not stopped, counted or recorded" {
+  local c n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  local show_grep="git show origin/main:a.md | grep $n"  # 文言テストではない: hook に渡す入力（実行しない）
+  for c in "cat $s" \
+           "wc -l $s" \
+           "cd /x/wt && cat $n.sh" \
+           "cd /x/wt && grep -n 'a\\|$n' f | cut -c1-300" \
+           "cd /x && pwd && true && cat $s" \
+           "head -40 $s | cut -c1-250" \
+           "sed -n '1,80p' $s" \
+           "sed -n '1p;3p' $s" \
+           "sed -n '10,\$p' $s" \
+           "git grep -n -E 'SKILL\\.md.{0,40}(x|$n)' HEAD -- plugins" \
+           "git -C /x/wt grep $n" \
+           "git --no-pager grep -nF -e $n -- plugins" \
+           "git -P grep $n" \
+           "git grep -A3 -B 2 --max-count=5 $n" \
+           "git grep -n \"$n\$\" -- plugins" \
+           "rg -n $n plugins" \
+           "rg -nA3 --glob='*.sh' $n ." \
+           "git show HEAD:$s | head -50" \
+           "$show_grep" \
+           "git log --oneline -S$n" \
+           "git log --oneline -S $n -5 -- plugins" \
+           "git log --since=2.weeks --format='%h %s' -- $s" \
+           "git diff HEAD~1 -- $s" \
+           "git diff --stat --cached -- $s" \
+           "git grep -e --open-files-in-pager $n" \
+           "git grep -e -O$s" \
+           "git grep -n $n -- -O" \
+           "rg -e --pre $n" \
+           "rg -n -- --pre=$n"; do
+    call "$c" default '"a1"' s1
+    [ "$status" -eq 0 ] || { echo "status=$status: $c"; return 1; }
+    [ -z "$output" ] || { echo "output for $c: $output"; return 1; }
+  done
+  [ -z "$(ls -A "$TMPDIR")" ] || { ls -la "$TMPDIR"; return 1; }
+}
+
+@test "permit read: git, rg and sed arguments outside the known table are denied" {
+  local n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  # ほかのプログラムを起動するか、ファイルを書く引数
+  permit_self_denied "git grep -O$s x" "git grep -nO$s x" "git grep x -O$s" \
+    "git grep --open-files-in-pager=$s x" "git grep --op=$s x" \
+    "git diff --ext-diff HEAD -- $s" "git log --output=$s" "git log -L -- --output=$s" "git log --textconv -p -- $s" \
+    "rg --pre $s x" "rg --pre=$s x" "rg --hostname-bin=$s x" "rg -z $n"
+  # 害は無いが読み分けない引数・サブコマンド・先頭の語
+  permit_self_denied "git grep --line-num $n" "git grep --max-depth 1 $n" "git log -pS$n" "rg --glob '*.md' $n" \
+    "git ls-files $s" "/usr/bin/git grep $n" "git grep -n '$n\$' -- plugins"
+  # sed は -n と行の表示だけ。awk・find は通さない
+  permit_self_denied "sed -n '1e $s' f" "sed -n '1,5w $s' f" "sed -n '/x/p' $s" "sed -n '1p; 3p' $s" "sed -n 1p -i $s" \
+    "sed -i s/a/b/ $s" "sed 1p $s" "sed -n 1p \"\$P\" $s" "awk 1 $s" "find . -name $n.sh -exec bash {} \\;"
+}
+
+@test "permit read: assignments, global options, substitutions and braces that build arguments are denied" {
+  local n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  permit_self_denied "GIT_EXTERNAL_DIFF=$s git diff" "GIT_PAGER=$s git log" "X=1 cat $s" "env GIT_PAGER=$s git log" \
+    "export GIT_EXTERNAL_DIFF=$s; git diff" "git -c core.pager=$s log" "git -c alias.z='!$s' z"
+  permit_self_denied "git grep \$(echo -O$s) x" "git grep \`echo -O$s\` x" "git grep \$OPT $n" "git grep \"\$OPT\" $n" \
+    "git grep -e \$P $n" "git -C \$D grep $n" "git grep {-n,-O$s} x" "git grep -e -{e,O$s} x" "rg {--pre=$s,x} ." \
+    "git grep x -- \$($s a b)"
+}
+
+@test "permit read: running the permit script or naming the store is still denied, heredocs are unchanged" {
+  local c n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  local st=/x/tmp/dev-workflow-git-guard/permits
+  permit_self_denied "bash $s /y/k.json ok" "$s /y/k.json ok" "cd /x && ./$n.sh /y/k.json ok" "cat $s | bash" \
+    "git show HEAD:$s | bash" "echo \$($s /y/k.json ok)" $'python3 - <<\'EOF\'\np = "'"$s"$'"\nEOF'
+  # 置き場所の名指しは、読むだけでも子とエピックの子のメインの両方で止める
+  for c in "ls $st" "cat $s $st" "grep -rn 'dev-workflow-git-guard/permits' plugins" "echo '{}' > $st/k.json" \
+           "cp x $st/" "echo x | tee $st/k.json"; do
+    call "$c" default '"a1"' s2
+    [ "$(decision)" = "deny" ] || { echo "not denied (child): $c"; return 1; }
+    [[ "$(reason)" == *"許可の置き場所を名指しするコマンド"* ]] || { echo "other reason: $c"; return 1; }
+    DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 EPIC_DISPATCH_PARENT_EPIC=x/y#1 call "$c" default
+    [ "$(decision)" = "deny" ] || { echo "not denied (epic main): $c"; return 1; }
+    [[ "$(reason)" == *"許可の置き場所を名指しするコマンド"* ]] || { echo "other reason (epic main): $c"; return 1; }
+  done
+  call $'cat >> /x/other.md <<\'EOF\'\n'"$n"$'\nEOF' default '"a1"' s3
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "permit: the main session is not stopped for any mention of the permit script" {
   local c
   for c in '/x/scripts/git-guard-permit.sh /y/denied/k.json ok' \
@@ -2099,6 +2235,9 @@ PY
   [[ "$r" == *'を確かめられない'* ]] || { echo "$r"; return 1; }
   [[ "$r" == *'置き場所の下の許可のフォルダ'* ]] || { echo "$r"; return 1; }
   [[ "$r" != *"$n1"* || "$r" != *"$n2"* ]] || { echo "$r"; return 1; }
+  noticed '置き場所の下の許可のフォルダ'
+  r="$(notice)"
+  [[ "$r" != *"$n1"* || "$r" != *"$n2"* ]] || { echo "$r"; return 1; }
   chmod 700 "$TMPDIR/$n1/$n2"
 }
 
@@ -2127,6 +2266,7 @@ PY
   printf '{}' >|"$(GUARD_BASE)/permits/$k.json"
   run "$d/git-destructive-guard.sh" <<<"$json"
   [ "$(decision)" = "deny" ]
+  noticed git-guard-scratchpad.py FileNotFoundError
   [[ "$(reason)" != *'許可はあるが行き先を確かめられない'* ]] || return 1
   [ ! -e "$(GUARD_BASE)/denied" ]
   [ -f "$(GUARD_BASE)/permits/$k.json" ]
@@ -2183,6 +2323,7 @@ count_name_of() {
   for i in 1 2; do
     call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
     [ "$(decision)" = "deny" ] || { echo "call $i: $output"; return 1; }
+    noticed '置き場所' "$(GUARD_BASE)"
     r="$(reason)"
     [[ "$r" == *'拒否の記録を作れなかった'* ]] || { echo "$r"; return 1; }
     [[ "$r" == *"$(GUARD_BASE)"* ]] || { echo "$r"; return 1; }
@@ -2202,6 +2343,7 @@ count_name_of() {
   call 'git checkout -- a' default '"a1"' s1
   [ "$(decision)" = "deny" ]
   [[ "$(reason)" == *'拒否の記録を作れなかった'* ]] || { reason; return 1; }
+  noticed '置き場所'
   [ -z "$(ls -A "$(GUARD_BASE)")" ]
   [ "$(mode_of "$(GUARD_BASE)")" = 777 ]
 }
@@ -2218,6 +2360,7 @@ count_name_of() {
     call 'git checkout -- a' default '"a1"' s1
     [ "$(decision)" = "deny" ] || { echo "$sub: $output"; return 1; }
     [[ "$(reason)" == *'拒否の記録を作れなかった'* ]] || { echo "$sub: $(reason)"; return 1; }
+    noticed '置き場所' "$sub"
     [ -z "$(ls -A "$t")" ] || { echo "$sub: created at the target"; ls -la "$t"; return 1; }
     [ -z "$(count_files)" ] || { echo "$sub: counted"; return 1; }
   done
@@ -2243,6 +2386,7 @@ PY
   call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
   [ "$(decision)" = "deny" ]
   [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
+  noticed '拒否の回数' permit-log.jsonl
   [ "$(cat "$a")" = keep-A ]
   [ "$(cat "$b")" = keep-B ]
   # 回数のファイルは symlink 自体が一時ファイルからの rename で置き換わる
@@ -2293,10 +2437,129 @@ PY
   for i in 1 2; do
     run "$d/git-destructive-guard.sh" <<<"$json"
     [ "$(decision)" = "deny" ]
+    noticed git-guard-scratchpad.py
     [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
     ! has_continue || return 1
   done
   [ ! -e "$(GUARD_BASE)" ]
+}
+
+@test "failure: a count file that cannot be read or replaced keeps deny as the first one and is reported" {
+  setup_permit
+  local i
+  mkdir -p "$(GUARD_BASE)/$(count_name_of "$PERMIT_SID" a1)"
+  chmod 700 "$(GUARD_BASE)"
+  for i in 1 2; do
+    call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = "deny" ]
+    noticed '拒否の回数'
+    ! has_continue || return 1
+    [ -f "$(only_record)" ]
+  done
+}
+
+@test "failure: a negative denial count is reported and counted anew as the first one" {
+  setup_permit
+  local cnt
+  cnt="$(GUARD_BASE)/$(count_name_of "$PERMIT_SID" a1)"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  printf '%s' -1 >|"$cnt"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ]
+  noticed '拒否の回数' ValueError
+  ! has_continue || return 1
+  [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
+  [ "$(cat "$cnt")" = 1 ]
+}
+
+@test "failure: a permit that exists but cannot be taken or read denies, is dropped and is reported" {
+  setup_permit
+  local dir f body
+  deny_then_permit 'git checkout -- .' "$REPO"
+  dir="$(GUARD_BASE)/permits"
+  f="$dir/$(key_of "$PERMIT_SID" a1 "$REPO" 'git checkout -- .').json"
+  # 取り出せない（ファイルが無い以外の理由）。許可は残る
+  chmod 500 "$dir"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  chmod 700 "$dir"
+  [ "$(decision)" = "deny" ]
+  noticed '親の許可' PermissionError
+  [ -f "$f" ]
+  # 壊れた JSON・空・オブジェクトでない・この操作の値が無い・期限が数でない
+  for body in '{' '' '[]' '{}' expires; do
+    if [ "$body" = expires ]; then
+      permit_json "$f" "$REPO" 'git checkout -- .'
+      python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["expires_at"] = "soon"; json.dump(d, open(sys.argv[1], "w"))' "$f"
+    else
+      printf '%s' "$body" >|"$f"
+    fi
+    call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = "deny" ] || { echo "[$body] $output"; return 1; }
+    noticed '親の許可' || { echo "[$body]"; return 1; }
+    permits_empty
+  done
+  # 無いだけ・期限切れは正常な場面なので知らせない
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+  permit_json "$f" "$REPO" 'git checkout -- .'
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["expires_at"] = 1; json.dump(d, open(sys.argv[1], "w"))' "$f"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+}
+
+@test "failure: a denied record that cannot be written is reported" {
+  mkdir -p "$(GUARD_BASE)/denied"
+  chmod 700 "$(GUARD_BASE)"
+  chmod 500 "$(GUARD_BASE)/denied"
+  call 'git checkout -- a' default '"a1"' s1
+  chmod 700 "$(GUARD_BASE)/denied"
+  [ "$(decision)" = "deny" ]
+  noticed '拒否の記録' PermissionError
+}
+
+@test "failure: the permit is still used when only permit-log.jsonl cannot be written, and it is reported" {
+  setup_permit
+  deny_then_permit 'git checkout -- .' "$REPO"
+  rm "$(GUARD_BASE)/permit-log.jsonl"
+  mkdir "$(GUARD_BASE)/permit-log.jsonl"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "allow" ] || { echo "$output"; return 1; }
+  noticed permit-log.jsonl
+  permits_empty
+}
+
+@test "failure: an exception inside the permit check denies, drops the permit and is reported" {
+  setup_permit
+  deny_then_permit 'git checkout -- .' "$REPO"
+  broken_copy 'def check(*a): raise RuntimeError("boom")' part
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ]
+  noticed '許可の確かめ' 'RuntimeError: boom'
+  permits_empty
+}
+
+@test "failure: a shared file missing one function is reported by its name" {
+  broken_copy 'del append_log' part
+  call 'git checkout -- a' default '"a1"' s1
+  [ "$(decision)" = "deny" ]
+  noticed git-guard-scratchpad.py append_log
+}
+
+@test "failure: nothing is reported while everything works or the check does not apply" {
+  setup_permit
+  local cmd n1="dev-workflow-git" n2="perm"
+  deny_then_permit 'git checkout -- .' "$REPO"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = allow ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+  # 1 回目・打ち切り・許可の置き場所の名指し・主の確認画面
+  for cmd in 'git checkout -- a' 'git checkout -- a' "ls ${n1}-guard/${n2}its # git"; do
+    call_cwd "$cmd" '"a2"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = deny ] && [ -z "$(notice)" ] || { echo "$cmd: $output"; return 1; }
+  done
+  call 'git reset --hard'
+  [ "$(decision)" = ask ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
 }
 
 @test "base: the permit script refuses a base that others can write" {
@@ -2453,14 +2716,6 @@ assert_no_ask_reason() {
   permits_empty
   call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
   [ "$(decision)" = deny ]
-}
-
-@test "no-ask: epic step five explains conditional transcript detection and screen limits" {
-  local step t
-  step="$(awk '/^5\. /{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "${PLUGIN_DIR}/skills/develop/references/epic-loop.md")"
-  for t in 'DEV_WORKFLOW_GIT_GUARD_NO_ASK' '拒否後の承認依頼でターンを終えるとログが読める場合に拾える' 'wait --watch-stopped' '印の無い権限確認画面・読めないログ' '検知できない'; do
-    [[ "$step" == *"$t"* ]] || { echo "missing $t"; return 1; }
-  done
 }
 
 # --- エピックの子のメイン（#2263）: NO_ASK と EPIC_DISPATCH_PARENT_EPIC の両方がある主の呼び出し ---
@@ -2711,6 +2966,7 @@ assert_role_deny() {
   [[ "$r" == *本体* && "$r" == *承認* && "$r" == *主が実行* ]] || return 1
   [[ "$r" != *'許可を受けられる打ち方'* && "$r" != *確認画面* && "$r" != *'2 回目'* ]] || return 1
 }
+
 @test "role: nine kinds deny for every mode FORCE and bypass marks including off" {
   export DEVELOP_ROLE=worker
   local mode force cmd
@@ -2741,6 +2997,7 @@ assert_role_deny() {
   done
   [ ! -e "$(GUARD_BASE)" ]
 }
+
 @test "role: known self-permit paths stop with off while read-only references pass" {
   export DEVELOP_ROLE=worker DEV_WORKFLOW_GIT_GUARD=off
   local cmd
@@ -2755,6 +3012,7 @@ assert_role_deny() {
   done
   [ ! -e "$(GUARD_BASE)" ]
 }
+
 @test "role: unjudgeable nested git denies and malformed input fails open" {
   export DEVELOP_ROLE=worker
   local c open close
@@ -2763,12 +3021,15 @@ assert_role_deny() {
   c="echo ${open}git status${close}"
   call "$c"
   assert_role_deny
-  for c in 'not json git' '{"tool_name":"Bash","tool_input":{"command":7}}' '{"tool_name":"Read","tool_input":{"command":"git reset --hard"}}'; do
+  for c in 'not json git' '{"tool_name":"Bash","tool_input":{"command":7},"description":"git"}'; do
     run "$SCRIPT" <<<"$c"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    told
   done
+  run "$SCRIPT" <<<'{"tool_name":"Read","tool_input":{"command":"git reset --hard"}}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
+
 @test "role: deny preserves real child permit records and count, inherited child consumes once" {
   setup_permit
   deny_then_permit 'git checkout -- .' "$REPO"
@@ -2793,6 +3054,7 @@ assert_role_deny() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
 @test "role: main env inheritance changes the same payload but empty and body-only do not" {
   local body
   body="$(payload 'git reset --hard # DEVELOP_ROLE=worker')"
@@ -3354,6 +3616,127 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   granted_pass "${GRANT[@]}" -- 'git reset --hard' "$APP"
   granted_pass "${GRANT[@]}" -- '{ git reset --hard; }' "$APP"
   granted_pass "${GRANT[@]}" -- 'if true; then git reset --hard; fi' "$APP"
+}
+
+# --- 許可の経路で一緒に打てるコマンドを一覧に限る（#2330。規則 B） ---
+
+# grant_list_setup — grant_setup に加えて、APP への symlink（JOB/link）と、置き場の外のリポジトリ OUT を作る
+grant_list_setup() {
+  grant_setup
+  ln -s "$APP" "$JOB/link"
+  OUT="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+}
+
+@test "grant list: an unlisted command before the last destructive operation is denied" {
+  grant_list_setup
+  local c
+  # 前提: symlink 経由も、張り替えが無ければ通る（下の deny が symlink そのものや -C のせいでないこと）
+  granted_pass "${GRANT[@]}" -- 'git -C link reset --hard' "$JOB"
+  granted_pass "${GRANT[@]}" -- 'git -C app reset --hard; git -C link reset --hard' "$JOB"
+  # 同じ行で symlink・ディレクトリ・.git を変えてから打つ形（渡していないリポジトリが壊れることを再現した入力）
+  for c in "ln -sfn $OUT link; git -C link reset --hard" \
+           "mv app old && mv $OUT app && git -C app reset --hard" \
+           "python3 -c 'import os'; git -C link reset --hard" \
+           'sh swap.sh; git -C link reset --hard' \
+           "git -C app reset --hard; ln -sfn $OUT link; git -C link reset --hard"; do
+    granted_deny "${GRANT[@]}" -- "$c" "$JOB"
+  done
+  for c in 'cp ../other.cfg .git/config; git push origin main' \
+           'sed -i.bak s/a/b/ .git/config && git push origin main' \
+           'rm -rf .git; git reset --hard' \
+           'echo x | tee .git/commondir; git reset --hard' \
+           'make && git reset --hard' \
+           'npm ci && git reset --hard' \
+           'npm --prefix x test && git reset --hard' \
+           './git x; git reset --hard' \
+           '/bin/ls; git reset --hard' \
+           'PATH=/x npm test && git reset --hard' \
+           '..; git reset --hard' \
+           '.. && git reset --hard' \
+           '/x/repo; git reset --hard' \
+           '../x; git reset --hard' \
+           '~; git reset --hard' \
+           '-; git reset --hard'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # NO_ASK の無い主の呼び出しでは確認画面に進む
+  gcall "${GRANT[@]}" -- "ln -sfn $OUT link; git -C link reset --hard" "$JOB"
+  [ "$(decision)" = ask ]
+}
+
+@test "grant list: npm, pnpm and yarn are listed only when the task name is fixed" {
+  grant_list_setup
+  local c bad=0
+  # npm run env は package.json に無いコマンドを走らせ、npm のオプションはどこに書いても読まれる。通ったものを全部出してから落とす
+  granted_deny "${GRANT[@]}" -- "npm run env -- ln -sfn $OUT link; git -C link reset --hard" "$JOB" || bad=1
+  for c in 'npm run env && git reset --hard' \
+           'npm run && git reset --hard' \
+           'npm run --silent test && git reset --hard' \
+           'npm run -- env ls; git reset --hard' \
+           'npm test --script-shell=./x && git reset --hard' \
+           'npm run test --prefix x && git reset --hard' \
+           'pnpm run env ls; git reset --hard' \
+           'yarn run env; git reset --hard'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP" || bad=1
+  done
+  [ "$bad" -eq 0 ]
+  for c in 'npm run test:unit && git reset --hard' \
+           'npm test -- --watch=false && git reset --hard' \
+           'npm run lint src && git reset --hard' \
+           'pnpm run test && git reset --hard' \
+           'yarn test && git reset --hard'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant list: listed commands anywhere, and any command after the last operation of an ordered line, pass" {
+  grant_list_setup
+  local c
+  for c in 'npm test && git reset --hard' \
+           'npm run test && git reset --hard' \
+           'printf x; git reset --hard' \
+           'if true; then echo ok; fi; git reset --hard' \
+           'ls | head -1; pwd; git reset --hard 2>&1 | tail -3' \
+           'git add -A && git commit -m x && git reset --hard' \
+           'git reset --hard && npm ci && make' \
+           'git reset --hard || make' \
+           'git reset --hard 2>&1 && make' \
+           'ls; git reset --hard; make' \
+           $'git reset --hard\nmake' \
+           'git reset --hard; ls | head' \
+           'git status & git reset --hard'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant list: an unlisted command anywhere in a line that may not run in written order is denied" {
+  grant_list_setup
+  local c
+  # 2 つの & のあいだにリダイレクトだけを置いて && に見せる形も、背景実行として読む
+  for c in "git -C link reset --hard & ln -sfn $OUT link" \
+           "git -C link reset --hard &2>&1& ln -sfn $OUT link" \
+           "git -C link reset --hard | ln -sfn $OUT link" \
+           "until test -L x; do true; git -C link reset --hard; ln -sfn $OUT link; done"; do
+    granted_deny "${GRANT[@]}" -- "$c" "$JOB"
+  done
+  for c in 'ls | head; git reset --hard && make' \
+           'git reset --hard 2>&1 | tail -3 && npm ci' \
+           'git reset --hard && make | tail' \
+           'git reset --hard; make & ls' \
+           'if true; then echo ok; fi; git reset --hard; make' \
+           'git reset --hard; { make; }' \
+           "git commit -m 'a | b' && git reset --hard && make"; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant list: the existing stop conditions still apply after the destructive operation" {
+  grant_setup
+  local c
+  for c in 'git reset --hard && cd /x' 'git reset --hard; X=1' 'git reset --hard; eval ls' \
+           'git reset --hard && make > log' 'git reset --hard; git config a b'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
 }
 
 # --- 渡したリポジトリでも既定のブランチへの force push は止める（#2056） ---

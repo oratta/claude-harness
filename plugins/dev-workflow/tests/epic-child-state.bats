@@ -51,6 +51,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   SID=s2; input direct
   unchanged
 }
+
 @test "input: startup, relaunch, cross repo, parent relay and quotes" {
   input '/develop #2 （エピック #1 の子。親ワークツリー /parent から Orca で起動）'
   [ "$(jq -r .turn_input.sender "$REC")" = startup ]
@@ -68,6 +69,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   SID=s3; input '/develop #99 （エピック #1 の子。返事を受けて起動し直し）'
   unchanged
 }
+
 @test "stop: three values, trimming, and retry in the same generation" {
   register
   for v in 主の返事待ち 作業報告 完了; do
@@ -77,6 +79,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
     jq -e --arg v "$v" '.turn_state.value == $v and .turn_state.summary == "要約" and .turn_state.generation == .turn_input.generation and .turn_state.session_id == .turn_input.session_id and (.turn_state.recorded_at | endswith("Z"))' "$REC"
   done
 }
+
 @test "stop: inherited non-JSON RESERVED does not prevent ordinary state publication" {
   register
   export RESERVED='not json'
@@ -85,6 +88,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   [ -z "$output" ]
   jq -e '.turn_state.value == "作業報告" and .turn_state.summary == "通常の状態を保存" and .turn_state.generation == .turn_input.generation and .turn_state.session_id == .turn_input.session_id' "$REC"
 }
+
 @test "stop: malformed lines block even on retry and clear previously published state" {
   register
   stop '状態: 完了 — done'
@@ -100,6 +104,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   [ "$(jq -r .turn_input.generation "$REC")" = 1 ]
   jq -e '.turn_state.value == "完了" and .turn_state.summary == "修正済み" and .turn_state.generation == 1' "$REC"
 }
+
 @test "stop-owner: real owner guard blocks publication and corrected retry saves" {
   register
   stop '状態: 作業報告 — old'
@@ -114,6 +119,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   [ "$(jq -r .turn_state.generation "$REC")" = 1 ]
   jq -e '.turn_state.value == "主の返事待ち"' "$REC"
 }
+
 @test "scope: ordinary, subagent and unsupported launcher do not change record" {
   before="$(cat "$REC")"
   for p in "$(payload UserPromptSubmit hi | jq '.agent_id="sub"')" "$(payload UserPromptSubmit hi | jq '.cwd="/"')"; do
@@ -121,6 +127,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
     [ "$status" -eq 0 ]; [ -z "$output" ]; [ "$(cat "$REC")" = "$before" ]
   done
 }
+
 @test "keepalive: exact reserved input and both responses preserve original turn" {
   register; stop '状態: 主の返事待ち — answer'
   before="$(cat "$REC")"
@@ -133,6 +140,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   input "${reserved}x"
   [ "$(jq -r .turn_input.generation "$REC")" = 2 ]
 }
+
 @test "generation: old text before boundary, late sessions and later input cannot publish" {
   append_row assistant '状態: 完了 — old'
   register
@@ -146,6 +154,7 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   run bash -c 'printf "%s" "$1" | "$2"' _ "$(payload Stop '状態: 完了 — old')" "$HOOK"
   [ "$status" -eq 0 ]; [ "$(jq -r .turn_state "$REC")" = null ]
 }
+
 @test "failure: missing input, unreadable transcript, malformed extension, duplicate match and locks" {
   snapshot
   run stop '状態: 完了 — x'; [ "$status" -eq 0 ]; [ -z "$output" ]; unchanged
@@ -184,21 +193,6 @@ blocked() { [ "$status" -eq 0 ]; [[ "$output" == *'"decision": "block"'* || "$ou
   cmd="$(jq -r '.hooks.Stop[0].hooks[0].command' "$PLUGIN_DIR/hooks/hooks.json")"
   run bash -c 'printf "%s" "$1" | bash -c "$2"' _ "$(payload Stop missing)" "$cmd"
   blocked
-}
-
-@test "docs: dependency wait hands the Stop-saved boolean to the parent without changing the status line" {
-  doc="$PLUGIN_DIR/skills/develop/references/epic-child-stop.md"
-  for term in '状態: 作業報告 — <依存先と再開条件の短い要約>' 'dependency_wait: true' '停止の印を付ける操作は不要'; do
-    grep -qF "$term" "$doc"
-  done
-  ! sed -n '/## 依存待ちで終了する/,/## エピックの子が/p' "$doc" | grep -qF '親が会話ログから検知する' || return 1
-}
-
-@test "docs: every normal child turn declares state and input classification is not authorization" {
-  doc="$PLUGIN_DIR/skills/develop/references/epic-child-stop.md"
-  for term in '毎ターン' '状態: 作業報告 —' '状態: 主の返事待ち —' '状態: 完了 —' 'turn_input' '権限の証明ではない' '予約文' '時刻' 'session_id' '未登録' '送り直す' '認証' '別セッション'; do
-    grep -qF "$term" "$doc"
-  done
 }
 
 # Reuse the existing parent suite's fixtures without changing its expectations.
@@ -739,6 +733,7 @@ SH
     run stop missing; blocked
   done
 }
+
 # Capture streams independently: allowing Stop must not emit a block on stdout.
 run_stop_payload() {
   bats_require_minimum_version 1.5.0

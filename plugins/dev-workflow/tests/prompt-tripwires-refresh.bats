@@ -115,17 +115,17 @@ PY
   [ -z "$output" ]
 }
 
-# (d) 壊れた JSON を渡されても exit 0・無出力（プロンプト送信をブロックしない）
-@test "(d) malformed stdin JSON still exits 0 with no output" {
+# (d) 壊れた JSON でもプロンプト送信をブロックしない。ID を取り出せれば正しい JSON と同じに動き、取り出せなければ知らせる
+@test "(d) malformed stdin JSON works while the session id can be extracted, and is told otherwise" {
   run run_hook '{"session_id": "sess-d"'
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   run run_hook 'not json at all'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "[dev-workflow prompt-tripwires-refresh] 効いていない: "* ]] || return 1
   run run_hook ''
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "[dev-workflow prompt-tripwires-refresh] 効いていない: "* ]] || return 1
 }
 
 # (e) セッション ID が異なれば状態は独立する
@@ -157,11 +157,11 @@ PY
   [ -f "${STATE_DIR}/sess-f" ]
 }
 
-# (g) セッション ID が取れなければ何もしない
-@test "(g) no session id means no state and no output" {
+# (g) セッション ID が取れなければ控えを作らず、知らせる
+@test "(g) no session id means no state, and it is told" {
   run run_hook '{"cwd":"/tmp"}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "[dev-workflow prompt-tripwires-refresh] 効いていない: "* ]] || return 1
   [ ! -d "$STATE_DIR" ]
 }
 

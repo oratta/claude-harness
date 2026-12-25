@@ -3,6 +3,8 @@
 # シナリオの流れ（issue #1977）— develop と pr-review-gate の手順書に、シナリオの流れの要の語句があること。
 # spec: dev-workflow-scenario-flow
 
+load ../../../tests/lib/git-isolate
+
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   REPO_ROOT="$(cd "$PLUGIN_DIR/../.." && pwd)"
@@ -29,160 +31,6 @@ no_flow_rule() {
 
 # --- develop: 判断の記録 ---
 
-@test "scenario-flow: worker/spec.md runs spec-flow.sh before posting and writes the scenario line" {
-  f="$REF/roles/worker/spec.md"
-  # 「する」なら spec-setup.sh を判断の投稿の前に走らせる。spec-flow.sh とシナリオの行は無い
-  has "$f" 'spec-setup.sh'
-  has "$f" '判断を投稿する前に'
-  if grep -qF 'spec-flow.sh' "$f"; then echo "worker/spec.md still runs spec-flow.sh"; return 1; fi
-  if grep -qF '通し方: シナリオ' "$f"; then echo "worker/spec.md still writes the scenario line"; return 1; fi
-  if grep -qF 'openspec --version' "$f"; then echo "worker/spec.md still checks openspec --version"; return 1; fi
-}
-
-@test "scenario-flow: spec-reviewer.md decision contract has the scenario lines" {
-  t=$(section "$REF/roles/spec-reviewer.md" '^## 判断記録の契約' '^## [^判]')
-  sec_has "$t" '`^仕様シナリオ$`'
-  if printf '%s\n' "$t" | grep -qF '通し方: シナリオ'; then echo "contract still has the scenario line"; return 1; fi
-  if printf '%s\n' "$t" | grep -qF '文言合わせ'; then echo "contract still has the wording-sync line"; return 1; fi
-  if printf '%s\n' "$t" | grep -qF 'spec-flow.sh'; then echo "contract still names spec-flow.sh"; return 1; fi
-}
-
-@test "scenario-flow: spec-decision.md Step B has the scenario flow subsection" {
-  f="$REF/spec-decision.md"
-  # 「する」は 1 つの流れで、シナリオ用の小節と文言合わせの小節は無い
-  t=$(section "$f" '^### 仕様化する（' '^### ')
-  sec_has "$t" '`仕様シナリオ`'
-  sec_has "$t" 'spec-setup.sh'
-  sec_has "$t" '`specs/<分野>-<機能>.md`'
-  for k in '### 仕様化するがシナリオで通す' '### 仕様化するが軽く通す' 'spec-flow.sh' '通し方: シナリオ' '通し方: 文言合わせ' 'openspec new change'; do
-    if grep -qF -- "$k" "$f"; then echo "spec-decision.md still has: $k"; return 1; fi
-  done
-}
-
-# --- develop: シナリオの流れの (1) の終わり ---
-
-@test "scenario-flow: worker/spec.md does not create a change folder in the scenario flow" {
-  t=$(section "$REF/roles/worker/spec.md" '^## 仕様化する場合（[(]1[)] の終わり）' '^## [^仕]')
-  sec_has "$t" '`openspec/changes/` にファイルを作らない'
-  sec_has "$t" '1 行目が `仕様シナリオ`'
-  sec_has "$t" '`触る範囲:`'
-  sec_has "$t" 'return に書く'
-}
-
-@test "scenario-flow: worker/spec.md reposts the whole scenario when fixing" {
-  t=$(section "$REF/roles/worker/spec.md" '^## 仕様化する場合（[(]1[)] の終わり）' '^## [^仕]')
-  sec_has "$t" '直した全文を新しい `仕様シナリオ` のコメントとして投稿し直す'
-  sec_has "$t" '照合は最新の 1 件'
-}
-
-@test "scenario-flow: worker/spec.md has the changed-test line format by file" {
-  t=$(section "$REF/roles/worker/spec.md" '^## 仕様化する場合（[(]1[)] の終わり）' '^## [^仕]')
-  sec_has "$t" '変えるテスト: <リポジトリ相対パス> — <振る舞いがどう変わるか>'
-  sec_has "$t" '最初の `「` か ` — ` の手前まで'
-  sec_has "$t" '`.md` は前者だけ'
-  ! printf '%s\n' "$t" | grep -qF '共通部分' || return 1
-  sec_has "$t" '足す決まり: <紙のパス> — <決まり>'
-  sec_has "$t" '決めたこと:'
-}
-
-@test "scenario-flow: worker/spec.md handles the gate's return for a missing changed-test line" {
-  t=$(section "$REF/roles/worker/spec.md" '^## 仕様化する場合（[(]1[)] の終わり）' '^## [^仕]')
-  sec_has "$t" '`原因: 変えるテストの記録漏れ`'
-}
-
-@test "scenario-flow: spec-reviewer.md has the scenario inputs and viewpoint 7" {
-  f="$REF/roles/spec-reviewer.md"
-  has "$f" '最新の `仕様シナリオ` のコメント'
-  has "$f" '書き換える前の本文'
-  has "$f" '## レビュー観点（5 つ'
-  has "$f" '5. **変えるテストの要否**'
-  has "$f" '受け入れ条件から書き換えが必要と言えるか'
-  has "$f" '既存との食い違いは探さない'
-  for k in '7. **変えるテストの要否**' '6. **' '観点 2）と artifact の相互整合（観点 5）は当てない' 'シナリオの流れのとき'; do
-    if grep -qF -- "$k" "$f"; then echo "spec-reviewer.md still has: $k"; return 1; fi
-  done
-}
-
-# --- develop: 軽い通し方から戻るとき ---
-
-@test "scenario-flow: light-path 'leaving midway' decides the flow and reads the line rule" {
-  t=$(section "$REF/light-path.md" '^[*][*]途中で外れたとき[*][*]' '^[*][*]G の failed')
-  [ -n "$t" ] || { echo "section not found"; return 1; }
-  no_flow_rule "$t"
-}
-
-@test "scenario-flow: light-path 'G failed' decides the flow and reads the line rule" {
-  t=$(section "$REF/light-path.md" '^[*][*]G の failed からの戻し方[*][*]' '^[*][*]CI 見張り')
-  [ -n "$t" ] || { echo "section not found"; return 1; }
-  no_flow_rule "$t"
-}
-
-@test "scenario-flow: light-path 'CI fix' decides the flow and reads the line rule" {
-  t=$(section "$REF/light-path.md" '^[*][*]CI 見張りの fix からの戻し方[*][*]' '^([*][*]|## )')
-  [ -n "$t" ] || { echo "section not found"; return 1; }
-  no_flow_rule "$t"
-}
-
-@test "scenario-flow: worker/spec.md 'CI fix' pre-check decides the flow and reads the line rule" {
-  t=$(section "$REF/roles/worker/spec.md" '^## CI fix から起きた場合の先行確認' '^## [^C]')
-  [ -n "$t" ] || { echo "section not found"; return 1; }
-  no_flow_rule "$t"
-}
-
-# --- develop: 実装と仕上げ ---
-
-@test "scenario-flow: implement.md turns scenarios into tests and skips openspec validate" {
-  f="$REF/roles/worker/implement.md"
-  has "$f" 'シナリオをテストにしてから実装する'
-  has "$f" '`openspec validate` を実行しない'
-  has "$f" 'changed-tests-check.py'
-  has "$f" '`変えるテスト:` の行に無い既存のテストを書き換えない'
-  for k in '**シナリオの流れの場合**' '**文言合わせの通し方の場合**' 'openspec validate <change-name>' 'tasks.md'; do
-    if grep -qF -- "$k" "$f"; then echo "implement.md still has: $k"; return 1; fi
-  done
-}
-
-@test "scenario-flow: finish.md adds rules to the sheet and does not archive" {
-  f="$REF/roles/worker/finish.md"
-  has "$f" '紙に決まりを足す'
-  has "$f" 'spec-sheets-lint.sh'
-  has "$f" 'archive はしない（変更フォルダを作らず移さない）'
-  has "$f" '仕様: シナリオの流れ — 紙'
-  has "$f" '`specs/<分野>-<機能>.md`'
-  for k in '**シナリオの流れの場合**' '<領域>' '文言合わせ' 'openspec archive <change-name>'; do
-    if grep -qF -- "$k" "$f"; then echo "finish.md still has: $k"; return 1; fi
-  done
-}
-
-# --- develop: 本体と G の戻し ---
-
-@test "scenario-flow: SKILL.md resumes W at spec on a missing changed-test line" {
-  f="$DEV/SKILL.md"
-  if grep -qF 'spec-flow.sh' "$f"; then echo "SKILL.md still names spec-flow.sh"; return 1; fi
-  has "$f" '`原因: 変えるテストの記録漏れ`'
-  # 本文の (4) は 1 行に縮め、R1 が見る範囲と G の起こし方は参照文書にだけ置いた
-  has "$REF/roles/spec-reviewer.md" '足した `変えるテスト:` の行だけ'
-  has "$REF/roles/gate-runner.md" 'ゲートの開始として起こし'
-}
-
-@test "scenario-flow: SKILL.md defines the scenario flow by the scenario line of a yes decision" {
-  line=$(grep -F '事前分類に当たれば R1 を起こし' "$DEV/SKILL.md")
-  [ -n "$line" ] || { echo "no R1 line"; return 1; }
-  sec_has "$line" '「する」'
-  for k in '通し方: シナリオ' '通し方: 文言合わせ' 'FLOW=' 'openspec new change' 'openspec validate' 'openspec archive' 'openspec --version'; do
-    if grep -qF -- "$k" "$DEV/SKILL.md"; then echo "SKILL.md still has: $k"; return 1; fi
-  done
-}
-
-@test "scenario-flow: SKILL.md prerequisites limit the openspec CLI rule to FLOW=openspec" {
-  # 節「前提」は消したので、frontmatter のあとの本文全体に openspec の CLI の決まりが無いことを見る
-  t=$(awk 'n>=2 {print} /^---$/ {n++}' "$DEV/SKILL.md")
-  [ -n "$t" ] || { echo "no body"; return 1; }
-  for k in 'openspec' 'FLOW=' 'opsx'; do
-    if printf '%s\n' "$t" | grep -qF -- "$k"; then echo "SKILL.md body still has: $k"; return 1; fi
-  done
-}
-
 @test "scenario-flow: gate-runner.md returns the missing-line cause and resumes W at spec" {
   f="$REF/roles/gate-runner.md"
   has "$f" '`原因: 変えるテストの記録漏れ`'
@@ -190,80 +38,10 @@ no_flow_rule() {
   grep -E '^\| *前提確認と重さ判定' "$f" | grep -qF 'failed（変えるテストの記録漏れ。'
 }
 
-@test "scenario-flow: gate-runner.md does not count the missing-line failed as a round" {
-  f="$REF/roles/gate-runner.md"
-  grep -F '周に数えない' "$f" | grep -qF '変えるテストの記録漏れ'
-  grep -F 'W の修正後の再レビュー' "$f" | grep -qF '変えるテストの記録漏れ'
-}
-
-# --- pr-review-gate: 前提確認 ---
-
-@test "scenario-flow: prepare.md has the entry line for the changed-test check" {
-  f="$GATE/stages/prepare.md"
-  has "$f" '`stages/prepare-scenario.md`'
-  # 手順 1 の 6（軽い通し方の確認）は、行が無ければ手順 1 の 7 へ進む（7 を飛ばさない）
-  grep -E '^6\. ' "$f" | grep -qF '手順 1 の 7 へ進む'
-  # 手順 1 の 7 の入口は最新の仕様化判断の `通し方: シナリオ` の行で、spec-flow.sh の FLOW=scenario ではない
-  line7=$(grep -E '^7\. ' "$f")
-  sec_has "$line7" '最新の仕様化判断が `仕様化判断: する` の PR だけ'
-  if printf '%s\n' "$line7" | grep -qF '通し方: シナリオ'; then echo "prepare.md step 7 still keys on the scenario line"; return 1; fi
-  if printf '%s\n' "$line7" | grep -qF 'FLOW=scenario'; then echo "prepare.md step 7 still keys on FLOW=scenario"; return 1; fi
-  grep -F 'G として動くとき' -A40 "$f" | grep -qF 'failed（変えるテストの記録漏れ）'
-  grep -F 'W の修正後の再レビュー' "$f" | grep -qF '変えるテストの記録漏れ'
-}
-
-@test "scenario-flow: prepare-scenario.md fails without starting reviewers and does not count a round" {
-  f="$GATE/stages/prepare-scenario.md"
-  has "$f" 'changed-tests-check.py'
-  has "$f" '`^変えるテストの確認: (一致|漏れあり)$`'
-  has "$f" '対象 HEAD: <40 桁>'
-  has "$f" 'レビュアーを起こさず'
-  has "$f" 'agent-review:failed'
-  has "$f" '`原因: 変えるテストの記録漏れ`'
-  has "$f" '周に数えない'
-  has "$f" '合格にも failed にもせず'
-}
-
-@test "scenario-flow: prepare-scenario.md enters only when the latest decision has the scenario line" {
-  f="$GATE/stages/prepare-scenario.md"
-  grep -E '^入口: ' "$f" | grep -qF '最新の仕様化判断が `仕様化判断: する` のときだけ'
-  has "$f" "head -1 | grep -cx '仕様化判断: する'"
-  if grep -qF '通し方: シナリオ' "$f"; then echo "prepare-scenario.md still keys on the scenario line"; return 1; fi
-  if grep -qF 'FLOW=scenario' "$f"; then echo "prepare-scenario.md still keys on FLOW=scenario"; return 1; fi
-}
-
 @test "scenario-flow: the changed-test check and the scenario pass row use the same condition" {
   # 確認を走らせる範囲（prepare）と、合格に確認を求める範囲（pass の SCN）がそろっている
   has "$GATE/stages/pass.md" "SCN=\$(printf '%s\\n' \"\$DEC\" | head -1 | grep -cx '仕様化判断: する')"
   has "$GATE/stages/prepare-scenario.md" "SCN=\$(printf '%s\\n' \"\$DEC\" | head -1 | grep -cx '仕様化判断: する')"
-}
-
-@test "scenario-flow: prepare-scenario.md states the scope of the check" {
-  f="$GATE/stages/prepare-scenario.md"
-  has "$f" '想定する入力'
-  has "$f" '拾いたい誤り'
-  has "$f" '通ることを許す入力'
-  has "$f" '塞ぎ切ることを完了条件にしない'
-}
-
-@test "scenario-flow: prepare-scenario.md copies the no-test-file line to the third line and reports misses by file" {
-  f="$GATE/stages/prepare-scenario.md"
-  has "$f" '`テストファイルなし（…）`'
-  has "$f" '3 行目'
-  has "$f" '`漏れ: <パス>`'
-  if grep -qF '漏れ: <パス>「<テスト名>」' "$f"; then echo "prepare-scenario.md still reports misses by test name"; return 1; fi
-}
-
-@test "scenario-flow: prepare-scenario.md scope matches the file-level check" {
-  t=$(awk '/守備範囲/{f=1} f && /^## /{exit} f' "$GATE/stages/prepare-scenario.md")
-  sec_has "$t" 'cypress/e2e/login.cy.ts'
-  sec_has "$t" '新しく拾うもの'
-  sec_has "$t" 'latest'
-  if printf '%s\n' "$t" | grep -qF 'bats と python'; then echo "scope still names bats and python"; return 1; fi
-}
-
-@test "scenario-flow: worker/implement.md lets the no-test-file output pass" {
-  has "$REF/roles/worker/implement.md" '`テストファイルなし（…）`'
 }
 
 # --- pr-review-gate: 合格判定と宣言 ---
@@ -313,6 +91,73 @@ no_flow_rule() {
   [ -z "$output" ]
 }
 
+# prepare-scenario.md の手順 7 のコマンドを抜き出し、偽の gh と使い捨ての repo で実行する
+@test "scenario-flow: prepare-scenario.md commands check the fixed HEAD against the latest scenario, only under a yes decision" {
+  git_isolate_config
+  cmds="$(awk '/^ *```bash/{f=1; next} f && /^ *```/{exit} f' "$GATE/stages/prepare-scenario.md")"
+  [ -n "$cmds" ]
+  cmds="${cmds//<plugin>/$PLUGIN_DIR}"
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/repo/tests"
+  cat > "$BATS_TEST_TMPDIR/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *issues/7/comments*) cat "$BATS_TEST_TMPDIR/pages.json" ;;
+  *pulls/8*) echo main ;;
+  *) echo "unexpected gh call: $*" >&2; exit 97 ;;
+esac
+GH
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  cd "$BATS_TEST_TMPDIR/repo"
+  git init -q -b main .
+  git config user.email t@example.com
+  git config user.name t
+  printf 'one\ntwo\n' > tests/a.bats
+  git add . && git commit -qm base
+  git update-ref refs/remotes/origin/main HEAD
+  printf 'one\nTWO\n' > tests/a.bats
+  git commit -qam rewrite
+  sha="$(git rev-parse HEAD)"
+  git commit -q --allow-empty -m later
+  judge() { # $1 = 記録先のコメントの本文の JSON 配列
+    jq -n --argjson b "$1" '[[$b[] | {author_association: "OWNER", body: .}]]' > "$BATS_TEST_TMPDIR/pages.json"
+    run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" R=o/r REC=7 N=8 HEAD_SHA="$sha" bash -c "$cmds
+echo \"SCN=\$SCN\""
+  }
+  # 書き換えたテストの行が無ければ漏れで 1
+  judge '["仕様化判断: する\n理由: x", "仕様シナリオ\n変えるテスト: tests/b.bats — y"]'
+  printf '%s\n' "$output" | grep -qx 'SCN=1'
+  printf '%s\n' "$output" | grep -qx 'exit=1'
+  printf '%s\n' "$output" | grep -qx '漏れ: tests/a.bats'
+  # 最新の仕様シナリオに行があれば 0
+  judge '["仕様化判断: する\n理由: x", "仕様シナリオ\n変えるテスト: tests/b.bats — y", "仕様シナリオ\n変えるテスト: tests/a.bats — y"]'
+  printf '%s\n' "$output" | grep -qx 'exit=0'
+  # 最新の判断が「しない」なら対象外
+  judge '["仕様化判断: する\n理由: x", "仕様化判断: しない\n理由: x"]'
+  printf '%s\n' "$output" | grep -qx 'SCN=0'
+}
+
+# pass.md の合格判定のコマンド（SCN= から echo まで）を抜き出して実行する。合格に要る 2 行と今の HEAD が同じ出力に並ぶ
+@test "scenario-flow: pass.md commands show the latest changed-test check next to the current HEAD, not an older match" {
+  cmds="$(awk '/^    SCN=/{f=1} f; f && /^    echo /{exit}' "$GATE/stages/pass.md")"
+  # 文言テストではない: 抜き出したコマンドを下で実行する前に、最後の行まで取れたかを見る
+  [[ "$cmds" == *'echo "SCN='* ]] || return 1
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat > "$BATS_TEST_TMPDIR/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *pulls/8*) echo bbbb ;;
+  *issues/8/comments*) cat "$BATS_TEST_TMPDIR/pages.json" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 97 ;;
+esac
+GH
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  echo '[[{"body":"変えるテストの確認: 一致\n対象 HEAD: aaaa"}],[{"body":"変えるテストの確認: 漏れあり\n対象 HEAD: bbbb\n漏れ: tests/a.bats"},{"body":"雑談"}]]' > "$BATS_TEST_TMPDIR/pages.json"
+  run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" R=o/r N=8 DEC=$'仕様化判断: する\n理由: x' bash -c "$cmds"
+  [ "$output" = $'変えるテストの確認: 漏れあり\n対象 HEAD: bbbb\nSCN=1 HEAD_NOW=bbbb' ]
+  run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" R=o/r N=8 DEC=$'仕様化判断: しない\n理由: x' bash -c "$cmds"
+  [[ "$output" == *'SCN=0 HEAD_NOW=bbbb' ]] || return 1
+}
+
 @test "scenario-flow: declarations.md and finish.md accept the skip in the scenario declaration" {
   grep -qF '仕様レビュー: <APPROVE | 省略>（' "$GATE/declarations.md"
   grep -qF '仕様レビュー: <APPROVE | 省略>（' "$REF/roles/worker/finish.md"
@@ -324,31 +169,4 @@ no_flow_rule() {
   sec_has "$t" '拾いたい誤り'
   sec_has "$t" '通ることを許す入力'
   sec_has "$t" '塞ぎ切ることを完了条件にしない'
-}
-
-@test "scenario-flow: declarations.md 3-b has the scenario form and its condition" {
-  f="$GATE/declarations.md"
-  has "$f" '仕様: シナリオの流れ — 紙'
-  has "$f" '`specs/<分野>-<機能>.md`'
-  for k in '通し方: シナリオ' '文言合わせ' '仕様: 更新した' '未 archive' '<領域>'; do
-    if grep -qF -- "$k" "$f"; then echo "declarations.md still has: $k"; return 1; fi
-  done
-}
-
-@test "scenario-flow: triage.md and reviewer-brief.md cite the scenario and the sheet" {
-  for f in "$GATE/stages/triage.md" "$GATE/stages/reviewer-brief.md"; do
-    has "$f" '最新の `仕様シナリオ` のコメントのシナリオ'
-    has "$f" '`## 壊してはいけない決まり`'
-    if grep -qF '通し方: シナリオ' "$f"; then echo "$f still has the scenario-line condition"; return 1; fi
-    if grep -qF '<領域>' "$f"; then echo "$f still names the sheet <領域>"; return 1; fi
-  done
-}
-
-@test "scenario-flow: triage-convergence.md counts the scenario and the sheet as citation sources" {
-  f="$GATE/stages/triage-convergence.md"
-  sentence='記録先の最新の `仕様シナリオ` のコメントのシナリオと、PR が触れる分野の紙（地図 `specs/index.md` が指す紙。1 段の目次の紙を含む）の `## 壊してはいけない決まり` も引用元に数える。'
-  has "$GATE/stages/triage.md" "$sentence"
-  # 周の終わりの止める指摘の条件（閉じない指摘）と、2周目の終わりの引用元の両方
-  grep -F '**周の終わりの止める指摘の条件**' "$f" | grep -qF -- "$sentence"
-  grep -E '^1\. \*\*残った指摘ごとに、違反する文を引用する。\*\*' "$f" | grep -qF -- "$sentence"
 }

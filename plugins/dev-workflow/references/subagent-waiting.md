@@ -137,17 +137,17 @@ timeout: 540000
 
 ## 実行時の検査（SubagentStop hook）
 
-この正本の禁止は、指示書の文言検査（`tests/subagent-waiting.bats`）だけでなく、`scripts/subagent-stop-guard.sh` が `SubagentStop` で実行時にも守らせる。文言検査は禁止語を使わずに言い換えた違反を素通りするが、実行時の検査はターンを終える瞬間そのものを見る。
+この正本の禁止は、`scripts/subagent-stop-guard.sh` が `SubagentStop` で実行時に守らせる。同じ hook は強制停止のあとの報告の 1 行目も見る（`return-declaration.md`）が、下は背景タスクの検査だけを書く。
 
 | | |
 |---|---|
 | 見るもの | 停止しようとしているサブエージェント自身のトランスクリプトにある背景起動の記録（Bash の tool_result 本文 `Command running in background with ID: <id>.`）と、SubagentStop の payload `background_tasks` の `id` と `status` |
-| 止めるもの | 自分が `run_in_background` で起動したタスクが、停止の時点で `background_tasks` に `status: "running"` のまま残っていること、の 1 つだけ。本体や他のサブエージェントの背景タスクは自分の起動記録が無いので数えない |
+| 止めるもの | 自分が `run_in_background` で起動したタスクが、停止の時点で `background_tasks` に `status: "running"` のまま残っていること。本体や他のサブエージェントの背景タスクは自分の起動記録が無いので数えない |
 | 通すもの | 背景起動が無い停止・起動したタスクが全部 `background_tasks` から消えているか `running` でない停止（TaskStop で停止してから return する停止を含む）・メインセッションの停止・判定できないとき（payload やトランスクリプトが読めない等） |
-| 守らないもの | `run_in_background` を使わず Bash の中で `nohup … &` 等で起こしたプロセス・`codex-companion.mjs` の job・正本と食い違う待ち値や完了シグナル（文言検査が受け持つ） |
+| 守らないもの | `run_in_background` を使わず Bash の中で `nohup … &` 等で起こしたプロセス・`codex-companion.mjs` の job・正本と食い違う待ち値や完了シグナル（待ち値が前景の上限未満かは `tests/subagent-waiting.bats` が見る。ほかは PR のレビューが見る） |
 
 止めるときは停止を拒否し、未完了のタスク ID・前景の待ちループで待つこと・上限まで待ったなら TaskStop で停止してから終えること・この正本の場所・拒否の回数を理由として返す。理由が届いたら、前景の待ちループで完了を確認するか、TaskStop で停止してから終える。TaskStop の `killed` 通知はトランスクリプトに書かれないので、判定には使っていない。
 
-拒否の上限回数は総待ちの上限回数と同じで、理由を無視して停止を繰り返すサブエージェントを止め続けないための後詰めにすぎない。上限まで拒否した後の停止は通る。正当な出口は前景で待つか TaskStop で停止するかの 2 つだけである。
+拒否の上限回数は総待ちの上限回数と同じで、理由を無視して停止を繰り返すサブエージェントを止め続けないための後詰めにすぎない。上限まで拒否した後は、この検査は通す。正当な出口は前景で待つか TaskStop で停止するかの 2 つだけである。
 
 全解除は環境変数 `DEV_WORKFLOW_STOP_GUARD=off`。

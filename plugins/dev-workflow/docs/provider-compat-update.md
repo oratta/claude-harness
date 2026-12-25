@@ -12,7 +12,7 @@ Claude Code または Codex CLI の版が上がったときに、develop の手�
 | provider 固有 | role をどこへ投げるか、model と格の対応、account の解決、前景実行の呼び方 | `references/codex-develop.md`、`scripts/codex-develop.py`、`scripts/codex-worker.py`、`references/codex-role-profiles.json`、`references/model-tier-map.json` |
 
 - Codex を呼ぶ・呼び方を書く箇所の一覧は `docs/codex-delegation-inventory.md`（#324）。更新で壊れる範囲を絞るときは、この表の区分（移行済み・残置・実装）から当たる
-- 共通ルールの文を provider 固有のファイルに書き写さない。手渡し規則の本文が正本 1 箇所にあることの逐語一致は `tests/handoff-single-source.bats`（#265）が見る。この検査は逐語の複製だけを拾い、任意の言い換えまでは拾わない
+- 共通ルールの文を provider 固有のファイルに書き写さない。手渡し規則の本文が正本 1 箇所にあることは、PR のレビューが見る
 - 手渡しのテンプレートと規則の正本化（#263）は再利用の候補で、この文書では扱わない
 
 ## 更新時に確かめる代表ワークフロー

@@ -58,11 +58,6 @@ class Registry(unittest.TestCase):
                                   (6, 'invalid home')):
                 self.assertIn(f'entry {index}: {reason}', errors.getvalue())
 
-    def test_readme_codex_registration_is_under_claude_startup_selection(self):
-        readme = (PLUGIN / 'README.md').read_text()
-        section = readme.split('## Claude アカウントの起動時選択\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('### Codex の登録と起動への移行', section)
-
     def test_missing_broken_and_enabled_values(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'registry'

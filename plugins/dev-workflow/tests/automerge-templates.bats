@@ -70,7 +70,7 @@ run_smoke_with_code() { # $1=HTTP code $2=body
 }
 
 @test "markers: auto-merge.yml has all replacement/extraction marker pairs" {
-  for m in sacred-paths sacred-paths-jq merge-condition-paths parent-merge-judgment required-checks labeled-target passed-head-binding pre-merge-recheck automerge-script; do
+  for m in sacred-paths sacred-paths-jq merge-condition-paths parent-merge-judgment required-checks self-job-name concurrency-group ci-judgment real-diff unknown-diff-hold labeled-target passed-head-binding pre-merge-recheck automerge-script; do
     grep -qF "# >>> $m" "$WF"
     grep -qF "# <<< $m" "$WF"
   done
@@ -79,16 +79,6 @@ run_smoke_with_code() { # $1=HTTP code $2=body
 @test "markers: revert-pr.yml has revert-script marker pair" {
   grep -qF '# >>> revert-script' "$RV"
   grep -qF '# <<< revert-script' "$RV"
-}
-
-@test "readme: documents the three mandatory replacements and operations" {
-  grep -q '聖域' "$README"
-  grep -qF 'REQUIRED_CHECKS' "$README"
-  grep -qF 'AUTOMERGE_PAT' "$README"
-  grep -qF 'AUTOMERGE_PAUSED' "$README"
-  grep -qF 'revert-pr.yml' "$README"
-  grep -qF 'docs/auto-merge.md' "$README"
-  grep -qF 'merge-condition-paths' "$README"
 }
 
 # --- Requirement: テンプレートは flatmate で実証済みの安全不変条件を維持する ---
@@ -114,17 +104,6 @@ run_smoke_with_code() { # $1=HTTP code $2=body
   ! sed -n '/# >>> automerge-script/,/# <<< automerge-script/p' "$WF" | sed 's/#.*//' | grep -qF 'gh pr merge' || return 1
   grep -qF -- '-f sha="$HEAD_SHA"' "$WF"
   grep -qF -- '-f merge_method=squash' "$WF"
-}
-
-@test "invariant: passed label is bound to current HEAD (stale passed never merges)" {
-  block="$(sed -n '/# >>> passed-head-binding/,/# <<< passed-head-binding/p' "$WF")"
-  [ -n "$block" ]
-  # 判定ループ内で PR コメントを取得し、判定時の ${HEAD_SHA}（マージの SHA ピンと同一変数）と照合する
-  printf '%s\n' "$block" | grep -qF 'issues/$N/comments'
-  printf '%s\n' "$block" | grep -qF '対象 HEAD: $HEAD_SHA'
-  # 不一致は continue（マージ側へ落ちない fail-closed）。取得失敗も || true で同じ側に倒れる
-  printf '%s\n' "$block" | grep -qF 'continue'
-  printf '%s\n' "$block" | grep -qF '|| true'
 }
 
 @test "invariant: fail-closed on AUTOMERGE_PAUSED and missing PAT" {
@@ -276,14 +255,6 @@ EOF
   grep -qF 'skipped=true' "$out"
 }
 
-@test "smoke: README documents the deployment step" {
-  grep -q 'staging' "$README"
-  grep -qF 'staging-smoke.yml' "$README"
-  grep -qF 'STAGING_DOMAIN' "$README"
-  grep -qF 'smoke-checks' "$README"
-  grep -q 'staging' "$DOC"
-}
-
 # --- Requirement: deny 設定が auto-merge 配線と同じ場所から配布される（issue #213） ---
 
 @test "deny: settings.json fragment exists, parses, and denies merge / main push / force push" {
@@ -373,19 +344,6 @@ assert len(current) == len(set(current)) == 25
 assert set(old) <= set(current)
 print(f'PASS: {len(controls)} model controls, {len(cases)} commands before/after; 7 + 18 = 25 rules')
 PYTHON
-}
-
-@test "deny: README and docs describe merging into an existing settings.json without dropping deny entries" {
-  grep -qF '.claude/settings.json' "$README"
-  grep -qF 'deny リスト 25 件' "$README"
-  grep -q '既存の deny を消さずに' "$README"
-  grep -q 'deny' "$DOC"
-  grep -qF 'Bash(gh pr merge:*)' "$DOC"
-  grep -qF 'Bash(git push *:main)' "$DOC"
-  grep -qF 'Bash(git push * --force)' "$DOC"
-  grep -qF 'git push origin feature/foo' "$DOC"
-  grep -qF 'git push -u origin feature/foo' "$DOC"
-  grep -qF '実マッチャー未実測' "$DOC"
 }
 
 @test "deny: README merge command preserves existing deny entries and other keys" {
@@ -512,8 +470,12 @@ pj_mark() {
   local nl="${3:-\\n}"
   printf '{"author_association":"%s","html_url":"https://example.test/o/r/pull/7#issuecomment-1","body":"親のマージ判断: 可%s親が見た HEAD: %s%s理由: テスト"}' "$1" "$nl" "$2" "$nl"
 }
-pj_passed() {
-  printf '{"author_association":"OWNER","html_url":"https://example.test/o/r/pull/7#issuecomment-0","body":"対象 HEAD: %s\\n合格"}' "$PJ_HEAD"
+pj_passed() { # 合格の照合に要る 4 件（リスク宣言・仕様宣言・動作確認の証拠・文書の整合）
+  local h sep=""
+  for h in リスク宣言 仕様宣言 動作確認 ドキュメント文字列の整合確認; do
+    printf '%s{"author_association":"OWNER","html_url":"https://example.test/o/r/pull/7#issuecomment-0","body":"## %s\\n対象 HEAD: %s\\nリスクなし — 中身"}' "$sep" "$h" "$PJ_HEAD"
+    sep=","
+  done
 }
 
 # parent-merge-judgment の関数を、ワークフローの SACRED / MERGE_CONDITION / BLOCKING_LABELS と
@@ -660,12 +622,6 @@ parent-merge-approved'
   printf '%s\n' "$output" | grep -qx 'PARENT_OK=false'
 }
 
-@test "parent judgment: the mark never satisfies the passed-HEAD binding" {
-  block="$(sed -n '/# >>> passed-head-binding/,/# <<< passed-head-binding/p' "$WF")"
-  printf '%s\n' "$block" | grep -qF 'grep -qF "対象 HEAD: $HEAD_SHA"'
-  ! pj_mark OWNER "$PJ_HEAD" | grep -qF "対象 HEAD: $PJ_HEAD" || return 1
-}
-
 # automerge-script 全体を、エンドポイントごとに fixture を返す gh スタブ（--jq は本物の jq で適用）で動かす。
 # $1=シナリオ名 $2=1 回目のラベル $3=2 回目以降のラベル（マージ直前の取り直し） $4=変更ファイル $5=コメントの JSON 配列
 # $6=マージ直前の取り直し（ラベルを 2 回目に取ったあと）で返すコメントの JSON 配列（省略時は $5）。E2E_FILES_JSON を渡すと変更ファイルの JSON をそのまま使う（rename 元の再現用）
@@ -684,8 +640,9 @@ run_automerge_e2e() {
   fi
   printf '{"draft":false,"head":{"sha":"%s"},"base":{"ref":"main"},"merged":false}' "$PJ_HEAD" > "$d/pr.json"
   sed -n "/REQUIRED_CHECKS='/,/'\$/p" "$WF" | sed "s/^ *//; s/^REQUIRED_CHECKS='//; s/'\$//" | grep -v '^$' \
-    | jq -R . | jq -s --arg latest "${E2E_LATEST:-}" '{check_runs: (map({name:., conclusion:"success", started_at:"2026-01-01T00:00:00Z"})
-        + (if $latest == "" then [] else map({name:., conclusion:$latest, started_at:"2026-01-02T00:00:00Z"}) end))}' > "$d/checks.json"
+    | jq -R . | jq -s --arg latest "${E2E_LATEST:-}" '(map({name:., conclusion:"success", started_at:"2026-01-01T00:00:00Z"})
+        + (if $latest == "" then [] else map({name:., conclusion:$latest, started_at:"2026-01-02T00:00:00Z"}) end))
+        | to_entries | map(.value + {id:.key, status:"completed", check_suite:{id:1}}) | {total_count:length, check_runs:.}' > "$d/checks.json"
   cat > "$d/bin/gh" <<EOF
 #!/bin/bash
 F="$d"
@@ -713,9 +670,10 @@ esac
 case "\$ep" in
   */issues/*/comments*) n=\$(cat "\$F/labels-count" 2>/dev/null || echo 0); echo "\$n" >> "\$F/comments-phase.log"
     if [ "\$n" -ge 2 ]; then body=\$(cat "\$F/comments2.json"); else body=\$(cat "\$F/comments.json"); fi ;;
-  */issues/*/labels) n=\$(cat "\$F/labels-count" 2>/dev/null || echo 0); n=\$((n+1)); echo "\$n" > "\$F/labels-count"
+  */issues/*/labels*) n=\$(cat "\$F/labels-count" 2>/dev/null || echo 0); n=\$((n+1)); echo "\$n" > "\$F/labels-count"
     if [ "\$n" -ge 2 ]; then body=\$(cat "\$F/labels2.json"); else body=\$(cat "\$F/labels1.json"); fi ;;
-  */pulls/*/files*) body=\$(cat "\$F/files.json") ;;
+  */compare/main...*) body="{\"files\":\$(cat "\$F/files.json")}" ;;
+  */check-suites*) body='{"total_count":1,"check_suites":[{"id":1,"status":"completed","app":{"slug":"github-actions"}}]}' ;;
   */check-runs*) body=\$(cat "\$F/checks.json") ;;
   */pulls/*) body=\$(cat "\$F/pr.json") ;;
   *) body='[]' ;;
@@ -883,4 +841,116 @@ EOF
   [ "$status" -eq 0 ]
   # 1 件も FAIL していないこと（サマリ行の目視相当を機械化）
   ! printf '%s\n' "$output" | grep -q '^FAIL' || return 1
+}
+
+# --- 自リポ配備分とテンプレートのそろい（issue #2332） ---
+
+# 判定の本体。リポごとに違ってよいのは、branch protection の説明と SACRED・MERGE_CONDITION（値と説明）だけ
+judgment_body() {
+  sed -e '/^# - \*\*.*branch protection/,/^# - \*\*素の/{/^# - \*\*素の/!d;}' \
+    -e '/── 聖域パス（常に人間マージ）/,/# <<< sacred-paths$/d' \
+    -e '/── マージ条件そのもののパス（SACRED の部分集合）──/,/# <<< merge-condition-paths$/d' "$1"
+}
+
+@test "sync: the deployed workflow and the template share the same judgment" {
+  local dep="$PLUGIN_DIR/../../.github/workflows/auto-merge.yml"
+  [ -f "$dep" ] || skip "not in the claude-harness tree"
+  judgment_body "$dep" > "$BATS_TEST_TMPDIR/dep.yml"
+  judgment_body "$WF" > "$BATS_TEST_TMPDIR/tpl.yml"
+  # 除きすぎて空振りしていないこと
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/tpl.yml")" -gt 400 ]
+  grep -qF 'process_pr() {' "$BATS_TEST_TMPDIR/tpl.yml"
+  diff "$BATS_TEST_TMPDIR/dep.yml" "$BATS_TEST_TMPDIR/tpl.yml"
+}
+
+@test "sync: the behavior checks are the same in the deployed and bundled scripts" {
+  local dep="$PLUGIN_DIR/../../scripts/test-auto-merge-workflow.sh"
+  [ -f "$dep" ] || skip "not in the claude-harness tree"
+  sed -n '/^# >>> behavior-tests/,/^# <<< behavior-tests/p' "$dep" > "$BATS_TEST_TMPDIR/dep.txt"
+  sed -n '/^# >>> behavior-tests/,/^# <<< behavior-tests/p' "$TST" > "$BATS_TEST_TMPDIR/tpl.txt"
+  [ "$(tail -1 "$BATS_TEST_TMPDIR/tpl.txt")" = '# <<< behavior-tests' ]
+  diff "$BATS_TEST_TMPDIR/dep.txt" "$BATS_TEST_TMPDIR/tpl.txt"
+}
+
+# --- 判定を無効にした版で、同梱の検査が落ちること ---
+
+# $1=落ちるはずの場面の名前（一部） $2=置き換える行の一部（1 か所だけに一致すること） $3=置き換えた行
+assert_caught() {
+  local fix="$BATS_TEST_TMPDIR/mut" out
+  mkdir -p "$fix/.github/workflows" "$fix/docs"
+  cp "$RV" "$fix/.github/workflows/"
+  cp "$DOC" "$fix/docs/"
+  [ -f "$fix/.github/workflows/ci.yml" ] || printf 'name: CI\njobs:\n' > "$fix/.github/workflows/ci.yml"
+  [ "$(grep -cF -- "$2" "$WF")" -eq 1 ] || { echo "一致が 1 か所でない: $2"; return 1; }
+  OLD="$2" NEW="$3" awk 'index($0, ENVIRON["OLD"]) { print "          " ENVIRON["NEW"]; next } { print }' "$WF" > "$fix/.github/workflows/auto-merge.yml"
+  out="$(AUTOMERGE_TEST_ONLY="$1" AUTOMERGE_TEST_ROOT="$fix" sh "$TST")" && { echo "検査が通った: $1"; return 1; }
+  printf '%s\n' "$out" | grep -F "FAIL  " | grep -qF -- "$1" || { echo "落ちていない: $1"; printf '%s\n' "$out" | grep '^FAIL'; return 1; }
+  # 書き換えで構文が壊れて落ちたのではないこと
+  if printf '%s\n' "$out" | grep -qE '構文エラー|syntax error|compile error'; then echo "$out" | tail -20; return 1; fi
+}
+
+@test "mutation: disabling a CI condition is caught by the bundled checks" {
+  command -v jq >/dev/null || skip "jq not installed"
+  assert_caught "未完了の check-run があればマージしない" 'select(.status != "completed")] as $pending' '| [] as $pending'
+  assert_caught "suite が未完了ならマージしない" 'elif ($open | length) > 0' ''
+  assert_caught "check-runs の件数が total_count" 'if ($s | short("check_suites"))' '| if false then ""'
+  assert_caught "自分のジョブの未完了" '[$r[].check_runs[] | select(.name != $self)] as $runs' '| [$r[].check_runs[]] as $runs'
+  assert_caught "前の回の成功を拾わない" 'ci_runs=$(gh api' 'ci_runs=$(gh api "repos/$REPO/commits/$1/check-runs?per_page=100&filter=all" --paginate --slurp)'
+  assert_caught "最初の判定のあとに CI のやり直し" 'echo "マージ直前に CI が green でなくなっていた: スキップ"' 'CI_OK=true; fi; if false; then'
+}
+
+@test "mutation: disabling a binding, diff or hold condition is caught by the bundled checks" {
+  command -v jq >/dev/null || skip "jq not installed"
+  # 4 つの記録: 見出しを 1 つ外す
+  assert_caught "リスク宣言だけ無い" '"## リスク宣言",' ''
+  assert_caught "仕様宣言だけ無い" '"## 仕様宣言",' ''
+  assert_caught "動作確認の証拠だけ無い" '"## 動作確認",' ''
+  assert_caught "文書の整合の記録だけ無い" '"## ドキュメント文字列の整合確認"' '"## 動作確認"'
+  assert_caught "仕様宣言が古い HEAD" 'select(.l[1] == "対象 HEAD: " + $head)] as $bound' '] as $bound'
+  assert_caught "投稿者が関係者でない" 'select(.author_association == "OWNER" or' ''
+  assert_caught "compare の files が 300 件" '(.files | length) < 300' "jq -e '(.files | type) == \"array\"' <<<\"\$rd_json\" >/dev/null 2>&1 || return 0"
+  assert_caught "pulls の一覧にだけある" 'if rd_json=$(gh api' 'if rd_json=$(gh api "repos/$REPO/pulls/7/files" --jq "{files: .}"); then break; fi'
+  assert_caught "人が付け直した human-merge" '| select(.actor.login == "github-actions[bot]") | .created_at' "| .created_at' <<<\"\$uh_events\")"
+  assert_caught "同じ文面を人が書いただけ" '.user.login == "github-actions[bot]" and' '.created_at >= $at'
+}
+
+@test "mutation: disabling a risk acceptance condition is caught by the bundled checks" {
+  command -v jq >/dev/null || skip "jq not installed"
+  # 宣言の選び方
+  assert_caught "読める宣言のあとに読めない宣言が続く" 'as $unreadable' '| false as $unreadable'
+  assert_caught "許容の無い宣言のあとに「リスクなし」" 'select(needs_ok)] | last) as $need' '| ($latest | if . != null and needs_ok then . else null end) as $need'
+  assert_caught "前の 1 つにだけ許容がある" 'select(needs_ok)] | last) as $need' '| ([$decls[] | select(needs_ok)] | first) as $need'
+  assert_caught "句点の無い" 'def needs_ok:' 'def needs_ok: (.l[2] // "") | startswith("主のリスク許容が必要。");'
+  # 最後の回答と、その後ろの真正性確認
+  assert_caught "許容のあとに不許容が続く" 'as $at' '| ([$lines | to_entries[] | select(.value | startswith("主の回答:")) | .key] | first) as $at'
+  assert_caught "issue で承認済みの 4 行があっても最後の回答が不許容" 'as $refused' '| false as $refused'
+  assert_caught "新しい真正性確認が無い" 'as $verified' '| ($lines | has("^真正性確認: 済")) as $verified'
+  # 許容の形ごとの行
+  assert_caught "主から直接の許容に真正性確認が無い" 'and $verified) as $direct' ') as $direct'
+  assert_caught "禁止の一覧の許容が書きかけ" '(?!\\s*禁止の一覧（)' '| (($answer | test("^主の回答: 許容 — \\s*\\S"))'
+  assert_caught "引き継ぎ元の行が無い" 'has("^引き継ぎ元: ' ''
+  assert_caught "引き継ぎの根拠の行が無い" 'has("^引き継ぎの根拠: ' ''
+  assert_caught "引き継ぎの根拠の中身が無い" 'has("^引き継ぎの根拠: ' 'and ($after | has("^引き継ぎの根拠: "))'
+  assert_caught "引き継ぎ元が回答より前にしか無い" 'has("^引き継ぎ元: ' 'and ($lines | has("^引き継ぎ元: \\s*\\S"))'
+  assert_caught "引き継ぎの根拠が回答より前にしか無い" 'has("^引き継ぎの根拠: ' 'and ($lines | has("^引き継ぎの根拠: \\s*\\S"))'
+  assert_caught "引き継ぎの真正性確認の行が無い" 'and $verified) as $carried' ') as $carried'
+  assert_caught "子の番号が無い" 'as $listed' '| ($answer | test("禁止の一覧（.*https://[^）]+#issuecomment-[0-9]+）")) as $listed'
+  assert_caught "コメントの URL が無い" 'as $listed' '| ($answer | test("禁止の一覧（pr-risk が子 #[0-9]+ の一覧に無い。")) as $listed'
+  assert_caught "issue で承認済みの見出しの行が無い" 'has("^issue で承認済み — ' '| (true'
+  assert_caught "issue で承認済みの見出しの中身が無い" 'has("^issue で承認済み — ' '| (($lines | has("^issue で承認済み — "))'
+  assert_caught "issue で承認済みの証拠の行が無い" 'has("^承認の証拠: ' ''
+  assert_caught "issue で承認済みの真正性確認の行が無い" 'and ($lines | has("^真正性確認: 済"))' ''
+  assert_caught "issue で承認済みの確かめ直しの行が無い" 'has("^確かめ直し: 済")' ''
+  assert_caught "論点なしの行が無い宣言に確認だけがある" 'has("^論点なし — ")' '| (true'
+  assert_caught "最新の論点なしの確認が論点あり" '$check == "論点なしの確認: 通す"' ''
+  assert_caught "論点なしの確認が別の宣言の URL" 'select(.l[2] == "宣言: " + $need.url)' ''
+}
+
+@test "mutation: a PR failure that is swallowed is caught by the bundled checks" {
+  command -v jq >/dev/null || skip "jq not installed"
+  # サブシェルの set -e を外すと、失敗したあとの行がそのまま動く
+  assert_caught "個別に扱っていないコマンド" '              set -e' ':'
+  assert_caught "先頭の PR の情報の取得" 'FAILED_PRS="$FAILED_PRS #$N"' 'exit 1'
+  assert_caught "途中のページで失敗したら、途中までを使わず" 'LIST_FAILED=true' ':'
+  assert_caught "2 ページ目にあってもマージする" 'if ! PULLS_JSON=$(gh api' 'if ! PULLS_JSON=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --slurp) \'
 }

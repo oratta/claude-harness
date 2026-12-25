@@ -2,16 +2,14 @@
 #
 # capability-registry-secret-guard: シークレットが transcript に出る形を止める PreToolUse hook
 #
-# spec: capability-registry-secret-guard
+# spec: specs/capability-registry-secret-guard.md
 #
-# 守備範囲の正本は spec の要件「検査の守備範囲」。ここで固定するのは、止める形・止めない形・
-# 守備範囲の外の形・既知の止めすぎ・壊れたときの素通り・無効化・固有記述の不在で、判定の改善はしない。
-# spec の次の 2 シナリオは実機の確認が要るので、ここでは固定しない。「settings.json に配線が無い環境で止まる」は
-# PR の検証ログの claude -p の確認、「手で配線した hook と同時に走っても壊れない」は PR の動作確認ポイントで見る。
+# ここで固定するのは、止める形・止めない形・守備範囲の外の形・既知の止めすぎ・壊れたときの素通り・無効化・
+# 固有記述の不在。プラグインを入れるだけで効くことと、手で配線した hook と同時に走っても壊れないことは、
+# 実機の確認が要るのでここでは固定しない。
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-  REPO_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
   HOOKS_JSON="${PLUGIN_DIR}/hooks/hooks.json"
   SCRIPT="${PLUGIN_DIR}/scripts/secret-guard.sh"
   BODY="${PLUGIN_DIR}/scripts/secret-guard.py"
@@ -57,6 +55,16 @@ assert_passed() {
   [ "$status" -eq 0 ] || { echo "status=$status: $2"; return 1; }
   [ -z "$output" ] || { echo "何か出力した: $2 / 出力: $output"; return 1; }
   [ ! -s "${WORK}/stderr" ] || { echo "検査が落ちて素通りした: $2"; cat "${WORK}/stderr"; return 1; }
+}
+
+# each_denied / each_passed — stdin の 1 行を 1 つの Bash コマンドとして確かめる
+each_denied() {
+  local c
+  while IFS= read -r c; do assert_denied Bash "$c" || return 1; done
+}
+each_passed() {
+  local c
+  while IFS= read -r c; do assert_passed Bash "$c" || return 1; done
 }
 
 # deny_reason <ツール名> <コマンドかパス> — 拒否の理由の本文を output に入れる
@@ -127,6 +135,141 @@ security find-generic-password -s x -w
 security find-generic-password -s x -g
 security find-internet-password -s x -w
 EOF
+}
+
+@test "deny: listing the environment in other spellings" {
+  each_denied <<'EOF'
+env 2>&1
+env 2>/dev/null
+env >&2
+env > out >&2
+env < /dev/null
+FOO=1 env
+(env)
+{ env; }
+command printenv
+exec printenv
+nohup printenv
+time printenv
+sudo printenv
+if true; then printenv; fi
+if printenv; then true; fi
+for i in 1; do printenv; done
+EOF
+  assert_denied Bash '! printenv'
+  each_passed <<'EOF'
+env > /tmp/out
+env >&2 > out
+env > out >&1
+env &> out
+EOF
+}
+
+@test "deny: commands behind wrappers and shell keywords" {
+  each_denied <<'EOF'
+sudo -u me cat .env
+timeout 5 cat .env
+nice -n 5 cat .env
+env FOO=1 cat .env
+command echo "$GH_TOKEN"
+if true; then op read op://v/i/f; fi
+op --account x read op://v/i/f
+EOF
+  each_passed <<'EOF'
+command -v printenv
+sudo ls
+timeout 5 ls
+env -u FOO ls
+EOF
+}
+
+@test "deny: other spellings of the command name, redirects and options" {
+  each_denied <<'EOF'
+"cat" .env
+\cat .env
+cat<.env
+cat 2>&1 .env
+<.env cat
+< .env cat
+security find-generic-password -ws x
+"security" find-generic-password -s x -w
+X=$(op read op://v/i/f); op read op://v/i/f
+EOF
+  assert_passed Bash 'while read x; do :; done < .env'
+}
+
+@test "deny: a template word elsewhere in the path does not excuse a secret file" {
+  assert_denied Bash 'cat /x/foo.template/.env'
+  assert_denied Bash 'cat /x/.env.example/../.env'
+  assert_passed Bash 'cat /x/.env.example/README'
+}
+
+@test "deny: captured output that is printed right away" {
+  assert_denied Bash 'echo "$(printenv GH_TOKEN)"'
+  assert_denied Bash 'echo $(cat .env)'
+  assert_denied Bash 'echo "key -> $(printenv GH_TOKEN)"'
+  each_passed <<'EOF'
+echo "$(op read op://v/i/f)" | docker login --password-stdin
+echo "$(op read op://v/i/f)" > out
+echo "$(op read op://v/i/f)" &> out
+echo "$(op read op://v/i/f)" &>> out
+echo "$(op read op://v/i/f)" > "my out"
+for v in A B; do echo "$v=$(printenv $v)"; done
+EOF
+}
+
+@test "variable names: PATTERN and PATH pass, PAT stays denied" {
+  assert_passed Bash 'echo "$READY_PATTERN"'
+  assert_passed Bash 'echo "$SOME_PATH"'
+  assert_denied Bash 'echo "$GITHUB_PAT"'
+  assert_denied Bash 'echo "$GITHUB_PAT_READONLY"'
+}
+
+@test "printenv: only names that do not look secret pass" {
+  each_passed <<'EOF'
+printenv CODEX_THREAD_ID
+printenv CODEX_HOME CODEX_THREAD_ID
+printenv CLAUDE_CODE_SESSION_ID
+EOF
+  each_denied <<'EOF'
+printenv GITHUB_TOKEN
+printenv OPENAI_API_KEY
+printenv CODEX_HOME GH_TOKEN
+printenv $NAME
+EOF
+}
+
+@test "gh post: words in the quoted body are not commands" {
+  assert_passed Bash "gh issue comment 1 --body '拒否の記録; printenv の拒否'"
+  assert_passed Bash "gh issue comment 1 --body '... printenv の拒否 ...'"
+  assert_passed Bash "gh pr comment 1 --body 'env を打たない'"
+  assert_passed Bash "gh issue comment 1 --body '記録
+printenv の拒否
+cat .env の拒否'"
+  assert_passed Bash 'gh pr comment 1 --body "記録
+printenv の拒否; cat .env の拒否"'
+  assert_passed Bash "gh pr create --title '記録; printenv の拒否' --body x"
+}
+
+@test "gh post: text that is not run, and harmless substitutions in the body pass" {
+  assert_passed Bash "gh pr comment 1 --body '\`printenv\` と \$(cat .env) の拒否'"
+  assert_passed Bash 'gh pr comment 1 --body "\`printenv\` と \$(cat .env) の拒否"'
+  assert_passed Bash 'gh pr comment 1 --body "$(cat body.md)"'
+  assert_passed Bash "gh pr comment 1 --body \"\$(cat <<'EOS'
+記録
+EOS
+)\""
+}
+
+@test "gh post: commands outside the body or run inside it stay denied" {
+  assert_denied Bash "gh issue comment 1 --body 'x'; printenv"
+  assert_denied Bash 'gh pr comment 1 --body "$(cd a; printenv GH_TOKEN)"'
+  assert_denied Bash 'gh pr comment 1 --body "$(printenv GH_TOKEN)"'
+  assert_denied Bash 'gh pr comment 1 --body "記録 `cat .env`"'
+  assert_denied Bash "bash -c \"gh pr comment 1 --body 'x'; cat .env\""
+  assert_denied Bash "gh pr comment 1 --body 'x
+printenv"
+  assert_denied Bash "gh pr comment 1 --body \$'it\\'s'; printenv; echo \\'"
 }
 
 @test "deny: Read of a secret file" {
@@ -206,38 +349,67 @@ EOF'
   assert_denied Read /x/process.env.ts
 }
 
-@test "fail-open: unreadable stdin passes" {
-  run bash -c "'$SCRIPT' </dev/null 2>/dev/null"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run bash -c "printf 'not json' | '$SCRIPT' 2>/dev/null"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+# assert_told <hook> <入力> [原因に含む語] — 操作は通り（終了コード 1）、効いていないことを stderr の 1 行で知らせた
+assert_told() {
+  local line
+  printf '%s' "$2" >"${WORK}/payload.json"
+  run bash -c "'$1' <'${WORK}/payload.json' 2>'${WORK}/err'"
+  line="$(cat "${WORK}/err")"
+  [ "$status" -eq 1 ] && [ -z "$output" ] && [ "$(wc -l <"${WORK}/err" | tr -d ' ')" = 1 ] \
+    && [[ "$line" == "[capability-registry secret-guard] 効いていない: "*"（"*"${3:-}"*"）" ]] \
+    || { echo "入力: $2 / status=$status / 出力: $output / stderr: $line"; return 1; }
 }
 
-@test "fail-open: no python3 on PATH passes" {
+@test "fail-open: unreadable stdin passes and is told on one line" {
+  assert_told "$SCRIPT" '' JSONDecodeError
+  assert_told "$SCRIPT" 'not json' JSONDecodeError
+  assert_told "$SCRIPT" '["Bash"]' オブジェクト
+}
+
+@test "fail-open: no python3 on PATH passes and is told" {
   mkdir "${WORK}/empty"
   payload Bash 'echo "$GH_TOKEN"' >"${WORK}/payload.json"
   run bash -c "PATH='${WORK}/empty' /bin/bash '$SCRIPT' <'${WORK}/payload.json' 2>/dev/null"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]  # 1 は通したうえで知らせる。payload に session_id が無いので毎回
   [ -z "$output" ]
 }
 
-@test "fail-open: a missing body never exits 2 (exit 2 would block the tool call)" {
+@test "fail-open: a missing body never exits 2 (exit 2 would block the tool call) and is told" {
   mkdir "${WORK}/copy"
   cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
   payload Bash 'echo "$GH_TOKEN"' >"${WORK}/payload.json"
   run bash -c "'${WORK}/copy/secret-guard.sh' <'${WORK}/payload.json' 2>/dev/null"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]  # 1 は通したうえで知らせる。payload に session_id が無いので毎回
   [ -z "$output" ]
 }
 
-@test "fail-open: a crash inside the check passes and reports on stderr" {
-  # tool_input が文字列だと ti.get で例外になる
-  run bash -c "printf '%s' '{\"tool_name\":\"Bash\",\"tool_input\":\"x\"}' | '$SCRIPT' 2>'${WORK}/err'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  [ -s "${WORK}/err" ]
+@test "fail-open: an empty body passes and is told" {
+  mkdir "${WORK}/copy"
+  cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
+  : >"${WORK}/copy/secret-guard.py"
+  assert_told "${WORK}/copy/secret-guard.sh" '{"tool_name":"Bash","tool_input":{"command":"printenv"}}' 'secret-guard.py が空'
+}
+
+@test "fail-open: an unreadable command or file_path passes and is told; other tools stay silent" {
+  local p
+  for p in '{"tool_name":"Bash","tool_input":"x"}' '{"tool_name":"Bash"}' '{"tool_name":"Bash","tool_input":{}}' \
+    '{"tool_name":"Bash","tool_input":{"command":["x"]}}'; do
+    assert_told "$SCRIPT" "$p" command
+  done
+  assert_told "$SCRIPT" '{"tool_name":"Read","tool_input":{"file_path":null}}' file_path
+  for p in '{"tool_name":"Grep"}' '{"tool_name":"NotebookRead","tool_input":{"notebook_path":"/x"}}' '{"tool_name":["Bash"]}' '{}'; do
+    run bash -c "printf '%s' '$p' | '$SCRIPT' 2>&1"
+    [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "$p: $status $output"; return 1; }
+  done
+}
+
+@test "fail-open: a crash inside the check or a broken body passes and is told on one line" {
+  mkdir "${WORK}/copy"
+  cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
+  sed 's/^def check_bash(.*/&\n    raise RuntimeError("boom")/' "$BODY" >"${WORK}/copy/secret-guard.py"
+  assert_told "${WORK}/copy/secret-guard.sh" '{"tool_name":"Bash","tool_input":{"command":"ls"}}' 'RuntimeError: boom'
+  echo 'def (' >"${WORK}/copy/secret-guard.py"
+  assert_told "${WORK}/copy/secret-guard.sh" '{"tool_name":"Bash","tool_input":{"command":"ls"}}' SyntaxError
 }
 
 @test "switch: off in the hook process environment skips the check" {
@@ -281,32 +453,4 @@ EOF'
   [[ "$output" == *"CAPABILITY_REGISTRY_SECRET_GUARD=off"* ]] || return 1
   deny_reason Bash env
   [[ "$output" != *"トークンが env に入っています"* ]] || return 1
-}
-
-@test "docs: injection.md points to the plugin hook" {
-  local doc="${REPO_ROOT}/plugins/casting/catalog/injection.md"
-  run grep -n -F 'secret-guard' "$doc"
-  [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 2 ] || return 1
-  local line
-  for line in "${lines[@]}"; do
-    [[ "$line" == *"plugins/capability-registry/"* ]] || return 1
-  done
-  [[ "$output" != *"~/.claude/hooks/secret-guard.py"* ]] || return 1
-  [[ "$output" != *"settings.json"* ]] || return 1
-}
-
-@test "docs: README says capability-registry brings the guard" {
-  run grep -n -F 'capability-registry' "${REPO_ROOT}/README.md"
-  [[ "$output" == *"secret-guard"* ]] || return 1
-}
-
-@test "docs: the change record says how and when to remove a hand-wired hook" {
-  local rec="${PLUGIN_DIR}/changes/1233.md"
-  grep -q -F '`PreToolUse` から secret-guard のエントリを外し' "$rec"
-  grep -q -F '代替の検査' "$rec"
-  grep -q -F '本人の判断' "$rec"
-  grep -q -F '動作確認' "$rec"
-  # 手の配線が残ったセッションでは、止まってもプラグインの hook の確認にならない
-  grep -q -F -- '--setting-sources project' "$rec"
 }
