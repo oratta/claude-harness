@@ -25,6 +25,7 @@ MARKET = "@oratta-claude-harness"
 SWITCHES = {
     "DEV_WORKFLOW_GIT_GUARD": "破壊的な git 操作の確認と、git ガードの記録先への書き込みの拒否",
     "DEV_WORKFLOW_MODEL_GUARD": "サブエージェントのモデルの検査",
+    "DEV_WORKFLOW_MERGE_GUARD": "レビューゲートに合格していない PR の直接マージの検査",
     "DEV_WORKFLOW_PROCESS_GUARD": "別プロジェクトのプロセスを止める操作の拒否",
     "DEV_WORKFLOW_STOP_GUARD": "サブエージェントの停止の検査",
     "DEV_WORKFLOW_CONTEXT_TRIPWIRE": "サブエージェントのコンテキスト上限",

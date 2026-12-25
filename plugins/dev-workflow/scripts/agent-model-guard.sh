@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook（matcher: Agent）: model 未指定のサブエージェント spawn を拒否する。
+# PreToolUse hook（matcher: Agent|Workflow）: model 未指定のサブエージェント spawn と、Workflow の中の Fable の指定を拒否する。
 #
 # 理由: model を省いた Agent 呼び出しは親セッションのモデルを継承する。オーナーの対話セッションは
 # Fable なので、書き忘れ 1 回で Fable のサブエージェントが無言で立ち、週次枠を消費する
@@ -7,7 +7,10 @@
 # 規範の正本は rules/subagent-model-selection.md（model は必ず明示。fork は最上位ティアの仕事だけ）。
 #
 # 判定:
-#   - tool_name が Agent 以外 → 何もしない（exit 0・無出力）
+#   - tool_name が Workflow → スクリプトの本文（script か、scriptPath のファイル）に model の値として fable /
+#     claude-fable-* が文字のまま書いてあれば拒否（#2329）。文字の検査なので、プロンプトやコメントの中のコード例も止まる。
+#     変数・式を経た指定と、名前だけで呼ぶ保存済みの Workflow の本文は見ない
+#   - tool_name がそれ以外で Agent でもない → 何もしない（exit 0・無出力）
 #   - 実行役の種別（dev-workflow:worker → spec-write・implement、dev-workflow:gate-runner → implement）で
 #     model あり → guard の場所から ../references/model-tier-map.json を読み、claude の列で model を格に戻し、
 #     role_caps の上限（役が複数なら低いほう）を超えたら拒否（#615。照合と文面の前半は scripts/tier_caps.py で
@@ -43,7 +46,7 @@ SNAPSHOT="${USAGE_SNAPSHOT:-$HOME/.claude/.usage-snapshot}"
 # -I（隔離モード）で起動し、PYTHON* の環境変数・ユーザー site・カレントディレクトリを検索パスに使わない。
 PY_SRC=""
 IFS= read -r -d '' PY_SRC <<'PY' || true
-import json, os, sys, time
+import json, os, re, sys, time
 
 failures = []  # 効いていない判定（通すか拒否するかが決まったときにまとめて知らせる）
 
@@ -75,12 +78,13 @@ except Exception as e:
 if not isinstance(payload, dict):
     failed("model の判定。入力を読めない", "JSON のオブジェクトでない")
     allow()
-if payload.get("tool_name") != "Agent":
+tool = payload.get("tool_name")
+if tool not in ("Agent", "Workflow"):
     sys.exit(0)
 inp = payload.get("tool_input", {})
 if not isinstance(inp, dict):
     failed("model の判定。tool_input を読めない", f"{type(inp).__name__} が入っている")
-    if inp:
+    if inp or tool == "Workflow":
         allow()
     inp = {}  # 空とみなせる値は、今までどおり model の未指定として下で拒否する
 
@@ -95,6 +99,22 @@ def deny(reason):
         out["systemMessage"] = failure_notice()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
+
+if tool == "Workflow":
+    scripts, path = [inp.get("script")], inp.get("scriptPath")
+    if isinstance(path, str) and path:
+        try:
+            with open(os.path.join(payload.get("cwd") or ".", path), encoding="utf-8", errors="replace") as f:
+                scripts.append(f.read())
+        except OSError as e:
+            failed("Workflow の中の Fable の検査。scriptPath を読めない", e)
+    q = r"""\\?["'`]"""
+    fable = re.compile(rf"(?<![\w$-])model(?:{q})?\s*(?::|=(?!=))\s*{q}\s*(?:fable|claude-fable[^\s\"'`]*)\s*{q}", re.I)
+    if any(isinstance(s, str) and fable.search(s) for s in scripts):
+        deny("Workflow のスクリプトに model: fable の指定がある。Fable は決める役だけが使う。"
+             "実行役は model: 'sonnet' / 'opus' を渡し、決める役は model を書かず agentType: 'dev-workflow:decider' にする。"
+             "規範: plugins/dev-workflow/references/model-tiers.md")
+    allow()
 
 # fork は model パラメータを無視して常に親モデルで動くので、model の有無より先に判定する
 if stype == "fork":
