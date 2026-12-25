@@ -476,6 +476,22 @@ workflow() { call "$(jq -nc --arg s "$1" '{tool_name:"Workflow",cwd:"/",tool_inp
   [[ "$output" == *"dev-workflow:decider"* && "$output" == *"sonnet"* ]] || false
 }
 
+@test "workflow: a fable model behind a comment or a bracketed key is denied; other models there pass" {
+  local s
+  for s in 'agent("x", {model: /* reviewer */ "fable"})' 'agent("x", {model /* a * b */ : "fable"})' \
+    $'agent("x", {model: // "sonnet"\n  "claude-fable-5"})' 'opts["model"]="fable"' "opts[ 'model' ] = 'fable'" 'x = {["model"]: "fable"}'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    denied || { echo "通った: $s"; return 1; }
+  done
+  for s in 'agent("x", {model: /* not "fable" */ "opus"})' $'agent("x", {model: "sonnet" // "fable"\n})' \
+    'opts["model"]="sonnet"' 'if (opts["model"] === "fable") throw 1' '/* model */ "fable"'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] || { echo "止まった: $s"; return 1; }
+  done
+}
+
 @test "workflow: other models, the decider type and prose about Fable pass" {
   local s
   for s in "agent('x', {model: 'sonnet'}); agent('y', {model: 'opus'}); agent('z', {model: 'haiku'})" "agent('x')" \

@@ -109,7 +109,8 @@ if tool == "Workflow":
         except OSError as e:
             failed("Workflow の中の Fable の検査。scriptPath を読めない", e)
     q = r"""\\?["'`]"""
-    fable = re.compile(rf"(?<![\w$-])model(?:{q})?\s*(?::|=(?!=))\s*{q}\s*(?:fable|claude-fable[^\s\"'`]*)\s*{q}", re.I)
+    gap = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)*"  # 空白と JavaScript のコメント
+    fable = re.compile(rf"(?<![\w$-])model(?:{q})?(?:{gap}\])?{gap}(?::|=(?!=)){gap}{q}\s*(?:fable|claude-fable[^\s\"'`]*)\s*{q}", re.I)
     if any(isinstance(s, str) and fable.search(s) for s in scripts):
         deny("Workflow のスクリプトに model: fable の指定がある。Fable は決める役だけが使う。"
              "実行役は model: 'sonnet' / 'opus' を渡し、決める役は model を書かず agentType: 'dev-workflow:decider' にする。"
