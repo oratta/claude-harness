@@ -23,6 +23,7 @@
   - [dev-workflow の tmux の起動部品](dev-workflow-epic-launch.md)
   - [dev-workflow のエピックの禁止の一覧](dev-workflow-epic-denylist.md)
   - [dev-workflow のエピックの状態の表示](dev-workflow-epic-status.md)
+  - [dev-workflow の主への依頼の検査（論点・禁止事項の行と番号）](dev-workflow-owner-message-check.md)
   - [dev-workflow の主の返事の確かめ（エピックの子のセッション）](dev-workflow-owner-reply-check-child-session.md)
   - [dev-workflow の安定版（stable ブランチとタグ）](dev-workflow-stable-release.md)
   - [dev-workflow の途中計測（上限超の通知と経過時間の通知）](dev-workflow-context-tripwire.md)
@@ -32,6 +33,7 @@
   - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
   - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
+  - [毎回読み込まれる文の量と禁止句の検査](dev-workflow-injection-budget.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
