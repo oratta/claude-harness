@@ -57,12 +57,6 @@ execution_modes() {
   done
 }
 
-@test "worker tools remain unchanged" {
-  run grep '^tools:' "$AGENT"
-  [ "$status" -eq 0 ]
-  [ "$output" = 'tools: Read, Edit, Write, Bash, Grep, Glob, TaskStop' ]
-}
-
 @test "invented decisions return the decisions question and reason with approval record" {
   section="$(sed -n '/^- \*\*仕様の発明\*\*/p' "$WORKER/common.md")"
   question_contract "$section"

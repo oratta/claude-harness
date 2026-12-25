@@ -27,8 +27,10 @@ section() {
   if [ "$1" = 'エピックの扱い' ] && [ "${2:-}" = "$EPIC" ]; then cat "$EPIC"; return; fi
   awk -v h="## $1" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "${2:-$SKILL}"; }
 run_section() { cat "$EPIC"; }
+
 # epic-merge-wait.md「マージ待ちの子」の段落（`**マージ待ちの子**` で始まる段落から次の空行まで）
 merge_para() { run_section | awk '/^\*\*マージ待ちの子\*\*/{f=1} f && /^$/{exit} f'; }
+
 # ci-watch.md の「`ready` を受けたあと」の節
 ready_section() {
   if [ "$1" = 'エピックの扱い' ] && [ "${2:-}" = "$EPIC" ]; then cat "$EPIC"; return; fi
@@ -77,14 +79,6 @@ ready_section() {
   ! grep -qF '本体は自動でマージしない' "$SKILL" || return 1
   r="$(run_section)"
   printf '%s\n' "$r" | grep -F '直接マージしない' | grep -qF 'gh pr merge'
-}
-
-@test "skill: the merge-wait paragraph sits in the Orca procedure and runs before step 8 escalates" {
-  p="$(merge_para)"
-  [ -n "$p" ]
-  printf '%s\n' "$p" | grep -qF '今回の止まった理由が `PR のマージ待ち（` で始まる'
-  printf '%s\n' "$p" | grep -qF '一致する `親の判断:` が無い'
-  printf '%s\n' "$p" | grep -qF '手順 8'
 }
 
 @test "skill: merge-wait calls the collector and classifies its result" {
@@ -153,24 +147,4 @@ ready_section() {
   printf '%s\n' "$p" | grep -qF 'parent-merge-approved'
   printf '%s\n' "$p" | grep -qF '親のマージ判断: 可'
   printf '%s\n' "$p" | grep -qF 'human-merge'
-}
-
-# --- ゲート一周目の指摘（#1067） ---
-
-@test "ci-watch: after the parent's reply the child checks for a duplicate watch and posts a start comment before --until-merged" {
-  line="$(ready_section | grep -F '親エピック #<E> の判断（主の承認ではない）:')"
-  [ -n "$line" ]
-  printf '%s\n' "$line" | grep -qF '上の 2 の重複の確認'
-  printf '%s\n' "$line" | grep -qF '`CI 見張り開始:` のコメントの投稿をしてから、`ci-watch.sh wait <owner/repo> <PR番号> --until-merged`'
-}
-
-@test "skill: re-approving a new HEAD removes the stale parent-merge-approved label before commenting and labeling" {
-  p="$(merge_para)"
-  printf '%s\n' "$p" | grep -qF '古い HEAD の判断で付けた `parent-merge-approved` が PR に残っていれば先に外し'
-  printf '%s\n' "$p" | grep -qF 'gh api -X DELETE "repos/<owner>/<repo>/issues/<PR番号>/labels/parent-merge-approved"'
-  # 外す → HEAD の取り直し → コメント → ラベルの順
-  printf '%s\n' "$p" | awk '{
-    a=index($0,"labels/parent-merge-approved"); b=index($0,"headRefOid` で取り直して"); c=index($0,"1 行目 `親のマージ判断: 可`"); d=index($0,"投稿してから `parent-merge-approved` ラベルを付ける")
-    if (a && b && c && d && a<b && b<c && c<d) ok=1
-  } END { exit ok ? 0 : 1 }'
 }

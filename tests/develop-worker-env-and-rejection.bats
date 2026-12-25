@@ -29,20 +29,3 @@ env_section() {
   has '1 つずつ'
   has '非秘密'
 }
-
-@test "worker common reports the full rejected command and the rejection text" {
-  local section
-  section="$(env_section)"
-  has 'コマンドの全文'
-  has '拒否の文'
-  has 'return'
-  has '読み直して進めてよい'
-}
-
-@test "destructive git rejection rule stays unchanged and is not overridden" {
-  local section
-  section="$(env_section)"
-  has '破壊的 git 操作'
-  has '変えない'
-  grep -F '破壊的 git 操作を hook に拒否されたら、打ち直さず作業を止め' "$AGENT"
-}

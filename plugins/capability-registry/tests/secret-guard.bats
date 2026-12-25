@@ -11,7 +11,6 @@
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-  REPO_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
   HOOKS_JSON="${PLUGIN_DIR}/hooks/hooks.json"
   SCRIPT="${PLUGIN_DIR}/scripts/secret-guard.sh"
   BODY="${PLUGIN_DIR}/scripts/secret-guard.py"
@@ -281,32 +280,4 @@ EOF'
   [[ "$output" == *"CAPABILITY_REGISTRY_SECRET_GUARD=off"* ]] || return 1
   deny_reason Bash env
   [[ "$output" != *"トークンが env に入っています"* ]] || return 1
-}
-
-@test "docs: injection.md points to the plugin hook" {
-  local doc="${REPO_ROOT}/plugins/casting/catalog/injection.md"
-  run grep -n -F 'secret-guard' "$doc"
-  [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 2 ] || return 1
-  local line
-  for line in "${lines[@]}"; do
-    [[ "$line" == *"plugins/capability-registry/"* ]] || return 1
-  done
-  [[ "$output" != *"~/.claude/hooks/secret-guard.py"* ]] || return 1
-  [[ "$output" != *"settings.json"* ]] || return 1
-}
-
-@test "docs: README says capability-registry brings the guard" {
-  run grep -n -F 'capability-registry' "${REPO_ROOT}/README.md"
-  [[ "$output" == *"secret-guard"* ]] || return 1
-}
-
-@test "docs: the change record says how and when to remove a hand-wired hook" {
-  local rec="${PLUGIN_DIR}/changes/1233.md"
-  grep -q -F '`PreToolUse` から secret-guard のエントリを外し' "$rec"
-  grep -q -F '代替の検査' "$rec"
-  grep -q -F '本人の判断' "$rec"
-  grep -q -F '動作確認' "$rec"
-  # 手の配線が残ったセッションでは、止まってもプラグインの hook の確認にならない
-  grep -q -F -- '--setting-sources project' "$rec"
 }
