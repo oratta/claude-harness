@@ -202,8 +202,8 @@
 #   --cli <claude|codex>（--relaunch と一緒にだけ。#2117）は止まっている子をその CLI で起動し直し、成功したときだけ記録の
 #   child_cli を変えて前の CLI 専用の欄を外す（Codex へは launch --cli codex と同じくアカウントを選び直す）。止まっていない
 #   子には今の端末へも送らず `skipped <child> not-stopped` で exit 0。記録と同じ CLI なら --cli なしと同じ
-#   死亡印の子（#2167）が生きているか決めきれないときは、--relaunch でも端末を閉じず今の端末へ送る（--cli は
-#   `skipped <child> not-stopped`）。生きていて送れたら `dead` と止まった印を外す（決めきれないときは残す）
+#   死亡印の子（#2167）が生きている、または生死を決めきれないときは、--relaunch でも端末を閉じず今の端末へ送る
+#   （別の CLI への --cli は `skipped <child> not-stopped`）。生きていて送れたら `dead` と止まった印を外す（決めきれないときは残す）
 # notify-closed: 子 issue の state が closed でなければ `skipped <child> not-closed`、state_reason が completed で
 #   なければ `skipped <child> not-completed`（gh の失敗は `failed <child> issue`）。今のワークツリーを parent_worktree に
 #   持つ <child> の記録が 0 件なら `skipped <child> no-worktree`、2 件以上は `failed <child> ambiguous-worktree`、
@@ -372,7 +372,8 @@ reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <te
   子の端末に返事を届ける。1 行。exit 0、failed なら 1。
   --cli は --relaunch と一緒にだけ使い、止まっている子をその CLI に切り替えて起動し直す。起動し直せたときだけ記録の
   child_cli を変え、前の CLI 専用の欄（codex_ で始まる欄）を外す。止まっていない子は切り替えず skipped <N> not-stopped
-  死亡と記録した子が生きているか決めきれないときは、--relaunch でも閉じず今の端末へ送る（--cli は skipped <N> not-stopped）
+  死亡と記録した子が生きている、または生死を決めきれないときは、--relaunch でも閉じず今の端末へ送る
+  （別の CLI への --cli は skipped <N> not-stopped）
   sent <N>          子のセッションへ送った
   relaunched <N>    明示 --relaunch・reply の自動判定・端末なしで起動し直した
   skipped <N> busy  止まっていない子に送ろうとして送る段が失敗した（ターンが終われば届く）
