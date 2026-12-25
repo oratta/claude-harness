@@ -71,7 +71,7 @@ effort は親セッションの値を継ぐだけだと、答えの型が決ま�
 
 - **最安ティア** — 結果がモデルの賢さでほぼ変わらない仕事: ファイル探索・grep 的な調査・機械的編集・fan-out ワーカー・要約
 - **中位ティア** — 通常の実装・複数ファイルにまたがる調査・通常のコードレビュー。**迷ったらここ**
-- **最上位ティア** — 判断が一点に集中する仕事だけ（最終 verify・マージ可否・アーキテクチャ判断）。手を動かす仕事（実装・修正ループ）は聖域パスでも中位ティア止まり。枠残量（`FABLE_BUDGET_MODE`。正本は dev-workflow の `scripts/session-tripwires.sh`、未設定時は `conserve` 扱い）を確認してから使う
+- **最上位ティア** — 判断が一点に集中する仕事だけ（最終 verify・マージ可否・アーキテクチャ判断）。手を動かす仕事（実装・修正ループ）は聖域パスでも中位ティア止まり。枠残量（`FABLE_BUDGET_MODE`。正本は dev-workflow の `scripts/session-tripwires.sh`、未設定なら使用量の記録から自動で導き、読めないときは `conserve`）を確認してから使う
 
 **最上位ティアは決める役の種別（`dev-workflow:decider`）でだけ spawn する**（`general-purpose` / `Explore` / `Plan` / 他種別に `model: fable` を付けない）。強制層は `plugins/dev-workflow/scripts/agent-model-guard.sh`（`Agent` の PreToolUse。全解除は `DEV_WORKFLOW_MODEL_GUARD=off`）。実行役の上限は `plugins/dev-workflow/references/model-tier-map.json` の `role_caps` にあり、guard（`dev-workflow:worker` → spec-write・implement、`dev-workflow:gate-runner` → implement）と `codex-develop.py request` が同じ表から判定し、上限を超える格を下げずに拒否する（model 名から格を引く規則と拒否の文面は `scripts/tier_caps.py` で共有）。
 
