@@ -748,11 +748,14 @@ else
   D7=$(sc_declared "$H7"); S7=$(sc_spec "$H7"); E7=$(sc_evidence "$H7"); G7=$(sc_docs "$H7"); R7=$(sc_rest "$H7")
   H_RISK='## リスク宣言'; H_SPEC='## 仕様宣言'; H_EVID='## 動作確認'; H_DOCS='## ドキュメント文字列の整合確認'
 
-  # 4 つのうち 1 つだけを、無い・古い HEAD・HEAD が 2 行目に無い・関係者でない投稿者、に置き換える
+  binding_blocks "リスク宣言だけ無い PR" "$R7" "$H_RISK"
+  binding_blocks "仕様宣言だけ無い PR" "$D7,$E7,$G7" "$H_SPEC"
+  binding_blocks "動作確認の証拠だけ無い PR" "$D7,$S7,$G7" "$H_EVID"
+  binding_blocks "文書の整合の記録だけ無い PR" "$D7,$S7,$E7" "$H_DOCS"
+
+  # 4 つのうち 1 つだけを、古い HEAD・HEAD が 2 行目に無い・関係者でない投稿者、に置き換える
   # $1=呼び名 $2=見出し $3=その記録を作る関数 $4・$5=前と後ろに並べるほかの記録（コンマ付き）
   one_missing() {
-    m="$4${5#,}"
-    binding_blocks "${1}だけ無い PR" "${m%,}" "$2"
     binding_blocks "${1}が古い HEAD の PR" "$4$("$3" "$OLD")$5" "$2"
     binding_blocks "HEAD が 2 行目に無い宣言や証拠（${1}）の PR" "$4$(sc_comment owner "$T1" "$2\\n\\n対象 HEAD: $H7\\nリスクなし — 中身")$5" "$2"
     # 関係者（OWNER・MEMBER・COLLABORATOR）でない投稿者の分は、書式と HEAD が正しくても数えない
