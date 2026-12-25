@@ -478,3 +478,45 @@ wt_assert_unreadable_log_dir_is_active() {
   chmod 700 "${BATS_TEST_TMPDIR}/blocked-store"
   [ "$failed" -eq 0 ]
 }
+
+# 検査できない置き場が先にあっても、後ろの候補の新しいログを返す（#2320）。
+@test "detect_recent_session_log: an uninspectable candidate does not hide a recent log in a later one, under bash and zsh" {
+  local snippet dir fake_home slug_old slug_new sh out
+  snippet="$(wt_load_detect_helpers)"
+  mkdir -p "${BATS_TEST_TMPDIR}/two_slots"
+  dir="$(cd "${BATS_TEST_TMPDIR}/two_slots" && pwd -P)"
+  fake_home="${BATS_TEST_TMPDIR}/home-two-slots"
+  slug_old=$(printf '%s' "$dir" | sed 's/[/ ]/-/g')
+  slug_new=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects" "${BATS_TEST_TMPDIR}/later-store"
+  echo '{}' >"${BATS_TEST_TMPDIR}/later-store/later.jsonl"
+  ln -s "${BATS_TEST_TMPDIR}/no-such-target" "$fake_home/.claude/projects/$slug_old"
+  ln -s "${BATS_TEST_TMPDIR}/later-store" "$fake_home/.claude/projects/$slug_new"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [[ "$out" == *"$slug_new/later.jsonl"* ]] || { echo "$sh: [$out]"; return 1; }
+  done
+}
+
+# 権限を確かめたあと、探す前にリンク先が動いても「ログなし」に数えない（#2320）。
+@test "detect_recent_session_log: a link target moved just before the search is not reported as no log" {
+  local snippet dir fake_home slug sh out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/moved-wt"
+  mkdir -p "$dir"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    fake_home="${BATS_TEST_TMPDIR}/home-moved-$sh"
+    mkdir -p "$fake_home/.claude/projects" "${BATS_TEST_TMPDIR}/move-$sh"
+    echo '{}' >"${BATS_TEST_TMPDIR}/move-$sh/moved.jsonl"
+    ln -s "${BATS_TEST_TMPDIR}/move-$sh" "$fake_home/.claude/projects/$slug"
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'
+      find() { mv '${BATS_TEST_TMPDIR}/move-$sh' '${BATS_TEST_TMPDIR}/moved-away-$sh'; command find \"\$@\"; }
+      detect_recent_session_log '$dir'")
+    [[ "$out" == *"moved.jsonl"* || "$out" == *"検査不能"* ]] || { echo "$sh: [$out]"; return 1; }
+  done
+}
