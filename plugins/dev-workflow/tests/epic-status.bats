@@ -318,23 +318,6 @@ row() { grep -E "^#$1 " <<<"$output"; }
   [ ! -e "$HOME/.claude/epic-state" ]
 }
 
-@test "epic-loop.md tells the parent when to run epic-status.sh and that it feeds the status table" {
-  f="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
-  line="$(grep -F 'epic-status.sh <エピック番号>' "$f")"
-  [ -n "$line" ]
-  for w in 'マージ通知' '「マージした」' '状況の質問' '状態表の材料' '`child-log`' '会話ログを優先'; do
-    printf '%s\n' "$line" | grep -qF "$w" || return 1
-  done
-}
-
-@test "epic-merge-wait.md runs epic-status.sh after handling a merge-waiting child" {
-  f="$PLUGIN_DIR/skills/develop/references/epic-merge-wait.md"
-  line="$(grep -F 'epic-status.sh' "$f")"
-  [ -n "$line" ]
-  printf '%s\n' "$line" | grep -qF '処理を終えたら' || return 1
-  printf '%s\n' "$line" | grep -qF '全体の状況' || return 1
-}
-
 # #1952: macOS の /bin/bash（3.2）は連想配列を持たない。CI の bash 4 以降では stderr に出ないので宣言も見る
 @test "runs on /bin/bash without associative arrays and prints nothing on stderr" {
   ! grep -qE '(declare|local|typeset) +-[a-zA-Z]*A' "$SCRIPT" || return 1

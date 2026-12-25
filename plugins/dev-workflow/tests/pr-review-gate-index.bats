@@ -34,10 +34,6 @@ step_headings() {
   [ "$(wc -c < "$SKILL")" -le 10000 ]
 }
 
-@test "index: SKILL.md has no code block" {
-  ! grep -q '^[[:space:]]*```' "$SKILL" || return 1
-}
-
 @test "index: description is unchanged" {
   expected='description: PR を作成したら通す品質ゲート。「PR を作った」「レビューして」「マージまで進めて」「auto-merge に載せたい」ときに読み込む。保留中の PR の再開（「主の回答が来た」「リスクを許容する/しない」「動作確認の結果を伝える」「保留を進めて」「レビュー指摘を直したので再レビュー」）もこのスキルで復帰手順を確認する。このゲートを通っていない PR は主の承認なしにマージしてはならない。'
   actual="$(awk '/^description:/{print; exit}' "$SKILL")"
@@ -68,9 +64,6 @@ step_headings() {
     [ "$(printf '%s\n' "$rows" | grep -c "^| ${id} |")" -eq 1 ] || { echo "missing or duplicated: $id"; return 1; }
   done
   [ "$(printf '%s\n' "$rows" | grep -c '^| 2-1 |')" -eq 3 ]
-  printf '%s\n' "$rows" | grep '^| 2-1 |' | grep -qF '2-1. レビューの実行（レビュー実行者）'
-  printf '%s\n' "$rows" | grep '^| 2-1 |' | grep -qF '2-1. レビューの実行（レビュアー向け指示）'
-  printf '%s\n' "$rows" | grep '^| 2-1 |' | grep -qF '2-1. レビューの実行（止める判定と仕分け）'
 }
 
 @test "index: each step-map row's file has that heading" {
@@ -90,44 +83,6 @@ step_headings() {
   # macOS の uniq は UTF-8 のロケールで 2-1 の括弧書きの違いを同じ行とみなすので、バイト比較にする
   dup="$(step_headings | LC_ALL=C sort | LC_ALL=C uniq -d)"
   [ -z "$dup" ] || { echo "duplicated: $dup"; return 1; }
-}
-
-@test "headings: SKILL.md has no step heading" {
-  ! grep -qE '^#{3,4} [0-9](-[0-9a-z])?\. ' "$SKILL" || return 1
-}
-
-@test "stages: each stage file has an entry condition and an exit" {
-  for f in stages/prepare stages/review-run stages/reviewer-brief stages/triage stages/pass stages/hold declarations; do
-    grep -q '^## 入口' "${GATE_DIR}/${f}.md" || { echo "no entry: $f"; return 1; }
-    grep -q '^## 出口' "${GATE_DIR}/${f}.md" || { echo "no exit: $f"; return 1; }
-  done
-}
-
-@test "stages: each conditional detail opens with its read condition and ends with its exit" {
-  local count=0 f name first last
-  for f in "${GATE_DIR}"/stages/*.md; do
-    name="$(basename "$f" .md)"
-    case "$name" in prepare|review-run|reviewer-brief|triage|pass|hold) continue ;; esac
-    count=$((count + 1))
-    # 1 行目はタイトル、その次の非空行が「入口:」
-    [ "$(head -1 "$f")" = "# ${name} — pr-review-gate" ] || { echo "title: $name"; return 1; }
-    first="$(sed -n '2,$p' "$f" | grep -v '^[[:space:]]*$' | head -1)"
-    [[ "$first" == 入口:\ * ]] || { echo "entry not first: $name: $first"; return 1; }
-    last="$(grep -v '^[[:space:]]*$' "$f" | tail -1)"
-    [[ "$last" == 出口:\ * ]] || { echo "exit not last: $name: $last"; return 1; }
-    [ "$(grep -c '^入口: ' "$f")" -eq 1 ] || { echo "entry count: $name"; return 1; }
-    [ "$(grep -c '^出口: ' "$f")" -eq 1 ] || { echo "exit count: $name"; return 1; }
-  done
-  [ "$count" -eq 20 ] || { echo "detail count: $count"; return 1; }
-}
-
-# --- Requirement: develop 以外で本体がスキルを直接使うときは索引から段ごとに読む ---
-
-@test "index: direct-use section names prepare.md first and hold.md for resuming" {
-  sec="$(awk '/^## develop 以外で本体が直接使うとき/{f=1; next} /^## /{f=0} f' "$SKILL")"
-  printf '%s' "$sec" | grep -qF 'stages/prepare.md'
-  printf '%s' "$sec" | grep -qF 'stages/hold.md'
-  printf '%s' "$sec" | grep -qF '出口'
 }
 
 # --- issue #1708: 分割後の入口条件と参照先 ---

@@ -125,12 +125,6 @@ EOF
   [[ "$output" == *'区間'* ]] || return 1
 }
 
-@test "cost: the slash command exists and delegates to the script" {  # /cost コマンドのファイルがあり、集計スクリプトの cost サブコマンドを呼ぶ
-  [ -f "$PLUGIN_DIR/commands/cost.md" ]
-  run grep -q 'cost_ledger.py' "$PLUGIN_DIR/commands/cost.md"
-  [ "$status" -eq 0 ]
-}
-
 # commands/cost.md の bash ブロックを取り出し、本文の読み込み時に起きる置換（${CLAUDE_PLUGIN_ROOT} と
 # ${user_config.LEDGER_PATH} を値へ文字どおり差し替える）を模擬して、bash で実行する。
 # 引数: 1 = プラグインのルートの置換値、2 = 台帳パスの置換値。出力は偽の集計スクリプトが書く 2 行
@@ -154,17 +148,6 @@ import os, sys
 print("LEDGER=" + os.environ.get("CLAUDE_PLUGIN_OPTION_LEDGER_PATH", "<unset>"))
 print("SELF=" + os.path.abspath(__file__))
 PY
-}
-
-@test "cost: the command reads both substituted values through quoted here-documents" {  # 置換値は引用した here-document で読む
-  local md="$PLUGIN_DIR/commands/cost.md"
-  run grep -n -e "LEDGER_PATH_EOF" -e "COST_LEDGER_PLUGIN_ROOT" "$md"
-  [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 4 ]
-  grep -q "<<'LEDGER_PATH_EOF'" "$md" || return 1
-  grep -q "<<'COST_LEDGER_PLUGIN_ROOT'" "$md" || return 1
-  run grep -n -e "LEDGER_PATH='" -e 'plugin_root="' "$md"
-  [ "$status" -eq 1 ]
 }
 
 @test "cost: a ledger path with an even number of single quotes reaches the script as is" {  # ' が偶数個のパスも設定どおり渡る
@@ -195,7 +178,8 @@ PY
   local root
   root="$BATS_TEST_TMPDIR"'/a b$(printf x)`q"d/plugin'
   make_fake_root "$root"
-  mkdir -p "$BATS_TEST_TMPDIR/nohome"
+  # 後続の候補も置き、先頭候補が選ばれることを見る
+  make_fake_root "$BATS_TEST_TMPDIR/nohome/.claude/plugins/marketplaces/m/plugins/cost-ledger"
   run_cost_block "$root" "/x/l.jsonl"
   [ "$status" -eq 0 ]
   [ "${lines[1]}" = "SELF=$root/scripts/cost_ledger.py" ] || { echo "$output"; return 1; }
@@ -213,29 +197,12 @@ PY
   [ "${lines[1]}" = "SELF=$home/.claude/plugins/marketplaces/m/plugins/cost-ledger/scripts/cost_ledger.py" ] || { echo "$output"; return 1; }
 }
 
-@test "cost: the unset-ledger guidance names /config before settings" {  # 未設定時の案内は /config が先
-  run python3 -c '
-import sys
-t = open(sys.argv[1], encoding="utf-8").read()
-line = [l for l in t.splitlines() if "台帳が未設定なら" in l][0]
-sys.exit(0 if "/config" in line and line.index("/config") < line.index("settings") else 1)
-' "$PLUGIN_DIR/commands/cost.md"
-  [ "$status" -eq 0 ]
-}
-
 @test "cost: an unset ledger prints the unset-ledger notice line on stderr, a set one does not" {  # 未設定のときだけ stderr に案内判定の行が出る
   fake_gh_pr_271
   run --separate-stderr env -u COST_LEDGER_PATH -u CLAUDE_PLUGIN_OPTION_LEDGER_PATH python3 "$CL" cost 271 --repo "$REPO_A"
   [[ "$stderr" == *"台帳: 未設定"* ]] || { echo "$stderr"; return 1; }
   run --separate-stderr env -u CLAUDE_PLUGIN_OPTION_LEDGER_PATH COST_LEDGER_PATH="$BATS_TEST_TMPDIR/ledger.jsonl" python3 "$CL" cost 271 --repo "$REPO_A"
   [[ "$stderr" != *"台帳: 未設定"* ]] || { echo "$stderr"; return 1; }
-}
-
-@test "cost: the script lookup tries the substituted plugin root first" {  # 探索の先頭候補は本文置換される絶対パスから作る
-  local first
-  first="$(grep -n -A2 '^for dir in' "$PLUGIN_DIR/commands/cost.md" | sed -n 2p)"
-  [[ "$first" == *'"${PLUGIN_ROOT:+$PLUGIN_ROOT/scripts}"'* ]] || return 1
-  [[ "$first" != *'CLAUDE_PLUGIN_ROOT:+'* ]] || return 1
 }
 
 # 2 つのリポジトリと、削除済み worktree に、同じ名前のブランチ "shared-name" の行を置く

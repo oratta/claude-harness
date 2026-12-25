@@ -13,6 +13,28 @@ from pathlib import Path
 import gate_reading_budget as budget
 
 REVISION = '0e7bf3f80d0241bd9582f7b89e5ec3f529f2139f'
+# Section moves since REVISION: current gate file stem -> the file it was split from.
+ALIASES = {
+    'gate-triage': 'gate-runner',
+    'gate-triage-partitions': 'gate-runner',
+    'prepare-light': 'prepare',
+    'prepare-partitions': 'prepare',
+    'prepare-reviewer': 'prepare',
+    'triage-row3': 'triage',
+    'triage-nonblocking': 'triage',
+    'triage-epic': 'triage',
+    'triage-convergence': 'triage',
+    'triage-escalation': 'triage',
+    'comment-parts': 'triage',
+    'authenticity': 'pass',
+    'authenticity-conversation': 'pass',
+    'carryover': 'hold',
+    'carryover-judge': 'hold',
+    'no-point-check': 'hold',
+    'hold-resume': 'hold',
+    'hold-categories': 'hold',
+    'issue-approved': 'declarations',
+}
 
 
 def original_path(path, aliases):
@@ -32,7 +54,7 @@ def original_path(path, aliases):
 def compare(root):
     after = budget.measure(root)
     fixtures = root / 'tests/fixtures/gate-contracts'
-    aliases = json.loads((fixtures / 'prose.json').read_text())['aliases']
+    aliases = ALIASES
     plan = budget.plans()
     result = {}
     # Per-file breakdown: profile -> (before files, after files) and file -> chars.

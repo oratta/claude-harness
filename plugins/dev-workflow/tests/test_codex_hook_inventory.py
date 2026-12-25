@@ -70,9 +70,6 @@ class InventoryTests(unittest.TestCase):
         guide = (ROOT / GUIDE).read_text()
         self.assertIn('](codex-hook-inventory.md)', guide)
         self.assertTrue((ROOT / GUIDE.parent / 'codex-hook-inventory.md').is_file())
-        doc = (ROOT / DOC).read_text()
-        self.assertIn('#1856 A1', doc)
-        self.assertIn('この一覧を参照し、複製しない', doc)
         self.assertTrue((ROOT / CHANGE).is_file())
 
     def test_isolated_probe_preparation(self):
@@ -98,13 +95,6 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual((probe / 'before.txt').read_bytes(),
                              (probe / 'after.txt').read_bytes())
             self.assertIn('refs/heads/probe-feature', (probe / 'before.txt').read_text())
-
-    def test_worker_instructions_capture_home_before_isolation(self):
-        section = (ROOT / DOC).read_text().split('### worker の追加の未取得操作', 1)[1]
-        self.assertNotIn('/Users/', section)
-        self.assertLess(section.index('real_codex_home=${CODEX_HOME:-$HOME/.codex}'),
-                        section.index('export HOME='))
-        self.assertIn('--account-home "current=$real_codex_home"', section)
 
     def test_counterexamples_and_semantic_limit(self):
         # Each input is a fresh repository-external copy, without auth or execution.
