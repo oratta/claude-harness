@@ -14,7 +14,7 @@
 - 大きなデータは `tests/large-test-data.txt` に許す大きさと理由の行があれば、その大きさまで通る。テスト: tests/test-growth-guard.bats「listed data passes up to its own size with a reason, and fails without one or beyond it」
 - 比べられないときは合格にせず 2 で終わる。テスト: tests/test-growth-guard.bats「commits or a list that cannot be read exit 2 instead of passing」 テスト: tests/test-growth-guard.bats「on a shallow checkout of the PR merge commit, depth 2 judges and depth 1 exits 2」
 - 検査は、PR のときに必須チェックの shellcheck のジョブで走る。テスト: tests/test-growth-guard.bats「ci.yml runs the guard on pull requests in the required shellcheck job with the parents fetched」
-- Claude に解かせるお題（`plugins/<プラグイン>/evals/`）をリポジトリに置かず、CI からも呼ばない。テスト: tests/plugin-eval-pass-count.bats「no eval case is kept in the repository and no CI workflow runs plugin eval」
+- Claude に解かせるお題（`claude plugin eval` で回すもの）をリポジトリに置かず、CI からも呼ばない。テスト: tests/plugin-eval-pass-count.bats「no eval case is kept in the repository and no CI workflow runs plugin eval」
 
 ## 守らないもの
 
