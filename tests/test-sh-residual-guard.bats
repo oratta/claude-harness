@@ -359,8 +359,8 @@ INNER
   write_marker_suite
   run run_test_sh_isolated d/note.md
   [ "$status" -ne 0 ]
-  [[ "$output" == *".bats でないファイル"*"d/note.md"* ]]
-  [[ "$output" != *"bats suites"* ]]
+  [[ "$output" == *".bats でないファイル"*"d/note.md"* ]] || return 1
+  [[ "$output" != *"bats suites"* ]] || return 1
   [ ! -e "$RAN_MARKER" ]
 }
 
@@ -377,7 +377,7 @@ INNER
   cd "$BATS_TEST_TMPDIR"
   run env -u TEST_SHARD -u TEST_EXCLUDE sh "$REPO/scripts/test.sh" d/note.md
   [ "$status" -ne 0 ]
-  [[ "$output" == *".bats でないファイル"*"d/note.md"* ]]
+  [[ "$output" == *".bats でないファイル"*"d/note.md"* ]] || return 1
   [ ! -e "$RAN_MARKER" ]
 }
 
