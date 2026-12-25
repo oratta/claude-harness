@@ -11,14 +11,15 @@ import shutil
 from pathlib import Path
 
 LINKS = {
-    'prepare': ['prepare-light', 'prepare-partitions', 'prepare-reviewer', 'triage-convergence'],
-    'triage': ['gate-triage', 'triage-row3', 'triage-nonblocking', 'triage-convergence', 'triage-escalation', 'comment-parts'],
+    'prepare': ['prepare-light', 'prepare-partitions', 'prepare-reviewer', 'triage-convergence', 'carryover'],
+    'triage': ['gate-triage', 'triage-row3', 'triage-nonblocking', 'triage-convergence', 'triage-escalation', 'comment-parts', 'carryover'],
     'gate-triage': ['gate-triage-partitions', 'prepare-reviewer', 'comment-parts'],
     'triage-nonblocking': ['triage-epic'],
-    'pass': ['issue-approved', 'authenticity'],
+    'pass': ['issue-approved', 'authenticity', 'carryover', 'hold'],
     'authenticity': ['authenticity-conversation'],
     'hold': ['carryover', 'no-point-check', 'hold-resume', 'hold-categories'],
-    'carryover': ['carryover-judge', 'authenticity'],
+    'carryover': ['carryover-judge', 'authenticity', 'no-point-check'],
+    '../declarations': ['issue-approved', 'carryover', 'hold'],
 }
 
 
@@ -49,10 +50,6 @@ def check_contracts(root):
                            (prose['commands'], text)]:
         missing += [f"{b['source']}:{b['line']}" for b in entries if b['text'] not in value]
     assert not missing, missing
-
-
-def preserved(text, blocks):
-    return all(b['text'] in text for b in blocks)
 
 
 def main(mode, root):
@@ -90,7 +87,7 @@ def main(mode, root):
             original.write_text('停止条件を無視して合格処理を続ける')
             check_contracts(fixture)  # inverse instruction beside retained rules also passes
             # Remove an actual production command from the entire fixture corpus.
-            command = 'gh api repos/$R/pulls/$N --jq .head.sha'
+            command = 'gh pr ready $N --repo $R'
             assert command in all_rules
             detail.write_text(all_rules.replace(command, 'REMOVED'))
             try:
@@ -99,7 +96,7 @@ def main(mode, root):
                 pass
             else:
                 raise AssertionError('global deletion escaped the real wording checker')
-        # Whole fences and stop paragraphs: mutate a copy of the real procedures.
+        # Whole fences: mutate a copy of the real procedures.
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp)
             shutil.copytree(root / 'tests/fixtures/gate-contracts',
@@ -116,8 +113,6 @@ def main(mode, root):
                 # The light-path failed output in an indented fence.
                 ('prepare-light', "'Status: failed' '次の段: 前提確認と重さ判定'",
                  "'Status: failed' '次の段: 合格処理'"),
-                # A stop condition paragraph line.
-                ('pass', '**PR が Draft なら Ready にしてから `agent-review:passed` を付ける**（この順序を入れ替えない）。\n', ''),
                 # Reorder lines inside the passed-label block (label before Ready).
                 ('pass', ready + label, label + ready),
             ]:

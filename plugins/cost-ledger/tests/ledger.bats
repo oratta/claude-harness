@@ -226,12 +226,12 @@ PY
   [ "$(ledger_lines)" -eq 2 ] || return 1
 }
 
-@test "ledger: the hook stays silent and exits 0 on failure" {  # リポジトリ配下でも出力は空で 0
+@test "ledger: the hook tells about a ledger it cannot write" {  # リポジトリ配下は作らず、終了コード 1 と 1 行で知らせる
   write_rows a r1
   export COST_LEDGER_PATH="$REPO_ROOT/h274-should-not-exist.jsonl"
   run sh "$HOOK" <<< '{"hook_event_name":"Stop"}'
-  [ "$status" -eq 0 ] || return 1
-  [ -z "$output" ] || { echo "$output"; return 1; }
+  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] || { echo "$status $output"; return 1; }
+  [[ "$output" == "[cost-ledger ledger-hook] 効いていない: "* ]] || { echo "$output"; return 1; }
   [ ! -e "$COST_LEDGER_PATH" ] || { rm -f "$COST_LEDGER_PATH"*; return 1; }
 }
 

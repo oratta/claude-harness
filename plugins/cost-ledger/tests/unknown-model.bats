@@ -1,10 +1,9 @@
 #!/usr/bin/env bats
 #
 # spec: cost-ledger-pricing（issue と子 issue 込みの経路でも、未知モデルの名前と行数を示す / 未知モデルの行の位置）
-#       cost-ledger-cost-command（未知モデルの行は利用者に見せる）
 #
-# issue 経路（cost_ledger.py issue）の出力に、branch 経路と同じ文言で未知モデルの名前と行数が出ることと、
-# commands/cost.md の指示を固定する。epic 経路の同じ検査は epic.bats に置く（gh の偽物とデータを共有する）。
+# issue 経路（cost_ledger.py issue）の出力に、branch 経路と同じ文言で未知モデルの名前と行数が出ることを
+# 確かめる。epic 経路の同じ検査は epic.bats に置く（gh の偽物とデータを共有する）。
 #
 # 共通のデータ（リポジトリ acme/ra）: S1 が issue #12 を触り、r1 r2 は haiku で $1.00、r3 は未知モデル claude-nope-9。
 
@@ -110,12 +109,4 @@ pr_rows() {
 @test "unknown-model: --closing-pr counts a row on the branch and in the interval once" {  # 区間にも PR のブランチにも属する未知モデル 1 行 → 1 行（二重に数えない）
   { known_rows; cl_row_unknown S1 r3 2026-09-01T00:00:30.000Z feat/a "$RA" 1000000; } | cl_write_log s1
   python3 "$CL" issue 12 --repo "$RA" --closing-pr 300:feat/a --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["unknown_models"]=={"claude-nope-9":1}, d'
-}
-
-@test "unknown-model: cost.md tells to show the unknown-model line after the first line" {  # cost.md の指示（未知モデル: の行を見せる・<synthetic> は額に影響しない・PR に貼るのは 1 行目だけ）
-  md="$PLUGIN_DIR/commands/cost.md"
-  grep -q '未知モデル:' "$md" || return 1
-  grep -F '1 行目に続けて' "$md" | grep -q '未知モデル:' || return 1
-  grep -q '<synthetic>' "$md" || return 1
-  grep -q 'PR に貼るのは 1 行目だけ' "$md" || return 1
 }

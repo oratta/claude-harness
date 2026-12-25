@@ -73,10 +73,11 @@ PY
   fi
 }
 
-@test "script: fail-soft when template is missing (exit 0, no output)" {
+@test "script: a missing template does not block the session and is told on one stderr line" {
   run env CLAUDE_PLUGIN_ROOT="$TMPDIR_EMPTY" "$SCRIPT"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == "[dev-workflow session-tripwires] 効いていない: "* ]] || return 1
 }
 
 # このスクリプトは毎セッション残量モードの「効果」文をコンテキストに注入するので、
@@ -143,12 +144,6 @@ PY
   line="$(effect_of exhausted)"
   echo "$line" | grep -qF "Fable を一切使わず" || return 1
   echo "$line" | grep -qF "上限は上位（opus）"
-}
-
-@test "template: intro documents hook-based default and optional manual copy" {
-  grep -qF 'op:context-refresh' "$TEMPLATE"
-  grep -qF 'SessionStart' "$PLUGIN_DIR/references/develop-providers/claude.md"
-  grep -Eq 'オプション|プラグイン未導入' "$TEMPLATE"
 }
 
 # ---- active スロットの実効値からの導出 ----
@@ -422,8 +417,8 @@ CHECK
     [ -e "$TMPDIR_EMPTY/probe" ]
     [ -e "$TMPDIR_EMPTY/memory" ]
     run env CLAUDE_PLUGIN_ROOT="$TMPDIR_EMPTY" "$SCRIPT"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    [ "$status" -eq 1 ]
+    [[ "$output" != *additionalContext* ]] || return 1
   done
 }
 

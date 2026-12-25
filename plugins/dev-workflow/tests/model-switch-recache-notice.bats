@@ -251,11 +251,13 @@ assert "claude[31m-opus-5" in m, m
 
 # ---------- 4. どの失敗でも切替を止めない ----------
 
-@test "fail-open: broken input is silent with exit 0" {
+@test "fail-open: input that is not a JSON object does not stop the switch and is told on stderr" {
   for body in '' 'not json' '[1,2]' '"text"' 'null'; do
     raw "$body"
     run_hook
-    assert_silent
+    { [ "$status" -eq 1 ] && [ -z "$output" ] && [ "${#stderr_lines[@]}" -eq 1 ] \
+      && [[ "$stderr" == "[dev-workflow model-switch-recache-notice] 効いていない: "* ]]; } \
+      || { echo "body=$body status=$status output=$output stderr=$stderr" >&2; return 1; }
   done
 }
 
@@ -378,16 +380,20 @@ assert_no_stderr_under_ulimit0() {
   [ ! -s "$STDERR_FILE" ] || { echo "stderr=$(cat "$STDERR_FILE")" >&2; return 1; }
 }
 
-@test "fail-open: a failing body read (ulimit -f 0) is silent with exit 0 and empty stderr" {
+@test "fail-open: a failing body read (ulimit -f 0) does not stop the switch and is told on one stderr line" {
   mk
   run_under_ulimit0 "$SCRIPT"
-  # 受け入れ条件は exit 0・標準エラー空。標準出力は OS の bash で変わる: ヒアドキュメントを一時ファイルで渡す bash
-  # （macOS の 3.2）は書き込みに失敗して無出力、パイプで渡す bash（Linux の 5.x）は失敗せず通知を出す。どちらも許す。
+  # 本体を読めなければ exit 1 と標準エラーの 1 行、読めれば通知。どちらになるかは OS の bash で変わる: ヒアドキュメントを一時ファイルで渡す bash
+  # （macOS の 3.2）は書き込みに失敗して知らせ、パイプで渡す bash（Linux の 5.x）は失敗せず通知を出す。どちらも許す。
   # このため PATH の bash が 5.x の環境では、スクリプトから書き込み失敗への備え（trap）を外してもこのテストは通る。
-  [ "$status" -eq 0 ] || { echo "status=$status" >&2; return 1; }
-  assert_no_stderr_under_ulimit0
   if [ -n "$output" ]; then
+    [ "$status" -eq 0 ] || { echo "status=$status" >&2; return 1; }
+    assert_no_stderr_under_ulimit0
     has "$output" "モデル切替"
+  else
+    [ "$status" -eq 1 ] || { echo "status=$status" >&2; return 1; }
+    [[ "$(cat "$STDERR_FILE")" == "[dev-workflow model-switch-recache-notice] 効いていない: "* ]] || return 1
+    [ "$(wc -l < "$STDERR_FILE" | tr -d ' ')" = 1 ]
   fi
 }
 

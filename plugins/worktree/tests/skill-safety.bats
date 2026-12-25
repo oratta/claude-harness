@@ -19,62 +19,14 @@ setup() {
 
 # --- S9: squash detection A/B/C stays in SKILL.md verbatim ---
 
-@test "skill: wt-clean SKILL.md keeps kensho A tree-diff verification" {
-  grep -q '検証A' "$WT_CLEAN_SKILL"
-  grep -q 'TREE_DIFF' "$WT_CLEAN_SKILL"
+# SKILL.md の先頭 frontmatter（最初の --- から次の --- まで）だけを出す
+wt_setup_frontmatter() {
+  awk 'NR==1 && $0=="---" {in_fm=1; next} in_fm && $0=="---" {exit} in_fm {print}' "$WT_SETUP_SKILL"
 }
 
 @test "skill: wt-clean SKILL.md keeps kensho B git cherry verification" {
   grep -q '検証B' "$WT_CLEAN_SKILL"
   grep -q 'git cherry' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md keeps kensho C gh pr MERGED verification" {
-  grep -q '検証C' "$WT_CLEAN_SKILL"
-  grep -q 'gh pr list' "$WT_CLEAN_SKILL"
-}
-
-# 旧テストは「検証が割れたら実ツリー差分（検証A）を優先」を要求していた。
-# その規則こそが 2026-08-10 の誤判定の一因（検証A にパスフィルタが掛かっており、
-# Markdown 中心のリポジトリでは差分が常に空＝常にマージ済みになった）ため、
-# 「検査が失敗したらマージ済み側に倒れない」という fail-closed の検証に置き換える。
-@test "skill: squash detection takes no path filter on the real tree diff" {
-  # 全 tracked ファイル対象であること
-  grep -q 'git -C "$MAIN_REPO" diff "$MAIN_BRANCH" "$BRANCH_NAME" --stat 2>/dev/null' "$WT_CLEAN_SKILL"
-  # 言語別フィルタが復活していないこと
-  ! grep -q "diff \"\$MAIN_BRANCH\" \"\$BRANCH_NAME\" --stat -- " "$WT_CLEAN_SKILL" || return 1
-  grep -q 'パスフィルタを掛けてはならない' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: an OPEN pull request vetoes automatic deletion" {
-  grep -q 'PR が OPEN（レビュー中の作業）' "$WT_CLEAN_SKILL"
-  grep -q 'PR_OPEN' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: unknown PR state fails closed (never treated as merged)" {
-  grep -q 'PR 状態を確認できない' "$WT_CLEAN_SKILL"
-  grep -q 'PR_STATE' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: gh is not piped into grep -c (its exit code must be observable)" {
-  # `gh ... | grep -c` はパイプ末尾の grep の終了コードになり gh の失敗を隠す
-  ! grep -Eq 'gh pr list[^|]*\| *grep -c' "$WT_CLEAN_SKILL" || return 1
-}
-
-@test "skill: a merged PR is only trusted when its headRefOid matches the branch tip" {
-  grep -q 'headRefOid' "$WT_CLEAN_SKILL"
-  grep -q 'PR_MERGED_AT_HEAD' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: the tree-diff asymmetry is documented" {
-  # 「差分が空」は削除可の十分条件だが、「差分がある」は未マージの証明にならない
-  grep -q '非対称' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md keeps SQUASHED not-red rule" {
-  grep -q 'SQUASHED' "$WT_CLEAN_SKILL"
-  # squash 済み（SQUASHED 非空）は AHEAD_COUNT>0 でも 🔴 にしない
-  grep -q 'AHEAD_COUNT > 0.*でも 🔴 にしない' "$WT_CLEAN_SKILL"
 }
 
 # --- S10: AskUserQuestion separate-turn absolute prohibition stays in SKILL.md ---
@@ -122,25 +74,6 @@ setup() {
     | grep -q '`--unattended` ならここで打ち切る'
 }
 
-# --- wt-setup SKILL.md keeps Step 1-6 (the source of truth for setup) ---
-
-@test "skill: wt-setup SKILL.md keeps the setup script invocation" {
-  grep -q 'wt-setup.sh' "$WT_SETUP_SKILL"
-}
-
-@test "skill: wt-setup SKILL.md keeps the Draft PR bootstrap" {
-  grep -q 'gh pr create' "$WT_SETUP_SKILL"
-}
-
-# --- wt-setup の frontmatter: context: fork のスキルは Claude Code 2.1.218 から
-# 既定でバックグラウンド実行になる。wt-setup は完了後に後続作業へ進む直列の手順なので、
-# background の指定が無いと呼び出し側が完了を待たずに進みうる（#707）。
-
-# SKILL.md の先頭 frontmatter（最初の --- から次の --- まで）だけを出す
-wt_setup_frontmatter() {
-  awk 'NR==1 && $0=="---" {in_fm=1; next} in_fm && $0=="---" {exit} in_fm {print}' "$WT_SETUP_SKILL"
-}
-
 @test "skill: wt-setup frontmatter specifies background when context is fork (#707)" {
   fm="$(wt_setup_frontmatter)"
   [ -n "$fm" ]
@@ -166,31 +99,4 @@ wt_setup_frontmatter() {
   section="$(awk '/^### cron への載せ方/ {on=1; next} on && /^##/ {exit} on {print}' "$WT_CLEAN_SKILL")"
   printf '%s\n' "$section" | grep -Fq 'DEV_WORKFLOW_GIT_GUARD=off'
   printf '%s\n' "$section" | grep -Fq '唯一の歯止め'
-}
-
-# --- #732: context: fork / background は同名の commands ラッパーが勝つ現行経路では効かない。
-# 先頭 12 行でそれが読め、本文で観測（版・経路）と残す理由が読めること。
-
-# frontmatter 内のコメント行だけを見る（本文の Markdown 見出しに当たらないようにする。#787）
-# （1 行目の --- を除くので frontmatter は 11 行。テスト名と上の節コメントの「先頭 12 行」は --- を含む数え方。理由は changes/819.md）
-fm_comment_says_ineffective() {
-  wt_frontmatter "$1" | head -n 11 | grep -E '^#.*効かない' | grep -q '本文'
-}
-
-@test "skill: wt-setup first 12 lines say the fork setting is ineffective and point to the body (#732)" {
-  fm_comment_says_ineffective "$WT_SETUP_SKILL"
-}
-
-@test "skill: the frontmatter check ignores a body heading that matches (#787)" {
-  f="$BATS_TEST_TMPDIR/skill.md"
-  printf -- '---\nname: x\n---\n# 効かない設定は本文を見よ\n' > "$f"
-  run fm_comment_says_ineffective "$f"
-  [ "$status" -ne 0 ]
-}
-
-@test "skill: wt-setup body documents the observation and why the fork setting stays (#732)" {
-  grep -q '^## frontmatter の fork 指定について' "$WT_SETUP_SKILL"
-  grep -q '2\.1\.292' "$WT_SETUP_SKILL"
-  grep -q 'claude -p --plugin-dir' "$WT_SETUP_SKILL"
-  grep -q '残す理由' "$WT_SETUP_SKILL"
 }

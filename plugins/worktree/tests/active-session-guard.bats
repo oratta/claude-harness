@@ -41,13 +41,6 @@ teardown() {
   grep -q 'unlock_if_locked "$WT" || exit 1' "$WT_CLEAN_SKILL"
 }
 
-@test "skill: lock detection does not parse porcelain by whitespace" {
-  # パスに空白がある worktree のロックを取りこぼす解析を禁じている
-  grep -q '空白区切りで解析してはならない' "$WT_CLEAN_SKILL"
-  # 検査不能を「ロックなし」に倒さない
-  grep -q 'ロック状態不明' "$WT_CLEAN_SKILL"
-}
-
 @test "skill: wt-clean SKILL.md keeps the later prohibitions renumbered (branch name, LLM escrow)" {
   grep -Eq '^4\. \*\*削除判定は実ブランチ名で行う' "$WT_CLEAN_SKILL"
   grep -Eq '^5\. \*\*破壊操作の前に LLM 保全を済ませ' "$WT_CLEAN_SKILL"
@@ -57,31 +50,17 @@ teardown() {
   [ "$status" -ne 0 ]
 }
 
-# --- detection helpers ---
-
-@test "skill: wt-clean SKILL.md defines detect_active_procs_under" {
-  grep -q 'detect_active_procs_under' "$WT_CLEAN_SKILL"
-}
-
 @test "skill: process detection reuses the kill_devserver_under exclusion list" {
   # 除外リストが 2 箇所（kill 側と検出側）に同一で存在すること。
   # ずれると「kill されるのに 🟢 のまま自動削除される」穴が開く。
-  local n
-  n=$(grep -c 'bash|zsh|sh|fish|tmux|ssh|vim|nvim|code|Cursor|login' "$WT_CLEAN_SKILL")
-  [ "$n" -ge 2 ]
-}
-
-@test "skill: wt-clean SKILL.md defines detect_recent_session_log over ~/.claude/projects" {
-  grep -q 'detect_recent_session_log' "$WT_CLEAN_SKILL"
-  grep -q '.claude/projects' "$WT_CLEAN_SKILL"
-  grep -q 'mtime -1' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: session-log slug tries both the dot-preserved and dot-replaced forms" {
-  # Claude Code のバージョンで slug 規則が揺れる（`.claude` → `-claude` になる版とならない版）。
-  # 片方しか見ないと壁打ちセッションを取りこぼす。
-  grep -q 'slug_a' "$WT_CLEAN_SKILL"
-  grep -q 'slug_b' "$WT_CLEAN_SKILL"
+  local fn list first=""
+  for fn in detect_active_procs_under kill_devserver_under; do
+    list=$(awk -v fn="$fn() {" 'index($0, fn)==1,/^}$/' "$WT_CLEAN_SKILL" \
+      | grep -E '^ +bash\|zsh\|' | sed 's/^ *//; s/).*//')
+    [ -n "$list" ]
+    [ -z "$first" ] || [ "$list" = "$first" ]
+    first=$list
+  done
 }
 
 @test "skill: detection is documented as non-destructive (no kill during diagnosis)" {
@@ -150,14 +129,6 @@ teardown() {
 
 @test "skill: Step C report keeps a line for active-signal holds" {
   grep -q '⚠️ 稼働シグナルで自動処理を保留' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: self-verification section checks the active-signal guard" {
-  awk '/## 自己検証/,0' "$WT_CLEAN_SKILL" | grep -q '稼働シグナル'
-}
-
-@test "reference: wt-clean-verification.md adds an active-signal check" {
-  grep -q '稼働シグナルのある worktree を自動処理していない' "$WT_CLEAN_VERIFICATION"
 }
 
 # --- PID iteration must survive zsh (the Bash tool's actual shell) ---
@@ -281,13 +252,14 @@ wt_load_detect_helpers() {
   mkdir -p "$dir"
   fake_home="${BATS_TEST_TMPDIR}/home"
 
-  # 新形式（`.` も `-` に置換）の slug でログを置く
-  slug=$(printf '%s' "$dir" | sed 's/[/ ]/-/g' | sed 's/\./-/g')
-  mkdir -p "$fake_home/.claude/projects/$slug"
-  echo '{}' >"$fake_home/.claude/projects/$slug/session.jsonl"
-
-  out=$(HOME="$fake_home" bash -c ". '$snippet'; detect_recent_session_log '$dir'")
-  [[ "$out" == *"session.jsonl"* ]] || return 1
+  # `.` も `-` に置き換える形と、`.` を残す形のどちらの置き場でも見つかる
+  for slug in "$(printf '%s' "$dir" | sed 's/[/ .]/-/g')" "$(printf '%s' "$dir" | sed 's/[/ ]/-/g')"; do
+    rm -rf "${BATS_TEST_TMPDIR:?}/home"
+    mkdir -p "$fake_home/.claude/projects/$slug"
+    echo '{}' >"$fake_home/.claude/projects/$slug/session.jsonl"
+    out=$(HOME="$fake_home" bash -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [[ "$out" == *"session.jsonl"* ]] || return 1
+  done
 }
 
 @test "detect_recent_session_log: ignores logs older than 24h" {
@@ -345,6 +317,33 @@ wt_assert_underscore_slug_detected() {
   ln -s "${BATS_TEST_TMPDIR}/physical" "${BATS_TEST_TMPDIR}/link_name"
   local link="${BATS_TEST_TMPDIR}/link_name/wt"
   wt_assert_underscore_slug_detected "$link" "$link"
+}
+
+@test "detect_active_procs_under: an unresolvable path is an active signal, not an idle one" {
+  local snippet out
+  snippet="$(wt_load_detect_helpers)"
+  out=$(bash -c ". '$snippet'; abs_path() { return 1; }; lsof() { :; }; detect_active_procs_under /x")
+  [ -n "$out" ]
+  # 対照: 解決できて配下に何も居なければ空
+  out=$(bash -c ". '$snippet'; lsof() { :; }; detect_active_procs_under '$BATS_TEST_TMPDIR'")
+  [ -z "$out" ]
+}
+
+@test "detect_active_procs_under: the diagnosis leaves the process it finds running" {
+  local snippet dir pid out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/diagnose"
+  mkdir -p "$dir"
+  ( cd "$dir" && wt_close_inherited_fds && exec sleep 30 ) &
+  pid=$!
+  wt_track_pid "$pid"
+  out=$(bash -c ". '$snippet'
+    lsof() { printf 'COMMAND PID\nnode $pid\n'; }
+    ps() { case \"\$2\" in comm=) echo node ;; *) return 1 ;; esac; }
+    detect_active_procs_under '$dir'")
+  [ "$out" = "$pid(node)" ]
+  sleep 1
+  kill -0 "$pid"
 }
 
 # ログの置き場があるのに読めないときは「ログなし」に数えない（#2318）。

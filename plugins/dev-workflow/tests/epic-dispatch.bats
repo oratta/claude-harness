@@ -120,6 +120,24 @@ put_turn() {
       recorded_at:"2026-01-01T00:00:01Z"}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
+# SKILL.md の「## <見出し>」から次の「## 」まで
+# 第 2 引数で読むファイルを変えられる（既定は SKILL.md）
+section() {
+  if [ "$1" = 'エピックの扱い' ] && [ "${2:-}" = "$EPIC" ]; then cat "$EPIC"; return; fi
+  awk -v h="## $1" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "${2:-$SKILL}"; }
+
+# epic-loop.md を含む場面別手順の全文集合
+run_section() { cat "$EPIC"; }
+
+epic_step() {
+  local number=$1
+  awk -v start="^$number\\. " '
+    $0 ~ start { reading=1; print; next }
+    reading && /^[^[:space:]]/ { exit }
+    reading { print }
+  ' "$PLUGIN_DIR/skills/develop/references/epic-loop.md"
+}
+
 @test "wait recorded state: parent and startup waiting are detected without a log" {
   make_stub orca
   for sender in parent startup; do
@@ -678,24 +696,6 @@ reap_prless_ready() {
   gh_seq 11 closed
 }
 
-# SKILL.md の「## <見出し>」から次の「## 」まで
-# 第 2 引数で読むファイルを変えられる（既定は SKILL.md）
-section() {
-  if [ "$1" = 'エピックの扱い' ] && [ "${2:-}" = "$EPIC" ]; then cat "$EPIC"; return; fi
-  awk -v h="## $1" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "${2:-$SKILL}"; }
-# epic-loop.md を含む場面別手順の全文集合
-run_section() { cat "$EPIC"; }
-
-epic_step() {
-  local number=$1
-  awk -v start="^$number\\. " '
-    $0 ~ start { reading=1; print; next }
-    reading && /^[^[:space:]]/ { exit }
-    reading { print }
-  ' "$PLUGIN_DIR/skills/develop/references/epic-loop.md"
-}
-
-
 # --- route ---
 
 @test "route: without orca on PATH, two children go to subagent" {
@@ -1079,7 +1079,6 @@ epic_step() {
   run grep -F 'CLD_DEFAULT_ARGS' "$STUB_LOG"
   [ "$status" -eq 1 ]
 }
-
 
 @test "launch: an empty EPIC_DISPATCH_CLAUDE_CMD creates nothing" {
   make_stub orca
@@ -4532,57 +4531,6 @@ infer_ready() {
   [ "$(calls 'merge-base')" -eq 0 ]
 }
 
-# --- SKILL.md ---
-
-@test "skill: epic run section names route, launch, wait and background waiting" {
-  r="$(run_section)"
-  [ -n "$r" ]
-  printf '%s\n' "$r" | grep -qF 'epic-dispatch.sh route'
-  printf '%s\n' "$r" | grep -qF 'launch'
-  printf '%s\n' "$r" | grep -qF 'wait'
-  printf '%s\n' "$r" | grep -qF 'op:epic-watch'
-  grep -qF 'run_in_background' "$PLUGIN_DIR/references/develop-providers/claude.md"
-}
-
-@test "skill: epic run section's launch line documents --base and EPIC_DISPATCH_BASE" {
-  r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF -- 'epic-dispatch.sh launch [--note <text>] [--base <branch>] <エピック番号> <子>...'
-  printf '%s\n' "$r" | grep -qF -- '起点は `origin/main`'
-  printf '%s\n' "$r" | grep -qF -- '--base <既定ブランチ>'
-  printf '%s\n' "$r" | grep -qF -- 'EPIC_DISPATCH_BASE'
-}
-
-@test "skill: epic run section states the routing conditions and the subagent fallback" {
-  r="$(run_section)"
-  p="$(printf '%s\n' "$r" | awk '/^\*\*経路の決め方\*\*/{f=1; print; next} /^$/{f=0} f')"
-  [ -n "$p" ]
-  if printf '%s\n' "$p" | grep -qF '件以上'; then false; fi
-  nl=$'\n'
-  printf '%s\n' "${p//。/$nl}" | grep -F '0 件' | grep -qF 'subagent'
-  printf '%s\n' "$r" | grep -qF '`orca`'
-  printf '%s\n' "$r" | grep -qF 'Orca 管理下で `orca` が PATH にあれば `orca`'
-  printf '%s\n' "$r" | grep -qF 'サブエージェント方式'
-}
-
-@test "skill: route is fixed at the first start, resumed from the comment, and unmanned uses subagents" {
-  r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF 'で経路を固定し'
-  printf '%s\n' "$r" | grep -qF '回し方:'
-  printf '%s\n' "$r" | grep -F 'unmanned' | grep -qF 'サブエージェント方式'
-}
-
-@test "skill: Orca route reacts to closed, timeout and error" {
-  r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF 'state_reason'
-  printf '%s\n' "$r" | grep -qF '子 #N マージ → 残り k 件'
-  printf '%s\n' "$r" | grep -qF '見送り'
-  printf '%s\n' "$r" | grep -F 'timeout' | grep -qF '再び'
-  printf '%s\n' "$r" | grep -qF '子のタブ'
-  printf '%s\n' "$r" | grep -qF '検知できない'
-  printf '%s\n' "$r" | grep -qF 'skipped'
-  printf '%s\n' "$r" | grep -qF '親ワークツリーで開き直す'
-}
-
 @test "skill: child sessions skip permissions and the parent never merges" {
   r="$(run_section)"
   local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
@@ -4596,56 +4544,11 @@ infer_ready() {
   printf '%s\n' "$r" | grep -F '直接マージしない' | grep -qF 'gh pr merge'
 }
 
-@test "skill: prerequisites table has an orca row with the subagent fallback" {
-  # SKILL.md の節「前提」は消し、経路の決め方は epic-loop.md の段落にだけ置いた
-  p="$(grep -F '**経路の決め方**' "$EPIC")"
-  [ -n "$p" ]
-  printf '%s\n' "$p" | grep -qF 'Orca 管理外'
-  printf '%s\n' "$p" | grep -qF 'サブエージェント方式'
-}
-
-@test "skill: child epics are held back, nested sessions stop, and the parent reports them" {
-  e="$(section 'エピックの扱い' "$EPIC")"
-  printf '%s\n' "$e" | grep -qF 'sub_issues_summary'
-  printf '%s\n' "$e" | grep -qF 'nested'
-  printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -qF '完了報告'
-  # 子エピックの行で外す確認は closed で起こされたときだけ（#1324。timeout で起こされたときの確認とは書かない）
-  printf '%s\n' "$e" | grep -F '`closed` のときは' | grep -qF '後で別に起動するエピック:'
-  ! printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -qF '`timeout` で起こされたときの確認' || return 1
-  ! printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -qF '`timeout` と `closed`' || return 1
-  printf '%s\n' "$e" | grep -F 'launch' | grep -F 'nested' | grep -qF '「親ワークツリーで開き直す」とは報告しない'
-}
-
-@test "skill: the parent's note is a comment every restarted child session follows and hands on" {
-  e="$(section 'エピックの扱い' "$EPIC")"
-  printf '%s\n' "$e" | grep -F '親エピックからの注意書き:' | grep -F '起動し直したセッション' | grep -qF 'W・R1・G'
-  printf '%s\n' "$e" | grep -F 'note not posted to' | grep -qF '投稿'
-  # 規則は epic.md にだけあるので、起動し直した子にも SKILL.md の案内が epic.md を読ませる（#1243 の F1）
-  section 'エピックの扱い' | grep -F '`親エピックからの注意書き:` のコメントがあるとき' | grep -qF '起動し直した'
-}
-
 @test "skill: the parent's note is followed only when its author is an owner, member or collaborator" {
   l="$(section 'エピックの扱い' "$EPIC" | grep -F '親エピックからの注意書き:' | grep -F 'author_association')"
   [ -n "$l" ]
   printf '%s\n' "$l" | grep -F 'OWNER' | grep -F 'MEMBER' | grep -qF 'COLLABORATOR'
   printf '%s\n' "$l" | grep -F 'それ以外' | grep -F '従わず' | grep -F '渡さず' | grep -qF 'ユーザーに報告'
-}
-
-@test "skill: a restarted child session is nested and reads the parent epic from stderr" {
-  e="$(section 'エピックの扱い' "$EPIC")"
-  printf '%s\n' "$e" | grep -F '起動し直したセッション' | grep -qF 'nested'
-  printf '%s\n' "$e" | grep -qF 'parent epic: #'
-  printf '%s\n' "$e" | grep -qF 'child epics are not expanded here'
-  printf '%s\n' "$e" | grep -F 'parent epic:' | grep -F 'EPIC_DISPATCH_PARENT_EPIC' | grep -qF '状態の記録の無いワークツリー'
-}
-
-@test "skill: a child whose terminal was not created is checked, recreated and sent before resuming" {
-  epic_step 6 | grep -F '端末未作成なら' | grep -F '既存端末が無いことを確かめ' | grep -F '作り直し' | grep -qF '子が動いてから再開する'
-}
-
-@test "skill: held-back child epics are recorded also when route is skipped (unmanned, resumed)" {
-  e="$(section 'エピックの扱い' "$EPIC" | grep -F 'sub_issues_summary')"
-  printf '%s\n' "$e" | grep -F '後で別に起動するエピック:' | grep -F '以外と確定' | grep -F 'unmanned' | grep -qF '経路を引き継ぐ再開'
 }
 
 @test "skill: the end of a loop never asks about worktree cleanup and marks the workspace last" {
@@ -4672,67 +4575,6 @@ infer_ready() {
   printf '%s\n' "$l" | grep -qF 'unmerged-commits'
 }
 
-# spec: dev-workflow-develop（エピックの子の完了報告は、主がこのセッションで次にすることを 1 行目に書く）
-
-@test "skill: an epic child's completion report starts with what the owner does next in this session" {
-  # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した
-  e="$(cat "$PLUGIN_DIR/skills/develop/references/loop-end.md")"
-  l="$(printf '%s\n' "$e" | grep -F '主がこのセッションで次にすること:')"
-  [ -n "$l" ]
-  printf '%s\n' "$l" | grep -F '`nested`' | grep -qF '1 行目'
-  printf '%s\n' "$l" | grep -qF '`主がこのセッションで次にすること: なし`'
-  printf '%s\n' "$l" | grep -qF 'どの画面で何をするか'
-  printf '%s\n' "$l" | grep -F '`なし` なら `done`' | grep -qF '`waiting`'
-  printf '%s\n' "$l" | grep -qF 'エピックの子でないセッション'
-}
-
-# spec: dev-workflow-develop（エピックの親が主に出す発言は、正本の 1 行目の書き分けに従う）
-
-@test "skill: Orca route parent statements follow the canonical first-line rule" {
-  r="$(run_section)"
-  l="$(section '主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md" | grep -F '両方式の報告')"
-  printf '%s\n' "$l" | grep -qF '確認が要らず操作・判断が不要なら 1 行目は `主がすること: なし`'
-  [ -n "$l" ]
-  printf '%s\n' "$l" | grep -qF '両方式の報告'
-  printf '%s\n' "$l" | grep -qF '`~/.claude/output-styles/readable.md` 節 3'
-  printf '%s\n' "$l" | grep -qF '判断・確認・操作を求めるなら'
-  printf '%s\n' "$l" | grep -qF '1 行目は依頼形の題名'
-  printf '%s\n' "$l" | grep -qF '2 行目の `アクション:` に画面や入力欄と操作を書く'
-  printf '%s\n' "$l" | grep -qF '`主がこのセッションで次にすること:` は子のタブ向け'
-  ! printf '%s\n' "$l" | grep -qF '<どの画面・入力欄で> <何を打つ・押す>' || return 1
-  # 書き分けは loop の正本で一度規定し、各場面は処理前にそこを読む。
-  grep -qF '## 主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md"
-  local doc
-  for doc in epic-stop epic-merge-wait epic-subagent; do
-    grep -F 'references/epic-loop.md' "$PLUGIN_DIR/skills/develop/references/$doc.md" | grep -qF '主への報告'
-  done
-  s8="$(printf '%s\n' "$r" | grep '^8\. ')"
-  printf '%s\n' "$s8" | grep -F 'アクションの行' | grep -qF '親のタブ'
-  printf '%s\n' "$s8" | grep -qF '`failed <N> <段>` なら主に報告する（主の操作が要れば依頼の形（題名とアクションの行）にし、要らなければ 1 行目を `主がすること: なし` にする）'
-  printf '%s\n' "$r" | grep -qF '両方式の報告は `~/.claude/output-styles/readable.md` 節 3 に従い'
-  epic_step 2 | grep -qF '同じターンの問い（手順 4〜6・8）があれば 1 行目に題名、2 行目に `アクション:` を再掲し、問いを上書きしない'
-  # 旧い書き分けの語が残らない
-  run grep -nE '最後の答え方|1 行目と最後の行|問いの質問|答え方の行' <<<"$r"; [ "$status" -eq 1 ]
-}
-
-@test "1693: parent references name existing canonical sections" {
-  local refs="$PLUGIN_DIR/skills/develop/references" source target section
-  while IFS='|' read -r source target section; do
-    grep -F "$target" "$refs/$source" | grep -qF "$section"
-    grep -qF "$section" "$refs/$target"
-  done <<'REFS'
-epic-loop.md|reply-after-idle.md|親への適用
-epic-loop.md|epic-merge-wait.md|マージ待ちの子
-epic-stop.md|epic-loop.md|主への報告
-epic-stop.md|epic-merge-wait.md|マージ待ちの子
-epic-keepalive-watch.md|reply-after-idle.md|そのまま送るか、起動し直すか（子）
-REFS
-  [ "$(grep -F 'reply-after-idle.md' "$refs/epic-loop.md" | grep -cF '親への適用')" -ge 2 ]
-  ! grep -Eq '60 分|上の \*\*マージ待ちの子\*\*' "$refs/epic-loop.md" || return 1
-  ! grep -Eq '上の書き分けの規定|下の \*\*マージ待ちの子\*\*' "$refs/epic-stop.md" || return 1
-  ! grep -qF '上の通常の再開判定' "$refs/epic-keepalive-watch.md" || return 1
-}
-
 @test "1693: subagent availability and cleanup preserve worker isolation" {
   local refs="$PLUGIN_DIR/skills/develop/references"
   grep -qF 'いつでも使える' "$refs/epic-subagent.md"
@@ -4745,18 +4587,6 @@ REFS
   # SKILL.md は範囲外の問題を見つけたときに epic.md を読む案内だけを持ち、共通の節の名前は epic.md 側で見る
   section 'エピックの扱い' | grep -F 'エピックの子が範囲外の問題を見つけたとき' | grep -qF 'references/epic.md' || return 1
   ! grep -qF '「両経路に共通」' "$SKILL" || return 1
-}
-
-@test "1693: test comments and current public classification name their destinations" {
-  local refs="$PLUGIN_DIR/skills/develop/references" comments
-  comments="$(grep '^#' "$BATS_TEST_FILENAME" | grep -v '^# spec:')"
-  printf '%s\n' "$comments" | grep -F 'epic-loop.md' | grep -qF '同時に動く子の上限'
-  printf '%s\n' "$comments" | grep -F 'epic-subagent.md' | grep -qF 'サブエージェント方式'
-  ! printf '%s\n' "$comments" | grep -Eq '「回し方」の|epic.md の回し方|「エピックの扱い」の回し方' || return 1
-  grep '^#' "$PLUGIN_DIR/tests/parent-merge.bats" | grep -F 'epic-merge-wait.md' | grep -qF 'マージ待ちの子'
-  grep -qF '**マージ待ちの子**' "$refs/epic-merge-wait.md"
-  grep -F -- '- **差し替え可能な起動部品の 1 つとして Orca を並べた行**:' "$PLUGIN_DIR/../../docs/public-private-split.md" | grep -F 'references/epic-loop.md' | grep -qF '部品ごとの欄'
-  grep -qF '部品ごとの欄' "$refs/epic-loop.md"
 }
 
 @test "skill: Orca route watches for done marks and reaps marked children" {
@@ -4788,29 +4618,7 @@ REFS
   printf '%s\n' "$r" | grep -F 'stdout が空の exit 1' | grep -F 'not in an Orca-managed worktree' | grep -qF 'stderr の `usage:` は設定の誤りとして stderr を添えて報告して止まる'
 }
 
-@test "skill: Orca route drops reaped and gone children from the done-watch set" {
-  local l2 l4
-  l2="$(epic_step 2)"
-  l4="$(epic_step 4)"
-  grep -F '片付け待ちは' <<<"$l2" | grep -F '`reaped <N>`（`branch-kept` を含む）・`gone <N>`' | grep -qF 'を除く'
-  grep -qF '除外後の `launched <N>` は戻す' <<<"$l2"
-  epic_step 3 | grep -qF '`reaped <N>`・`gone <N>` は片付け待ちから外し'
-  grep -F '開いた子が無ければ' <<<"$l4" | grep -qF '0 件なら **clear の扱い**'
-  grep -F '開いた子が無ければ' <<<"$l4" | grep -qF -- '`kept <N> not-done` だけなら位置引数なしで `--watch-done`'
-  epic_step 7 | grep -qF '`reaped`・`gone` は集合から外す'
-}
-
-# 全 issue が閉じたあと `kept <N> not-done` を待っている間に最後の done が来ると、
-# 読まれるのは手順 3（done で起こされた行）だけで、手順 4 の「0 件なら」は読まれない。
-# だから 0 件で終える分岐を、手順 3 の行そのものと、再開時の手順 7 の行で確かめる。
-@test "skill: Orca route ends the wait without calling wait when the last done leaves no child" {
-  epic_step 3 | grep -qF '見張り対象があれば 2、空なら **clear の扱い**'
-  epic_step 7 | grep -qF '手順 2 の対象も片付け待ちも空なら **clear の扱い**'
-  local clear
-  clear="$(run_section | grep '^\*\*clear の扱い\*\*')"
-  grep -qF '動いている子も片付け待ちの子も 0 件' <<<"$clear"
-  grep -qF 'を 1 回実行して、待ちを終える。完了条件を確認して報告する' <<<"$clear"
-}
+# --- 手順書と orca のコマンド ---
 
 # 手順書に書いてよい orca のコマンドは、手順 3 で親が確かめて消すときの 1 件だけ（#1095）。
 # 許可した書き方を出現ごとに 1 回だけ取り除いてから orca <subcommand> を探すので、
@@ -4845,7 +4653,6 @@ orca_cmd_scripts() {
 
 @test "skill: develop's docs run no orca subcommand and only the Orca launcher calls orca" {
   [ -z "$(orca_doc_violations "$PLUGIN_DIR/skills/develop")" ]
-  [ "$(grep -rhoF "$ORCA_DOC_ALLOWED" "$PLUGIN_DIR/skills/develop" | grep -c .)" -eq 1 ]
   run orca_cmd_scripts "$PLUGIN_DIR"
   [ "$status" -eq 0 ]
   [ "$output" = "$PLUGIN_DIR/scripts/epic-launch-orca.sh" ]
@@ -4948,31 +4755,6 @@ orca_cmd_scripts() {
   printf '%s\n' "$r" | grep -qF 'rules/communication-style.md'
 }
 
-@test "skill: an epic child stopped by the CI watch writes the PR's short HEAD SHA on the stop-reason line" {
-  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  [ -n "$r" ]
-  # CI の見張りで止まったときの書き方の行（escalate と直し方の手順 7 の両方に触れる）
-  l="$(printf '%s\n' "$r" | grep -F '`止まった理由: CI の止まり（' | grep -F 'HEAD の短い SHA')"
-  [ -n "$l" ]
-  printf '%s\n' "$l" | grep -qF '落ちたチェック名'
-  printf '%s\n' "$l" | grep -qF 'PR の URL'
-  printf '%s\n' "$l" | grep -qF '`escalate`'
-  printf '%s\n' "$l" | grep -qF '手順 7'
-  printf '%s\n' "$l" | grep -qF 'references/ci-watch.md'
-  # 親が追加のやり直しを許したあと同じ HEAD で落ちたときの止まり（`none`）も対象に入る
-  printf '%s\n' "$l" | grep -F '`obs.state` が `wait` でない `none`' | grep -qF '同じ状態・HEAD で決着済み'
-  # 桁数と取り方、取れないときの書き方
-  printf '%s\n' "$l" | grep -qF '先頭 7 文字'
-  printf '%s\n' "$l" | grep -qF '`obs.head`'
-  printf '%s\n' "$l" | grep -qF "gh pr view <PR番号> --repo <owner/repo> --json headRefOid --jq '.headRefOid[0:7]'"
-  printf '%s\n' "$l" | grep -qF '`HEAD 不明`'
-  # 目的（親が理由に写して同じ件かを見分ける）と、項目は 7 つのまま
-  printf '%s\n' "$l" | grep -qF 'parent-pass-criteria.md'
-  printf '%s\n' "$l" | grep -qF '`親の判断:`'
-  printf '%s\n' "$r" | grep -F '7 つの項目' | grep -qF 'どの項目も省かない'
-  run grep -E '^止まった時点の HEAD:' <<<"$r"; [ "$status" -eq 1 ]
-}
-
 @test "skill: step 8 of the Orca route restates the stop record in the readable steps" {
   p="$(run_section | grep -E '^8\. ')"
   [ -n "$p" ]
@@ -5065,51 +4847,12 @@ orca_cmd_scripts() {
   printf '%s\n' "$l" | grep -qF '自分の禁止の一覧の項目に当たるかを判断し（判断できなければ当たる側）'
 }
 
-# spec: dev-workflow-pr-token-cap（上限を超えた子は 1 つの基準で自分で決め、800 行を超えて区切れないときだけ止まる。#2118）
-
-@test "skill: the epic parent has no per-child PR token authority comment, and the route paragraph does not post one" {
-  l="$(grep -E '^\*\*経路の決め方\*\*' "$EPIC")"
-  ! printf '%s\n' "$l" | grep -qF '子の PR トークン権限' || return 1
-  ! grep -rqF '子の PR トークン権限' "$PLUGIN_DIR/skills/develop" || return 1
-}
-
 @test "skill: step 8 routes an implementation-diff cap stop to the parent's criteria before the merge-wait routing" {
   p="$(run_section | grep -E '^8\. ')"
   printf '%s\n' "$p" | grep -F '`実装の差分の上限（` で始まる' | grep -F '次の基準には照らし直さず' | grep -qF '**実装の差分の上限の子**'
   a="$(printf '%s\n' "$p" | awk '{print index($0, "`実装の差分の上限（` で始まる止まりは、次の基準")}')"
   b="$(printf '%s\n' "$p" | awk '{print index($0, "`PR のマージ待ち（` で始まる止まりは、次の基準")}')"
   [ "$a" -gt 0 ] && [ "$b" -gt 0 ] && [ "$a" -lt "$b" ]
-}
-
-@test "skill: the implementation-diff cap child paragraph checks the criteria on real evidence and replies as parent" {
-  p="$(grep -E '^\*\*実装の差分の上限の子\*\*' "$EPIC")"
-  [ -n "$p" ]
-  printf '%s\n' "$p" | grep -qF '判断のモデルに通さず'
-  printf '%s\n' "$p" | grep -qF '`parent-pass-criteria.md` の上限の判断基準の節の 4 条件'
-  printf '%s\n' "$p" | grep -qF '実物（子の記録先の G の周ごとの止める指摘の数・テスト結果・`pr-split-check.sh` の行数）'
-  printf '%s\n' "$p" | grep -qF '禁止の一覧の確認はしない'
-  printf '%s\n' "$p" | grep -qF "reply --as parent <エピック番号> <N> '続ける'"
-  printf '%s\n' "$p" | grep -qF '範囲外として閉じる'
-  printf '%s\n' "$p" | grep -qF '主には上げず'
-  printf '%s\n' "$p" | grep -qF '親の判断: 続ける — <条件を照らした結果>'
-  printf '%s\n' "$p" | grep -qF '親の判断: 子 #N 通した — 実装の差分の上限（<行数> / 上限 <値>）で'
-  printf '%s\n' "$p" | grep -F 'サブエージェント方式' | grep -qF '`references/pr-token-budget.md`'
-  # 権限の照らし（(a)(b)）と親の権限は無い
-  ! printf '%s\n' "$p" | grep -qF '親の権限' || return 1
-  ! grep -qE '^\*\*PR トークン上限の子\*\*' "$EPIC" || return 1
-}
-
-@test "skill: an epic child stops only at the implementation-diff cap and takes the parent's answer without re-asking" {
-  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  printf '%s\n' "$r" | grep -qF '`止まった理由: 実装の差分の上限（<行数> / 上限 <値>）: 続けるか、範囲外として閉じるか`'
-  printf '%s\n' "$r" | grep -qF '`続けるべきか:'
-  printf '%s\n' "$r" | grep -qF '`次に絞る範囲:'
-  ! printf '%s\n' "$r" | grep -qF '`終わるまでの見込み:' || return 1
-  l="$(printf '%s\n' "$r" | grep -F '親から届いた返事')"
-  printf '%s\n' "$l" | grep -qF '実装の差分の上限への `続ける` の返事は、受信後に主に聞き直さず'
-  printf '%s\n' "$l" | grep -qF '`親の判断: 続ける — <理由>`'
-  printf '%s\n' "$l" | grep -qF '`範囲外として閉じる` の返事は'
-  ! printf '%s\n' "$l" | grep -qF '新しい上限 <権限>' || return 1
 }
 
 # spec: dev-workflow-develop（親が通してよい範囲の基準を 1 つのファイルに置く）
@@ -5180,23 +4923,6 @@ orca_cmd_scripts() {
   grep -F '`主に聞く理由: なし（…）`' "$f" | grep -qF '通す側で読む'
   grep -F '項目の無い記録' "$f" | grep -qF 'ほかの項目から'
   run grep -F '成り立つ側に倒す' "$f"; [ "$status" -eq 1 ]
-}
-
-# issue #1900: 容量を理由にした分割の求めには「分けずに続ける」と返す
-@test "criteria (#1900): a capacity split request gets the fixed reply before the nine conditions" {
-  f="$PLUGIN_DIR/skills/develop/references/parent-pass-criteria.md"
-  p="$(grep -F '**容量を理由にした分割の求め**' "$f")"
-  [ -n "$p" ] || { echo "no paragraph"; return 1; }
-  for w in '作業者の文脈' 'PR トークンの上限' 'ファイルや受け入れ条件の数' '聖域に触ること' '`判断: 通す`' \
-    '`分けずに続ける。容量は分ける理由にしない。別のユーザー体験・別リポジトリ・承認待ち・段のあいだの実機の確認待ちのときだけ、その基準の言葉で止まり直す。この返事で聖域の変更・上限の引き上げ・マージを新たに許すことはない`' \
-    '表より先に当て' '「繰り返していない」を含む 9 条件を掛けない' '`実装の差分の上限（` で始まる止まりには当てない' \
-    'ほかの件が混ざる' '`判断: 親が動く` は出さない'; do
-    printf '%s\n' "$p" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-  # 通る例にあり、通らない例に無い。表の行は 9 つのまま
-  awk '/^通る例:/{p=1;next} /^通らない例:/{p=0} p' "$f" | grep -qF '容量を理由にした分割の求め'
-  ! awk '/^通らない例:/{p=1;next} /^主の側にしか答えが無いとして/{p=0} p' "$f" | grep -qF '分割の求め' || return 1
-  [ "$(grep -cE '^\| [^-|][^|]* \| .* \|$' "$f")" -eq 15 ]
 }
 
 @test "criteria (#1900): step 8 has the repeat exception right after the repeat rule, and children do not ask to split by capacity" {
@@ -5323,95 +5049,23 @@ orca_cmd_scripts() {
   run grep -iF -e "$words" "$f"; [ "$status" -eq 1 ]
 }
 
-@test "reply-after-idle: the restore table has the parent's pass decisions and the terminal check is in reply" {
-  f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
-  grep -E '^\| 親が通した判断 \|' "$f" | grep -qF '`親の判断: 子 #N 通した`'
-  grep -F '子の端末の有無' "$f" | grep -qF 'epic-dispatch.sh reply'
-  run grep -F 'まだエピックに記録されない' "$f"; [ "$status" -eq 1 ]
-}
+# spec: dev-workflow-develop（エピックの子の止まりの手順は親に止まりを気づかせる義務を持たない／エピックの子は PR のリスク許容の返事を待って止まるときだけ記録を残す）
 
-@test "reply-after-idle: the child turns off idle compaction with --settings, not in settings.json" {
-  f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
-  [ -f "$f" ]
-  grep -E '^\| 子 \|' "$f" | grep -F 'op:child-session' | grep -qF 'launch'
-  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
-  grep -F -- "--settings '{\"idleCompaction\":false}'" "$provider" | grep -qF 'そのプロセスだけ'
-  grep -F '通常の自動コンパクト' "$provider" | grep -qF '止めない'
-  grep -qF 'v2.1.290' "$provider"
-  run grep -E '^\| 子 \|.*CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
-  run grep -F 'EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS' "$f"; [ "$status" -eq 1 ]
-  grep -F 'ホームの共有設定' "$f" | grep -qF '置かない'
-  grep -F 'idleCompaction' "$PLUGIN_DIR/references/develop-providers/claude.md" | grep -qF 'ホーム・共有設定には書かない'
-}
+# spec: dev-workflow-develop（定型の止まりは最後の発言の `止まった理由:` の行で親に渡す）
 
-@test "reply-after-idle: the child table relaunches at 60 minutes or more and the basis overturns #1039" {
-  f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
-  grep -E '^\| 子の端末が無い \|' "$f" | grep -qF '起動し直す'
-  grep -E '^\| 子の最後のリクエストから 60 分未満 \|' "$f" | grep -qF 'そのまま送る'
-  grep -E '^\| 子の最後のリクエストから 60 分以上 \|' "$f" | grep -qF '起動し直す'
-  grep -E '^\| 子の最後のリクエストから 60 分以上 \|' "$f" | grep -qF 'コンパクトの有無と会話量によらず'
-  # 根拠: コンパクトされた子は SKILL.md の中身を持たない・費用の差・割合・#1039 を #1323 で覆した
-  grep -F '2026-10-23' "$f" | grep -qF 'SKILL.md'
-  grep -qF '約 $0.5' "$f"
-  grep -F '3.2%' "$f" | grep -qF '子'
-  grep -F '#1039' "$f" | grep -F '#1323' | grep -qF '覆'
-  # 判定に使う事実
-  grep -F '子の端末の有無' "$f" | grep -qF 'epic-dispatch.sh reply'
-  grep -F '最後のリクエストの時刻' "$f" | grep -qF 'トランスクリプト'
-  grep -qF '#1034' "$f"
-}
+# spec: dev-workflow-develop（エピックの子の停止の記録は、子の会話を読んでいない読み手が 1 通で読める形で書く）
 
-@test "reply-after-idle: child size takes priority and measurements are independent" {
-  f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
-  row="$(grep -nE '^\| 子の会話量 N ' "$f")"
-  [ -n "$row" ]
-  printf '%s\n' "$row" | grep -qF 'EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS'
-  printf '%s\n' "$row" | grep -qF '150000'
-  printf '%s\n' "$row" | grep -qF '起動し直す'
-  terminal="$(grep -nE '^\| 子の端末が無い ' "$f" | cut -d: -f1)"
-  size="${row%%:*}"
-  time="$(grep -nE '^\| 子の最後のリクエストから 60 分未満 ' "$f" | cut -d: -f1)"
-  [ "$terminal" -lt "$size" ]
-  [ "$size" -lt "$time" ]
-  child="$(sed '/^## 親への適用/,$d' "$f")"
-  printf '%s\n' "$child" | grep -qF 'subagent-context.sh --file'
-  printf '%s\n' "$child" | grep -qF 'context_tokens'
-  printf '%s\n' "$child" | grep -qF '会話量を読めなくても時間条件'
-  printf '%s\n' "$child" | grep -qF '時刻を読めなくても会話量条件'
-  printf '%s\n' "$child" | grep -qF '#1046'
-  printf '%s\n' "$child" | grep -qF '最適値を実証'
-}
+# spec: dev-workflow-develop（Orca 経路の親は止まった子を解決し、解決できないものを主に分かる形で上げる）
 
-@test "reply-after-idle: all sessions disable idle and parents relaunch at 60 minutes (#1385)" {
-  f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
-  grep -E '^\| 親 \|' "$f" | grep -qF 'false'
-  grep -E '^\| 親の最後のリクエストから 60 分未満、または時刻不明で長時間経過を確認できない \|' "$f" | grep -qF 'そのまま続ける'
-  grep -E '^\| 親の最後のリクエストから 60 分以上 \|' "$f" | grep -F '起動し直す' | grep -qF 'compact の有無と会話量で例外にしない'
-  parent="$(sed -n '/^## 親への適用/,$p' "$f")"
-  run printf '%s\n' "$parent"
-  [[ "$output" != *'120,000'* ]] || return 1
-  run grep -E 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=120000|その間に待っている間の自動コンパクトが走った' "$f"
-  [ "$status" -eq 1 ]
-  grep -qF '起床の API リクエストを除いた待機前' "$f"
-  grep -qF '時間分類を最優先' "$f"
-}
+# spec: dev-workflow-develop（エピックの子は親から届いた返事を止まった件への返事として受け取る）
 
-@test "reply-after-idle: restore sources and revised basis replace the parent recount (#1385)" {
-  f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
-  for word in '回し方:' '子 #N マージ → 残り k 件' '後で別に起動するエピック:' '子 #N のワークツリーを残した' '親の判断: 子 #N 通した' 'pending-owner' '#1385' '手順書と引き継ぎ' '#1264'; do
-    grep -qF "$word" "$f" || return 1
-  done
-  run grep -F '1〜2 週間' "$f"
-  [ "$status" -eq 1 ]
-}
+# spec: dev-workflow-pr-token-cap（上限を超えた子は 1 つの基準で自分で決め、800 行を超えて区切れないときだけ止まる。#2118）
 
-@test "skill: the Orca route turns off idle compaction on child sessions and points to reply-after-idle.md" {
-  r="$(run_section)"
-  printf '%s\n' "$r" | grep -qF 'op:child-session'
-  grep -F -- "--settings '{\"idleCompaction\":false}'" "$PLUGIN_DIR/references/develop-providers/claude.md" | grep -qF -- '--model'
-  printf '%s\n' "$r" | grep -F 'references/reply-after-idle.md' | grep -qF '起動し直す'
-  run grep -F -e 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' -e 'EPIC_DISPATCH_IDLE_COMPACT_MIN_TOKENS' "$EPIC"; [ "$status" -eq 1 ]
-}
+# spec: dev-workflow-develop（親が通してよい範囲の基準を 1 つのファイルに置く）
+
+# spec: dev-workflow-develop（親が通してよい範囲の基準は、CI の見張りのやり直しの上限で止まった子の扱いを決める）
+
+# spec: dev-workflow-develop（親が通してよい範囲の基準は、ランナーの状態の確認を含む推奨の読み方を決める）
 
 # --- reply ---
 # spec: dev-workflow-develop（epic-dispatch.sh reply は子の端末に送り手を付けた返事を届ける）
@@ -6455,17 +6109,6 @@ notified_in_place() {
   [ "$(calls '^gh ')" -eq 0 ]
 }
 
-@test "skill: Orca route step 4 nudges a stopped child closed as completed with notify-closed" {
-  r="$(run_section)"
-  l4="$(epic_step 4)"
-  printf '%s\n' "$l4" | grep -F '先に completed ごとに' | grep -qF 'scripts/epic-dispatch.sh notify-closed'
-  printf '%s\n' "$l4" | grep -F 'references/reply-after-idle.md' | grep -qF -- '--relaunch'
-  printf '%s\n' "$l4" | grep -F '`unrecorded <N>`' | grep -qF '再投稿コマンド'
-  printf '%s\n' "$l4" | grep -F '`failed <N> <段>`' | grep -qF 'を添えて報告する'
-  printf '%s\n' "$l4" | grep -qF '`notify-closed` は呼ばない'
-  printf '%s\n' "$r" | grep -F '操作・判断が不要なら' | grep -qF '主がすること: なし'
-}
-
 # spec: dev-workflow-develop（回し方の手順は推定した done も子の付けた done と同じに片付ける）
 @test "skill: Orca route steps 2-4 describe the inferred done and reap it like the child's done" {
   r="$(run_section)"
@@ -6509,91 +6152,10 @@ notified_in_place() {
   [ "$(printf '%s\n' "$c" | grep -E '^(1|3)\. ' | grep -cF 'エピックの子のセッションの頼む文面は、1〜3 のあとの段落に従う')" -eq 2 ]
 }
 
-@test "skill: Orca route step 4 calls notify-closed before launching the unblocked children" {
-  local l4 notify launch
-  l4="$(epic_step 4)"
-  notify="$(grep -nF 'scripts/epic-dispatch.sh notify-closed' <<<"$l4" | cut -d: -f1)"
-  launch="$(grep -nF '起動条件を満たす子を件数によらず `launch`' <<<"$l4" | cut -d: -f1)"
-  [ -n "$notify" ] && [ -n "$launch" ]
-  [ "$notify" -lt "$launch" ]
-  grep -qF '`launch` が失敗しても完了を促し損ねないよう' <<<"$l4"
-}
-
-# --- 同時に動く子の上限（epic-loop.md） ---
-# spec: dev-workflow-develop（epic-dispatch.sh は同時に枠を使う子の上限を環境変数か物理メモリから決める /
-# 親は枠が空いたら後回しの子を起動し、サブエージェント方式でも同じ上限を当てる）
-
-# epic-loop.md の「同時に動く子の上限」の段落
-limit_para() {
-  run_section | awk '/^\*\*同時に動く子の上限\*\*/ { reading=1; print; next } /^子の起動時/ { reading=0 } reading'
-}
-# epic-subagent.md の「サブエージェント方式」の段落
-subagent_para() { cat "$PLUGIN_DIR/skills/develop/references/epic-subagent.md"; }
-worker_slots() { cat "$PLUGIN_DIR/skills/develop/references/epic-worker-slots.md"; }
-
-@test "skill: the limit paragraph names the variable, default formula and invalid values" {
-  p="$(limit_para)"
-  [ -n "$p" ]
-  printf '%s\n' "$p" | grep -qF '`EPIC_DISPATCH_MAX_PARALLEL`'
-  printf '%s\n' "$p" | grep -qF '物理メモリ GiB ÷ 4 の切り捨て（最小 1、読めなければ 2）'
-  printf '%s\n' "$p" | grep -qF '`scripts/epic-dispatch.sh max-parallel`'
-  printf '%s\n' "$p" | grep -qF '1 以上の整数（空・0・数字以外なら `launch` は使い方を出して exit 1）'
-}
-
-@test "skill: the limit paragraph does not count done, closed and stopped children, and resumed children can go over on Orca" {
-  p="$(limit_para)"
-  printf '%s\n' "$p" | grep -qF '`done`・closed・主の返事待ちで止まった子を除いて数える'
-  printf '%s\n' "$p" | grep -qF '主の返事待ちで全体を止めないため、動かない子に枠を使わない'
-  printf '%s\n' "$p" | grep -qF '別セッションの子は親が止められず、戻ると一時超過する'
-  printf '%s\n' "$p" | grep -qF 'W の再開は親が空き枠を見て行う'
-}
-
-@test "skill: Orca route steps 1 and 2 explain deferred children and keep them out of wait" {
-  r="$(run_section)"
-  l1="$(epic_step 1)"
-  l2="$(epic_step 2)"
-  printf '%s\n' "$l1" | grep -qF '`deferred <N>`'
-  printf '%s\n' "$l1" | grep -qF '**同時に動く子の上限**'
-  printf '%s\n' "$l2" | grep -qF '後回しの子は動いている子にも片付け待ちにも入れず'
-  printf '%s\n' "$l2" | grep -qF '位置引数にも `--watch-done` にも渡さない'
-}
-
 @test "skill: Orca route steps 3, 4 and 8 launch the deferred children again" {
   epic_step 3 | grep -qF '後回しが残れば、2 に戻る前に起動条件を満たす子を最初と同じ `--note` で `launch` に渡し直す'
   epic_step 4 | grep -qF '後回しには同じ `--note` を付け'
   run_section | grep -E '^8\. ' | grep -Eq '後回しの子が残っていれば、(`references/epic-loop.md` の手順 )?2 に戻る前に依存の解けた開いた子'
-}
-
-@test "skill: Orca route reports to the owner when only deferred children are left" {
-  l2="$(epic_step 2)"
-  printf '%s\n' "$l2" | grep -qF '両集合が空で後回しが残る場合は'
-  printf '%s\n' "$l2" | grep -qF '`max parallel ...` と理由つきの `deferred` を添えて報告する'
-}
-
-@test "skill: a relaunched parent learns the deferred children from launch, nothing is stored" {
-  epic_step 7 | grep -qF '後回しの子は保存せず、起動条件を満たす開いた子を `launch` した出力の `deferred` で復元する'
-}
-
-@test "skill: the subagent route caps the total of W across children with max-parallel" {
-  p="$(worker_slots)"
-  printf '%s\n' "$p" | grep -qF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし'
-  printf '%s\n' "$p" | grep -qF 'エピックの全部の子をまたいで、枠を使っている W の総数をその上限までに抑える'
-  printf '%s\n' "$p" | grep -qF '担う change のループが終わる（PR がマージされる・記録先が閉じる）か、主の返事待ちで保留に入るまで 1 枠を使う'
-  printf '%s\n' "$p" | grep -qF '新しい子の最初の W を起こす前・同じ子の中で別の change の W を起こす前・保留から戻る W を再開する前に'
-  printf '%s\n' "$p" | grep -qF '保留から戻る W の再開 → 同じ子の中の別の change の W → 依存の解けた新しい子の最初の W の順'
-}
-
-@test "skill: the subagent route does not resume a W back from hold until a slot frees" {
-  p="$(worker_slots)"
-  printf '%s\n' "$p" | grep -qF '0 なら起こさず再開もせずに待ちに回す'
-  printf '%s\n' "$p" | grep -qF '空き枠が 0 なので A は待ちに回し'
-  printf '%s\n' "$p" | grep -qF '本体が `needs-approval` を付けて主の返事を待つ場面（W の停止・G の保留のどちらも）'
-  printf '%s\n' "$p" | grep -qF 'コンテキスト上限で手渡した後任の W は前任の枠を引き継ぐ'
-}
-
-@test "skill: each W per change inside one child uses its own slot" {
-  printf '%s\n' "$(worker_slots)" | grep -qF 'change ごとに W を並列に起こすときは、その W ごとに 1 枠を使う'
-  grep -qF '（エピックの子は `references/epic-worker-slots.md` の枠に従う）' "$SKILL"
 }
 
 # --- wait --resolve: 通す返事を起動し直すかを表で決める ---
@@ -6849,26 +6411,6 @@ resolve_relaunch_count() {
   epic_step 4 | grep -qF '後回しが残れば見送った子の後続を除いて手順 3 と同じに渡す'
 }
 
-@test "skill: Orca route steps 3, 4 and 7 report when only deferred children are left" {
-  local step
-  for step in 3 4 7; do
-    epic_step "$step" | grep -qF '**clear の扱い**' || return 1
-  done
-  run_section | grep '^\*\*clear の扱い\*\*' | grep -qF '後回し・承認待ちだけが残るときの報告は手順 2'
-}
-
-@test "skill: Orca route step 2 leaves deferred children out of the done-watch set by definition" {
-  epic_step 2 | grep -qF '片付け待ちは `launch` に渡して `deferred` 以外を返したことのある子（閉じた子も）から'
-}
-
-@test "skill: the limit paragraph says Linux MemTotal can give one step lower" {
-  printf '%s\n' "$(limit_para)" | grep -qF 'Linux の `MemTotal` は少なめで、4 の倍数ちょうどの機は 1 段下がる（16 GiB で 3）'
-}
-
-@test "skill: the subagent route stops on a bad max-parallel setting" {
-  printf '%s\n' "$(worker_slots)" | grep -qF '（exit 1 なら stderr を添えて設定の誤りとして報告して止まる）'
-}
-
 # --- adopt ---
 # spec: dev-workflow-epic-state（adopt は記録の無い Orca の子を記録に取り込む）
 
@@ -7069,54 +6611,11 @@ resolve_relaunch_count() {
   [ -f "$(rec_of 1122 11)" ]
 }
 
-# --- skill: 状態の記録（adopt・clear・Orca の印は写し） ---
-# spec: dev-workflow-develop（「epic.md の回し方は再開時に adopt を呼び、待ちを終えるときに clear を呼ぶ」。現行の所在は epic-loop.md）
-
-@test "skill: step 7 calls adopt before reap, pending-owner and launch, and separates ambiguous from an empty exit 1" {
-  p="$(epic_step 7)"
-  a="${p%%epic-dispatch.sh adopt*}"
-  [ "$a" != "$p" ]
-  case "$a" in *'`reap`'*|*pending-owner*|*'`launch` を'*) false ;; esac
-  printf '%s\n' "$p" | grep -qF '`failed <N> ambiguous`（exit 1 を含む）と `failed <N> state-unreadable` は子を残して進み'
-  printf '%s\n' "$p" | grep -qF '子 #N の記録を取り込めなかった（ambiguous）'
-  printf '%s\n' "$p" | grep -qF 'stdout が空の exit 1 は手順 6'
-  printf '%s\n' "$p" | grep -qF '`failed <N> ambiguous`（exit 1 を含む）'
-}
-
-@test "skill: every place of steps 3, 4 and 7 that ends the wait without wait calls clear first" {
-  local clear step
-  clear="$(run_section | grep '^\*\*clear の扱い\*\*')"
-  grep -qF '動いている子も片付け待ちの子も 0 件' <<<"$clear"
-  grep -qF '`scripts/epic-dispatch.sh clear <エピック番号>` を 1 回実行して、待ちを終える' <<<"$clear"
-  grep -qF '`cleared`・`none` は何もせず、exit 1 は stderr を添えて報告する' <<<"$clear"
-  [ "$(grep -cF 'エピックが閉じるのは待たない' "$EPIC")" -eq 1 ]
-  for step in 3 4 7; do
-    epic_step "$step" | grep -qF '**clear の扱い**' || { echo "step $step" >&2; return 1; }
-  done
-}
-
-@test "skill: the Orca marks are a copy of the state records and hand edits do not reach the parent" {
-  p="$(run_section | grep -E '^\*\*子の状態の正本\*\*')"
-  printf '%s\n' "$p" | grep -qF 'Orca の列とコメントは記録後の写し'
-  printf '%s\n' "$p" | grep -qF '手で変えても `wait`・`reap`・`pending-owner` に効かない'
-  ! section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP" | grep -qF -- '- **印**' || return 1
-}
-
 @test "skill: step 3 no longer names not-child and keeps state-unreadable without checking" {
   p="$(epic_step 3)"
   [ -n "$p" ]
   case "$p" in *not-child*) false ;; esac
   printf '%s\n' "$p" | grep -qF '子 #N のワークツリーを残した（state-unreadable）'
-}
-
-@test "skill: step 6 reports an empty exit 1 of launch and adopt, not of wait" {
-  p="$(epic_step 6)"
-  printf '%s\n' "$p" | grep -qF '`adopt` の stdout が空の exit 1'
-  case "$p" in *'`--watch-done` か `--watch-stopped` を付けた `wait` が stdout に何も出さず'*) false ;; esac
-}
-
-@test "skill: the completion check confirms the state directory is cleared" {
-  section 'エピックの扱い' "$EPIC" | awk '/^### 完了条件/{f=1; next} /^### /{f=0} f' | grep -qF '`clear` で消えていることを確かめる'
 }
 
 # ---- launch: エピックと別のリポジトリの子（cross-repo-children） ----
@@ -8372,16 +7871,6 @@ keepalive_reply() {
   [ "$(printf '%s\n' "$output" | cut -f4,5)" = "$(printf '2026-10-26 15:01\t元の質問？')" ]
 }
 
-@test "keepalive definition: child reads the shared definition before stopping and handles reserved input before resuming" {
-  grep -qF 'references/child-cache-keepalive.json' "$EPIC_CHILD_STOP"
-  grep -qF '停止前に' "$EPIC_CHILD_STOP"
-  grep -qF 'references/epic-keepalive.md' "$EPIC_CHILD_STOP"
-  grep -qF '通常の主の返事や親の判断より先に' "$PLUGIN_DIR/skills/develop/references/epic-keepalive.md"
-  grep -qF '受信ターンではツールを呼ばない' "$PLUGIN_DIR/skills/develop/references/epic-keepalive.md"
-  grep -qF '調査・作業・停止コメントの投稿は行わず' "$PLUGIN_DIR/skills/develop/references/epic-keepalive.md"
-  grep -qF '#1374' "$PLUGIN_DIR/skills/develop/references/epic-keepalive.md"
-}
-
 # --- child-log ---
 # spec: dev-workflow-develop（epic-dispatch.sh child-log は子の会話ログの最後のやり取りを読み取り専用で出す）
 
@@ -8712,6 +8201,7 @@ stop_uuid: bb'
 # --- wait: 会話ログからの検知 ---
 # 今から <秒> 前の UTC の時刻
 ago() { jq -rn --argjson a "$1" '(now - $a) | floor | todate'; }
+
 # 子の発言・ターンの終わり・背景のタスクの行（<uuid> <時刻> ...）
 said() { chat_line assistant "$2" "${3:-どちらにしますか}" "{\"uuid\":\"$1\"}"; }
 turn_end() { printf '{"type":"system","subtype":"turn_duration","entrypoint":"cli","timestamp":"%s"}' "$1"; }
@@ -9190,45 +8680,6 @@ unanswered_ready() {
 
 # spec: dev-workflow-develop（エピックの親は主への報告の最後に、全部の子と親自身の状態表を付ける）
 
-@test "epic.md: the status table is specified with its columns, placement, channel rule and the conversation-log check" {
-  e="$(section '主への報告' "$PLUGIN_DIR/skills/develop/references/epic-loop.md")"
-  local table
-  table="$(printf '%s\n' "$e" | grep -F '**状態表**:')"
-  grep -qF '主に聞くことがあるか、子の状態が前回から変わった報告にだけ付ける' <<<"$table"
-  grep -qF 'issue 番号・内容・ステータス・確認内容・推奨・答え方' <<<"$e"
-  grep -qF '報告の区切りより下に置く' <<<"$table"
-  grep -qF '両方式の報告は `~/.claude/output-styles/readable.md` 節 3 に従い' <<<"$e"
-  grep -qF '区切りより上の依頼は最優先の 1 件' <<<"$table"
-  grep -qF '依頼が無ければ `アクション:` は書かない' <<<"$table"
-  ! grep -qF '区切りより上の本文の最後の行' <<<"$e" || return 1
-  grep -qF '前回の報告から片付いたもの' <<<"$e"
-  grep -qF '`scripts/epic-dispatch.sh child-log <子>...` で会話ログ末尾を読む' <<<"$e"
-  grep -qF '会話ログを優先する' <<<"$e"
-  grep -qF '`確かめられなかった`' <<<"$e"
-  grep -qF 'チャンネル以外の画面やタブは書かない' <<<"$e"
-  ! grep -qF 'MUST NOT 置き換え' <<<"$e" || return 1
-}
-
-@test "epic.md: not-yet-launched children are not passed to child-log, URLs below the table are limited, and child-log takes owner/repo#N" {
-  e="$EPIC"
-  grep -qF '（`launch` に渡した子。別リポジトリは `<owner>/<repo>#N`）' "$e"
-  grep -qF '`未起動（<理由>）`' "$e"
-  grep -qF '子の停止の記録の URL は、1 行目で聞く 1 件にだけ書き' "$e"
-  grep -qF '`dismiss`・`adopt`・`child-log` に渡す' "$e"
-  ! grep -qF '答えが要る子の issue（または停止の記録）の URL' "$e" || return 1
-}
-
-
-@test "epic.md: old-parent table and child-log exception is narrow and includes record failure (#1385)" {
-  local table p7 word
-  table="$(run_section | grep '^\*\*状態表\*\*')"
-  for word in 'reply-after-idle.md' '旧親' '記録失敗時の停止報告を含む' '状態表と `child-log` 確認を省き' '通常の報告や短時間の通知・返事の処理後はこの例外に含めない'; do
-    grep -qF "$word" <<<"$table" || return 1
-  done
-  p7="$(epic_step 7)"
-  grep -qF '復元→ログ確認→区切りより下の状態表の順' <<<"$p7"
-}
-
 # Existing-session keepalive must never use the launch/deliver fallback.
 orca_keepalive() { PATH="$STUB_BIN:/usr/bin:/bin" bash "$PLUGIN_DIR/scripts/epic-launch-orca.sh" "$@" 2>"$BATS_TEST_TMPDIR/stderr"; }
 keepalive_orca_setup() {
@@ -9240,7 +8691,6 @@ keepalive_orca_setup() {
 ? for shortcuts'
 }
 orca_screen() { jq -cn --arg s "$1" --arg d "${2-}" '{result:{terminal:{source:"screen",tail:($s|split("\n")),draft:$d}}}' > "$STUB_CFG/screen"; }
-
 
 # Captured with Orca 1.4.263, 2026-11-21:
 # orca terminal read --terminal <handle> --screen --json
@@ -10005,28 +9455,6 @@ user@host work %" ;;
   [ "$(calls '^orca terminal send ')" -eq 1 ]
 }
 
-@test "keepalive verification: parent procedure separates real send cache evidence and unobserved footers" {
-  run python3 - "$PLUGIN_DIR/skills/develop/references/epic-keepalive-watch.md" <<'PYCODE'
-from pathlib import Path
-import sys
-text = Path(sys.argv[1]).read_text()
-for term in ["skipped busy", "正しい非送信", "15万トークン未満", "前景が入力待ち",
-             "通常の声かけ条件", "候補が無ければ", "実機確認は未完了", "#1728", "#1732",
-             "fixture", "代替しない",
-             "10件", "すべてbypass", "非bypass", "未確認・未対応", "認識範囲を広げない",
-             "plugins/dev-workflow/changes/1752.md"]:
-    assert term in text, term
-record = (Path(sys.argv[1]).parents[3] / "changes/1752.md").read_text()
-for term in ["識別子", "会話量", "入力待ちの根拠", "send 結果", "予約文への返事",
-             "cache_read_input_tokens", "会話量の比較", "生ログ", "repo に置かず",
-             "LLM_LOG_DIR", "未設定なら確認",
-             "Orca 1.4.269", "2026-11-23", "10件", "非bypass候補0件", "truncated=false",
-             "orca terminal list --limit 100 --json", "orca terminal read --terminal <handle> --screen --json"]:
-    assert term in record, term
-PYCODE
-  [ "$status" -eq 0 ]
-}
-
 @test "keepalive launch: orca start and deliver relaunch disable prompt suggestions" {
   make_stub orca
   run orca_keepalive start /work/issue-11 'cld --model sonnet' prompt 11
@@ -10036,7 +9464,6 @@ PYCODE
   [ "$status" -eq 0 ]
   grep -qF -- '--prompt-suggestions false' "$STUB_CFG/tcmd_12"
 }
-
 
 # Controlled wall clock: cache age includes sleeping time, independent of SECONDS.
 keepalive_wait_setup() {
@@ -10775,8 +10202,10 @@ turn_on_poll() {
 put_issue() {
   jq -cn --arg u "$2" --arg b "${3-}" '{updated_at: $u, body: $b, author_association: "OWNER"}' > "$STUB_CFG/issue_$1"
 }
+
 # コメント 1 件の JSON（<id> <updated_at> <本文> [<author_association>]）
 cmt() { jq -cn --argjson id "$1" --arg u "$2" --arg b "$3" --arg a "${4-OWNER}" '{id: $id, updated_at: $u, body: $b, author_association: $a}'; }
+
 # gh の状態のポーリングの <回数> 回目に、issue <N> の応答とコメントを置き換えるフックを足す（<N> <回数> <updated_at> <本文> <コメントの JSON 配列>）
 change_on_poll() {
   local n="$1" c="$2"
@@ -10908,10 +10337,6 @@ rejudge_ready() {
   [ "$(cat "$STUB_CFG/ghcount_11")" -ge 4 ]
 }
 
-@test "skill: parent subagent route reads shared worker slots" {
-  subagent_para | grep -qF 'references/epic-worker-slots.md'
-}
-
 # --- dependency-wait stop and restart (#1717) ---
 
 @test "dependency wait docs: child registers, saves resumable progress and ends without a mark" {
@@ -10954,6 +10379,8 @@ rejudge_ready() {
     printf '%s\n' "$p" | grep -qF -- "$text" || { echo "missing loop instruction: $text"; return 1; }
   done
 }
+
+# --- dependency-wait stop and restart (#1717) ---
 
 @test "dependency wait: registered and saved child stays stopped through open dependency and relaunches from the same record" {
   make_stub orca
@@ -11108,7 +10535,7 @@ help_env() {
   printf '%s\n' "$output" | grep -qF 'タブ区切り'
   printf '%s\n' "$output" | grep -qF 'EPIC_DISPATCH_MAX_PARALLEL'
   printf '%s\n' "$output" | grep -qF 'EPIC_DISPATCH_CLAUDE_CMD'
-  printf '%s\n' "$output" | grep -qF 'EPIC_DISPATCH_MODEL'
+  printf '%s\n' "$output" | grep -F 'EPIC_DISPATCH_MODEL' | grep -qF 'opus'
 }
 
 @test "--help: every result word the script echoes to stdout is in the fixed list" {
@@ -11234,6 +10661,7 @@ hook_sleep() {
     '[ -e "$STUB_CFG/sleep_hook_$n" ] && bash "$STUB_CFG/sleep_hook_$n"; exit 0' > "$STUB_BIN/sleep"
   chmod +x "$STUB_BIN/sleep"
 }
+
 # 子 <N> の記録を、<n> 回目の sleep のあとに「止まり」の記録へ差し替える（<子> <回数> [<送り手>]）
 stop_at_sleep() {
   local n="$1" at="$2" sender="${3:-parent}" f
@@ -11467,8 +10895,6 @@ stop_at_sleep() {
   grep -q 'EPIC_DISPATCH_OWNER_AWAY_SEC' "$SCRIPT"
   grep -qF '`stopped <N>...`・`owner-away <N>...` を該当するものだけこの順に（1〜4 行）' "$SCRIPT"
   grep -qF 'unrecorded / owner-away の順の 1〜5 行' "$SCRIPT"
-  grep -q 'owner-away' "${PLUGIN_DIR}/skills/develop/references/epic-stop.md"
-  grep -q 'owner-away' "${PLUGIN_DIR}/skills/develop/references/epic.md"
 }
 
 @test "wait intervention: an owner input or invalid state during judgement discards a pass" {
@@ -12007,16 +11433,6 @@ assert_reply_auto() {
   done
 }
 
-@test "reply auto: docs distinguish automatic reply from manual notify-closed" {
-  f="$PLUGIN_DIR/skills/develop/references/reply-after-idle.md"
-  grep -F -- '--as parent' "$f" | grep -F -- '--as owner' | grep -F -- '--relaunch' | grep -qF '自動判定'
-  grep -F 'notify-closed' "$f" | grep -qF '本体が'
-  grep -F 'notify-closed' "$f" | grep -qF '`--relaunch` が効くのは止まっている子だけ'
-  grep -qF '完了の印の無い completed の子への `scripts/epic-dispatch.sh notify-closed`' "$f"
-  ! grep -qF '停止中の completed の子' "$f" || return 1
-  grep -F '明示' "$f" | grep -qF -- '--relaunch'
-}
-
 @test "reply auto: cleanup docs skip finish-only replies within existing safe conditions" {
   f="$PLUGIN_DIR/skills/develop/references/epic-loop.md"
   grep -F 'マージ済み・残作業なしなら' "$f" | grep -F '印・推定の `done`' | grep -qF '手順 3 で片付け'
@@ -12033,6 +11449,7 @@ assert_reply_auto() {
 BGW_SID=bbbbbbbb-2222-4222-8222-222222222222
 bgw_log() { printf '%s/bgw.jsonl' "$BATS_TEST_TMPDIR"; }
 bgw_stamp() { jq -rn --argjson t "$1" '$t | todate'; }
+
 # bgw_record [sender] [value] [dependency_wait] [started_at の何秒前] [項目=値...]（put_record に渡す）
 bgw_record() {
   local sender="${1:-parent}" value="${2:-作業報告}" dep="${3:-false}" age="${4-3600}" f
@@ -12048,6 +11465,7 @@ bgw_record() {
       background_wait:{id:"agent-A1", started_at:$started}}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 bgw_started() { jq -r .turn_state.background_wait.started_at "$(rec_of 1122 11)"; }
+
 # bgw_chat [最後のリクエストの何秒前] [TTL] [キャッシュ書き込みの何秒前]: 依頼 → ツール → 作業待ちの行と状態行
 bgw_chat() {
   python3 - "$(bgw_log)" "$KEEPALIVE_TEST_NOW" "${1-3000}" "${2-1h}" "${3-7200}" "$BGW_SID" "$(rec_of 1122 11)" <<'PYCODE'
@@ -12071,6 +11489,7 @@ with open(p, 'w') as f:
     for row in rows: f.write(json.dumps(row, ensure_ascii=False)+'\n')
 PYCODE
 }
+
 # bgw_append <user|assistant> <本文> [何秒前] [追加の JSON]
 bgw_append() {
   local extra="${4:-}"; [ -n "$extra" ] || extra='{}'
@@ -13673,6 +13092,7 @@ split_waiting() {
   grep -F '範囲外のファイルや修正指摘を拾う' <<<"$s" | grep -F '純粋な timeout・closed' | grep -qF '穴の封鎖は完了条件にしない'
   grep -qF '書式の違う仕分けも対象外' <<<"$s"
 }
+
 # #2121: 親が返事を送ったあと、子が新しい組（世代）で止まったら、受領済みの stopped-seen のままでも wait が止まりとして拾う。
 # 状態は直接書かず、子のセッション <sid> の入力フックに <prompt> を渡し、会話ログ <log> に uuid <uuid> の
 # `状態: 主の返事待ち` の発言を足して Stop フックを通す（wt は解決済みの子のワークツリー）

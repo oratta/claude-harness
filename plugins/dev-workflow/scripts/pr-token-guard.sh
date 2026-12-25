@@ -18,9 +18,10 @@
 #   - 入力ファイルの numbers に record が無ければ record を足して測る。repo が owner/name の形でなければ測れない扱い
 #   - exit 0 → exit 0。exit 1・repo を解決できない・上限のコメントを読めない・gh を起動できない・SendMessage の
 #     会話記録を読めない → 止めずに exit 0 で、
-#     測れなかった旨と理由を additionalContext に差し込む（本体は pr-token-budget.md の exit 1 の扱いで記録先にコメントする）
+#     測れなかった旨と理由を additionalContext に差し込み、同じ理由を systemMessage で主に見せる（本体は pr-token-budget.md の exit 1 の扱いで記録先にコメントする）
 # 入力ファイルは本体が pr-token-inputs.sh で書く。書く時機・守備範囲の正本は skills/develop/references/pr-token-budget.md。
-# python3 が無い・入力が読めないときは何もせず通す（fail-open）。
+# 入力を読めない・想定外の例外では、終了コード 1 と stderr の 1 行で知らせて通す（references/hook-failure.md）。
+# python3 が無いことは team-mode-warning.sh が知らせる。
 set -uo pipefail
 
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -32,19 +33,39 @@ import json, os, re, subprocess, sys
 
 here = sys.argv[1]
 
+def tell(what, cause):
+    if isinstance(cause, BaseException):
+        cause = f"{type(cause).__name__}: {cause}"
+    print(f"[dev-workflow pr-token-guard] 効いていない: {what}（{' '.join(str(cause).split())}）", file=sys.stderr)
+    sys.exit(1)
+
+def unexpected(kind, error, tb):
+    try:
+        tell("PR トークン上限の判定が途中で落ちた", error)
+    except SystemExit:
+        pass  # この受け口を通ると終了コードは 1 になる
+
+sys.excepthook = unexpected
+
 def out_context(msg):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}},
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext":
+                                             msg + "。pr-token-budget.md の exit 1 の扱いどおり記録先にコメントする"},
+                      "systemMessage": f"[dev-workflow pr-token-guard] 効いていない: PR トークン上限の判定（{msg}）"},
                      ensure_ascii=False))
     sys.exit(0)
 
 try:
     payload = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
+except Exception as e:
+    tell("PR トークン上限の判定。入力を読めない", e)
 if not isinstance(payload, dict):
-    sys.exit(0)
+    tell("PR トークン上限の判定。入力を読めない", "JSON のオブジェクトでない")
 tool = payload.get("tool_name")
-inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+if tool not in ("Agent", "SendMessage"):
+    sys.exit(0)
+inp = payload.get("tool_input", {})
+if not isinstance(inp, dict):
+    tell("PR トークン上限の判定。tool_input を読めない", f"{type(inp).__name__} が入っている")
 cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload.get("cwd") else os.getcwd()
 
 def agent_description(name, transcript):
@@ -73,17 +94,14 @@ def agent_description(name, transcript):
 
 if tool == "Agent":
     desc = inp.get("description") if isinstance(inp.get("description"), str) else ""
-elif tool == "SendMessage":
+else:
     to = inp.get("to") if isinstance(inp.get("to"), str) else ""
     tp = payload.get("transcript_path") if isinstance(payload.get("transcript_path"), str) else ""
     if not to:
         sys.exit(0)
     desc = agent_description(to, tp) if tp else None
     if desc is None:
-        out_context(f"PR トークンを測れなかった（SendMessage の宛先 {to}）: 会話記録 {tp} を読めない。"
-                    "pr-token-budget.md の exit 1 の扱いどおり記録先にコメントする")
-else:
-    sys.exit(0)
+        out_context(f"PR トークンを測れなかった（SendMessage の宛先 {to}）: 会話記録 {tp} を読めない")
 
 nums = []
 for m in re.finditer(r"#(\d+)(?!\d)", desc):
@@ -107,8 +125,7 @@ try:
 except Exception:
     common = ""
 if not common:
-    out_context(f"PR トークンを測れなかった（{desc}）: 作業ディレクトリ {cwd} が git リポジトリでない。"
-                "pr-token-budget.md の exit 1 の扱いどおり記録先にコメントする")
+    out_context(f"PR トークンを測れなかった（{desc}）: 作業ディレクトリ {cwd} が git リポジトリでない")
 
 inputs = None
 d = os.path.join(common, "dev-workflow", "pr-token-inputs")
@@ -125,8 +142,7 @@ for n in nums:
         break
 
 def fail(reason):
-    out_context(f"PR トークンを測れなかった（{desc}）: {reason}。"
-                "pr-token-budget.md の exit 1 の扱いどおり記録先にコメントする")
+    out_context(f"PR トークンを測れなかった（{desc}）: {reason}")
 
 if inputs is None:
     # 2 段目: ファイル名と record が一致し、numbers に description の番号がある入力ファイルを探す（PR 番号から記録先を引く）
@@ -228,6 +244,10 @@ if r.returncode != 0:
     fail("pr-token-measure.sh が exit " + str(r.returncode) + (": " + err[-1] if err else ""))
 sys.exit(0)
 PY
+if [ -z "$PY_SRC" ]; then
+  echo "[dev-workflow pr-token-guard] 効いていない: PR トークン上限の判定（判定の本体を読めない）" >&2
+  exit 1
+fi
 
 python3 -I -c "$PY_SRC" "$here"
 exit $?

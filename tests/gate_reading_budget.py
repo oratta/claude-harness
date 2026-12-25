@@ -397,7 +397,7 @@ def fixtures(root):
         assert (fixture / PLUGIN / delegation).is_file()
         # Fixed before predates the shared file: its delegation conditions lived in pass.md.
         import gate_reading_report as report
-        aliases = json.loads((root / 'tests/fixtures/gate-contracts/prose.json').read_text())['aliases']
+        aliases = report.ALIASES
         assert report.original_path(delegation, aliases) == GATE + 'stages/pass.md'
         for key in affected:
             before = {report.original_path(p, aliases) for p in plan[key]}

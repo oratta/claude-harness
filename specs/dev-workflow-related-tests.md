@@ -12,12 +12,12 @@
 - どのテストにも名前が出ないファイルが 1 つでもあれば、全件（`_longruns/` を除く）を出し、理由を stderr に書く。テスト: plugins/dev-workflow/tests/related-tests.bats「a file named by no bats falls back to all bats and says why on stderr」 テスト: plugins/dev-workflow/tests/related-tests.bats「one unresolved file makes it all even with a changed bats in the list」 テスト: plugins/dev-workflow/tests/related-tests.bats「all bats exclude _longruns」
 - 共通の補助と CI の設定は、名前で引けても全件に倒す。パターンは実在するものだけにする。テスト: plugins/dev-workflow/tests/related-tests.bats「a common file falls back to all even when a bats names it」 テスト: plugins/dev-workflow/tests/related-tests.bats「a CI config falls back to all even when a bats names it」 テスト: plugins/dev-workflow/tests/related-tests.bats「every common-path pattern matches a tracked file in this repository」
 - 一覧が空か変更記録だけなら、何も出さず 0 で終わる。変更記録は他のファイルの選び方を妨げない。テスト: plugins/dev-workflow/tests/related-tests.bats「an empty list prints nothing and exits 0」 テスト: plugins/dev-workflow/tests/related-tests.bats「only a change record prints nothing and exits 0」 テスト: plugins/dev-workflow/tests/related-tests.bats「a change record does not cancel the selection of other files」
-- 作業役の手順は、選んだ一覧だけを `scripts/test.sh` に渡し、出力が空なら `scripts/test.sh` を呼ばない。テスト: plugins/dev-workflow/tests/related-tests.bats「implement.md tells the worker to use related-tests.sh and not to call test.sh on empty output」
 
 ## 守らないもの
 
 - 補助を経由して間接に読むテスト、bats の外の python のテスト（CI が拾う）
 - 部分一致で余分に選ばれるテスト
+- 作業役の手順書が、選んだ一覧だけを `scripts/test.sh` に渡し、出力が空なら呼ばないと書いていること（テストを持たず、PR のレビューが見る）
 
 ## 入口
 

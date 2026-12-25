@@ -193,13 +193,20 @@ body_less_copy() {
   printf '%s' "$dst"
 }
 
-@test "#869: model-switch-recache-notice and owner-message-number-check stay silent with exit 0 when their body is empty or unreadable" {
+@test "#869: model-switch-recache-notice tells an empty or unreadable body and owner-message-number-check stays silent" {
   local h mode copy rc
   for h in model-switch-recache-notice owner-message-number-check; do
     for mode in empty unreadable; do
       copy="$(body_less_copy "$h" "$mode")"
       rc=0
       payload_for "$h" | /bin/bash "$copy" >|"${WORK}/stdout" 2>|"${WORK}/stderr" || rc=$?
+      if [ "$h" = model-switch-recache-notice ]; then
+        # exit 2 は切替を止めるので、1 で知らせる（#1641）
+        [ "$rc" -eq 1 ] && [ ! -s "${WORK}/stdout" ] && [ "$(wc -l <"${WORK}/stderr" | tr -d ' ')" = 1 ] \
+          && grep -q "^\[dev-workflow $h\] 効いていない: " "${WORK}/stderr" \
+          || { echo "$h $mode: exit=$rc"; cat "${WORK}/stdout" "${WORK}/stderr"; return 1; }
+        continue
+      fi
       [ "$rc" -eq 0 ] || { echo "$h $mode: exit=$rc"; return 1; }
       [ ! -s "${WORK}/stdout" ] || { echo "$h $mode: stdout=$(cat "${WORK}/stdout")"; return 1; }
       [ ! -s "${WORK}/stderr" ] || { echo "$h $mode: stderr=$(cat "${WORK}/stderr")"; return 1; }
