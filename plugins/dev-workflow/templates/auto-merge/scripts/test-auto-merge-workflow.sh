@@ -788,7 +788,6 @@ else
   refused_blocks() { records_block "$1" "$2,$R7" "主の最後の回答が許容でない: ${C_URL}1 "; }
   allow_passes() { records_pass "$1" "$2,$R7"; }
   NEED='主のリスク許容が必要。'
-  NORISK='リスクなし — 中身'
   ALLOW='主の回答: 許容 — https://example.test/reply'
   REFUSE='主の回答: 許容しない — https://example.test/no'
   AUTH='真正性確認: 済 — 確認者 G / 2026-01-01'
