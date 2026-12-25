@@ -35,11 +35,11 @@
 #
 # テスト名は ASCII のみ（bats はマルチバイトのテスト名を扱えない。既存スイートと同じ制約）。
 
-# 起動時の hook が入れる本文の、残量モード 12 通りぶんのバイト数の合計。本文を変えたら、
+# 起動時の hook が入れる本文の、14 通り（session_start_bodies）のバイト数の合計。本文を変えたら、
 # 落ちたテストが出す値に書き換える。
-SESSION_START_PIN=43920
+SESSION_START_PIN=51365
 
-# hook の実行は 12 回かかるので、このファイルで 1 回だけ実行して使い回す。
+# hook の実行は 14 回かかるので、このファイルで 1 回だけ実行して使い回す。
 setup_file() {
   session_start_bodies "$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)/plugins/dev-workflow" \
     "$BATS_FILE_TMPDIR/session-start"
@@ -299,30 +299,48 @@ list_all_description_files() {
 }
 
 # ── 起動時の hook が入れる文 ─────────────────────────────────
-# session_start_bodies <plugin のルート> <出力先> — session-tripwires.sh を残量モード 4 × 共有枠
-# モード 3 の 12 通りで実行し、additionalContext の本文を 1 通り 1 ファイルで書く。
-# 手元の使用量・メモリ・環境変数で長さが変わらないよう、環境を空にし、テンプレートだけを
-# 置いたルートを渡す（usage-probe とメモリ索引の検知は、ルートに無いので動かない）。
+# session_start_bodies <plugin のルート> <出力先> — session-tripwires.sh を下の 14 通りで実行し、
+# additionalContext の本文を 1 通り 1 ファイルで書く。
+#   - 使用量データあり・モード明示: 残量モード 4 × 共有枠モード 3 の 12 通り
+#   - モードの自動導出: 使用量データあり・なしの 2 通り（データの有無で出る行が違う）
+# 手元の使用量・メモリ・環境変数で長さが変わらないよう、環境を空にし、使用量は固定のデータ、
+# ルートはテンプレートだけを置いたものを渡す（usage-probe とメモリ索引の検知は、ルートに
+# 無いので動かない）。
 session_start_bodies() {
-  local src="$1" out="$2" root="$2/root" fable shared
-  mkdir -p "$root/templates" "$out/home" "$out/bodies"
-  cp "$src/templates/escalation-tripwires.md" "$root/templates/"
+  local src="$1" out="$2" fable shared now=1700000000
+  mkdir -p "$out/root/templates" "$out/home" "$out/bodies"
+  cp "$src/templates/escalation-tripwires.md" "$out/root/templates/"
+  cat > "$out/usage.json" <<JSON
+{ "schema": 2, "active": "default", "fetched_at": $now, "accounts": { "default": {
+    "label": "default", "securestorage": null, "fetched_at": $now,
+    "weekly_all_pct": 55, "weekly_resets_at": "iso", "weekly_resets_epoch": $((now + 172800)),
+    "fable_weekly_pct": 30, "fable_active": true } } }
+JSON
   for fable in abundant conserve reserve exhausted; do
     for shared in ok throttled depleted; do
-      env -i PATH="$PATH" HOME="$out/home" CLAUDE_PLUGIN_ROOT="$root" \
-        USAGE_SNAPSHOT="$out/none" USAGE_PROBE_NOW=1700000000 \
-        FABLE_BUDGET_MODE="$fable" SHARED_BUDGET_MODE="$shared" \
-        bash "$src/scripts/session-tripwires.sh" > "$out/hook.json" || return 1
-      python3 -c 'import json, sys
-body = json.load(open(sys.argv[1], encoding="utf-8"))["hookSpecificOutput"]["additionalContext"]
-sys.stdout.buffer.write(body.encode("utf-8"))' "$out/hook.json" > "$out/bodies/$fable-$shared.md" || return 1
+      session_start_body "$src" "$out" "$fable-$shared" usage.json \
+        FABLE_BUDGET_MODE="$fable" SHARED_BUDGET_MODE="$shared" || return 1
     done
   done
+  session_start_body "$src" "$out" auto-usage usage.json || return 1
+  session_start_body "$src" "$out" auto-no-usage none || return 1
+}
+
+# session_start_body <plugin のルート> <出力先> <名前> <使用量データ> [<環境変数>...] — 1 通り分。
+session_start_body() {
+  local src="$1" out="$2" name="$3" usage="$4"
+  shift 4
+  env -i PATH="$PATH" HOME="$out/home" PYTHONDONTWRITEBYTECODE=1 CLAUDE_PLUGIN_ROOT="$out/root" \
+    USAGE_SNAPSHOT="$out/$usage" USAGE_PROBE_NOW=1700000000 "$@" \
+    bash "$src/scripts/session-tripwires.sh" > "$out/hook.json" || return 1
+  python3 -c 'import json, sys
+body = json.load(open(sys.argv[1], encoding="utf-8"))["hookSpecificOutput"]["additionalContext"]
+sys.stdout.buffer.write(body.encode("utf-8"))' "$out/hook.json" > "$out/bodies/$name.md"
 }
 
 list_session_start_bodies() { list_dir_files "$1/bodies" '*.md'; }
 
-# 予算の合計に入れる値: 12 通りのうち一番長い本文のバイト数。
+# 予算の合計に入れる値: 14 通りのうち一番長い本文のバイト数。
 session_start_longest() {
   local f n max=0
   while IFS= read -r -d '' f; do
@@ -332,7 +350,7 @@ session_start_longest() {
   printf '%s\n' "$max"
 }
 
-# 1 バイト単位で固定する値: 12 通りの合計。どのモードの文が増えても変わる。
+# 1 バイト単位で固定する値: 14 通りの合計。どの行が増えても変わる。
 session_start_sum() { list_session_start_bodies "$1" | sum_files_z; }
 
 # ── 内訳と合計 ──────────────────────────────────────────────
@@ -921,29 +939,43 @@ EOF
   sum=$(session_start_sum "$SESSION_START_DIR")
   if [ "$sum" -ne "$SESSION_START_PIN" ]; then
     echo "起動時の hook（session-tripwires.sh）が全セッションに入れる文の量が変わった:" >&2
-    echo "  12 通りの合計 ${sum} バイト / 固定値 ${SESSION_START_PIN} バイト" >&2
+    echo "  14 通りの合計 ${sum} バイト / 固定値 ${SESSION_START_PIN} バイト" >&2
     echo "  増やす必要がなければ文を削る。要るなら tests/injection-budget.bats の SESSION_START_PIN を ${sum} にし、理由を PR 本文に書く" >&2
     false
   fi
 }
 
-@test "one more byte in the hook text changes the counts, in the template or in any mode" {
-  local src="$TMPD/plugin" from="$REPO_ROOT/plugins/dev-workflow" sum longest
+@test "one more byte in the hook text changes the counts, in the template or in any line" {
+  local src="$TMPD/plugin" from="$REPO_ROOT/plugins/dev-workflow" sum longest at n=0
   sum=$(session_start_sum "$SESSION_START_DIR")
   longest=$(session_start_longest "$SESSION_START_DIR")
   mkdir -p "$src/templates"
   cp -R "$from/scripts" "$src/scripts"
-  # テンプレートの 1 バイトは 12 通りの全部に載る
+  # テンプレートの 1 バイトは、一番長い本文（予算の合計）にも載る
   { cat "$from/templates/escalation-tripwires.md"; printf 'x'; } > "$src/templates/escalation-tripwires.md"
   session_start_bodies "$src" "$TMPD/template"
   [ "$(session_start_longest "$TMPD/template")" -gt "$longest" ]
   [ "$(session_start_sum "$TMPD/template")" -gt "$sum" ]
-  # 一番長くはないモードの文だけが増えても、合計の側で分かる（abundant の 3 通りで 1 バイトずつ）
+  # 一部の場合にだけ出る行（短いモードの文・使用量データがあるときだけの行・無いときだけの行）
   cp "$from/templates/escalation-tripwires.md" "$src/templates/"
-  sed 's/"abundant": "/&x/' "$from/scripts/session-tripwires.sh" > "$src/scripts/session-tripwires.sh"
-  session_start_bodies "$src" "$TMPD/mode"
-  [ "$(session_start_longest "$TMPD/mode")" -eq "$longest" ]
-  [ "$(session_start_sum "$TMPD/mode")" -eq $((sum + 3)) ]
+  for at in '"abundant": "' 'f"- Fable 週次: 使用 ' 'f"- 全モデル週次: ' '"- Fable 週次: usage データなし'; do
+    n=$((n + 1))
+    sed "s/$at/&x/" "$from/scripts/session-tripwires.sh" > "$src/scripts/session-tripwires.sh"
+    session_start_bodies "$src" "$TMPD/line$n"
+    [ "$(session_start_sum "$TMPD/line$n")" -gt "$sum" ]
+  done
+}
+
+@test "a depth-of-thinking phrase in a usage line of the hook text is detected" {
+  local src="$TMPD/plugin" from="$REPO_ROOT/plugins/dev-workflow"
+  mkdir -p "$src/templates"
+  cp -R "$from/scripts" "$src/scripts"
+  cp "$from/templates/escalation-tripwires.md" "$src/templates/"
+  sed 's/f"- 全モデル週次: /&Think deeply. /' "$from/scripts/session-tripwires.sh" > "$src/scripts/session-tripwires.sh"
+  session_start_bodies "$src" "$TMPD/phrase"
+  run check_thinking_phrases_z < <(list_session_start_bodies "$TMPD/phrase")
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Think deeply."* ]] || return 1
 }
 
 # ══ 3. 失敗時の出力 ═════════════════════════════════════════
