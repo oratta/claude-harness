@@ -14,6 +14,7 @@
 - 持ち主が生きているあいだは、セッション終了の後始末は何も止めず、記録も消さない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「ledger session-end: owner alive -> nothing stopped and the ledger is kept」
 - 記録した PID でも、開始時刻が違えば止めない（PID の使い回し）。テスト: plugins/worktree/tests/session-proc-cleanup.bats「real ledger: a recorded pid whose start time differs is not stopped」
 - 記録する開始時刻は、子孫を特定した一覧の時点のもの。あとから読み直した値を記録しない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「record: the start time is the one in the listing that identified the descendant, not a later read」
+- 目印の側で子孫として選ばれた PID に有効な記録があれば、止める順を変えずに記録の照合で止める（シェルが信号より先に終わっても残さない）。テスト: plugins/worktree/tests/session-proc-cleanup.bats「real ledger: a recorded tail also selected as desc is stopped even if its shell exits before the signal」
 
 ## 守らないもの
 

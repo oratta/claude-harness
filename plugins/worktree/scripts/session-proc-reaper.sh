@@ -537,23 +537,27 @@ srp_run_session_end() { # <mark>
   return 0
 }
 
-# 目印による対象 $1 に、記録 $2 から加えるものを足す（目印の側に既にある PID は足さない）。
-# 記録のものを先に置く（記録したものはシェルの子孫で、目印を持つプロセスの親ではない）。
+# 目印による対象 $1 に、記録 $2 から選んだものを合わせる。
+# - 目印の側に無い PID は先に置く（記録したものはシェルの子孫で、目印を持つプロセスの親ではない）
+# - 目印の側に desc である PID は、その位置のまま記録の行に置き換える。desc は送る直前に親 PID で
+#   照合するので、シェルが先に終わると外れて残り、記録も消えて次の掃除で拾えない
+# - 目印を持つ PID（mark）は親 PID に頼らず照合できるのでそのまま
 srp_merge_ledger_targets() { # <targets> <ledger_file> <exclude_pids>
-  local base=$1 led pid rest out=""
+  local base=$1 led
   led=$(srp_select_ledger_targets "$2" "$3")
-  while IFS=' ' read -r pid rest; do
-    [ -n "$pid" ] || continue
-    case "
-$base
-" in *"
-$pid "*) continue ;; esac
-    out="$out$pid $rest
-"
-  done <<EOF
-$led
-EOF
-  printf '%s%s' "$out" "$base" | sed '/^$/d'
+  printf '%s\n--\n%s\n' "$led" "$base" | awk '
+    $0 == "--" && !b { b = 1; next }
+    $0 == "" { next }
+    !b { led[$1] = $0; lo[n++] = $1; next }
+    { base[m++] = $0; seen[$1] = 1 }
+    END {
+      for (i = 0; i < n; i++) if (!(lo[i] in seen)) print led[lo[i]]
+      for (i = 0; i < m; i++) {
+        split(base[i], f, " ")
+        print ((f[2] == "desc" && (f[1] in led)) ? led[f[1]] : base[i])
+      }
+    }
+  '
 }
 
 srp_run_sweep() {
