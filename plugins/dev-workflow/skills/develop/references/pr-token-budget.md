@@ -11,7 +11,7 @@
 - **同じサブエージェントを [op:role-resume](../../../references/develop-operations.md#op-role-resume) で別の工程・試行へ再開しうる W**（既定の W）は、description の印に `アカウント=`（と該当すれば `引継ぎ=`）だけを書き、`工程=` と `試行=` を書かない。読み取り側は 1 体の description の印を 1 つだけ読むので、書くと再開後の消費が起動時の工程・試行へ誤帰属する。再開のたびに、再開の指示文の先頭にその再開が担う工程・試行の印を 1 行置く。工程と試行を description に書くのは、1 つの工程・試行にしか使わない 1 体（G・V・決める役・G が要求したレビュアー・R1 の周ごとの spawn、再開しない手渡しの担当）だけ
 - G 自身の工程は、本体が起こした段（G の名前 `G-<PR>-<prepare|triage|pass|hold>-<n>` の段）から `gate-<段>` と決める。Gate Result の `段:` は使わない（日本語名か `一括（従来経路）` を返すため）。G が要求した Codex・Claude のレビュアーは `impl-review`。G の名前の `<n>` は起動回数で試行ではない（`工程中断:` の手渡しでも増える）。G の試行は、その段をやり直した回数（差戻しのあとの同じ段は 1 増える）。手渡しで起こし直したときは試行を変えず `引継ぎ=` を増やす
 
-**紐付けの規約**: その記録先のためにサブエージェントを spawn するときは、役割を問わない（W / R1 / G / G のレビュアー / 決める役はその例）で [op:role-start](../../../references/develop-operations.md#op-role-start)の `description` に記録先番号を `#N` の形で入れる（例: `W: impl for #288`。PR 番号も分かっていれば `G: gate for PR #400 (#288)` のように併記してよい）。番号の無い description のサブエージェントは計測から漏れる。印は同じ文字列の中に入れる（例: `W: impl for #288 [消費記録 アカウント=claude:a]`。再開される W の書き方は上の「消費の記録の印」）。
+**紐付けの規約**: その記録先のためにサブエージェントを spawn するときは、役割を問わない（W / R1 / G / G のレビュアー / 決める役はその例）で [op:role-start](../../../references/develop-operations.md#op-role-start)の `description` に記録先番号を `#N` の形で入れる（例: `W: impl for #288`。PR 番号も分かっていれば `G: gate for PR #400 (#288)` のように併記してよい）。番号の無い description のサブエージェントは計測から漏れる。作業ディレクトリのリポジトリが記録先のリポジトリと違うとき（別のリポジトリの住人から起こすなど）は、`<owner>/<repo>#N` か issue / PR の URL で書く（例: `W: impl for oratta/claude-harness#288`）。番号だけだと、hook は作業ディレクトリのリポジトリの番号として読む。印は同じ文字列の中に入れる（例: `W: impl for #288 [消費記録 アカウント=claude:a]`。再開される W の書き方は上の「消費の記録の印」）。
 
 **Codex の消費の記録**: その記録先のために Codex を呼んだら、そのたびに記録先へ 1 行目が `Codex 消費: <thread_id> <tokens>` のコメントを投稿する。executor が `codex` の役割へ委譲したときは codex-worker の結果 JSON の `thread_id` と `usage.total.totalTokens` を書く（`usage` が null か `usage.total.totalTokens` が読めないときは `<tokens>` を `-` と書く）。G が full レビューで Bash から Codex を呼んだときは、G が return に書いた Codex thread の thread_id を使い、`<tokens>` を `-` と書く。結果 JSON を受け取れなかった委譲と、G が thread_id を取れなかった呼び出しは記録できず、上限の外になる。コメントの 2 行目以降に印を書く（1 行目の形は変えない。executor が `codex` の W は、その委譲の工程・試行と `codex:<登録名>`。G の full レビュー分は工程 `impl-review`）。executor が `codex` の委譲は、結果 JSON の `started_at` を `開始=`、`ended_at` を `終了=` に写す（例: `開始=2026-10-19T23:50:00Z 終了=2026-10-20T00:10:00Z`）。キーが無いか `null` なら、そのキーを印から省き、推測で埋めない。G の full レビュー分は時刻が取れないので `開始=` `終了=` を書かない。
 
@@ -29,7 +29,9 @@ scripts/pr-token-inputs.sh --repo <owner>/<repo> --record <記録先番号> [--n
   [--codex-home <account 対応表の各 CODEX_HOME>]... [--session-records <外部 JSONL>]
 ```
 
-hook は入力ファイルを 2 段で探す。まず description の番号 N ごとに `<N>.json` を見て中の `record` が N と一致するものを、無ければ同じディレクトリの `<数字>.json` のうちファイル名と `record` が一致し `numbers` に description のどれかの番号があるものを集め、記録先がちょうど 1 つならそれを使う（2 つ以上なら測れない扱い）。使う入力ファイルがあれば、その `numbers` の全部を集計に、`record` の最新の `PR トークン上限:`（投稿者が OWNER・MEMBER・COLLABORATOR のもの。番号から読むときも同じ）を `--cap` に（無ければ `--cap` を省き、下の解決順に任せる）、`repo`・`codex_homes`・`session_records` をそのまま使う（`repo` が `gh repo view` の値と違えば測れない扱い）。無ければ repo を `gh repo view` で解決し（できなければ測れない扱い）、description の全番号を集計に、上限は `(#N)` の番号、番号が 1 つならその番号、括弧なしで 2 つ以上なら上限のコメントのある番号の最新値の最小から読み、`codex_homes` は既定だけで session-records は渡さない。例: `G: gate for PR #400 (#288)` は #400 と #288 を合計し、上限は #288 から読む。
+description が `<owner>/<repo>#N` か GitHub の issue / PR の URL でリポジトリを名指ししていれば、hook は作業ディレクトリによらずそのリポジトリを測り（git の外でもよい）、`repo` が同じ入力ファイルだけを使う。2 つ以上のリポジトリの名指しは測れない扱いにする。
+
+hook は入力ファイルを 2 段で探す。まず description の番号 N ごとに `<N>.json` を見て中の `record` が N と一致するものを、無ければ同じディレクトリの `<数字>.json` のうちファイル名と `record` が一致し `numbers` に description のどれかの番号があるものを集め、記録先がちょうど 1 つならそれを使う（2 つ以上なら測れない扱い）。使う入力ファイルがあれば、その `numbers` の全部を集計に、`record` の最新の `PR トークン上限:`（投稿者が OWNER・MEMBER・COLLABORATOR のもの。番号から読むときも同じ）を `--cap` に（無ければ `--cap` を省き、下の解決順に任せる）、`repo`・`codex_homes`・`session_records` をそのまま使う（名指しが無く、`repo` が `gh repo view` の値と違えば測れない扱い）。無ければ repo は名指しのリポジトリ、名指しも無ければ `gh repo view` で解決し（できなければ測れない扱い）、description の全番号を集計に、上限は `(#N)` の番号、番号が 1 つならその番号、括弧なしで 2 つ以上なら上限のコメントのある番号の最新値の最小から読み、`codex_homes` は既定だけで session-records は渡さない。例: `G: gate for PR #400 (#288)` は #400 と #288 を合計し、上限は #288 から読む。
 
 **hook の守備範囲**: 守らないものは、入力ファイルを書く前・書き忘れたあとの、既定以外の CODEX_HOME の Codex 消費と外部 session-records の消費（その間は上限を超えても通しうる）と、description に番号を書かずに起こしたサブエージェントと、サブエージェントが入力ファイルを意図して書き換えること（協力的なエージェントの書き間違いは拾う）。未知の入力をすべて塞ぐことを完了条件にしない。
 
@@ -65,8 +67,10 @@ PR トークン上限: <基準＋幅>
 区切り: <PR の区切りのコメントの URL>
 ```
 
-**exit 1（計測できない。引数エラー・python3 が無い・リポジトリ外・Codex 消費コメントを取得できなかった）**: 止まらずに進み、計測できなかったことと理由を記録先にコメントする。コメントは同じ記録先・同じ理由について 1 サイクルに 1 回までにする（interactive では本体の 1 セッション、unmanned では loop-dev-agent の 1 サイクル）。
+**exit 1（計測できない。引数エラー・python3 が無い・リポジトリ外・Codex 消費コメントを取得できなかった・`unattributed` がある）**: 止まらずに進み、計測できなかったことと理由を記録先にコメントする。コメントは同じ記録先・同じ理由について 1 サイクルに 1 回までにする（interactive では本体の 1 セッション、unmanned では loop-dev-agent の 1 サイクル）。
 
 独立 Claude 役と Codex 本体は[専用手順](../../../references/claude-role-launch.md)で外部登録・計測し、毎回同じ `--session-records` を渡す。
+
+別のリポジトリで動いた役は、description か起動の指示が記録先を名指ししていれば合計に入る。起動の指示に記録先のリポジトリの名前だけが出てきて、記録先の役かを決められない役は、合計に入れずに出力の `unattributed` に数え、上限の内側なら exit 1 になる（合計が実際より少ないまま「上限内」と出さないため）。
 
 計測に入らないもの: 明示登録を使わない従来経路での本体自身の消費、Workflow 経由のサブエージェント。出力の `unresolved`（作業ディレクトリが消えたサブエージェント）と `codex_unresolved`（rollout が見つからない thread）は合計に入らないので、0 でなければ問いに件数を添える。

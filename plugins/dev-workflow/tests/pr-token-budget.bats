@@ -1013,3 +1013,118 @@ PY
   run bash "$PLUGIN_DIR/scripts/pr-token-inputs.sh" --record 288
   [ "$status" -eq 1 ]
 }
+
+# --- 対象リポジトリの外から起こした役（#2211） ---
+# 対象は o/r。FAR は別のリポジトリ（remote は x/y）で、中央の住人の作業場所に当たる
+
+far_setup() {
+  guard_setup "${1-}"
+  FAR="$WORK/far"
+  git init -q "$FAR"
+  git -C "$FAR" remote add origin git@github.com:x/y.git
+  git -C "$REPO" remote add origin https://github.com/O/r.git
+}
+
+# $1=id $2=description $3=作業ディレクトリ $4=起動の指示 $5=トークン
+far_agent() {
+  arec "far-$1" "m-$1" "u-$1" "$5" 0 0 0 | make_agent "$1" "{\"description\":\"$2\"}" "$3"
+  python3 - "${PROJECTS}/proj/sess1/subagents/agent-$1.jsonl" "$4" <<'PY'
+import json, sys
+rows = open(sys.argv[1]).read().splitlines()
+first = json.loads(rows[0]); first["message"]["content"] = sys.argv[2]
+open(sys.argv[1], "w").write("\n".join([json.dumps(first)] + rows[1:]) + "\n")
+PY
+}
+
+# $1=作業ディレクトリ $2=description
+far_guard() {
+  python3 -c 'import json,sys; print(json.dumps({"tool_name":"Agent","tool_input":{"description":sys.argv[2],"prompt":"x"},"cwd":sys.argv[1]}))' "$1" "$2" > "$WORK/payload.json"
+  run --separate-stderr bash "$G/scripts/pr-token-guard.sh" < "$WORK/payload.json"
+}
+
+@test "pr-token guard: a description naming the target repo is measured there from another repository or outside git" {
+  far_setup 400
+  far_agent named 'W: impl for o/r#288' "$FAR" hi 400
+  mkdir "$WORK/nogit"
+  for desc in 'W: impl for o/r#288' 'W: https://github.com/o/r/issues/288#issuecomment-1' 'G: gate for PR #400 (o/r#288)' 'G: PR #400 (https://github.com/o/r/pull/288)'; do
+    for dir in "$FAR" "$WORK/nogit"; do
+      far_guard "$dir" "$desc"
+      # REPO の legacy 100 + FAR の 400 + Codex 50 = 550 > 400
+      [ "$status" -eq 2 ] || { echo "desc=$desc dir=$dir status=$status $output $stderr"; return 1; }
+      grep -qF '"total_tokens": 550' <<<"$stderr"
+    done
+  done
+  grep -q 'repos/o/r/issues/288/comments' "$WORK/gh.log"
+  ! grep -q '^repo view' "$WORK/gh.log" || return 1
+  ! grep -q 'issues/400/comments' "$WORK/gh.log" || return 1
+  echo 600 > "$WORK/cap"
+  far_guard "$FAR" 'W: impl for o/r#288'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pr-token guard: with a named repo, only an input file of that repo is used" {
+  far_setup 300
+  # x/y の 288 の入力ファイルは使わない（使えば session-records の 266 が足されて止まる）
+  ( cd "$FAR" && bash "$G/scripts/pr-token-inputs.sh" --repo x/y --record 288 --session-records "$SESSIONS" ) >/dev/null
+  far_guard "$FAR" 'W: impl for o/r#288'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  # o/r の入力ファイルは、作業ディレクトリが x/y でも使う
+  ( cd "$FAR" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  far_guard "$FAR" 'W: impl for o/r#288'
+  [ "$status" -eq 2 ]
+  grep -qF '"total_tokens": 416' <<<"$stderr"
+}
+
+@test "pr-token guard: a description naming two repositories passes and adds the reason to the context" {
+  far_setup 100
+  far_guard "$FAR" 'W: o/r#288 and x/y#5'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  [ ! -e "$WORK/gh.log" ]
+}
+
+@test "pr-token guard: a missing part in the measurement passes and adds the reason to the context" {
+  far_setup 900
+  far_agent vague 'W: impl for #288' "$FAR" 'see o/r#7' 30
+  far_guard "$FAR" 'W: impl for o/r#288'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'unattributed' <<<"$output"
+}
+
+@test "repo: with --repo, agents started from another repository are counted when the target is named" {
+  far_setup
+  far_agent d1 'W: impl for o/r#288' "$FAR" hi 1000
+  far_agent d2 'W: impl for #288' "$FAR" 'record: https://github.com/o/r/issues/288' 2000
+  far_agent d3 'W: impl for #288' "$FAR" 'my own work' 40000
+  far_agent d4 'W: impl for x/y#288' "$REPO" hi 50000
+  for dir in "$REPO" "$FAR" "$WORK"; do
+    cd "$dir"
+    run --separate-stderr "$SCRIPT" 288 --repo o/r --projects "$PROJECTS"
+    # 対象の作業ツリーの legacy 100 + 1000 + 2000
+    [ "$status" -eq 0 ] || { echo "dir=$dir $output $stderr"; return 1; }
+    [ "$(j 'd["claude_tokens"]')" = 3100 ]
+    [ "$(j 'd["unattributed"]')" = 0 ]
+  done
+}
+
+@test "repo: an agent that may belong to the target is reported as unattributed with exit 1, and over the cap stays exit 2" {
+  far_setup
+  far_agent v1 'W: impl for #288' "$FAR" 'record: o/r#2880' 1000
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --repo o/r --projects "$PROJECTS"
+  [ "$status" -eq 1 ]
+  [ "$(j 'd["claude_tokens"]')" = 100 ]
+  [ "$(j 'd["unattributed"]')" = 1 ]
+  grep -qF 'unattributed' <<<"$stderr"
+  run --separate-stderr "$SCRIPT" 288 --repo o/r --cap 50 --projects "$PROJECTS"
+  [ "$status" -eq 2 ]
+  # 作業ディレクトリが消えた役は、名指しが無ければ今までどおり unresolved
+  rm -f "${PROJECTS}/proj/sess1/subagents/agent-v1".*
+  far_agent v2 'W: impl for #288' "$GONE" 'record: o/r#2880' 1000
+  run --separate-stderr "$SCRIPT" 288 --repo o/r --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [ "$(j 'd["unresolved"]')" = 1 ]
+}
