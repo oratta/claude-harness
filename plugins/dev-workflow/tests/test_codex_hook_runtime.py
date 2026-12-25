@@ -618,7 +618,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn(command, guide)
         env = dict(os.environ, **self.module.prepare(self.target), CODEX_THREAD_ID='fixture-thread')
         hook = json.loads((self.target/'hooks.json').read_text())['hooks']['PreToolUse'][0]['hooks'][0]
-        for shell_command in (command, 'printenv CODEX_THREAD_ID'):
+        for shell_command in (command, 'printenv'):
             payload = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
                        'tool_input': {'command': shell_command}}
             result = subprocess.run(hook['command'], shell=True, env=env, cwd=self.root,

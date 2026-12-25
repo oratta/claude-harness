@@ -3,7 +3,7 @@
 分野ごとに、その分野の仕様書を指す。仕様書には、その機能で壊してはいけない決まりと、それを確かめるテストだけを書く。分野はリポジトリの境目（パッケージ、無ければソースのある最上位のディレクトリ）から develop の `spec-setup.sh` が決め、仕様書の名前は、作業役が目次を読んで `specs/<分野>-<機能>.md` に決める（入口のファイルを持つ仕様書があればそれに足す）。
 
 - capability-registry — plugins/capability-registry/
-  - 仕様書はまだない
+  - [capability-registry の秘密ガード](capability-registry-secret-guard.md)
 - casting — plugins/casting/
   - 仕様書はまだない
 - cost-ledger — plugins/cost-ledger/
@@ -18,6 +18,7 @@
   - [dev-workflow の idle compaction の観測収集](dev-workflow-idle-compaction-observation.md)
   - [dev-workflow の破壊的 git 操作の hook が、ジョブに渡したリポジトリへの操作を通すこと](dev-workflow-git-destructive-guard.md)
   - [dev-workflow のエピックの子のメインの git ガード](dev-workflow-git-guard-epic-child.md)
+  - [dev-workflow の git ガードが、許可を書くスクリプトを読むだけのコマンドを止めないこと](dev-workflow-git-guard-permit-read.md)
   - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow の tmux の起動部品](dev-workflow-epic-launch.md)
