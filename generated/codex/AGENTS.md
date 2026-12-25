@@ -212,7 +212,7 @@ openspec の変更フォルダ（`openspec/changes/`）と archive は作らず�
 
 ## 常時注入の予算
 
-常時注入される固定分（`rules/` / `CLAUDE.md` / `output-styles/` / 各種 `description`）の合計は、`tests/injection-budget.bats` が `tests/injection-budget.txt` の予算と突き合わせ、増えすぎても減らしすぎても落ちる。予算ファイルは聖域（機械マージの対象外）なので、値を動かす PR は本文に理由（何を削ろうとして、なぜその値にするか）を書くこと。
+常時注入される固定分（`rules/` / `CLAUDE.md` / `output-styles/` / 各種 `description` / 起動時の hook の文）の合計は、`tests/injection-budget.bats` が `tests/injection-budget.txt` の予算と突き合わせ、増えすぎても減らしすぎても落ちる。予算ファイルは聖域（機械マージの対象外）なので、値を動かす PR は本文に理由（何を削ろうとして、なぜその値にするか）を書くこと。
 
 ## 適用範囲
 
