@@ -199,6 +199,21 @@ for line in sys.stdin:
   [ "$output" = "" ]
   run issues_of "GH_REPO=acme/repo-b gh api repos/acme/repo-a/issues/42"
   [ "$output" = "42" ]
+  # 前のコマンドで移動・設定したときも、置き換えの元が分からないので拾わない。書かれた名前なら拾う
+  run issues_of "cd ../b && gh api repos/{owner}/{repo}/issues/42"
+  [ "$output" = "" ]
+  run issues_of "export GH_REPO=acme/repo-b; gh api repos/{owner}/{repo}/issues/42"
+  [ "$output" = "" ]
+  run issues_of "cd ../b && gh api repos/acme/repo-a/issues/42"
+  [ "$output" = "42" ]
+}
+
+@test "issue key: a quoted gh api endpoint picks the number" {  # 問い合わせ文字列の & を守るために囲む形
+  run issues_of "gh api 'repos/{owner}/{repo}/issues/42/comments?per_page=100&page=2'"
+  [ "$status" -eq 0 ]
+  [ "$output" = "42" ]
+  run issues_of 'gh api -X PATCH "repos/acme/repo-a/issues/42" -f state=open'
+  [ "$output" = "42" ]
 }
 
 @test "issue key: gh api is not a key when the working directory repository name is unknown" {  # 照合できないときは拾わない
@@ -283,6 +298,11 @@ for line in sys.stdin:
 
 @test "issue key: KNOWN EXCEPTION a gh api after ; inside a shell comment is still picked" {  # 既知の例外。行内のそれより前の # は正規表現から見えない
   run issues_of 'echo ok #; gh api repos/acme/repo-a/issues/99'
+  [ "$output" = "99" ]
+}
+
+@test "issue key: KNOWN EXCEPTION a gh api at a line start inside a heredoc body is still picked (#879)" {  # 既知の例外。塞ぐなら #879
+  run issues_of "$(printf 'cat <<EOF\ngh api repos/acme/repo-a/issues/99\nEOF')"
   [ "$output" = "99" ]
 }
 

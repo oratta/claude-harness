@@ -52,7 +52,7 @@ ISSUE_RE = re.compile(
     r"(?:gh issue (?:view|comment|edit|close|reopen|develop)\s+"
     r"|(?:(?<!\\\n)^|(?<!\\)[;&|(])\s*(?P<env>(?:\w+=\S*\s+)*)"
     r"gh api[^\S\r\n]+(?:(?:-X|--method)[^\S\r\n]+\S+[^\S\r\n]+)?"
-    r"repos/(?P<owner>[^/\s]+)/(?P<repo>[^/\s]+)/issues/(?=\d+(?!\w)))(?P<number>\d+)",
+    r"[\"']?repos/(?P<owner>[^/\s]+)/(?P<repo>[^/\s]+)/issues/(?=\d+(?!\w)))(?P<number>\d+)",
     re.M,
 )
 
@@ -644,20 +644,27 @@ def drift_budget() -> float:
     return value
 
 
+# これより後ろの `gh api` では、`{owner}`・`{repo}` が作業ディレクトリのリポジトリとは限らない
+_REPO_MAY_MOVE_RE = re.compile(r"\bGH_REPO=|(?:^|[;&|(\s])(?:cd|pushd)\s")
+
+
 def _api_in_repo(found, resolver: RepoResolver, cwd: str) -> bool:
     """``gh api`` の endpoint が、作業ディレクトリのリポジトリを指しているか。
 
     issue 番号は作業ディレクトリのリポジトリの番号として記録するので、別のリポジトリの
     endpoint を拾うと、コストが無関係な同じ番号の issue に付く。作業ディレクトリ側の名前が
     分からないときも偽にする。``{owner}``・``{repo}`` は gh が作業ディレクトリのリポジトリに
-    置き換えるので同じとみなす。ただし前置きの ``GH_REPO=`` は置き換えの元を変えるので偽にする。
+    置き換えるので同じとみなす。ただし、それより前に ``GH_REPO=`` か ``cd``・``pushd`` があれば、
+    置き換えの元が変わりうるので偽にする。
     GitHub の名前は大文字と小文字を区別しない。
     """
     origin = resolver.origin(resolver.repo_id(cwd))
     if origin is None:
         return False
     pairs = list(zip((found["owner"], found["repo"]), ("{owner}", "{repo}"), origin[1].split("/")))
-    if any(part == mark for part, mark, _ in pairs) and re.search(r"\bGH_REPO=", found["env"]):
+    if any(part == mark for part, mark, _ in pairs) and _REPO_MAY_MOVE_RE.search(
+        found.string, 0, found.end("env")
+    ):
         return False
     return all(part == mark or part.lower() == own.lower() for part, mark, own in pairs)
 
