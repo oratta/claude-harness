@@ -34,4 +34,3 @@
 ## 入口
 
 - plugins/worktree/hooks/worktree-remove-guard.sh
-- plugins/worktree/hooks/shell_words.py
