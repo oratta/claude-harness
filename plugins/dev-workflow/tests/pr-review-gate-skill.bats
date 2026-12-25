@@ -766,6 +766,7 @@ EOF
     echo "$block" | grep -qF "$token" || { echo "missing: $token"; return 1; }
   done
   grep -qF '区画ごとに 1 体' "$REVIEWER_BRIEF"
+}
 
 @test "hit summary (#1457): the reviewer block has a separate paragraph with the pipeline, the full SHA and the floor" {
   block="$(reviewer_block)"

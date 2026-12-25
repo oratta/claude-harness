@@ -482,6 +482,7 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
   printf '%s\n' "$parent" | grep -F '| 親の最後のリクエストから 60 分未満' | grep -qF '| そのまま続ける |'
   printf '%s\n' "$parent" | grep -F '| 親の最後のリクエストから 60 分以上' | grep -qF '| 起動し直す |'
   printf '%s\n' "$l" | grep -qF '旧親の再開案内'
+}
 
 @test "epic: the merge wait and the implementation-diff cap read this stop's record, not the latest one" {
   p="$(grep -F '**マージ待ちの子**' "$EPIC")"

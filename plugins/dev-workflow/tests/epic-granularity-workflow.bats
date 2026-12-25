@@ -36,6 +36,7 @@ PY
   for f in "$REF/epic.md" "$REF/epic-granularity.md"; do
     grep 'approval_wait=true' "$f" | grep '起票' | grep '`needs-approval` を付け' | grep -qF '親（本体）が、主の承認を受けたときに外す' || { echo "$f"; return 1; }
   done
+}
 
 @test "pr token cap: the 800-line stop asks only continue-or-close, and a criteria decision has no split option" {
   grep -F '`triggers` に `impl_lines` があり' "$REF/pr-token-budget.md" | grep -qF '続けるか、範囲外として閉じるか'

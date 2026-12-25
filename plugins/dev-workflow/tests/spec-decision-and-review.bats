@@ -63,6 +63,7 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   check "$SKILL" '`原因: 変えるテストの記録漏れ` は W を `段: spec` で再開' no-skip
   check "$WORKER" 'ゲートが `原因: 変えるテストの記録漏れ` で戻したときは'
   check "$D/develop/references/light-path.md" '関係がある、または無関係と判断できない場合は'
+}
 
 @test "loop: a yes-decision change outside the pre-classes skips R1 and records the skip with a reason" {
   yes_line="$(loop_sec | grep -F '「する」なら')"
