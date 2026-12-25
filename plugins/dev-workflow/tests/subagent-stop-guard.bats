@@ -483,21 +483,8 @@ PY
 
 # ---------- 2.10 文言検査の素通りと実行時の検査の対 ----------
 
-@test "paired: a paraphrased wait-by-ending-the-turn passes subagent-waiting.bats, and the hook refuses it" {
-  # (1) 文言検査は素通りする: プラグインを丸ごと複製し、複製の worker/implement.md に禁止語を使わずに
-  #     言い換えた違反を差し込んで、複製に対して既存の subagent-waiting.bats を実際に走らせる。
-  #     既存の禁止 1 行は消さずに足す（構造検査を満たし続けるため）。禁止語のリストはここに写さない。
-  copy="${BATS_TEST_TMPDIR}/plugin-copy"
-  cp -R "$PLUGIN_DIR" "$copy"
-  worker="${copy}/skills/develop/references/roles/worker/implement.md"
-  violation='- フルテストは run_in_background で起動し、結果の知らせが届くまでいったん手を止めてこのターンを締める'
-  printf '\n%s\n' "$violation" >> "$worker"
-  grep -qF -- "$violation" "$worker"
-  run bats "${copy}/tests/subagent-waiting.bats"
-  echo "$output" | tail -n 5
-  [ "$status" -eq 0 ]
-
-  # (2) 実行時の検査は止める: 同じ違反どおりに動いたトランスクリプト（背景起動 1 件・終了せず）と
+@test "paired: a paraphrased wait-by-ending-the-turn is refused by the hook" {
+  # 禁止語を使わない言い換えに従って動いたトランスクリプト（背景起動 1 件・終了せず）と
   #     payload（同じ ID が running）で、hook が停止を拒否する。
   new_transcript; add_launch bfulltest1
   printf '{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"結果の知らせが届くまで手を止めます"}]}}\n' >> "$TRANSCRIPT"

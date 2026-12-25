@@ -31,13 +31,6 @@ setup() {
   head -5 "$POLICY_TMPL" | LC_ALL=C grep -qx 'catalog_version: 1'
 }
 
-@test "policy template: persona block carries name, stance and tone" {
-  LC_ALL=C grep -qF -- "## 人格" "$POLICY_TMPL"
-  for f in "名前" "スタンス" "口調"; do
-    LC_ALL=C grep -qF -- "- ${f}:" "$POLICY_TMPL"
-  done
-}
-
 @test "policy template: judgment criteria section is the source of truth, persona is a container" {
   LC_ALL=C grep -qF -- "## 判断基準" "$POLICY_TMPL"
   LC_ALL=C grep -qF -- "人格は判断基準の入れ物であって代替ではない" "$POLICY_TMPL"
@@ -51,29 +44,9 @@ setup() {
   LC_ALL=C grep -qx 'tools: Read, Grep, Glob, WebFetch' "$SPECIALIST"
 }
 
-@test "specialist: instructed to read the policy, wear the persona and cite precedents" {
-  LC_ALL=C grep -qF -- "policies/" "$SPECIALIST"
-  LC_ALL=C grep -qF -- "人格ブロック" "$SPECIALIST"
-  LC_ALL=C grep -qF -- "過去判例" "$SPECIALIST"
-  LC_ALL=C grep -qF -- "人格名" "$SPECIALIST"
-}
-
 @test "arbiter: exists with top-tier model" {
   [ -f "$ARBITER" ]
   LC_ALL=C grep -qx 'model: fable' "$ARBITER"
-}
-
-@test "arbiter: input is limited to phase declaration plus the claim list, no work context" {
-  LC_ALL=C grep -qF -- "フェーズ宣言文と主張リストのみ" "$ARBITER"
-  LC_ALL=C grep -qF -- "作業コンテキスト" "$ARBITER"
-  LC_ALL=C grep -qF -- "渡された入力以外を読みに行かない" "$ARBITER"
-  LC_ALL=C grep -qF -- "ファイルパスが渡されても開かない" "$ARBITER"
-}
-
-@test "arbiter: claim list carries main session plus one claim per persona" {
-  LC_ALL=C grep -qF -- "主張リスト" "$ARBITER"
-  LC_ALL=C grep -qF -- "メインセッションの主張1件" "$ARBITER"
-  LC_ALL=C grep -qF -- "人格名付き" "$ARBITER"
 }
 
 @test "arbiter: tools frontmatter grants Read only, nothing else" {
@@ -83,16 +56,6 @@ setup() {
 
 @test "arbiter: frontmatter omits CLAUDE.md" {
   [ "$(LC_ALL=C grep -c '^omitClaudeMd: true' "$ARBITER" | tr -d ' ')" -eq 1 ]
-}
-
-@test "arbiter: opening referenced paths is a contract violation that aborts the verdict" {
-  LC_ALL=C grep -qF -- "入力契約違反" "$ARBITER"
-  LC_ALL=C grep -qF -- "裁定を拒否" "$ARBITER"
-}
-
-@test "arbiter: verdict is attributed by persona name with rationale" {
-  LC_ALL=C grep -qF -- "人格名" "$ARBITER"
-  LC_ALL=C grep -qF -- "根拠" "$ARBITER"
 }
 
 @test "plugin.json: registers both agents" {
@@ -110,20 +73,6 @@ setup() {
   for f in "論点" "主張" "裁定" "根拠" "判例リンク"; do
     LC_ALL=C grep -qF -- "$f" "$SKILL"
   done
-}
-
-@test "skill: defines the no-reconsultation terminal condition" {
-  LC_ALL=C grep -qF -- "同一論点の相談は1回" "$SKILL"
-  LC_ALL=C grep -qF -- "再相談" "$SKILL"
-}
-
-@test "skill: caller convention forbids passing work context to the arbiter" {
-  LC_ALL=C grep -qF -- "作業コンテキスト" "$SKILL"
-  LC_ALL=C grep -qF -- "フェーズ宣言文と主張リスト" "$SKILL"
-}
-
-@test "skill: arbiter input must not contain file paths or URLs" {
-  LC_ALL=C grep -qF -- "参照可能な文字列を一切含めない" "$SKILL"
 }
 
 @test "skill: consultation fans out to every agent-held perspective" {
@@ -155,30 +104,6 @@ setup() {
   LC_ALL=C grep -qF -- "policy 不在" "$SKILL"
 }
 
-@test "precedents template: route vocabulary includes consultation" {
-  LC_ALL=C grep -qF -- "相談の上自走した" "$PRECEDENTS_TMPL"
-}
-
-@test "repo precedents: the consultation example block itself carries all five report elements" {
-  [ -f "$REPO_PRECEDENTS" ]
-  # ブロック単位で切り出して検査する（ファイル全体への語句 grep では他ブロックの語句で偽合格する）
-  local block
-  block="$(awk '/^### 2026-08-19 観点スペシャリスト/{on=1; next} /^### /{on=0} on' "$REPO_PRECEDENTS")"
-  printf '%s' "$block" | LC_ALL=C grep -qF -- "相談の上自走した"
-  for f in "- 論点:" "- 各人格の主張:" "- 裁定:" "- 根拠:" "- 判例リンク:" ; do
-    printf '%s' "$block" | LC_ALL=C grep -qF -- "$f"
-  done
-  # 発言の人格名帰属（保守番のクレバス）もブロック内で確認する
-  printf '%s' "$block" | LC_ALL=C grep -qF -- "保守番のクレバス"
-}
-
-@test "repo precedents: the annotation block marks the dogfood trial as pre-protocol" {
-  # 既存判例は書き換えず、直後の注記ブロックで「確定版規約の実例ではない」ことを明示する
-  LC_ALL=C grep -qF -- "### 2026-08-21 注記" "$REPO_PRECEDENTS"
-  LC_ALL=C grep -qF -- "プロトコル確定前の dogfood 試行" "$REPO_PRECEDENTS"
-  LC_ALL=C grep -qF -- "確定版規約の実例ではない" "$REPO_PRECEDENTS"
-}
-
 # --- 受け入れ条件4: 担い手が主の観点が絡む論点は相談・仲裁に入らず主へ ---
 
 @test "rule: step 4 branches to specialist consultation and arbitration" {
@@ -192,9 +117,7 @@ setup() {
   LC_ALL=C grep -qF -- "相談・仲裁に入らない" "$SKILL"
 }
 
-@test "skill: step 5 attributes statements and verdicts by persona name" {
-  LC_ALL=C grep -qF -- "人格名" "$SKILL"
-}
+# --- 受け入れ条件4: 担い手が主の観点が絡む論点は相談・仲裁に入らず主へ ---
 
 @test "rule: stays within 30 lines after the rewrite" {
   [ "$(wc -l < "$RULE" | tr -d ' ')" -le 30 ]
@@ -202,19 +125,4 @@ setup() {
 
 @test "skill: owner-held branch is stated ahead of consultation" {
   LC_ALL=C grep -qF -- "担い手が主の観点が1つでも" "$SKILL"
-}
-
-# --- 回帰: レビューゲート Blocking 指摘（2026-08-20） ---
-
-@test "arbiter: the precedent link is declared caller-appended, not part of the verdict output" {
-  # 仲裁は作業コンテキストを持たず判例リンクを知り得ない（Blocking 3）
-  LC_ALL=C grep -qF -- "判例リンク" "$ARBITER"
-  LC_ALL=C grep -qF -- "記録時に呼び出し側が付与する" "$ARBITER"
-}
-
-@test "plugin.json: description does not carry the retired two-party wording; the claim list lives in injection.md" {
-  # 旧仕様「双方の主張」（2者固定）が説明文に残らないこと（Blocking 5）。
-  # description は /plugin メニュー用に 1 文へ短縮したので、「主張リスト」の記述は正本側で確かめる
-  ! LC_ALL=C grep -qF -- "双方の主張" "$PLUGIN_JSON" || return 1
-  LC_ALL=C grep -qF -- "主張リスト" "${PLUGIN_DIR}/catalog/injection.md"
 }

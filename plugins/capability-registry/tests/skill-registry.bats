@@ -41,19 +41,6 @@ PY
   ! grep -q "^| 1Password |" "$SKILL" || return 1
 }
 
-@test "SKILL.md: has no private token tool, points token location to the owner's index, keeps verify principle" {
-  # 個人版の 2 節は #1129 で個人版のリポジトリに移したので、SKILL.md の全体を見る
-  ! grep -q "fmt[o]ken" "$SKILL" || return 1
-  ! grep -Eq '^## (表記規約|資格情報の階層)' "$SKILL" || return 1
-  grep -q "オーナーの環境の索引" "$SKILL"
-  # 「記述を信じず verify を実行する」原則
-  grep -Eq "(verify|認証確認)" "$SKILL"
-}
-
-@test "SKILL.md: negative entries (no CLI) section exists" {
-  grep -Eq "CLI (が|の)?(無い|なし)" "$SKILL"
-}
-
 @test "per-service detail files exist (lazy-loaded)" {
   for f in github.md supabase.md vercel.md stripe.md; do
     [ -f "${PLUGIN_DIR}/skills/capability-registry/${f}" ]

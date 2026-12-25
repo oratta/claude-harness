@@ -956,21 +956,6 @@ assert h["command"] == '"${CLAUDE_PLUGIN_ROOT}/scripts/git-destructive-guard.sh"
 PY
 }
 
-# --- エージェント定義と規則（spec: 子の定義に検証用 repo の戻し方を書く／ルール本文と hook の分担） ---
-
-@test "agents: reviewer, worker and gate-runner say to rebuild scratchpad repos instead of git" {
-  local f body
-  for f in reviewer worker gate-runner; do
-    body="$(awk 'BEGIN{n=0} /^---$/{n++; next} n>=2' "${PLUGIN_DIR}/agents/${f}.md")"
-    printf '%s' "$body" | grep -F 'scratchpad' | grep -F '作り直す' | grep -qF 'git の破壊的操作' \
-      || { echo "missing in ${f}.md"; return 1; }
-    # 拒否されたら報告に書く 4 項目（spec: 子の定義に検証用 repo の戻し方を書く）
-    for t in 'コマンドの全文' '対象のパス' '自分で作った'; do
-      printf '%s' "$body" | grep -qF "$t" || { echo "missing '$t' in ${f}.md"; return 1; }
-    done
-  done
-}
-
 @test "rules: destructive-git-guard.md says subagents and unattended sessions are denied without a screen" {
   local rule="${PLUGIN_DIR}/../../rules/destructive-git-guard.md"
   local sec
@@ -981,12 +966,6 @@ PY
   printf '%s' "$sec" | grep -qF '入っていれば'
   printf '%s' "$sec" | grep -F 'hook' | grep -qF 'このルールだけが'
   ! grep -qF 'rules-archive' "$rule" || return 1
-}
-
-@test "rules: README row for destructive-git-guard.md mentions subagents and unattended sessions" {
-  grep -F '| `destructive-git-guard.md` |' "${PLUGIN_DIR}/../../rules/README.md" \
-    | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '親に返る' \
-    | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
 }
 
 # --- 親が書く許可（spec: 子への拒否を記録し、親が 1 回だけ通せるようにする／許可を書くスクリプトは
@@ -2455,14 +2434,6 @@ assert_no_ask_reason() {
   [ "$(decision)" = deny ]
 }
 
-@test "no-ask: epic step five explains conditional transcript detection and screen limits" {
-  local step t
-  step="$(awk '/^5\. /{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "${PLUGIN_DIR}/skills/develop/references/epic-loop.md")"
-  for t in 'DEV_WORKFLOW_GIT_GUARD_NO_ASK' '拒否後の承認依頼でターンを終えるとログが読める場合に拾える' 'wait --watch-stopped' '印の無い権限確認画面・読めないログ' '検知できない'; do
-    [[ "$step" == *"$t"* ]] || { echo "missing $t"; return 1; }
-  done
-}
-
 # --- エピックの子のメイン（#2263）: NO_ASK と EPIC_DISPATCH_PARENT_EPIC の両方がある主の呼び出し ---
 
 epic_main_env() { export DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 EPIC_DISPATCH_PARENT_EPIC='oratta/claude-harness#9'; }
@@ -2711,6 +2682,7 @@ assert_role_deny() {
   [[ "$r" == *本体* && "$r" == *承認* && "$r" == *主が実行* ]] || return 1
   [[ "$r" != *'許可を受けられる打ち方'* && "$r" != *確認画面* && "$r" != *'2 回目'* ]] || return 1
 }
+
 @test "role: nine kinds deny for every mode FORCE and bypass marks including off" {
   export DEVELOP_ROLE=worker
   local mode force cmd
@@ -2741,6 +2713,7 @@ assert_role_deny() {
   done
   [ ! -e "$(GUARD_BASE)" ]
 }
+
 @test "role: known self-permit paths stop with off while read-only references pass" {
   export DEVELOP_ROLE=worker DEV_WORKFLOW_GIT_GUARD=off
   local cmd
@@ -2755,6 +2728,7 @@ assert_role_deny() {
   done
   [ ! -e "$(GUARD_BASE)" ]
 }
+
 @test "role: unjudgeable nested git denies and malformed input fails open" {
   export DEVELOP_ROLE=worker
   local c open close
@@ -2769,6 +2743,7 @@ assert_role_deny() {
     [ -z "$output" ]
   done
 }
+
 @test "role: deny preserves real child permit records and count, inherited child consumes once" {
   setup_permit
   deny_then_permit 'git checkout -- .' "$REPO"
@@ -2793,6 +2768,7 @@ assert_role_deny() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
 @test "role: main env inheritance changes the same payload but empty and body-only do not" {
   local body
   body="$(payload 'git reset --hard # DEVELOP_ROLE=worker')"

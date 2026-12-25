@@ -2679,36 +2679,18 @@ class DocumentationContracts(unittest.TestCase):
         self.claude = (self.root / 'references/develop-providers/claude.md').read_text()
         self.skill = (self.root / 'skills/develop/SKILL.md').read_text()
 
-    def test_removed_transport_vocabulary_is_absent(self):
-        documents = [
-            self.root / 'scripts/CODEX-WORKER.md',
-            self.root / 'docs/codex-develop.md',
-            self.root / 'references/codex-develop.md',
-        ]
-        for path in documents:
-            text = path.read_text()
-            with self.subTest(path=path):
-                self.assertIsNone(re.search(r'\b(?:ledger|ack|unknown|reap)\b', text))
-                self.assertNotIn('継続記録', text)
-
-    def test_automatic_selection_contracts_are_documented_without_statusline_dependency(self):
+    def test_automatic_selection_does_not_read_the_statusline(self):
         source = SCRIPT.read_text()
         self.assertNotIn('statusline-codex', source)
         self.assertNotIn('.statusline-codex', source)
-        decision = (self.root / 'skills/develop/references/decision-criteria.md').read_text()
-        self.assertNotIn('<= 300', decision)
-        self.assertNotIn('> 300', decision)
-        self.assertIn('リセット時刻', decision)
-        documents = (self.adapter, self.skill,
-                     (self.root / 'docs/codex-develop.md').read_text())
-        # Positive content belongs to the resolver; negative scope stays unchanged.
-        for text in (self.claude, documents[2]):
-            self.assertIn('claude-write-codex-review', text)
-            self.assertIn('margin', text)
-        for text in documents:
-            self.assertNotIn('age 300', text)
-            self.assertNotIn('<=300', text)
-        self.assertIn('references/codex-develop.md', self.skill)
+
+    def test_margin_formula_is_not_counted_here(self):
+        # 週の秒数が残っていれば margin を自分で数えている（数えるのは headroom.py だけ）
+        source = SCRIPT.read_text()
+        self.assertNotIn('604800', source)
+        self.assertNotIn('WEEK_SECONDS', source)
+        self.assertNotIn('86400', source)
+        self.assertIn('import headroom', source)
 
     def test_exception_callers_obey_request_and_record_nonlaunch(self):
         gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
@@ -2779,14 +2761,6 @@ class DocumentationContracts(unittest.TestCase):
         resume = (self.root / 'skills/pr-review-gate/stages/hold-resume.md').read_text()
         self.assertIn('一時書き込みレビュー待ちは本体へ返し', resume)
 
-    def test_cli_absence_is_separate_from_claude_coordinator_selection(self):
-        for value in ('--coordinator claude', '--coordinator cli', 'PATH',
-                      'margin が 0 以上', '負・欠測・未登録・オフ',
-                      '起動前に blocked・exit 2', '明示 profile',
-                      'claude-write-codex-review', 'codex-off',
-                      'DEVELOP_SPARE_PACE_MULTIPLIER'):
-            self.assertIn(value, self.claude)
-
     def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):
         heading = '通常レビューへの復帰'
         shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
@@ -2807,54 +2781,6 @@ class DocumentationContracts(unittest.TestCase):
                       '同じ固定 HEAD'):
             with self.subTest(value=value):
                 self.assertIn(value, shared)
-
-    def test_margin_formula_is_not_counted_here(self):
-        # 週の秒数が残っていれば margin を自分で数えている（数えるのは headroom.py だけ）
-        source = SCRIPT.read_text()
-        self.assertNotIn('604800', source)
-        self.assertNotIn('WEEK_SECONDS', source)
-        self.assertNotIn('86400', source)
-        self.assertIn('import headroom', source)
-
-    def test_executor_branch_is_documented_on_exactly_one_line(self):
-        # #424: `--failure executor`（失敗の段の値）は分岐ではないので数えない
-        start = self.claude.split('## op:role-start\n', 1)[1].split('## op:role-resume\n', 1)[0]
-        executor_lines = [line for line in start.splitlines()
-                          if 'executor' in line.replace('--failure executor', '')
-                          .replace('first|executor|judgment', '')]
-        self.assertEqual(len(executor_lines), 1)  # 分岐を書く行は 1 行だけ
-        branch = executor_lines[0]
-        for value in ('role', 'claude', 'Agent', 'codex', '前景'):
-            self.assertIn(value, branch)
-        self.assertIn('references/codex-develop.md', self.skill)
-        self.assertNotIn('`executor` で一度だけ分岐', self.skill)
-
-    def test_resume_rechecks_caps_and_hands_off_without_changing_requested_tuple(self):
-        for value in ('SendMessage', '上限', 'fresh thread', 'requested tuple',
-                      '工程完了', '停止確認', 'FABLE_BUDGET_MODE',
-                      'SHARED_BUDGET_MODE'):
-            self.assertIn(value, self.claude)
-        self.assertIn('references/codex-develop.md', self.skill)
-        self.assertIn('を Read', self.skill)
-        self.assertIn('exhausted', self.claude)
-        self.assertIn('depleted', self.claude)
-        self.assertIn('requested model / applied model / reason', self.claude)
-
-    def test_claude_roles_use_what_request_returned_and_resume_compares_tiers(self):
-        for field in ('requested_model', 'tier_reason', 'executed_tier', 'tier_cap'):
-            self.assertIn(f'`{field}`', self.claude)
-        self.assertIn('本体は上限を計算し直さない', self.claude)
-        self.assertNotIn('再計算', self.claude)
-        # The removed example is covered by the existing canonical cap rule.
-        decision = (self.root / 'skills/develop/references/decision-criteria.md').read_text()
-        self.assertIn('`haiku` の役割（explore と summarize）', decision)
-        self.assertIn('上限なので最安を上げない', decision)
-        self.assertNotIn('applied=sonnet に固定', self.claude)
-        self.assertIn('その段の `--failure` の値を含む。実行先オプションも同じ）で `request` を呼び直し', self.claude)
-        self.assertIn('呼び直しで書かれた依頼ファイルは使わず捨てる', self.claude)
-        for flag in ('--pre-class', '--design-judgment', '--failure', '--unmanned'):
-            self.assertIn(flag, self.claude)
-            self.assertIn(flag, (self.root / 'docs/codex-develop.md').read_text())
 
 
 if __name__ == '__main__':

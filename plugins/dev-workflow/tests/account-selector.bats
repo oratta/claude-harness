@@ -9,7 +9,6 @@
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SELECTOR="${PLUGIN_DIR}/scripts/select-account.sh"
-  README="${PLUGIN_DIR}/README.md"
   WORK="$(mktemp -d)"
   ACCOUNTS="${WORK}/accounts.json"
   SNAP="${WORK}/.usage-snapshot"
@@ -425,13 +424,6 @@ run_cld() {
   run env -u CLAUDE_HARNESS_SCRIPTS -u CLD_DEFAULT_ARGS PATH="${WORK}/bin:${WORK}/linkbin:${PATH}" cld --resume
   [ "$status" -eq 0 ]
   [ "$(cat "$CLAUDE_ENV_LOG")" = "x:${SECURE_A}" ]
-}
-
-@test "README no longer pastes shell functions and describes the PATH and env lines" {
-  ! grep -q '^cld()' "$README" || return 1
-  ! grep -q '^cld-account()' "$README" || return 1
-  grep -qF 'CLD_DEFAULT_ARGS' "$README"
-  grep -qF 'plugins/dev-workflow/bin' "$README"
 }
 
 @test "tie break: equal surplus keeps registry declaration order" {

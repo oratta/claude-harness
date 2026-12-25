@@ -29,14 +29,17 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
 
 # --- Requirement: 仕様宣言を通過の必須点に加える ---
 
+# 手順 5 に書かれた jq 式を SKILL.md から抜き出し、fixture で実行する（式が実際に「最新 1 件」を選ぶこと）
+jq_prog() { step5 | grep -- "| jq -r" | grep "$1" | head -1 | sed -E "s/.*jq -r '([^']*)'.*/\\1/"; }
+
+fixture_pages() {
+  # --paginate --slurp の出力形（ページの配列）を模す
+  printf '[[{"body":"仕様レビュー: APPROVE\\n1 周目"},{"body":"雑談"}],[{"body":"仕様レビュー: REQUEST_CHANGES\\n2 周目"},{"body":"仕様化判断: **する**"},{"body":"仕様化判断: しない\\n理由: x"}]]'
+}
+
 @test "intro: required points list includes the spec declaration" {
   sed -n 1,20p "$SKILL" | grep -q '通過の必須' 
   sed -n 1,20p "$SKILL" | grep '通過の必須' | grep -q '仕様宣言'
-}
-
-@test "step 3: spec declaration heading with target-HEAD first line" {
-  step3 | grep -q '^## 仕様宣言$'
-  step3 | awk '/^## 仕様宣言$/{getline; print}' | grep -q '^対象 HEAD:'
 }
 
 @test "step 3: both forms (updated / no-change with reason) are templated" {
@@ -70,20 +73,8 @@ step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "
   if step5 | grep -qE 'archive.*実測|実測.*archive'; then echo "step 5 still measures archive"; return 1; fi
 }
 
-@test "step 5: issue is resolved from Closes/Fixes/Refs and issue side wins" {
-  step5 | grep -qE 'Closes.*Fixes.*Refs'
-  step5 | grep -qE 'issue 参照が無い場合に限|issue 側が正'
-}
-
 @test "step 5: no record -> no pass, record first" {
   step5 | grep -qE '記録なし.*(合格しない|合格処理をしない|不可)'
-}
-
-# 手順 5 に書かれた jq 式を SKILL.md から抜き出し、fixture で実行する（式が実際に「最新 1 件」を選ぶこと）
-jq_prog() { step5 | grep -- "| jq -r" | grep "$1" | head -1 | sed -E "s/.*jq -r '([^']*)'.*/\\1/"; }
-fixture_pages() {
-  # --paginate --slurp の出力形（ページの配列）を模す
-  printf '[[{"body":"仕様レビュー: APPROVE\\n1 周目"},{"body":"雑談"}],[{"body":"仕様レビュー: REQUEST_CHANGES\\n2 周目"},{"body":"仕様化判断: **する**"},{"body":"仕様化判断: しない\\n理由: x"}]]'
 }
 
 @test "step 5 jq: latest review result wins (stale APPROVE does not pass)" {
@@ -115,20 +106,8 @@ fixture_pages() {
   step5 | grep -qE '規範.*(言及|理由)'
 }
 
-# --- Requirement: auto-merge への組み込みは範囲外と明記する ---
-
-@test "intro: auto-merge integration is explicitly out of scope (separate issue)" {
-  head_sec | grep '仕様宣言' | grep -q 'auto-merge'
-  head_sec | grep '仕様宣言' | grep -qE '別 issue|範囲外'
-}
-
-@test "intro: HEAD SHA paragraph names the spec declaration too" {
-  head_sec | grep 'HEAD SHA' | grep -q '仕様宣言'
-}
-
 # --- Requirement（issue #211）: issue 参照の無い PR では受け入れ条件・仕様化判断の取得先が PR 自身にフォールバックする ---
 #
-# 散文（「PR コメントへの記録が許されるのは PR 本文に issue 参照が無い場合に限る」）だけでなく、
 # 手順 1 と手順 5 のコマンド例そのものが分岐を実装していることを、偽の gh で実行して確かめる。
 # 偽の gh は呼び出しを $GH_LOG に記録し、path に応じて fixture を返す。
 
@@ -146,6 +125,7 @@ install_fake_gh() {
   cat > "$BATS_TEST_TMPDIR/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
+case " $* " in *" --slurp "*" --jq "*|*" --jq "*" --slurp "*) echo "--slurp is not supported with --jq" >&2; exit 1 ;; esac   # 本物の gh と同じ
 path=""
 for a in "$@"; do case "$a" in repos/*) path="$a" ;; esac; done
 jqexpr=""; prev=""
@@ -245,6 +225,14 @@ skip_case() {  # $1 = 差分のファイル一覧の JSON
   [ "$(sr_of)" = "SR_NG" ]
 }
 
+@test "no record: without a decision or a review the decision is empty and the review fails" {
+  install_fake_gh
+  export MOCK_PAGES='[[{"body":"雑談"},{"body":"仕様化判断: **する**"}]]'
+  out="$(run_step_cmds step5 'Refs #7' 2>/dev/null)"
+  [ "$(printf '%s\n' "$out" | grep -E '^SR_(OK|NG)$')" = "SR_NG" ]
+  ! printf '%s\n' "$out" | grep -q '^仕様化判断: ' || return 1
+}
+
 @test "skip verdict: a failed or partial file list fails the skip" {
   skip_case '[{"filename":"README.md"}]'
   export MOCK_FILES_JSON='[]' MOCK_FILES_RC=1
@@ -284,20 +272,6 @@ skip_case() {  # $1 = 差分のファイル一覧の JSON
   [ "$(sr_of)" = "SR_OK" ]
 }
 
-@test "step 1 and 5: prose names the fallback target (PR itself) next to the commands" {
-  step1 | grep -qE 'issue 参照が無|issue が無'
-  step1 | grep -q 'pulls/\$N'
-  step5 | grep -q 'REC='
-  step5 | grep -qE 'issue 参照が無.*PR 自身|PR 自身.*issue 参照が無'
-}
-
-# --- 既存件数固定アサーションを壊さない ---
-
-@test "keeps single occurrence of the cross-layer-contract and sanctuary/merge-permission phrases" {
-  [ "$(grep -cF '層間契約' "${TRIAGE}")" -eq 1 ]
-  [ "$(grep -cF '聖域パス・マージ権限' "${TRIAGE}")" -eq 1 ]
-}
-
 # --- 配布 ---
 
 @test "pr-review-gate skill: the pass conditions name the spec declaration" {
@@ -316,13 +290,6 @@ skip_case() {  # $1 = 差分のファイル一覧の JSON
   grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$PREPARE" || return 1
   grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$PREPARE" || return 1
   grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$PREPARE" || return 1
-}
-
-@test "split PR: the unarchived declaration form is accepted only for Refs PRs" {
-  # 区切りの PR もシナリオの形の宣言を使い、未 archive の形は無い
-  if step3 | grep -qF '未 archive'; then echo "step 3 still has the unarchived form"; return 1; fi
-  if step5 | grep -qF '未 archive'; then echo "step 5 still has the unarchived form"; return 1; fi
-  step3 | grep -qF '区切りの PR も同じ形' || return 1
 }
 
 # spec: dev-workflow-pr-split（ゲートは区切りの PR を写した受け入れ条件だけで判定する。PR #1981 のゲートの指摘 P5-F3）

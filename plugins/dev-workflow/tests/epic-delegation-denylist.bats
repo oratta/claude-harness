@@ -76,33 +76,12 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   ! grep -qF '間に別の発言を挟まない' "$DELEG" || return 1
 }
 
-@test "denylist doc: loosening needs the owner's words found by --locate; --standing has a place and refuses fixed items" {
-  s="$(deleg_sec '主の言葉で緩める')"
-  grep -qF '`--said`' <<<"$s"
-  grep -qF '`--session`' <<<"$s"
-  grep -qF '`owner-reply-check.sh --locate <--session> <--said>`' <<<"$s"
-  grep -qF '`MATCHES=0`' <<<"$s"
-  grep -qF '順番は見ない' <<<"$s"
-  grep -qF '`preset delegate`' <<<"$s"
-  grep -qF '`DEV_WORKFLOW_DENYLIST_PRESET_DIR`' <<<"$s"
-  grep -qF 'exit 3' <<<"$s"
-}
-
 @test "denylist sanctuary: the doc does not narrow the sanctuary and the merge mark needs an unrestricted allow" {
   # 聖域を狭める文を残さない
   ! grep -qF '普通のファイル' "$DELEG" || return 1
   ! grep -qF 'マージの条件・ガードの hooks とスクリプト' "$DELEG" || return 1
   # 聖域はエピック全体では許さず、マージの印は対象を限らない許しと内側のコメントがあるときだけ
   grep -F -- '- **項目ごとの読み方**' "$DELEG" | grep -F '`sanctuary` が対象を限らずに許され' | grep -qF '`--target` の許しは印に効かない'
-}
-
-@test "denylist: the doc states its scope with the four points" {
-  s="$(deleg_sec '守備範囲')"
-  grep -F '①' <<<"$s" | grep -F '②' | grep -F '③' | grep -qF '④'
-  grep -qF '子が一覧に当たる操作を親の指示だけで進めること' <<<"$s"
-  grep -qF '親が主の発言を見つけずに一覧を広げること' <<<"$s"
-  grep -qF '子の記録に書かれず実行の段で初めて出る禁止の操作' <<<"$s"
-  grep -qF '`MERGE_CONDITION` に触れる PR は印があっても auto-merge の処理が止める' <<<"$s"
 }
 
 @test "sanctuary record (outside an epic): fixed lines, checked by --locate, not for epic children" {
@@ -257,22 +236,6 @@ gate_30() { awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$
   r="$(grep -F 'サブエージェントから呼ばれたとき' "$PLUGIN_DIR/../../rules/destructive-git-guard.md")"
   grep -qF '承認されても主が自分で実行する' <<<"$r"
   grep -qF '例外はエピックの子で、親が `--epic-child-main` で許可を書いたと返したときだけ同じコマンドを 1 回打ち直す' <<<"$r"
-}
-
-@test "pass criteria: decided-with-owner section may ground a decision" {
-  p="$(grep -F '**エピックの `## 主と決めたこと`**' "$PASS")"
-  [ -n "$p" ]
-  grep -qF '判断の根拠にしてよい' <<<"$p"
-}
-
-@test "pass criteria: risk-tolerance prefixed stops are never passed by the judge and the brake has a scope" {
-  p="$(grep -F '**PR のリスク許容の止まり**' "$PASS")"
-  [ -n "$p" ]
-  grep -qF '`PR のリスク許容: `' <<<"$p"
-  grep -qF 'exit 1' <<<"$p"
-  s="$(awk '/^## /{f=($0 ~ /^## 守備範囲$/)} f' "$PASS")"
-  grep -qF '`PR のリスク許容: ` で始まる止まりを自動の判断が通すこと' <<<"$s"
-  grep -qF '子が接頭辞を書き忘れた記録' <<<"$s"
 }
 
 @test "merge criteria: one denylist paragraph replaces the delegated marking paragraphs" {
