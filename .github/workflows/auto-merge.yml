@@ -235,15 +235,18 @@ jobs:
           human-only
           needs-approval'
 
-          # 聖域接触時に付ける human-merge ラベルは無ければ作る（付与の失敗で素通りさせない）
-          gh label create "human-merge" --repo "$REPO" \
-            --description "聖域パス（憲法・ワークフロー等）に触れるため auto-merge 対象外。人間がマージする" \
-            --color D93F0B >/dev/null 2>&1 || true
+          # dry_run ではリポジトリのラベルも作らない
+          if [ "$DRY_RUN" != "true" ]; then
+            # 聖域接触時に付ける human-merge ラベルは無ければ作る（付与の失敗で素通りさせない）
+            gh label create "human-merge" --repo "$REPO" \
+              --description "聖域パス（憲法・ワークフロー等）に触れるため auto-merge 対象外。人間がマージする" \
+              --color D93F0B >/dev/null 2>&1 || true
 
-          # 親の判断の印で外す human-merge のラベルも無ければ作る（印を付ける側が作り忘れても止まらない）
-          gh label create "parent-merge-approved" --repo "$REPO" \
-            --description "親が合理性と危険の低さを見てマージしてよいと判断した印。聖域接触だけで付いた human-merge を外す（docs/auto-merge.md）" \
-            --color 0E8A16 >/dev/null 2>&1 || true
+            # 親の判断の印で外す human-merge のラベルも無ければ作る（印を付ける側が作り忘れても止まらない）
+            gh label create "parent-merge-approved" --repo "$REPO" \
+              --description "親が合理性と危険の低さを見てマージしてよいと判断した印。聖域接触だけで付いた human-merge を外す（docs/auto-merge.md）" \
+              --color 0E8A16 >/dev/null 2>&1 || true
+          fi
 
           # ── 親の判断の印（聖域接触だけで付いた human-merge を見送りの理由から外す入口）──
           # 引数: $1=PR 番号 $2=判定時の HEAD SHA $3=ラベル（改行区切り） $4=変更ファイル（rename 元を含む。改行区切り）
@@ -259,20 +262,19 @@ jobs:
           parent_merge_judgment() {
             PARENT_OK=false
             PARENT_COMMENT_URL=""
-            local pj_n="$1" pj_head="$2" pj_labels="$3" pj_files="$4" pj_l pj_json pj_url
+            local pj_n="$1" pj_head="$2" pj_labels="$3" pj_files="$4" pj_l pj_hit pj_json pj_url
             grep -qxE '[0-9a-f]{40}' <<<"$pj_head" || return 0
             grep -qx 'parent-merge-approved' <<<"$pj_labels" || return 0
             grep -qx 'human-merge' <<<"$pj_labels" || return 0
             for pj_l in $BLOCKING_LABELS; do
               [ "$pj_l" = "human-merge" ] && continue
-              if grep -qx "$pj_l" <<<"$pj_labels"; then
-                return 0
-              fi
+              # grep の終了コード 1 は「一致なし」。2 以上は一致なしと見なさず打ち切る（以下の照合も同じ）
+              pj_hit=$(grep -x "$pj_l" <<<"$pj_labels") || [ "$?" -eq 1 ]
+              [ -z "$pj_hit" ] || return 0
             done
             grep -qiE "$SACRED" <<<"$pj_files" || return 0
-            if grep -qiE "$MERGE_CONDITION" <<<"$pj_files"; then
-              return 0
-            fi
+            pj_hit=$(grep -iE "$MERGE_CONDITION" <<<"$pj_files") || [ "$?" -eq 1 ]
+            [ -z "$pj_hit" ] || return 0
             pj_json=$(gh api "repos/$REPO/issues/$pj_n/comments?per_page=100" --paginate --slurp 2>/dev/null) || { echo "親の判断の印: コメントの取得に失敗（印は無いものとして扱う）"; return 0; }
             pj_url=$(printf '%s' "$pj_json" | jq -r --arg head "$pj_head" '
               (add // [])
@@ -295,7 +297,7 @@ jobs:
           #   2. 自分のジョブを除き、未完了の check-run が 1 つも無い（やり直し中は前回の success が残って見える）
           #   3. 自分のジョブ以外の check-run を持つ GitHub Actions の suite が、どれも完了している
           #      （分けたジョブが終わり、まとめのジョブがまだ無い隙間。check-run が 0 件の suite は数えない）
-          #   4. 必須チェックごとに、最新の結果が success
+          #   4. 必須チェックごとに、最新の結果（started_at が最大のもの。同時刻が複数あれば全部）が success
           # filter は既定の latest のまま読む。all は前の回の success も返すので、全ジョブの再実行の直後に
           # 古い成功だけで合格にしうる。suite を先に読むのは、読んだあとに始まった CI を check-run 側で拾うため。
           # >>> ci-judgment
@@ -314,7 +316,7 @@ jobs:
                  | select(. as $id | any($runs[]; .check_suite.id == $id))] as $open
               | [$required | split("\n")[] | gsub("^ +| +$"; "") | select(. != "")] as $names
               | [$names[] | select(. as $n | [$runs[] | select(.name == $n)]
-                 | (length > 0 and max_by(.started_at).conclusion == "success") | not)] as $bad
+                 | (length > 0 and ((map(.started_at) | max) as $t | all(.[] | select(.started_at == $t); .conclusion == "success"))) | not)] as $bad
               | if ($s | short("check_suites")) or ($r | short("check_runs")) then "チェックの一覧を全部読めていない（total_count より少ない）"
                 elif ($pending | length) > 0 then "未完了のチェックがある: " + ($pending | names)
                 elif ($open | length) > 0 then "未完了の check-suite がある（GitHub Actions）"
@@ -453,7 +455,7 @@ jobs:
               return 0
             fi
 
-            LABELS=$(gh api "repos/$REPO/issues/$N/labels?per_page=100" --jq '.[].name')
+            LABELS=$(gh api "repos/$REPO/issues/$N/labels?per_page=100" --paginate --jq '.[].name')
 
             if ! grep -qx "agent-review:passed" <<<"$LABELS"; then
               echo "agent-review:passed が無い: スキップ"
@@ -543,7 +545,8 @@ jobs:
               if [ "$L" = "human-merge" ] && [ "$PARENT_OK" = "true" ]; then
                 continue
               fi
-              if grep -qx "$L" <<<"$LABELS"; then
+              HIT=$(grep -x "$L" <<<"$LABELS") || [ "$?" -eq 1 ]
+              if [ -n "$HIT" ]; then
                 BLOCKED="$L"
                 break
               fi
@@ -620,7 +623,7 @@ jobs:
             # ここに variables API の読み取りを再導入してはならない（動かない）。
 
             # ラベル: 合格が外された／保留ラベルが付いた直後にマージしてしまわないよう取り直す
-            LABELS_NOW=$(gh api "repos/$REPO/issues/$N/labels?per_page=100" --jq '.[].name')
+            LABELS_NOW=$(gh api "repos/$REPO/issues/$N/labels?per_page=100" --paginate --jq '.[].name')
             if ! grep -qx "agent-review:passed" <<<"$LABELS_NOW"; then
               echo "マージ直前に agent-review:passed が消えていた: スキップ"
               return 0
@@ -639,7 +642,8 @@ jobs:
               if [ "$L" = "human-merge" ] && [ "$PARENT_OK" = "true" ]; then
                 continue
               fi
-              if grep -qx "$L" <<<"$LABELS_NOW"; then
+              HIT=$(grep -x "$L" <<<"$LABELS_NOW") || [ "$?" -eq 1 ]
+              if [ -n "$HIT" ]; then
                 RECHECK_BLOCKED="$L"
                 break
               fi

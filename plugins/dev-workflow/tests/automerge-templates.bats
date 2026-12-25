@@ -896,7 +896,7 @@ assert_caught() {
   out="$(AUTOMERGE_TEST_ONLY="$1" AUTOMERGE_TEST_ROOT="$fix" sh "$TST")" && { echo "検査が通った: $1"; return 1; }
   printf '%s\n' "$out" | grep -F "FAIL  " | grep -qF -- "$1" || { echo "落ちていない: $1"; printf '%s\n' "$out" | grep '^FAIL'; return 1; }
   # 書き換えで構文が壊れて落ちたのではないこと
-  ! printf '%s\n' "$out" | grep -qE '構文エラー|syntax error|compile error' || { echo "$out" | tail -20; return 1; }
+  if printf '%s\n' "$out" | grep -qE '構文エラー|syntax error|compile error'; then echo "$out" | tail -20; return 1; fi
 }
 
 @test "mutation: disabling a CI condition is caught by the bundled checks" {

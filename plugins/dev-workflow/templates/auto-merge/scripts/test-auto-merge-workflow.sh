@@ -415,7 +415,7 @@ fails() { # $1=キー。呼び出し回数を数え、失敗させる回なら 0
 refuse() { echo "gh: 偽物の失敗: $ARGS (HTTP 500)" >&2; exit 1; }
 
 case "$1" in
-  label) exit 0 ;;
+  label) echo "$2 $3" >> "$F/repo-labels"; exit 0 ;;
   pr)
     [ "$2" = comment ] || refuse
     n="$3"; body=""
@@ -477,6 +477,8 @@ case "$path" in
 esac
 echo "$key" >> "$F/calls"
 fails "$key"; failed=$?
+# 途中のページの失敗は、次のページを読む取得でだけ起きる
+[ "$PARTIAL" = partial ] && [ "$paginate" -eq 0 ] && failed=1
 [ "$failed" -eq 0 ] && [ "$PARTIAL" != partial ] && refuse
 base="$F/$key"
 [ "$CALL_N" -ge 2 ] && [ -f "$base.v2.json" ] && base="$base.v2"
@@ -575,10 +577,27 @@ sc_pr() {
 }
 # 実行する。$1=イベント名 $2=ラベルが付いた PR $3=手動実行の pr 入力 $4=dry_run
 sc_go() {
-  GH_FAKE_DIR="$SC" PATH="$TMPD/fake-bin:$PATH" GH_TOKEN=t MERGE_TOKEN=pat REPO=o/r BASE_BRANCH=main \
+  GH_FAKE_DIR="$SC" PATH="$SC/bin:$TMPD/fake-bin:$PATH" GH_TOKEN=t MERGE_TOKEN=pat REPO=o/r BASE_BRANCH=main \
     AUTOMERGE_PAUSED='' DRY_RUN="${4:-}" ONLY_PR="${3:-}" EVENT_NAME="${1:-schedule}" EVENT_PR="${2:-}" \
     RUN_URL=https://example.test/run bash -e "$TMPD/am.sh" > "$SC/out" 2>&1 < /dev/null
   SC_RC=$?
+}
+# 語 $1 を渡した grep を、$2 回目から $3 回目まで終了コード 2 で失敗させる（ほかの grep は本物を動かす）
+REAL_GREP=$(command -v grep)
+grep_fails() {
+  mkdir -p "$SC/bin"; printf '%s' "$1" > "$SC/grep-word"
+  cat > "$SC/bin/grep" <<EOF
+#!/usr/bin/env bash
+word=\$(<"$SC/grep-word")
+for a in "\$@"; do
+  [ "\$a" = "\$word" ] || continue
+  n=0; [ -f "$SC/n-grep" ] && n=\$(<"$SC/n-grep")
+  n=\$((n + 1)); printf '%s' "\$n" > "$SC/n-grep"
+  if [ "\$n" -ge $2 ] && [ "\$n" -le $3 ]; then exit 2; fi
+done
+exec "$REAL_GREP" "\$@"
+EOF
+  chmod +x "$SC/bin/grep"
 }
 # 期待。外れたら理由を SC_MISS にためる
 want_merged() { for q in "$@"; do [ -f "$SC/merged-$q" ] || SC_MISS="$SC_MISS PR #$q がマージされない;"; done; }
@@ -655,6 +674,16 @@ else
     sc_pr 7
     sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "$LAST_REQUIRED" completed failure "$T2" 1)"
     sc_go; want_unmerged 7; want_out "必須チェックが green でない: $LAST_REQUIRED"; want_rc0; sc_end; }
+
+  # $1=名前 $2・$3=同じ時刻に始まった同名の必須チェックの結果（返る順）
+  same_start() {
+    sc "CI: 同じ時刻に始まった同名の必須チェックが${1}の順に並んでもマージしない" && {
+      sc_pr 7
+      sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "$LAST_REQUIRED" completed "$2" "$T2" 1),$(sc_run_json 201 "$LAST_REQUIRED" completed "$3" "$T2" 1)"
+      sc_go; want_unmerged 7; want_out "必須チェックが green でない: $LAST_REQUIRED"; want_rc0; sc_end; }
+  }
+  same_start "失敗・成功" failure success
+  same_start "成功・失敗" success failure
 
   sc "CI: check-runs の件数が total_count より少なければマージしない" && {
     sc_pr 7; sc_runs "runs-$H7" 50 "$(sc_required_runs 100 success "$T1" 1)"
@@ -822,6 +851,38 @@ else
   one_fails "ラベルの取り外し" dellabel-7 "1 999" robot_hold
   one_fails "見送りの理由のコメント" comment-7 "1 999" touch_sacred
 
+  one_fails "ラベルの 2 ページ目の取得" labels-7 "1 1 partial"
+  one_fails "直前のラベルの 2 ページ目の取り直し" labels-7 "2 2 partial"
+
+  # --- 見送りラベルとマージ条件の照合 ---
+  sc "見送りラベル: 一覧の 2 ページ目にあってもマージしない" && {
+    sc_pr 7; sc_labels labels-7.p2 "needs-approval"; sc_labels labels-7.v2 "agent-review:passed"
+    sc_go; want_unmerged 7; want_out "needs-approval"; want_rc0; sc_end; }
+
+  sc "見送りラベル: マージ直前に付いた分が一覧の 2 ページ目にあってもマージしない" && {
+    sc_pr 7; sc_labels labels-7.v2 "agent-review:passed"; sc_labels labels-7.v2.p2 "needs-approval"
+    sc_go; want_unmerged 7; want_out "needs-approval"; want_rc0; sc_end; }
+
+  # $1=場所 $2=準備 $3=照合の語 $4・$5=失敗させる回（最初から最後）
+  match_fails() {
+    sc "照合の失敗: ${1}の grep が終了コード 2 なら、一致なしと見なさず失敗で終える" && {
+      sc_pr 7; sc_pr 8; sc_labels labels-8 "agent-review:pending"; "$2"; grep_fails "$3" "$4" "$5"
+      sc_go; want_unmerged 7; want_failed; want_error_for 7; want_out "--- PR #8 ---"; sc_end; }
+  }
+  held_first() { sc_labels labels-7 "agent-review:passed needs-approval"; sc_labels labels-7.v2 "agent-review:passed"; }
+  held_later() { sc_labels labels-7.v2 "agent-review:passed needs-approval"; }
+  marked() { # $1=足すラベル $2=変更ファイル
+    sc_labels labels-7 "agent-review:passed human-merge parent-merge-approved $1"; sc_files "compare-$H7" "$2"
+    sc_comments comments-7 "$(sc_declared "$H7"),$(sc_evidence "$H7"),$(sc_mark "$H7")"
+  }
+  marked_held() { marked needs-approval ".claude/settings.json"; }
+  marked_condition() { marked "" ".claude/settings.json .github/workflows/ci.yml"; }
+  CONDITION=$(extract_block "$WF" "merge-condition-paths" | sed -n "s/^ *MERGE_CONDITION='\(.*\)'\$/\1/p")
+  match_fails "最初の見送りラベル" held_first needs-approval 1 1
+  match_fails "マージ直前の見送りラベル" held_later needs-approval 2 2
+  match_fails "親の判断の中の見送りラベル" marked_held needs-approval 1 1
+  match_fails "親の判断の中のマージ条件" marked_condition "$CONDITION" 2 3
+
   # 個別に扱っていないコマンドの失敗。扱いの漏れがあると、後ろの行へ進んでマージに届く
   sc "失敗の切り離し: 個別に扱っていないコマンドが失敗したら後ろの行へ進まない" && {
     sc_pr 7; sc_pr 8
@@ -933,9 +994,14 @@ else
     sc "dry_run: ${1}でも PR に何も書かず、することをログに出す" && {
       sc_pr 7; "$2"; sc_go workflow_dispatch "" "" true
       [ ! -e "$SC/writes" ] || SC_MISS="$SC_MISS 書き込みがある: $(tr '\n' ',' < "$SC/writes");"
+      [ ! -e "$SC/repo-labels" ] || SC_MISS="$SC_MISS リポジトリのラベルを作っている;"
       want_unmerged 7; want_out "$3"; want_rc0; sc_end; }
   }
   no_diff() { printf '{}' > "$SC/compare-$H7.json"; }
+  sc "dry_run でない実行は、human-merge と親の判断の印のラベルをリポジトリに用意する" && {
+    sc_pr 7; sc_go
+    [ "$(tr '\n' ',' < "$SC/repo-labels")" = "create human-merge,create parent-merge-approved," ] || SC_MISS=" ラベルの作成が違う;"
+    sc_end; }
   dry_writes_nothing "全条件を満たす PR" : "全条件を満たしています"
   dry_writes_nothing "聖域接触" touch_sacred "[dry-run] 聖域接触"
   dry_writes_nothing "実差分の取得失敗" no_diff "[dry-run] 差分を確かめられない"
