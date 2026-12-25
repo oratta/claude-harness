@@ -305,11 +305,13 @@ list_all_description_files() {
 #   - モードの自動導出: 使用量データあり・なしの 2 通り（データの有無で出る行が違う）
 # 手元の使用量・メモリ・環境変数で長さが変わらないよう、環境を空にし、使用量は固定のデータ、
 # ルートはテンプレートだけを置いたものを渡す（usage-probe とメモリ索引の検知は、ルートに
-# 無いので動かない）。
+# 無いので動かない）。hook は python3 -I で usage_view.py を読み、環境変数では .pyc を止められ
+# ないので、複製した scripts/ から実行してリポジトリ側に __pycache__ を作らせない。
 session_start_bodies() {
   local src="$1" out="$2" fable shared now=1700000000
   mkdir -p "$out/root/templates" "$out/home" "$out/bodies"
   cp "$src/templates/escalation-tripwires.md" "$out/root/templates/"
+  cp -R "$src/scripts" "$out/scripts"
   cat > "$out/usage.json" <<JSON
 { "schema": 2, "active": "default", "fetched_at": $now, "accounts": { "default": {
     "label": "default", "securestorage": null, "fetched_at": $now,
@@ -318,21 +320,21 @@ session_start_bodies() {
 JSON
   for fable in abundant conserve reserve exhausted; do
     for shared in ok throttled depleted; do
-      session_start_body "$src" "$out" "$fable-$shared" usage.json \
+      session_start_body "$out" "$fable-$shared" usage.json \
         FABLE_BUDGET_MODE="$fable" SHARED_BUDGET_MODE="$shared" || return 1
     done
   done
-  session_start_body "$src" "$out" auto-usage usage.json || return 1
-  session_start_body "$src" "$out" auto-no-usage none || return 1
+  session_start_body "$out" auto-usage usage.json || return 1
+  session_start_body "$out" auto-no-usage none || return 1
 }
 
-# session_start_body <plugin のルート> <出力先> <名前> <使用量データ> [<環境変数>...] — 1 通り分。
+# session_start_body <出力先> <名前> <使用量データ> [<環境変数>...] — 1 通り分。
 session_start_body() {
-  local src="$1" out="$2" name="$3" usage="$4"
-  shift 4
-  env -i PATH="$PATH" HOME="$out/home" PYTHONDONTWRITEBYTECODE=1 CLAUDE_PLUGIN_ROOT="$out/root" \
+  local out="$1" name="$2" usage="$3"
+  shift 3
+  env -i PATH="$PATH" HOME="$out/home" CLAUDE_PLUGIN_ROOT="$out/root" \
     USAGE_SNAPSHOT="$out/$usage" USAGE_PROBE_NOW=1700000000 "$@" \
-    bash "$src/scripts/session-tripwires.sh" > "$out/hook.json" || return 1
+    bash "$out/scripts/session-tripwires.sh" > "$out/hook.json" || return 1
   python3 -c 'import json, sys
 body = json.load(open(sys.argv[1], encoding="utf-8"))["hookSpecificOutput"]["additionalContext"]
 sys.stdout.buffer.write(body.encode("utf-8"))' "$out/hook.json" > "$out/bodies/$name.md"
