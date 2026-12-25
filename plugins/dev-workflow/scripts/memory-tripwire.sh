@@ -6,7 +6,7 @@
 # stdout に出し、それ以外・メモリディレクトリ不在・読めないときは無出力で exit 0（fail-open）。
 # 書くのはメモリディレクトリの外の控え（DEV_WORKFLOW_MEMORY_PATCHES_CACHE。既定
 # ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.memory-patches-cache.tsv。1 行が URL・確かめた日・状態・閉じ方の
-# タブ区切り）と、裏の確認が走っている間だけ置く目印のディレクトリ（<控え>.<メモリディレクトリの cksum>.lock。
+# タブ区切り）と、裏の確認が走っている間だけ置く目印のディレクトリ（<控え>.<メモリディレクトリのパスの SHA-1>.lock。
 # プロジェクトごとに分け、別のプロジェクトの確認を飛ばさない。#1662）と、古い目印を取り直す間だけの
 # <目印>.takeover だけ。
 # 開始の処理は控えだけを読んで知らせ、gh を待たない。当日に閉じたと控えた URL のほかは、裏のプロセスで
@@ -183,8 +183,10 @@ if [ -n "$patch_pairs" ]; then
   if [ -n "$need" ] && [ "$PATCHES_TIMEOUT" -gt 0 ] && command -v gh >/dev/null 2>&1; then
     # 目印が取れたときだけ裏の確認を起こす（同時に 2 つ走らせない）。打ち切りより 60 秒以上古い目印は、
     # 途中で止まった確認の残りとみなして取り直す。控えの置き場所が無ければ目印も取れず、確かめない
-    lock="${PATCHES_CACHE}.$(printf '%s' "$dir" | cksum | cut -d' ' -f1).lock"
-    if ! mkdir "$lock" 2>/dev/null; then
+    # パスをそのまま名前にすると長さの上限に当たるので SHA-1 にする。取れない回は確かめない
+    key="$(printf '%s' "$dir" | shasum 2>/dev/null | cut -d' ' -f1)"
+    lock="${key:+${PATCHES_CACHE}.${key}.lock}"
+    if [ -n "$lock" ] && ! mkdir "$lock" 2>/dev/null; then
       # 取り直しは <目印>.takeover を取った 1 つだけが、取ったあとで古さを読み直してから行う。
       # 読み直さないと、先に取り直した側の新しい目印を消して 2 つ同時に走る（#1662）
       guard="${lock}.takeover"

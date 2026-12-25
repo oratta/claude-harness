@@ -103,8 +103,8 @@ subprocess.run(sys.argv[2:], capture_output=True)
 while os.path.exists(lock) and time.time() - t < 30: time.sleep(0.01)
 print(int((time.time() - t) * 1000))' "$(lock_of "$1")" "${@:2}"
 }
-# 目印のパス: <控え>.<メモリディレクトリの cksum>.lock: lock_of [<控え>] [<メモリディレクトリ>]
-lock_of() { printf '%s.%s.lock' "${1:-$CACHE}" "$(printf '%s' "${2:-$MEM}" | cksum | cut -d' ' -f1)"; }
+# 目印のパス: <控え>.<メモリディレクトリのパスの SHA-1>.lock: lock_of [<控え>] [<メモリディレクトリ>]
+lock_of() { printf '%s.%s.lock' "${1:-$CACHE}" "$(printf '%s' "${2:-$MEM}" | shasum | cut -d' ' -f1)"; }
 locks_left() { ls -d "${1:-$CACHE}".*lock >/dev/null 2>&1; }
 # 裏の確認が終わるまで最大 10 秒待つ: wait_bg [<控え>]
 wait_bg() {
@@ -521,15 +521,21 @@ PY
 }
 
 @test "patches: another project's running check does not skip this project's check (#1662)" {
+  # 別プロジェクトの確認を gh の返事待ちで止め、その目印が残ったままこのプロジェクトで開始する
+  mkdir -p "${WORK}/other/memory"
+  printf '# Memory Index\n' > "${WORK}/other/memory/MEMORY.md"
+  printf -- '---\nname: o\npatches: %s\n---\nbody\n' "$I2" > "${WORK}/other/memory/o.md"
   add_mem a.md "name: a\nmetadata:\n  patches: ${I1}"
+  respond "$I2" "gate"
   respond "$I1" "OPEN"
-  mkdir "$(lock_of "$CACHE" "${WORK}/other-project/memory")"
+  run env "${PATCHES_ISOLATION[@]}" DEV_WORKFLOW_MEMORY_PATCHES_TIMEOUT=20 DEV_WORKFLOW_MEMORY_DIR="${WORK}/other/memory" "$SCRIPT"
+  i=0; while [ "$(gh_calls)" -lt 1 ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
   run_check
   [ "$status" -eq 0 ]
-  i=0; while [ ! -s "$CACHE" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
-  [ "$(gh_calls)" -eq 1 ]
-  [ -d "$(lock_of "$CACHE" "${WORK}/other-project/memory")" ]
-  rmdir "$(lock_of "$CACHE" "${WORK}/other-project/memory")"
+  i=0; while [ "$(gh_calls)" -lt 2 ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+  : > "${WORK}/release"
+  wait_bg
+  grep -qF "issue view ${I1}" "${WORK}/gh.log"
 }
 
 @test "patches: a lock taken over by another session after the stale check is not removed (#1662)" {
