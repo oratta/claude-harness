@@ -363,6 +363,9 @@ srp_select_shell_descendants() { # <shell_pids>
 # 失敗しても呼び出し元を失敗させない（mark.sh は出力を捨てて exit 0 で終わる）。
 srp_record() { # <mark> <owner_pid> <agent> <command_file>
   local mark=$1 owner=$2 agent=$3 cmdf=$4 shells n who lines="" pid shell comm tok stok f
+  # コマンドが目印の変数名を書いていれば（CLAUDE_SESSION_PROC_MARK= nohup ... 等）、残すつもりの
+  # 起動とみなして呼び出しごと記録しない。OS 付属の子は環境変数が読めず、目印を外したことを後から見分けられない
+  grep -qF "$SRP_MARK_VAR" "$cmdf" 2>/dev/null && return 0
   shells=$(srp_find_tool_shells "$owner" "$cmdf" | tr '\n' ' ')
   shells=${shells% }
   n=0

@@ -40,4 +40,4 @@
 - tool-defer — plugins/tool-defer/
   - 仕様書はまだない
 - worktree — plugins/worktree/
-  - 仕様書はまだない
+  - [worktree のセッション終了時のプロセスの後始末](worktree-session-proc-cleanup.md)

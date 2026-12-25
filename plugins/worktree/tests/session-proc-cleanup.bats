@@ -670,7 +670,8 @@ GONE_MARK="555.FriSep251011182026"
 # ツールのシェルを含む固定出力。400 は `tail | grep` を裏で走らせたシェル（読めない子 401・402、
 # 目印を空にした node 403 とその子 404、目印を持つ node 405 とその子 406）。410/415 は `make test` と
 # `maketest`、420 は引用符と改行を含むコマンド、430/431 は同じコマンドの並行起動、440 はグループの
-# リーダーでないもの、450 は持ち主の子でないもの、460 は空白の数だけが違うもの。
+# リーダーでないもの、450 は持ち主の子でないもの、460 は空白の数だけが違うもの、470 は目印を
+# 空にして OS 付属のコマンドを起動したもの。
 make_tool_fixture() {
   rm -rf "$FIX"
   mkdir -p "$FIX"
@@ -685,6 +686,7 @@ make_tool_fixture() {
   440   100   400 /bin/zsh -c export X=1 && eval 'sleep 88' < /dev/null && pwd -P >| /tmp/claude-7-cwd
   450   999   450 /bin/zsh -c export X=1 && eval 'sleep 99' < /dev/null && pwd -P >| /tmp/claude-8-cwd
   460   100   460 /bin/zsh -c export X=1 && eval 'printf x;  sleep 66' < /dev/null && pwd -P >| /tmp/claude-9-cwd
+  470   100   470 /bin/zsh -c export X=1 && eval 'CLAUDE_SESSION_PROC_MARK= nohup /bin/sleep 55' < /dev/null && pwd -P >| /tmp/claude-10-cwd
   690   100   690 /bin/sh -c hook
   700   690   690 bash session-proc-mark.sh
 EOF
@@ -713,6 +715,8 @@ EOF
   451   450 /bin/sleep 99
   460   100 /bin/zsh -c export X=1 && eval printf
   461   460 /bin/sleep 66
+  470   100 /bin/zsh -c export X=1 && eval sleep 55
+  471   470 /bin/sleep 55
   690   100 /bin/sh -c hook
   700   690 bash session-proc-mark.sh PATH=/bin
 EOF
@@ -722,7 +726,7 @@ EOF
   for p in 100:/Users/x/.local/bin/claude 400:/bin/zsh 401:/usr/bin/tail 402:/usr/bin/grep 403:node \
     404:/bin/sleep 405:node 406:/bin/sh 410:/bin/zsh 411:/usr/bin/make 415:/bin/zsh 416:/usr/bin/make \
     420:/bin/zsh 421:/bin/sleep 430:/bin/zsh 432:/bin/sleep 431:/bin/zsh 433:/bin/sleep 440:/bin/zsh \
-    441:/bin/sleep 450:/bin/zsh 451:/bin/sleep 460:/bin/zsh 461:/bin/sleep 690:/bin/sh 700:bash; do
+    441:/bin/sleep 450:/bin/zsh 451:/bin/sleep 460:/bin/zsh 461:/bin/sleep 470:/bin/zsh 471:/bin/sleep 690:/bin/sh 700:bash; do
     c=${p#*:}; p=${p%%:*}
     printf '  %s S %s\n' "$p" "$c" >>"$FIX/ps-comm.txt"
     if [ "$p" = 100 ]; then
@@ -808,6 +812,13 @@ sleep 60" a1
   make_tool_fixture
   record_cmd 'printf x; sleep 66' a1
   grep -q "^461 .* 460 .* a1 /bin/sleep$" "$(LEDGER)"
+}
+
+@test "record: a command that clears the mark itself is not recorded (its OS-bundled child is unreadable)" {
+  make_tool_fixture
+  run record_cmd 'CLAUDE_SESSION_PROC_MARK= nohup /bin/sleep 55' a1
+  [ "$status" -eq 0 ]
+  [ ! -e "$(LEDGER)" ]
 }
 
 @test "record: a non-leader shell and a shell under another parent are not candidates" {
