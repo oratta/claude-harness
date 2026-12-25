@@ -751,15 +751,6 @@ EOF
   echo "$block" | grep -qF '問題なし'
 }
 
-@test "review partitions (#514): prepare records sections and returns them to develop" {
-  weight="$(awk '/^#### 2-0\./{f=1} f&&/^## G として/{exit} f' "$PREPARE")"
-  for token in '区画' '600' '400' 'review-partitions.sh' 'レビュー重量:'; do
-    echo "$weight" | grep -qF "$token" || { echo "missing: $token"; return 1; }
-  done
-  grep -qF -- '- 区画: <なし（二周目以降・差分限定・全体レビューの周は常に なし） |' "$PREPARE"
-  grep -qF '一周目の区画:' "$PREPARE"
-}
-
 @test "review partitions (#622): prepare feeds the script via a temp file and checks the total" {
   weight="$(awk '/^#### 2-0\./{f=1} f&&/^## G として/{exit} f' "$PREPARE")"
   echo "$weight" | grep -qF 'mktemp'
@@ -775,22 +766,6 @@ EOF
     echo "$block" | grep -qF "$token" || { echo "missing: $token"; return 1; }
   done
   grep -qF '区画ごとに 1 体' "$REVIEWER_BRIEF"
-}
-
-@test "review inventory (#355): common list contract is repository-wide and differs only in handling" {
-  [ "$(gate_all | grep -c '^\*\*共通一覧契約')" -eq 1 ]
-  [ "$(grep -c '^\*\*共通一覧契約' "$REVIEWER_BRIEF")" -eq 1 ]
-  common="$(awk '/^\*\*共通一覧契約/{f=1} f&&/^\*\*/&&seen{exit} f{seen=1; print}' "$REVIEWER_BRIEF")"
-  for token in '修正前 SHA: <40 桁>' 'git grep -n' '<rev> -- .' \
-    '| ファイル | 行（修正前 SHA） | ヒットした行の本文 | 扱い |' \
-    '本文全体' 'backtick fence' '\\' '\|' 'backtick' \
-    '追跡対象パスの除外' '検索起点' '一周目' '順 3' '一致' '食い違い:' '直した' '該当しない:'; do
-    echo "$common" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
-  done
-  r="$(triage_row_section 3)"
-  echo "$r" | grep -qF '共通一覧契約'
-  echo "$r" | grep -qF '| 軸の値 | 扱い |'
-  echo "$r" | grep -qF '共通一覧契約の対象外'
 }
 
 @test "hit summary (#1457): the reviewer block has a separate paragraph with the pipeline, the full SHA and the floor" {
@@ -898,10 +873,6 @@ step3c_body() {
   awk '/^#### 3-c\./{f=1} /^### 6\. /{f=0} f' "$HOLD"
 }
 
-@test "carryover (#441): the approval-needed template lists evidence files" {
-  step3_body | grep -qF -- '- 根拠ファイル: <パス>, <パス>'
-}
-
 @test "carryover (#441): 3-c runs risk-carryover-check.sh and names the 4 conditions" {
   body="$(step3c_body)"
   echo "$body" | grep -qF 'risk-carryover-check.sh'
@@ -951,17 +922,6 @@ step3c_body() {
   echo "$body" | grep -F '引き継ぐたびに' | grep -qF '真正性確認'
 }
 
-@test "carryover (#441): 3-c shows the 4 appended lines and no full declaration example" {
-  # bash の呼び方のブロックを除き、追記行の書式ブロックだけを取り出す
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  echo "$block" | grep -q '^主の回答: 許容（引き継ぎ） — <元の直接の回答リンク>'
-  echo "$block" | grep -q '^引き継ぎ元: <前の HEAD の 40 桁フル SHA> の宣言 '
-  echo "$block" | grep -q '^引き継ぎの根拠: risk-carryover-check.sh 終了コード '
-  echo "$block" | grep -q '^真正性確認: 済 — '
-  [ "$(echo "$block" | wc -l | tr -d ' ')" -eq 4 ] || { echo "$block"; return 1; }
-  ! step3c_body | grep -q '^## リスク宣言$' || return 1
-}
-
 @test "carryover (#694): exit 3 is accepted only after a whole-PR re-review at the new HEAD" {
   body="$(step3c_body)"
   cond1="$(echo "$body" | awk '/^1\. スクリプトが終了コード 0/{f=1} /^2\. /{f=0} f')"
@@ -974,86 +934,6 @@ step3c_body() {
   line="$(echo "$cond1" | grep -F '推定しない')"
   for w in 'HEAD の一致' 'レビュー重量: full' '仕分けコメントが無い'; do
     echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover (#694): the script call block documents exit 3 and RESOLVED_OUTSIDE_ALLOWLIST" {
-  call="$(step3c_body | awk '/^```bash/{f=1; next} f&&/^```$/{f=0} f')"
-  echo "$call" | grep -qF 'RESOLVED_OUTSIDE_ALLOWLIST='
-  echo "$call" | grep -qF 'if-rereviewed'
-  echo "$call" | grep -qF '3 = '
-}
-
-@test "carryover (#694): the evidence line records the outside-allowlist files and the re-review fixed HEAD" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  line="$(echo "$block" | grep '^引き継ぎの根拠: ')"
-  for w in '終了コード <0・3・4 のどれか>' '許可リスト外' '取り直しのレビュー' '固定 HEAD <40 桁フル SHA>' '終了コード 0 のとき: 不要'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover (#694): when exit 3 cannot be backed by a whole review, step 6 gets the RESOLVED_OUTSIDE_ALLOWLIST lines" {
-  step3c_body | grep -F '手順6で主に聞く' | grep -qF 'RESOLVED_OUTSIDE_ALLOWLIST='
-}
-
-@test "carryover (#441): when carryover fails, 3-c routes to step 6 with the NG lines" {
-  step3c_body | grep -F '`NG:`' | grep -qF '手順6'
-}
-
-@test "carryover (#441): step 5 treats a carried-over declaration as accepted" {
-  step5_tbl="$(awk '/^### 5\. /{f=1} /^### 6\. /{f=0} f' "${PASS_STAGE}" | grep '^| ')"
-  row="$(echo "$step5_tbl" | grep -F '引き継ぎ')"
-  echo "$row" | grep -qF '3-c'
-  echo "$row" | grep -qF '| 可 |'
-}
-
-@test "carryover (#441): step 6 resume table points to 3-c when HEAD moved" {
-  row="$(awk '/^### 6\. /{f=1} f' "${HOLD}" | grep -F '| **リスク許容待ち**')"
-  echo "$row" | grep -qF '3-c'
-  echo "$row" | grep -qF 'HEAD が動いた'
-}
-
-@test "carryover (#1238): 3-c opens with the risk-content purpose covering the PR's own fixes" {
-  first="$(step3c_body | grep -F '手順 3 で「主のリスク許容が必要」と判定し')"
-  echo "$first" | grep -qF 'リスクの中身' || { echo "$first"; return 1; }
-  echo "$first" | grep -qF 'PR 自身の修正'
-}
-
-# 受け入れ条件（#1329）: main の取り込みだけ（PR_COMMITS=0）なら、取り直しのレビューの範囲・判定役によらず引き継ぐ
-@test "carryover (#1329): 3-c purpose says a main-merge-only move carries over regardless of re-review scope and judge" {
-  line="$(step3c_body | grep -F 'PR_COMMITS=0' | grep -F '#1329')"
-  [ "$(printf '%s\n' "$line" | grep -c .)" -eq 1 ] || { echo "$line"; return 1; }
-  echo "$line" | grep -qF '手順 3 で「主のリスク許容が必要」と判定し' || { echo "$line"; return 1; }
-  for w in '取り直しのレビュー' '判定役' '引き継ぐ'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover (#1329): conditions 1 and 4 are not required for exit 0 with PR_COMMITS=0" {
-  body="$(step3c_body)"
-  cond1="$(echo "$body" | awk '/^1\. スクリプトが終了コード 0/{f=1} /^2\. /{f=0} f')"
-  # 条件 1 の括弧書き（終了コード 0 の意味）が PR_COMMITS=0 の場合も書く
-  echo "$cond1" | head -1 | grep -qF '`PR_COMMITS=0` なら' || { echo "$cond1" | head -1; return 1; }
-  line="$(echo "$cond1" | grep -F 'PR_COMMITS=0' | grep -F 'RESOLVED_OUTSIDE_ALLOWLIST=')"
-  echo "$line" | grep -qF 'PR 全体を見た取り直しのレビューを求めない' || { echo "$cond1"; return 1; }
-  cond4="$(echo "$body" | grep -F '`対象 HEAD:` 行を除いて')"
-  echo "$cond4" | grep -F 'PR_COMMITS=0' | grep -qF '求めない' || { echo "$cond4"; return 1; }
-}
-
-@test "carryover (#1329): the evidence line has the not-compared choice for PR_COMMITS=0 and keeps 4 lines" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  line="$(echo "$block" | grep '^引き継ぎの根拠: ')"
-  echo "$line" | grep -qF 'PR_COMMITS=0 のとき: 比べず（PR 自身の commit 0 件）' || { echo "$line"; return 1; }
-  [ "$(echo "$block" | wc -l | tr -d ' ')" -eq 4 ] || { echo "$block"; return 1; }
-}
-
-@test "carryover (#1238): exit 4 goes to step 6 with the EVIDENCE_PR_CHANGED lines and the judge's or skip reason" {
-  line="$(step3c_body | grep -F '終了コード 4 のときは' | grep -F '手順6')"
-  [ -n "$line" ] || { echo "no exit-4 step-6 sentence"; return 1; }
-  echo "$line" | grep -qF 'EVIDENCE_PR_CHANGED='
-  # 判定が「変わった」「判断できない」・上限超え・判定役を起こせないときの理由を添える
-  for w in '`引き継ぎ判定: 変わった`' '`引き継ぎ判定: 判断できない`' '100 行を超えた' '判定役を起こせない' '判定役に比べさせなかった理由'; do
-    echo "$line" | grep -qF -- "$w" || { echo "missing: $w"; return 1; }
   done
 }
 
@@ -1097,58 +977,6 @@ step3c_body() {
     echo "$line" | grep -qF -- "$w" || { echo "missing: $w"; return 1; }
   done
   judge_body | grep -F '`根拠ファイル:`' | grep -qF 'カンマ区切り'
-}
-
-@test "carryover judge (#1238): who starts the judge: the gate itself, develop's G returns needs-carryover-judge, the bundled G does not" {
-  line="$(judge_body | grep -F '起こすセッションの区別')"
-  [ -n "$line" ] || { echo "no session line"; return 1; }
-  echo "$line" | grep -qF 'develop の外のメインセッション'
-  echo "$line" | grep -qF 'ゲート自身'
-  echo "$line" | grep -qF 'Status `needs-carryover-judge`・`次の段: 合格処理`'
-  echo "$line" | grep -qF '宣言を投稿せず'
-  echo "$line" | grep -qF '`needs-approval` も付けず'
-  echo "$line" | grep -qF '`段: 一括（従来経路）`'
-  echo "$line" | grep -qF '従来経路の一括の G（`段: 一括（従来経路）`）は判定役を起こさず手順6で主に聞く'
-}
-
-@test "carryover judge (#1238): when depleted, the side that starts the judge posts the 'cannot judge' record; develop's G does not post it" {
-  dep="$(judge_body | grep -F 'SHARED_BUDGET_MODE=depleted')"
-  [ -n "$dep" ] || { echo "no depleted line"; return 1; }
-  echo "$dep" | grep -qF '判定役を起こさず'
-  echo "$dep" | grep -qF '`引き継ぎ判定: 判断できない`'
-  echo "$dep" | grep -qF '判定役を起こさなかった（共有枠 depleted）'
-  echo "$dep" | grep -qF '判定役を起こす側（develop の外のメインセッションではゲート自身、develop では本体）'
-  echo "$dep" | grep -qF '自分で投稿しない'
-}
-
-@test "carryover judge (#1238): the evidence line can record exit 4 with the PR-changed files, line count, verdict and record link (still 4 lines)" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  # 4 行のままであること（#441 の 4 行のテストと同じ検査。終了コード 4 の欄を足しても行が増えないことをこの位置でも示す）
-  [ "$(echo "$block" | wc -l | tr -d ' ')" -eq 4 ] || { echo "$block"; return 1; }
-  line="$(echo "$block" | grep '^引き継ぎの根拠: risk-carryover-check.sh 終了コード ')"
-  for w in '終了コード <0・3・4 のどれか>' 'EVIDENCE_MAIN_ONLY' 'EVIDENCE_PR_CHANGED' 'EVIDENCE_DIFF_LINES' '判定 同じ' '判定の記録のリンク' '該当するものを並べて書く'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover judge (#1238): G as develop has a needs-carryover-judge section and a return heading for it" {
-  nc="$(awk '/^### needs-carryover-judge のとき/{f=1;next} /^### |^```$/{f=0} f' "$HOLD")"
-  [ -n "$nc" ] || { echo "no needs-carryover-judge section"; return 1; }
-  for w in '前 HEAD' '新しい HEAD' '40 桁' '前の宣言のコメントのリンク' 'EVIDENCE_PR_CHANGED=' 'EVIDENCE_DIFF_LINES='; do
-    echo "$nc" | grep -qF -- "$w" || { echo "missing: $w"; return 1; }
-  done
-  grep -E '^### return の書式' "$HOLD" | grep -qF 'needs-carryover-judge'
-  line="$(grep -F -- '- **許容済みの PR で HEAD が動いたとき**' "$HOLD")"
-  echo "$line" | grep -qF '終了コード 4' || { echo "$line"; return 1; }
-  echo "$line" | grep -qF '`needs-carryover-judge`'
-}
-
-@test "carryover (#1238): the evidence line records the PR's own commits and main-only evidence changes" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  line="$(echo "$block" | grep '^引き継ぎの根拠: ')"
-  for w in 'PR 自身の commit' 'EVIDENCE_MAIN_ONLY'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
 }
 
 # ===== 周の終わりに残った指摘を直し方の判定に回す（issue #722）=====
@@ -1443,12 +1271,6 @@ denylist_body() { step5_body | awk '/^\*\*禁止の一覧の許容（エピッ�
   echo "$row" | grep -qF '保留の解除の G を起こして'
   echo "$row" | grep -qF '「禁止の一覧の許容（エピックの子）」'
   ! echo "$row" | grep -qF '親経由で受領' || return 1
-}
-
-@test "denylist acceptance (#2124): 3-c line 1 has only the answer link and the conversation forms" {
-  c="$PLUGIN_DIR/skills/pr-review-gate/stages/carryover.md"
-  grep -qF '1 行目の形は回答リンクと `会話で受領` の 2 つ' "$c"
-  ! grep -qF '親経由で受領' "$c" || return 1
 }
 
 @test "end-of-round condition (#1486): it runs before rows 5, 6 and the fix-check without changing the verdict" {

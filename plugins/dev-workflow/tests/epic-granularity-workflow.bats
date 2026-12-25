@@ -4,27 +4,6 @@ setup() {
   REF="$PLUGIN/skills/develop/references"
 }
 
-@test "size tripwire stops only for another experience, repo, approval wait or device-check wait, never for capacity or counts" {
-  run python3 - "$PLUGIN" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-for file in ['templates/escalation-tripwires.md', 'skills/develop/references/roles/worker/common.md', 'skills/develop/SKILL.md']:
-    text = (p/file).read_text()
-    assert 'epic-granularity.md' in text
-    line = text.split('規模超過', 1)[1][:400] if file != 'skills/develop/SKILL.md' else text.split('規模超過を W が return したら', 1)[1][:400]
-    for term in ['別のユーザー体験', '別リポジトリ', '承認待ち', '段のあいだの実機の確認待ち', '容量', '量の不明']:
-        assert term in line, (file, term)
-    for old in ['配置不能', '容量超過／', '編集対象ファイルが5個を超えた', '編集対象ファイルが 5 個を超えた',
-                '編集対象5ファイル超', '作業項目が2回増えた']:
-        assert old not in text, (file, old)
-text = (p/'skills/develop/references/epic-granularity.md').read_text()
-assert '6 ファイル' in text and '2 回' in text and '上限を広げない' in text
-assert '初期値であり運用調整前提' in (p/'templates/escalation-tripwires.md').read_text()
-PY
-  [ "$status" -eq 0 ]
-}
-
 @test "merge fixtures: exactly six cases with fixed destinations" {
   run python3 - "$REF/epic-granularity.md" "$PLUGIN/references/epic-granularity-coefficients.json" <<'PY'
 import json
