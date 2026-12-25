@@ -1156,7 +1156,7 @@ ov_plan() {
 # して stderr に出す（差分は欄の書き足しでは直らない）。予定だけを読めなければ差分だけで比べる。
 # <エピックのリポジトリ> <rec> <api>
 ov_add_record() {
-  local rec="$2" api="$3" repo num label wt range plan="" diff unread=0
+  local rec="$2" api="$3" repo num label wt range plan="" diff unread=0 dead="${4-}"
   repo="$(es_lower "$(es_get "$rec" repo)")"; num="$(es_get "$rec" number)"
   label="$(ov_label "$1" "$repo" "$num")"
   wt="$(es_get "$rec" worktree)"; range="origin/$(es_get "$rec" base)...HEAD"
@@ -1165,7 +1165,36 @@ ov_add_record() {
     return 0
   fi
   if diff="$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames "$range" 2>/dev/null)"; then
-    plan="$(ov_plan "$api" "$label" "; comparing its committed changes only")" || plan=""
+    # 死んだ子（#2167）は commit 済みの差分だけで比べ、差分も open の PR も無ければ相手にしない
+    # （第 4 引数 dead:<PR 有り 1|無し 0>[:<PR 番号>]）。差分が空で open の PR があれば、その PR の変更ファイルと比べ、
+    # PR のファイルを読めなければ比べられない子にする（重なりを確かめられないので後回しにされる）
+    if [ -n "$dead" ]; then
+      # 死んだ子は、ローカルの差分の有無にかかわらず、ブランチの open の PR 全件の変更ファイルを取り、ローカルの差分との和集合で比べる。
+      # PR 番号の欠落・一覧や変更ファイルの取得の失敗は比べられない子にする
+      local dpr dprnum="" prfiles prnums pn branch
+      dpr="${dead#dead:}"; case "$dpr" in *:*) dprnum="${dpr#*:}"; dpr="${dpr%%:*}" ;; esac
+      if [ "$dpr" = 1 ]; then
+        branch="$(es_get "$rec" branch)"
+        if [ -n "$dprnum" ] && prnums="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" \
+          && prnums="$(printf '%s' "$prnums" | jq -r --arg b "$branch" '.[] | select(.headRefName == $b) | .number' 2>/dev/null)"; then
+          prnums="$(printf '%s\n%s\n' "$dprnum" "$prnums" | grep -E '^[0-9]+$' | sort -u)"
+          for pn in $prnums; do
+            if prfiles="$(gh api "repos/$repo/pulls/$pn/files" --paginate --jq '.[].filename' 2>/dev/null)"; then
+              diff="$(printf '%s\n%s\n' "$diff" "$prfiles" | grep -v '^$' | sort -u)"
+            else
+              unread=1
+            fi
+          done
+        else
+          unread=1
+        fi
+        [ "$unread" = 0 ] || echo "could not read the files of the open PR of $label; not compared for overlap" >&2
+      elif [ -z "$diff" ]; then
+        return 0
+      fi
+    else
+      plan="$(ov_plan "$api" "$label" "; comparing its committed changes only")" || plan=""
+    fi
   else
     unread=1
     plan="$(ov_plan "$api" "$label")" || plan=""
@@ -1229,11 +1258,72 @@ ${OV_DIFF[i]}")"
 
 # 枠を使っている子の数（in_use）・一覧（in_use_list）・記録ファイル（in_use_files）を、呼び出し側の変数に入れる。
 # $1 = 親ワークツリー、$2 = 重なりの相手に足すエピックのリポジトリ（空なら足さない。in-use が読むだけのとき）
+# 死んだ子の判定（#2167。<記録の JSON>）。記録に pane / pid は無いので、worktree の下を cwd に持つプロセス（lsof）・
+# tmux のペイン・会話ログの最後の活動（EPIC_DISPATCH_DONE_IDLE_SEC 秒以内）のどれかが有れば生きているとみなす。
+# dc_state に alive / dead / unknown（読めない情報があった）、dead のとき dc_pr（open の PR 有り 1・無し 0）と dc_reason を入れる。
+# lsof が非 0 で終われば出力が部分的でも unknown。会話ログの活動時刻は保存された子 CLI で読み分け（Codex は record_log_json、
+# Claude は last_activity）、時刻が取れなければ unknown。<記録の JSON> <記録のパス>
+dead_child_check() {
+  # 生きている根拠が 1 つでもあれば alive。根拠が無く、要る確認（プロセス・ペイン・ログ・PR）のどれかに失敗していれば unknown。
+  # 全部確かめられて根拠が無いときだけ dead。1 つの確認の失敗や空の結果で打ち切らず、残りの根拠も見る。
+  local rec="$1" rf="$2" wt branch repo out idle now act prs log cli fail=0
+  dc_state=unknown dc_pr=0 dc_reason=""
+  wt="$(printf '%s' "$rec" | jq -r '.worktree // empty')"
+  [ -n "$wt" ] && [ -d "$wt" ] || return 0
+  # 有効な cwd の行（n/...）が 1 件も無い出力は、確かめられなかったものとして扱う
+  if command -v lsof >/dev/null 2>&1 && out="$(lsof -a -d cwd -F n 2>/dev/null)" && [[ $'\n'"$out" == *$'\n'n/* ]]; then
+    if printf '%s\n' "$out" | awk -v w="$wt" 'substr($0,1,1)=="n" { p=substr($0,2); if (p==w || index(p, w "/")==1) f=1 } END { exit f?0:1 }'; then
+      dc_state=alive; return 0
+    fi
+  else
+    fail=1
+  fi
+  if command -v tmux >/dev/null 2>&1; then
+    if out="$(LC_ALL=C tmux list-panes -a -F '#{pane_current_path}' 2>&1)" && [[ $'\n'"$out" == *$'\n'/* ]]; then
+      if printf '%s\n' "$out" | awk -v w="$wt" '$0==w || index($0, w "/")==1 { f=1 } END { exit f?0:1 }'; then
+        dc_state=alive; return 0
+      fi
+    else
+      # tmux のサーバーが無いと分かるときだけ「ペインは無い」。空の一覧やほかの失敗は確かめられなかったものにする
+      case "$out" in
+        *"no server running"*|*"(No such file or directory)"*) ;;
+        *) fail=1 ;;
+      esac
+    fi
+  fi
+  idle="${EPIC_DISPATCH_DONE_IDLE_SEC:-1800}"; is_num "$idle" || idle=1800
+  cli="$(es_child_cli "$rf" 2>/dev/null)" || cli=""
+  act=""
+  case "$cli" in
+    codex)
+      if log="$(record_log_json "$rf")"; then
+        act="$(jq -er '.last_activity_epoch | select(. != null) | floor' <<< "$log" 2>/dev/null)" || act=""
+      fi ;;
+    claude)
+      act="$(last_activity "$(transcript_dir "$wt")")" || act=""
+      act="${act%% *}" ;;
+  esac
+  if is_num "$act"; then
+    now="$(date +%s)"
+    if [ $(( now - act )) -lt "$idle" ]; then dc_state=alive; return 0; fi
+  else
+    fail=1
+  fi
+  # ここまでで確かめられないものがあれば unknown に決まる。PR は読まない（区切りの PR だけがマージ済みの子で gh pr を呼ばない）
+  [ "$fail" = 0 ] || return 0
+  branch="$(printf '%s' "$rec" | jq -r '.branch // empty')"; repo="$(printf '%s' "$rec" | jq -r '.repo // empty')"
+  prs="$(gh pr list --repo "$repo" --head "$branch" --state open --json number,headRefName 2>/dev/null)" || { dc_pr=0; return 0; }
+  dc_pr="$(printf '%s' "$prs" | jq -r --arg b "$branch" '[.[]? | select(.headRefName == $b)] | if length > 0 then "1:\(.[0].number)" else "0" end' 2>/dev/null)" \
+    && [ -n "$dc_pr" ] || { dc_pr=0; return 0; }
+  dc_state=dead
+  if [ "${dc_pr%%:*}" = 1 ]; then dc_reason="no process, open PR"; else dc_reason="no process, no PR"; fi
+}
+
 count_slots_in_use() {
-  local parent="$1" erepo="$2"
+  local parent="$1" erepo="$2" mode="${3-read}"
   # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
   # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
-  local rf rec cst clabel capi cwt cstopped
+  local rf rec cst clabel capi cwt cstopped cdead new rc
   in_use=0 in_use_list="" in_use_files=" "
   for rf in "$ES_ROOT"/*/*.json; do
     [ -f "$rf" ] || continue
@@ -1251,7 +1341,29 @@ count_slots_in_use() {
     capi="$(issue_api "${clabel#\#}" "$rf")"
     cst="$(gh api "$capi" --jq .state)" || cst=""
     [ "$cst" = closed ] && continue
-    [ -z "$cwt" ] || [ -z "$erepo" ] || ov_add_record "$erepo" "$rf" "$capi"
+    # 死んだ子（#2167）: launch は止まった印と dead を書き、枠に数えない。in-use は書かずに (dead) と出すだけ
+    cdead=""
+    if printf '%s' "$rec" | jq -e '.dead != null and (.stop == "stopped" or .stop == "stopped-seen")' >/dev/null 2>&1; then
+      dead_child_check "$rec" "$rf"
+      if [ "$dc_state" = dead ]; then cdead="dead:$dc_pr"; else cdead="dead:1"; fi
+      in_use_list="$in_use_list $clabel(dead)"
+    elif [ "$cstopped" -eq 0 ] && [ "$cst" = open ] && printf '%s' "$rec" | jq -e '.status == "running" and ((.stop // "") == "")' >/dev/null 2>&1; then
+      # 新しく死亡と判定するのは state が open と読めた子だけ（読めない子は下で 1 枠に数える）
+      dead_child_check "$rec" "$rf"
+      if [ "$dc_state" = dead ]; then
+        if [ "$mode" = write ]; then
+          new="$(es_modify "$rf" 'if .status == "running" and ((.stop // "") == "") then .stop = "stopped" | .dead = {at: $now, reason: $r} else empty end' --arg r "$dc_reason")"; rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "marked ${clabel#\#} stopped (dead child: $dc_reason)" >&2
+            cdead="dead:$dc_pr"; cstopped=1; rec="$new"
+          fi
+        else
+          cdead="dead:$dc_pr"; cstopped=1
+          in_use_list="$in_use_list $clabel(dead)"
+        fi
+      fi
+    fi
+    [ -z "$cwt" ] || [ -z "$erepo" ] || ov_add_record "$erepo" "$rf" "$capi" "$cdead"
     [ "$cstopped" -eq 0 ] || continue
     [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
     in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
@@ -1343,7 +1455,7 @@ cmd_launch() {
   list="$(launcher list)" || exit 1
 
   local in_use=0 in_use_list="" in_use_files=" " free
-  count_slots_in_use "$parent" "$erepo"
+  count_slots_in_use "$parent" "$erepo" write
   echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list" >&2
   free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
   ov_warn_running "$erepo"
@@ -1642,6 +1754,30 @@ deliver_reply() {
     stopped|stopped-seen) ;;
     *) if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi ;;
   esac
+  # 死亡印を付けた子（#2167）が再び動いていれば、送る直前に確かめ直し、起動し直さず今の端末へ送る。
+  # 送れたら（生きていることと送信の成功で再開を確かめたとして）排他の中で死亡印と対応する止まった印を外し、枠と重なりの集計に戻す
+  # closed_notify は上書きしない（wait --resolve は受領した組を渡し、止まりが変わった子を not-stopped で飛ばす）。
+  # 送る前の止まりの組（stop_turn・stop_uuid）を控え、送信後はそれが同じときだけ印を外す（送信中の新しい止まりを消さない）
+  # 死亡印（dead）と止まりの組は、生存確認より前に同じ 1 回の読み取りから控える（確認中に書き換わった値を拾わない）
+  local revived=0 revived_turn="" dead_snap=""
+  # 死亡印の有無を読めなければ、起動し直さず送りもせず読み取りの失敗を返す。死亡印があって生死を決めきれない（unknown）ときは、
+  # 今の端末を閉じずにそこへ送り、印は外さない（起動し直すのは全部確かめて dead のときだけ）
+  dead_snap="$(es_read "$rec" 2>/dev/null)" || dead_snap=""
+  if [ -z "$dead_snap" ] || ! printf '%s' "$dead_snap" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    echo "failed $n state-unreadable"; return 1
+  elif printf '%s' "$dead_snap" | jq -e '.dead != null' >/dev/null 2>&1; then
+    revived_turn="$(printf '%s' "$dead_snap" | jq -c '{dead: .dead, turn: [.stop_turn, (.stop_uuid // "")]}')" || revived_turn=""
+    dead_child_check "$dead_snap" "$rec"
+    # 生きているか決めきれない子は --cli でも切り替えない（今の端末へ送らず閉じない。#2117）
+    if [ "$dc_state" != dead ] && [ "$switching" = 1 ]; then
+      echo "skipped $n not-stopped"; return 2
+    fi
+    if [ "$dc_state" = alive ] && [ -n "$revived_turn" ]; then
+      revived=1 && relaunch=0
+    elif [ "$dc_state" != dead ]; then
+      relaunch=0
+    fi
+  fi
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
   # stop_turn の無い旧記録と、切り替えない --as owner は今までどおり。CLI を切り替えるときは送り手によらず確かめる
   # （主が子のタブで答えて入力だけが記録された子の端末を閉じない。#2117）
@@ -1766,7 +1902,12 @@ deliver_reply() {
     fi
   fi
   case "$res" in
-    sent) echo "sent $n"; return 0 ;;
+    sent)
+      if [ "$revived" = 1 ]; then
+        es_modify "$rec" 'if .dead != null and (.stop == "stopped" or .stop == "stopped-seen") and (.dead == $prev.dead) and ([.stop_turn, (.stop_uuid // "")] == $prev.turn) then del(.dead) | .stop = "" else empty end' --argjson prev "$revived_turn" >/dev/null \
+          || echo "could not clear the dead mark of $(child_label "$n"): $rec" >&2
+      fi
+      echo "sent $n"; return 0 ;;
     # Claude からの切り替えで、端末を閉じる直前の確かめ直しで止まっていなかった（#2117）
     "skipped not-stopped") echo "skipped $n not-stopped"; return 2 ;;
     "relaunched "*)
