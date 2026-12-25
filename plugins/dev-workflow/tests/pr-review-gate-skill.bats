@@ -540,6 +540,10 @@ step5_body() { awk '/^### 5\. /{f=1} /^### 6\. /{f=0} f' "${PASS_STAGE}"; }
   echo "$body" | grep -qF '`許容しない`'
 }
 
+@test "conversation reply (#721): exit 2 routes to a PR comment or /develop on the same PC" {
+  step5_body | grep -F 'exit 2' | grep -qF '/develop <記録先> 許容する'
+}
+
 @test "conversation reply (#721): hold.md does not ask the owner for a PR comment after a conversation reply" {
   grep -qF '会話で返事を受けたときは、主に PR へのコメントを求めない' "$HOLD"
 }
@@ -681,6 +685,12 @@ filing_approval_block() { issue_approved_section | awk '/^- \*\*起票の承認\
   done
 }
 
+@test "issue approved (#723): step 3 table routes an issue-approved declaration to step 4 and keeps step 6" {
+  row="$(step3_body | grep '^| \*\*主のリスク許容が必要\*\*')"
+  echo "$row" | grep -qF 'issue で承認済みなら手順 4 へ' || { echo "$row"; return 1; }
+  echo "$row" | grep -qF '手順6へ'
+}
+
 @test "issue approved (#723): the exit of declarations.md tries 3-c, then issue approved, then step 6" {
   line="$(awk '/^## 出口/{f=1; next} /^## /{f=0} f' "$DECLARATIONS" | grep -F 'issue で承認済み')"
   [ -n "$line" ] || { echo "no exit line"; return 1; }
@@ -792,6 +802,14 @@ nonblocking_para() {
   done
 }
 
+@test "no-point (#1653): the step 3 table routes a no-point declaration to the decider check before step 6" {
+  row="$(grep -F '| **主のリスク許容が必要** |' "$DECLARATIONS")"
+  echo "$row" | grep -qF '論点なし'
+  echo "$row" | grep -qF '論点なしの確認: 通す'
+  echo "$row" | grep -qF '手順4'
+  echo "$row" | grep -qF '手順6'
+}
+
 @test "no-point (#1653): declarations step 3 names the decider as the only checker and lists the three outcomes" {
   grep -F '論点なし — ' "$DECLARATIONS" | grep -qF 'dev-workflow:decider'
   grep -qF 'エピックの子でも同じにする。親（エピック）は確かめない' "$DECLARATIONS"
@@ -829,6 +847,11 @@ nonblocking_para() {
   sec="$(awk '/^#### 3-c\./{f=1} /^##### 終了コード 4 の判定役/{f=0} f' "$HOLD")"
   echo "$sec" | grep -F '論点なしの確認:' | grep -qF '引き継ぎの元にしない'
   echo "$sec" | grep -qF '新しい HEAD の宣言で論点なしの確認を取り直す'
+}
+
+@test "no-point (#1653): pass.md lists needs-no-point-check in the entry and the return line" {
+  grep -F '前の Gate Result が `段: 合格処理`・Status `needs-no-point-check`' "$PASS_STAGE" | grep -qF '論点なしの確認:'
+  grep -F '保留を返すときは' "$PASS_STAGE" | grep -qF '`needs-no-point-check`'
 }
 
 @test "issue1671: hold.md writes a request whose no-point check failed in the has-point form" {
