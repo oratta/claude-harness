@@ -43,9 +43,9 @@ UNKNOWN_REPO = "不明"
 # 黙って捨てもしない（リポジトリ不明・未帰属と同じ扱い）。集計の最後に件数だけ出す。
 SCAN_STATS = {"unreadable_lines": 0}
 
-# 第 2 の鍵になる issue 番号を拾うコマンド。拾う 5 つのサブコマンドは設計の根拠になった
-# 計測（archive 済みの change cost-ledger-aggregation の design に記録）と一致させるが、
-# 走査する場所は実行された Bash の command だけに限る（計測はツール入力全体を見ており、
+# 第 2 の鍵になる issue 番号を拾うコマンド。`gh issue` の 6 つのサブコマンドと、コマンドの位置の
+# `gh api` の issues endpoint を拾う（決まりは specs/cost-ledger-issue-attribution-key.md）。
+# 走査する場所は実行された Bash の command だけに限る（ツール入力全体を見ると、
 # 実行していない文字列にも反応する）。
 ISSUE_RE = re.compile(
     r"(?:gh issue (?:view|comment|edit|close|reopen|develop)\s+"
