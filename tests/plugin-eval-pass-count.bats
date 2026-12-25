@@ -132,10 +132,18 @@ not_judged_after() {
   not_judged_after "d['cases'][1]['arms']['with'][0]['error'] = False"
 }
 
+# calls_eval <ファイル...> — 行継続を解き、空白と改行を 1 つにまとめてから呼び出しを探す
+calls_eval() { cat "$@" | sed 's/\\$//' | tr -s '[:space:]' ' ' | grep -q 'plugin eval'; }
+
 @test "no eval case is kept in the repository and no CI workflow runs plugin eval" {
   run git -C "$REPO_ROOT" ls-files -- ':(glob)plugins/*/evals/**'
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  run grep -rq 'plugin eval' "$REPO_ROOT/.github/workflows"
+  # 見つけられる書き方であることを先に確かめる（空白 1 つ・空白 2 つ・行継続）
+  printf 'run: claude plugin eval plugins/demo\n' > "$BATS_TEST_TMPDIR/one.yml"
+  printf 'run: claude plugin  eval plugins/demo\n' > "$BATS_TEST_TMPDIR/two.yml"
+  printf 'run: |\n  claude plugin \\\n    eval plugins/demo\n' > "$BATS_TEST_TMPDIR/cont.yml"
+  for f in one two cont; do calls_eval "$BATS_TEST_TMPDIR/$f.yml"; done
+  run calls_eval "$REPO_ROOT"/.github/workflows/*
   [ "$status" -eq 1 ]
 }

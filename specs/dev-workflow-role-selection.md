@@ -8,7 +8,7 @@ develop の各工程で使える実行先を選び、残り時間に見合った
 サブエージェントを起こす前に PR あたりのトークン上限を hook で確かめる。
 ## 壊してはいけない決まり
 
-- 本体は、「コンテキストを分けたい・並列にしたい・別の目で見たい」の 3 基準に当たる変更を自分で直さず W に渡す。テスト: plugins/dev-workflow/tests/develop-skill.bats「orchestrator: main never edits code nor performs reviews itself」
+- 本体は、「コンテキストを分けたい・並列にしたい・別の目で見たい」の 3 基準に当たる変更を自分で直さない。テスト: plugins/dev-workflow/tests/develop-skill.bats「orchestrator: main never edits code nor performs reviews itself」
 - 自動選択は Claude の CLI の要否と利用可否、Codex の有効設定、両者の余裕の欠測を順に扱う。余裕が欠測でなければ、負でも、週の残り時間と倍率から両者の枠が余りそうかを判定し、片方だけ余りそうならその側の構成を選び、判定が同じなら Claude が書いて Codex がレビューする構成を選ぶ。テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_claude_agent_and_available_cli_use_the_weekly_selection_table」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_acceptance_selection_cases_flow_through_build_request」
 - 全部 Codex の構成（codex-standard・codex-economy）の画面確認役は、implement の entry の Codex で、画面確認役の指示書（screen-checker.md）だけを読ませ、書き込みを禁じて起こす。Claude を使う構成では Claude で起こす。codex-worker は画面確認の依頼（`request_kind: "visual-check"`・role `implement`）のときだけ、選んだ account の home から同梱の 4 つのブラウザ系プラグインと marketplace をコピーして一時 CODEX_HOME で有効にし、それ以外の依頼には入れない。用意できなければ `visual_check_tools_unavailable` で返る。テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_all_codex_visual_check_writes_a_codex_screen_checker_request」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_visual_check_in_a_claude_configuration_needs_claude」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_the_visual_check_request_file_adds_only_its_kind_and_the_worker_accepts_it」 テスト: plugins/dev-workflow/tests/test_codex_worker.py「test_visual_check_copies_the_bundled_browser_tools_into_the_runtime_only」 テスト: plugins/dev-workflow/tests/test_codex_worker.py「test_request_kind_other_than_visual_check_on_implement_is_refused」 テスト: plugins/dev-workflow/tests/test_codex_worker.py「test_missing_tools_stop_the_visual_check_before_the_server」
 - 自動選択の通常ゲート役は、Claude が実行可能でも Claude に上書きせず、選んだ構成の implement の entry に解決する（全部 Codex の構成なら代表 Codex account）。明示指定では指定済みの実行先を使う。テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_acceptance_selection_cases_flow_through_build_request」 テスト: plugins/dev-workflow/tests/test_model_resolution_current.py「test_automatic_codex_standard_gate_runs_on_codex」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_cli_missing_selects_only_codex_at_zero_and_above」 テスト: plugins/dev-workflow/tests/test_codex_develop.py「test_explicit_gate_ignores_an_invalid_multiplier」
@@ -18,7 +18,7 @@ develop の各工程で使える実行先を選び、残り時間に見合った
 
 ## 守らないもの
 
-- 3 基準に当たらない変更を W に回さず本体が直すこと（テストを持たず、PR のレビューが見る。破れても手間が増えるだけ）
+- 3 基準に当たる変更で W を起こすことと、当たらない変更を W に回さず本体が直すこと（テストを持たず、PR のレビューが見る）
 - 実行ファイルを確認した後の認証やネットワークの成功
 - 入力ファイルを書く前・書き忘れたあとの、既定以外の CODEX_HOME の Codex 消費と外部 session-records の消費、description に番号を書かずに起こしたサブエージェントの消費（hook はそれらを測らずに通しうる）
 - 本体が書き写した止まった理由の正しさ（`request` は結果 JSON を確かめない）と、週の窓の切れ目で使用率 100 が見えないまま `turn_failed` で終わった止まり（回さずに停止理由として報告される）
