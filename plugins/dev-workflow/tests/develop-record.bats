@@ -320,45 +320,6 @@ PY2
   [ ! -e "${STUB}/posted.json" ]
 }
 
-@test "procedure: the loop end calls develop-record.py write before mark and goes on when it fails" {
-  # #2077: ループの終わりは references/loop-end.md へ移した
-  sec="$(cat "${PLUGIN_DIR}/skills/develop/references/loop-end.md")"
-  printf '%s' "$sec" | grep -qF 'scripts/develop-record.py write --repo <owner/repo> --record <記録先番号> --pr <最後の PR の URL>'
-  printf '%s' "$sec" | grep -qF '区切りの PR（最初の参照が `Refs`）のマージでは呼ばない'
-  printf '%s' "$sec" | grep -qF '記録先が Draft PR ならその PR の番号と URL で呼ぶ'
-  printf '%s' "$sec" | grep -qF '記録先が Draft PR のときは `epic-dispatch.sh mark <done|waiting>` を呼ばない'
-  printf '%s' "$sec" | grep -qF '止まらずに'
-  # 記録の行が mark の行より前にある
-  rec_line="$(printf '%s\n' "$sec" | grep -nF 'develop-record.py write' | head -1 | cut -d: -f1)"
-  mark_line="$(printf '%s\n' "$sec" | grep -nF 'epic-dispatch.sh mark <done|waiting>' | head -1 | cut -d: -f1)"
-  [ "$rec_line" -lt "$mark_line" ]
-}
-
-@test "procedure: the epic parent records a completed child in step 4" {
-  f="${PLUGIN_DIR}/skills/develop/references/epic-loop.md"
-  step4="$(awk '/^4\. `closed <N>\.\.\.`/{reading=1; print; next} reading && /^[^[:space:]]/{exit} reading' "$f")"
-  printf '%s' "$step4" | grep -qF 'develop-record.py write --repo <子のリポジトリ> --record <N> --pr <URL>'
-  printf '%s' "$step4" | grep -qF 'completed ごとに `gh pr list'
-  printf '%s' "$step4" | grep -qF 'exit 1 はエピックに 1 行残して続ける'
-  printf '%s' "$step4" | grep -qF '子を閉じた PR が無い子（PR を伴わない調査・主が手で閉じた子）では `write` を呼ばず、区切りの PR（`Refs`）の URL も渡さない'
-}
-
-@test "procedure: the subagent epic parent records a merged child" {
-  f="${PLUGIN_DIR}/skills/develop/references/epic-subagent.md"
-  line="$(grep -F '子 #N マージ → 残り k 件' "$f")"
-  printf '%s' "$line" | grep -qF 'develop-record.py write --repo <owner/repo> --record <N> --pr <子を閉じた PR の URL>'
-  printf '%s' "$line" | grep -qF 'exit 1'
-}
-
-@test "procedure: epic-granularity.md says how to revisit the two numbers" {
-  f="${PLUGIN_DIR}/skills/develop/references/epic-granularity.md"
-  sec="$(awk '/^### 2 つの数字を決め直す/{p=1;next} /^##/{p=0} p' "$f")"
-  [ -n "$sec" ]
-  for w in develop-record-summary.py merge_line_limit merge_line_limit_source merge_line_limit_basis impl_lines_limit revisit '表 3'; do
-    printf '%s' "$sec" | grep -qF -- "$w"
-  done
-}
-
 # --- 版と主の発言の数（issue #2073） ---
 
 # 会話ログの 1 行を作る: ulog <JSON の dict を返す Python の式>（変数 B=feat/7、R=${REPO}、O=${OTHER} を使える）
@@ -526,4 +487,11 @@ PY
   [ "$status" -eq 0 ]
   [ "$(val owner_messages)" = 1 ]
   [ "$(val tokens_main)" = 10 ]
+}
+
+@test "write: an over-cap measurement with unattributed agents makes tokens_sub missing" {
+  MEASURE_EXIT=2 MEASURE_OUT='{"claude_tokens":150,"codex_tokens":700,"unresolved":0,"unattributed":1,"codex_unresolved":0}' \
+    run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$(val tokens_sub)" = '"欠測"' ]
+  [ "$(val tokens_codex)" = 700 ]
 }

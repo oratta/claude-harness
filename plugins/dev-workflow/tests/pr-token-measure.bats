@@ -170,3 +170,9 @@ SH
   [ "$status" -eq 1 ]
   [ ! -s "$CALLS" ]
 }
+
+@test "the target repo is passed to the budget script, so agents started from another repository can be counted" {
+  run_measure --repo o/r 288
+  [ "$status" -eq 0 ]
+  grep -qE '^budget .*--repo o/r( |$)' "$CALLS"
+}

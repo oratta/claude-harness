@@ -54,10 +54,6 @@ vocab_rows() {
 
 # --- Scenario: 注入マップに catalog_version と14観点が入っている ---
 
-@test "injection: file exists" {
-  [ -f "$INJECTION" ]
-}
-
 @test "injection: catalog_version matches catalog version" {
   catalog_ver=$(head -5 "$CATALOG" | LC_ALL=C grep -E '^version: [0-9]+$' | cut -d' ' -f2)
   [ -n "$catalog_ver" ]
@@ -118,28 +114,6 @@ vocab_rows() {
   done < <(map_rows)
 }
 
-# --- Scenario: 大原則と人格規約が読み取れる（spec の必須要素を個別検査） ---
-
-@test "injection: states the subagent-only principle with its reader definition" {
-  LC_ALL=C grep -qF -- "注入文書はメインセッションに読み込まない" "$INJECTION"
-  LC_ALL=C grep -qF -- "専任サブエージェント" "$INJECTION"
-}
-
-@test "injection: persona convention carries all required elements" {
-  LC_ALL=C grep -qF -- "人格ブロック" "$INJECTION"
-  LC_ALL=C grep -qF -- "名前・スタンス・口調" "$INJECTION"
-  LC_ALL=C grep -qF -- "人格は判断基準の入れ物であって代替ではない" "$INJECTION"
-  LC_ALL=C grep -qF -- "人格名で発言を帰属" "$INJECTION"
-}
-
-@test "injection: arbitration requirements live in the consultation vocabulary row" {
-  row=$(vocab_rows | LC_ALL=C grep -F -- "| 論点相談 " | head -1)
-  [ -n "$row" ]
-  for phrase in "仲裁エージェント" "新品コンテキスト" "フェーズ宣言文と主張リスト" "事後報告"; do
-    printf '%s' "$row" | LC_ALL=C grep -qF -- "$phrase"
-  done
-}
-
 # --- Scenario: マップ行の後ろ3列（タイミング・配線先・注入文書）が非空 ---
 
 @test "injection: every map row has non-empty timing, wiring and document cells" {
@@ -152,29 +126,4 @@ vocab_rows() {
       fi
     done
   done < <(map_rows)
-}
-
-# --- Scenario: 5節の存在 ---
-
-@test "injection: carries the five required sections" {
-  LC_ALL=C grep -qF -- "タイミングの語彙" "$INJECTION"
-  LC_ALL=C grep -qF -- "注入マップ" "$INJECTION"
-  LC_ALL=C grep -qF -- "置き場所" "$INJECTION"
-  LC_ALL=C grep -qF -- "実装済み" "$INJECTION"
-  LC_ALL=C grep -qF -- "未実装" "$INJECTION"
-}
-
-# --- Scenario: policies 規約と slug 対応表がある ---
-
-@test "injection: documents the policies path convention and slugs" {
-  LC_ALL=C grep -qF -- ".claude/casting/policies/" "$INJECTION"
-  for slug in "regulation" "budget" "brand" "phase" "priority" "maintenance"; do
-    LC_ALL=C grep -qF -- "$slug" "$INJECTION"
-  done
-}
-
-# --- Scenario: SKILL.md にポインタがある ---
-
-@test "skill: references injection.md as the injection-design source of truth" {
-  LC_ALL=C grep -qF -- "catalog/injection.md" "$SKILL"
 }

@@ -284,18 +284,6 @@ else
   ok "checkout / clone が無い（pull_request_target でも PR head のコードは一切実行されない）"
 fi
 
-# labeled 即応はイベントの対象 PR **だけ**を判定する（全 PR 走査は workflow_run / schedule の
-# 役割のまま）。分岐が「対象の絞り込み」であって「条件の緩和」でないことは、判定本体が
-# TARGETS ループ内で共通なことにより担保される。番号は数値形式検査を通す（形式固定）。
-LABELED_BLOCK=$(extract_block "$WF" "labeled-target")
-if printf '%s' "$LABELED_BLOCK" | grep -qF 'TARGETS="$EVENT_PR"' \
-   && printf '%s' "$LABELED_BLOCK" | grep -qF "*[!0-9]*" \
-   && extract_script "$WF" "automerge-script" | grep -qF '"$EVENT_NAME" = "pull_request_target"'; then
-  ok "labeled イベントは対象 PR だけを判定する（番号の数値検査つき。全 PR 走査は他イベントのまま）"
-else
-  ng "labeled イベントの対象 PR 限定分岐が無い／数値形式検査が無い（# >>> labeled-target マーカーを確認）"
-fi
-
 if has "$WF" 'head ブランチ'; then
   ok "ヘッダに素の pull_request を使わない理由（head 側定義で実行される仕様）が書かれている"
 else
@@ -401,61 +389,760 @@ else
   fi
 fi
 
-# ── (1-f) 攻撃再現: 合格ラベル付与後に push して stale 合格のままマージさせる ───
-# agent-review:passed は PR 番号にしか紐づかない。SHA ピン（1-d）が守るのは「判定〜マージ」の
-# 隙だけで、「ラベル付与〜次の run」の間の push は素通りする。pr-review-gate 規約の
-# 「対象 HEAD: <40桁フル SHA>」コメントを判定時の $HEAD_SHA と突き合わせる照合の存在と、
-# 不一致が continue（マージ側へ落ちない）であることを固定する。
-extract_block "$WF" "passed-head-binding" > "$TMPD/binding.txt"
-if [ ! -s "$TMPD/binding.txt" ]; then
-  ng "合格ラベルの HEAD 束縛ブロックを抽出できない（# >>> passed-head-binding マーカーを確認）"
+# >>> behavior-tests（自リポ配備分とテンプレートで同じ内容にする。plugins/dev-workflow/tests/automerge-templates.bats が比べる）
+# ── (1-f) 判定の振る舞い: gh を偽物に差し替えて automerge-script を実行する ───
+# 文字列があるかではなく、「マージの呼び出しに到達したか」「PR に何を書いたか」「終了コード」を見る。
+# AUTOMERGE_TEST_ONLY に見出しの一部を入れると、その名前を含む場面だけを動かす（未設定なら全部）。
+#
+# 偽物の gh は、$SC の下の JSON を返す。<キー>.json が 1 ページ目、<キー>.p2.json が 2 ページ目。
+# <キー>.v2.json があれば、そのキーの 2 回目以降の取得で代わりに返す（マージ直前の取り直しの再現）。
+# fail-<キー> に「<何回目から> <何回目まで> [partial]」と書くと、その回の取得が失敗する
+# （partial は 1 ページ目を出力してから失敗する）。定義していない宛先は失敗にする。
+mkdir -p "$TMPD/fake-bin"
+cat > "$TMPD/fake-bin/gh" <<'GH'
+#!/usr/bin/env bash
+F="$GH_FAKE_DIR"
+ARGS="$*"
+fails() { # $1=キー。呼び出し回数を数え、失敗させる回なら 0 を返す
+  local n=0 from to
+  [ -f "$F/n-$1" ] && n=$(<"$F/n-$1")
+  CALL_N=$((n + 1)); PARTIAL=""
+  printf '%s' "$CALL_N" > "$F/n-$1"
+  [ -f "$F/fail-$1" ] || return 1
+  read -r from to PARTIAL < "$F/fail-$1"
+  [ "$CALL_N" -ge "$from" ] && [ "$CALL_N" -le "$to" ]
+}
+refuse() { echo "gh: 偽物の失敗: $ARGS (HTTP 500)" >&2; exit 1; }
+
+case "$1" in
+  label) echo "$2 $3" >> "$F/repo-labels"; exit 0 ;;
+  pr)
+    [ "$2" = comment ] || refuse
+    n="$3"; body=""
+    while [ $# -gt 0 ]; do [ "$1" = --body ] && body="$2"; shift; done
+    fails "comment-$n" && refuse
+    echo "comment $n" >> "$F/writes"; echo "comment $n" >> "$F/calls"
+    printf '%s\n' "$body" >> "$F/posted-$n"
+    exit 0 ;;
+  api) shift ;;
+  *) refuse ;;
+esac
+
+method=""; jqx=""; slurp=0; paginate=0; ep=""; fields=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X|--method) method="$2"; shift 2 ;;
+    --jq|-q) jqx="$2"; shift 2 ;;
+    --slurp) slurp=1; shift ;;
+    --paginate) paginate=1; shift ;;
+    -f|-F) fields="$fields $2"; shift 2 ;;
+    *) ep="$1"; shift ;;
+  esac
+done
+[ -n "$method" ] || { if [ -n "$fields" ]; then method=POST; else method=GET; fi; }
+path="${ep%%\?*}"; query="${ep#"$path"}"; path="${path#repos/o/r/}"
+
+if [ "$method" != GET ]; then
+  n="${path#*/}"; n="${n%%/*}"
+  case "$method $path" in
+    "PUT pulls/$n/merge")
+      echo "merge $n" >> "$F/calls"
+      [ "$GH_TOKEN" = pat ] || refuse
+      sha=$(jq -r .head.sha "$F/pr-$n.json")
+      case "$fields" in *"sha=$sha"*) ;; *) echo "gh: Head branch was modified (HTTP 409)" >&2; exit 1 ;; esac
+      echo "merge $n" >> "$F/writes"; : > "$F/merged-$n" ;;
+    "POST issues/$n/labels")
+      fails "addlabel-$n" && refuse
+      echo "label $n $fields" >> "$F/writes"; echo "label $n" >> "$F/calls" ;;
+    "DELETE issues/$n/labels/human-merge")
+      fails "dellabel-$n" && refuse
+      echo "unlabel $n human-merge" >> "$F/writes"; echo "unlabel $n" >> "$F/calls" ;;
+    *) refuse ;;
+  esac
+  exit 0
+fi
+
+case "$path" in
+  pulls) key=pulls ;;
+  pulls/*/files) key="${path#pulls/}"; key="files-${key%/files}" ;;
+  pulls/*) key="pr-${path#pulls/}" ;;
+  issues/*/labels) key="${path#issues/}"; key="labels-${key%/labels}" ;;
+  issues/*/comments) key="${path#issues/}"; key="comments-${key%/comments}" ;;
+  issues/*/events) key="${path#issues/}"; key="events-${key%/events}" ;;
+  compare/main...*) key="compare-${path#compare/main...}" ;;
+  commits/*/check-suites) key="${path#commits/}"; key="suites-${key%/check-suites}" ;;
+  commits/*/check-runs) key="${path#commits/}"; key="runs-${key%/check-runs}"
+    case "$query" in *filter=all*) key="all$key" ;; esac ;;
+  *) refuse ;;
+esac
+echo "$key" >> "$F/calls"
+fails "$key"; failed=$?
+# 途中のページの失敗は、次のページを読む取得でだけ起きる
+[ "$PARTIAL" = partial ] && [ "$paginate" -eq 0 ] && failed=1
+[ "$failed" -eq 0 ] && [ "$PARTIAL" != partial ] && refuse
+base="$F/$key"
+[ "$CALL_N" -ge 2 ] && [ -f "$base.v2.json" ] && base="$base.v2"
+[ -f "$base.json" ] || refuse
+out=$(<"$base.json")
+if [ "$paginate" -eq 1 ] && [ "$failed" -ne 0 ] && [ -f "$base.p2.json" ]; then
+  if [ "$slurp" -eq 1 ]; then out="$out,$(<"$base.p2.json")"; else out="$out
+$(<"$base.p2.json")"; fi
+fi
+[ "$slurp" -eq 1 ] && out="[$out]"
+if [ -n "$jqx" ]; then printf '%s' "$out" | jq -r "$jqx"; else printf '%s' "$out"; fi
+[ "$failed" -eq 0 ] && refuse
+exit 0
+GH
+printf '#!/bin/sh\nexit 0\n' > "$TMPD/fake-bin/sleep"
+chmod +x "$TMPD/fake-bin/gh" "$TMPD/fake-bin/sleep"
+
+extract_script "$WF" "automerge-script" > "$TMPD/am.sh"
+extract_block "$WF" "required-checks" | grep -vE '# (>>>|<<<)' \
+  | sed "s/^ *//; s/^REQUIRED_CHECKS='//; s/'\$//" | grep -v '^$' > "$TMPD/sc-required.txt"
+LAST_REQUIRED=$(tail -1 "$TMPD/sc-required.txt")
+T1=2026-01-01T00:00:00Z
+T2=2026-01-02T00:00:00Z
+T3=2026-01-03T00:00:00Z
+
+# 場面を始める。AUTOMERGE_TEST_ONLY に合わなければ 1 を返す（その場面を飛ばす）
+SC_COUNT=0
+sc() {
+  case "$1" in *"${AUTOMERGE_TEST_ONLY:-}"*) ;; *) return 1 ;; esac
+  SC_NAME="$1"; SC_COUNT=$((SC_COUNT + 1)); SC="$TMPD/sc-$SC_COUNT"; SC_LIST=""; SC_MISS=""
+  mkdir -p "$SC"
+}
+sc_head() { printf '%040d' "$1"; }                       # PR 番号から作る 40 桁の HEAD
+sc_run_json() { # $1=id $2=名前 $3=status $4=conclusion（空なら null） $5=started_at $6=suite
+  if [ -n "$4" ]; then c="\"$4\""; else c=null; fi
+  printf '{"id":%s,"name":"%s","status":"%s","conclusion":%s,"started_at":"%s","check_suite":{"id":%s}}' "$1" "$2" "$3" "$c" "$5" "$6"
+}
+sc_required_runs() { # $1=id の始まり $2=conclusion $3=started_at $4=suite。必須チェックを全部並べる
+  i=$1; sep=""
+  while IFS= read -r c_name; do
+    printf '%s' "$sep"; sc_run_json "$i" "$c_name" completed "$2" "$3" "$4"
+    i=$((i + 1)); sep=","
+  done < "$TMPD/sc-required.txt"
+}
+sc_runs() { # $1=ファイル名 $2=total_count（auto なら件数） $3=check_runs の中身
+  t=$2; [ "$t" = auto ] && t=$(printf '[%s]' "$3" | jq length)
+  printf '{"total_count":%s,"check_runs":[%s]}' "$t" "$3" > "$SC/$1.json"
+}
+sc_suites() { # $1=ファイル名 $2=total_count（auto なら件数） $3=「id:app:status」を空白区切り
+  j=""; k=0
+  for s in $3; do
+    a=${s#*:}; j="$j${j:+,}{\"id\":${s%%:*},\"app\":{\"slug\":\"${a%%:*}\"},\"status\":\"${a#*:}\"}"; k=$((k + 1))
+  done
+  t=$2; [ "$t" = auto ] && t=$k
+  printf '{"total_count":%s,"check_suites":[%s]}' "$t" "$j" > "$SC/$1.json"
+}
+sc_labels() { # $1=ファイル名 $2=ラベル（空白区切り）
+  j=""; for l in $2; do j="$j${j:+,}{\"name\":\"$l\"}"; done
+  printf '[%s]' "$j" > "$SC/$1.json"
+}
+# $1=投稿者 $2=created_at $3=本文（JSON の文字列の中身） $4=author_association（missing なら欄ごと無し。
+# 省略時は、ロボットが NONE、それ以外が OWNER）
+sc_comment() {
+  case "${4:-$1}" in
+    missing) assoc="" ;;
+    'github-actions[bot]') assoc='"author_association":"NONE",' ;;
+    *) assoc="\"author_association\":\"${4:-OWNER}\"," ;;
+  esac
+  printf '{"user":{"login":"%s"},%s"html_url":"https://example.test/c","created_at":"%s","body":"%s"}' "$1" "$assoc" "$2" "$3"
+}
+# 合格の 4 つの記録。$1=HEAD $2=author_association
+sc_declared() { sc_comment owner "$T1" "## リスク宣言\\n対象 HEAD: $1\\nリスクなし — 中身" "${2:-}"; }
+sc_spec() { sc_comment owner "$T1" "## 仕様宣言\\n対象 HEAD: $1\\n中身" "${2:-}"; }
+sc_evidence() { sc_comment owner "$T1" "## 動作確認\\n対象 HEAD: $1\\n中身" "${2:-}"; }
+sc_docs() { sc_comment owner "$T1" "## ドキュメント文字列の整合確認\\n対象 HEAD: $1\\n中身" "${2:-}"; }
+sc_rest() { printf '%s,%s,%s' "$(sc_spec "$1")" "$(sc_evidence "$1")" "$(sc_docs "$1")"; } # リスク宣言のほかの 3 つ
+sc_passed() { printf '%s,%s' "$(sc_declared "$1")" "$(sc_rest "$1")"; }
+sc_mark() { sc_comment owner "$T1" "親のマージ判断: 可\\n親が見た HEAD: $1\\n理由: 検査"; }
+# 渡した順が作成順。n 件目の URL は $C_URL<n> で、created_at も n 秒ずつ後ろにずらす
+C_URL='https://example.test/c#issuecomment-'
+sc_comments() {
+  printf '[%s]' "$2" | jq -c --arg url "$C_URL" 'to_entries | map((.key + 1) as $n | .value
+    | .html_url = $url + ($n | tostring) | .created_at |= (fromdate + $n | todate))' > "$SC/$1.json"
+}
+sc_files() { # $1=ファイル名 $2=パス（空白区切り）。compare の形
+  j=""; for p in $2; do j="$j${j:+,}{\"filename\":\"$p\"}"; done
+  printf '{"files":[%s]}' "$j" > "$SC/$1.json"
+}
+sc_list() { # $1=ファイル名 $2=PR 番号（空白区切り）。どれも合格ラベル付き
+  j=""; for q in $2; do j="$j${j:+,}{\"number\":$q,\"labels\":[{\"name\":\"agent-review:passed\"}]}"; done
+  printf '[%s]' "$j" > "$SC/$1.json"
+}
+# 全条件を満たす PR を 1 件置く。$1=番号 $2=ラベル（省略時は合格だけ）
+sc_pr() {
+  h=$(sc_head "$1")
+  printf '{"number":%s,"draft":false,"merged":false,"head":{"sha":"%s"},"base":{"ref":"main"}}' "$1" "$h" > "$SC/pr-$1.json"
+  sc_labels "labels-$1" "${2:-agent-review:passed}"
+  sc_comments "comments-$1" "$(sc_passed "$h")"
+  printf '[]' > "$SC/events-$1.json"
+  sc_files "compare-$h" "src/app.js"
+  printf '[{"filename":"src/app.js"}]' > "$SC/files-$1.json"
+  sc_runs "runs-$h" auto "$(sc_required_runs 100 success "$T1" 1)"
+  sc_suites "suites-$h" auto "1:github-actions:completed"
+  SC_LIST="$SC_LIST $1"
+  sc_list pulls "$SC_LIST"
+}
+# 実行する。$1=イベント名 $2=ラベルが付いた PR $3=手動実行の pr 入力 $4=dry_run
+sc_go() {
+  GH_FAKE_DIR="$SC" PATH="$SC/bin:$TMPD/fake-bin:$PATH" GH_TOKEN=t MERGE_TOKEN=pat REPO=o/r BASE_BRANCH=main \
+    AUTOMERGE_PAUSED='' DRY_RUN="${4:-}" ONLY_PR="${3:-}" EVENT_NAME="${1:-schedule}" EVENT_PR="${2:-}" \
+    RUN_URL=https://example.test/run bash -e "$TMPD/am.sh" > "$SC/out" 2>&1 < /dev/null
+  SC_RC=$?
+}
+# 語 $1 を渡した grep を、$2 回目から $3 回目まで終了コード 2 で失敗させる（ほかの grep は本物を動かす）
+REAL_GREP=$(command -v grep)
+grep_fails() {
+  mkdir -p "$SC/bin"; printf '%s' "$1" > "$SC/grep-word"
+  cat > "$SC/bin/grep" <<EOF
+#!/usr/bin/env bash
+word=\$(<"$SC/grep-word")
+for a in "\$@"; do
+  [ "\$a" = "\$word" ] || continue
+  n=0; [ -f "$SC/n-grep" ] && n=\$(<"$SC/n-grep")
+  n=\$((n + 1)); printf '%s' "\$n" > "$SC/n-grep"
+  if [ "\$n" -ge $2 ] && [ "\$n" -le $3 ]; then exit 2; fi
+done
+exec "$REAL_GREP" "\$@"
+EOF
+  chmod +x "$SC/bin/grep"
+}
+# 期待。外れたら理由を SC_MISS にためる
+want_merged() { for q in "$@"; do [ -f "$SC/merged-$q" ] || SC_MISS="$SC_MISS PR #$q がマージされない;"; done; }
+want_unmerged() {
+  for q in "$@"; do
+    if grep -qx "merge $q" "$SC/calls" 2>/dev/null; then SC_MISS="$SC_MISS PR #$q のマージの呼び出しに到達した;"; fi
+  done
+}
+want_out() { grep -qF -- "$1" "$SC/out" || SC_MISS="$SC_MISS ログに「$1」が無い;"; }
+want_no_writes() { [ ! -e "$SC/writes" ] || SC_MISS="$SC_MISS 書き込みがある: $(tr '\n' ',' < "$SC/writes");"; }
+# 合格の記録で止まった理由が 1 つだけで、それが $1 で始まる
+want_only_reason() {
+  [ "$(grep -c '^合格の記録が通らない: ' "$SC/out")" -eq 1 ] || SC_MISS="$SC_MISS 止めた理由が 1 つでない;"
+  want_out "合格の記録が通らない: $1"
+}
+want_write() { grep -qxF -- "$1" "$SC/writes" 2>/dev/null || SC_MISS="$SC_MISS 書き込み「$1」が無い;"; }
+want_no_write() { if grep -qF -- "$1" "$SC/writes" 2>/dev/null; then SC_MISS="$SC_MISS 書き込み「$1」がある;"; fi; }
+want_rc0() { [ "$SC_RC" -eq 0 ] || SC_MISS="$SC_MISS 終了コードが ${SC_RC}（0 のはず）;"; }
+want_failed() { [ "$SC_RC" -ne 0 ] || SC_MISS="$SC_MISS 実行が成功で終わった;"; }
+want_error_for() { grep -qE "^::error::.*PR #$1( |の|は|$)" "$SC/out" || SC_MISS="$SC_MISS PR #$1 の ::error:: が無い;"; }
+sc_end() {
+  if [ -z "$SC_MISS" ]; then
+    ok "$SC_NAME"
+  else
+    ng "$SC_NAME —$SC_MISS"
+    tail -5 "$SC/out" | sed 's/^/      | /'
+  fi
+}
+SELF_JOB=$(extract_block "$WF" "self-job-name" | sed -n "s/^ *SELF_JOB_NAME='\(.*\)'\$/\1/p")
+H7=$(sc_head 7)
+H8=$(sc_head 8)
+OLD=$(sc_head 99)
+
+if ! command -v jq >/dev/null 2>&1 || ! command -v bash >/dev/null 2>&1; then
+  ng "判定の振る舞いの検査に jq と bash が要る"
 else
-  # (a) 照合が agent-review:passed チェックと同じ判定ループ（automerge-script）内にある
-  if extract_script "$WF" "automerge-script" | grep -qF 'issues/$N/comments'; then
-    ok "判定ループ内で PR コメントを取得して照合している"
+  # --- CI ---
+  if [ -n "$SELF_JOB" ] && [ "$SELF_JOB" = "$(sed -n 's/^    name: //p' "$WF")" ]; then
+    ok "自分のジョブ名の定数が自動マージのジョブの name: と一致する"
   else
-    ng "判定ループ内にコメント照合が無い（stale passed が素通りする）"
+    ng "自分のジョブ名の定数（SELF_JOB_NAME）が自動マージのジョブの name: と一致しない"
   fi
 
-  # (b) 照合対象は判定時の $HEAD_SHA そのもの（別途取り直した SHA ではない）。
-  #     マージの SHA ピン（-f sha="$HEAD_SHA"）と同一変数なので、照合した HEAD 以外は
-  #     マージされない
-  if grep -qF '対象 HEAD: $HEAD_SHA' "$TMPD/binding.txt"; then
-    ok '照合対象が判定時の $HEAD_SHA に固定されている（マージの SHA ピンと同一変数）'
+  sc "CI: 全条件を満たす PR はマージする" && {
+    sc_pr 7; sc_go; want_merged 7; want_rc0; want_write "comment 7"; sc_end; }
+
+  sc "CI: 自分のジョブの未完了と、check-run が 0 件の未完了の suite は数えない" && {
+    sc_pr 7
+    sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "$SELF_JOB" in_progress "" "$T2" 2)"
+    sc_suites "suites-$H7" auto "1:github-actions:completed 2:github-actions:in_progress 3:github-actions:queued 4:vercel:queued"
+    sc_go; want_merged 7; want_rc0; sc_end; }
+
+  # 閉じて開き直した直後の形（検証用 PR #2340 で観測）: 前の suite の成功と、新しい suite の成功済み・未完了が並ぶ
+  sc "CI: 前回の成功が残っていても、未完了の check-run があればマージしない" && {
+    sc_pr 7
+    sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 199 "$(head -1 "$TMPD/sc-required.txt")" completed success "$T2" 2),$(sc_run_json 200 "shard 2/4" in_progress "" "$T2" 2)"
+    sc_suites "suites-$H7" auto "1:github-actions:completed 2:vercel:in_progress"
+    sc_go; want_unmerged 7; want_out "shard 2/4"; want_rc0; sc_end; }
+
+  sc "CI: 未完了の check-run が 2 ページ目にあってもマージしない" && {
+    sc_pr 7
+    n=$(($(wc -l < "$TMPD/sc-required.txt") + 1))
+    sc_runs "runs-$H7" "$n" "$(sc_required_runs 100 success "$T1" 1)"
+    sc_runs "runs-$H7.p2" "$n" "$(sc_run_json 200 "shard 2/4" queued "" "$T2" 2)"
+    sc_go; want_unmerged 7; want_out "shard 2/4"; sc_end; }
+
+  sc "CI: 全ジョブの再実行の直後（check-run が 0 件）は、前の回の成功を拾わない" && {
+    sc_pr 7
+    sc_runs "allruns-$H7" auto "$(sc_required_runs 100 success "$T1" 1)"
+    sc_runs "runs-$H7" auto ""
+    sc_go; want_unmerged 7; want_out "必須チェックが green でない"; want_rc0; sc_end; }
+
+  sc "CI: check-run が全部終わっていても、suite が未完了ならマージしない" && {
+    sc_pr 7
+    sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "shard 1/4" completed success "$T2" 2)"
+    sc_suites "suites-$H7" auto "1:github-actions:completed 2:github-actions:in_progress"
+    sc_go; want_unmerged 7; want_out "check-suite"; want_rc0; sc_end; }
+
+  sc "CI: 必須チェックの最新の結果が success でなければマージしない" && {
+    sc_pr 7
+    sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "$LAST_REQUIRED" completed failure "$T2" 1)"
+    sc_go; want_unmerged 7; want_out "必須チェックが green でない: $LAST_REQUIRED"; want_rc0; sc_end; }
+
+  # $1=名前 $2・$3=同じ時刻に始まった同名の必須チェックの結果（返る順）
+  same_start() {
+    sc "CI: 同じ時刻に始まった同名の必須チェックが${1}の順に並んでもマージしない" && {
+      sc_pr 7
+      sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "$LAST_REQUIRED" completed "$2" "$T2" 1),$(sc_run_json 201 "$LAST_REQUIRED" completed "$3" "$T2" 1)"
+      sc_go; want_unmerged 7; want_out "必須チェックが green でない: $LAST_REQUIRED"; want_rc0; sc_end; }
+  }
+  same_start "失敗・成功" failure success
+  same_start "成功・失敗" success failure
+
+  sc "CI: check-runs の件数が total_count より少なければマージしない" && {
+    sc_pr 7; sc_runs "runs-$H7" 50 "$(sc_required_runs 100 success "$T1" 1)"
+    sc_go; want_unmerged 7; want_out "total_count"; sc_end; }
+
+  sc "CI: check-suites の件数が total_count より少なければマージしない" && {
+    sc_pr 7; sc_suites "suites-$H7" 50 "1:github-actions:completed"
+    sc_go; want_unmerged 7; want_out "total_count"; sc_end; }
+
+  for api in runs suites; do
+    sc "CI: check-$api の途中のページで失敗したら、出力済みのページを使わない" && {
+      sc_pr 7; echo "1 999 partial" > "$SC/fail-$api-$H7"
+      sc_go; want_unmerged 7; want_failed; want_error_for 7; sc_end; }
+    sc "CI: マージ直前の check-$api の取得に失敗したらマージしない" && {
+      sc_pr 7; echo "2 999" > "$SC/fail-$api-$H7"
+      sc_go; want_unmerged 7; want_failed; want_error_for 7; sc_end; }
+  done
+
+  sc "CI: 最初の判定のあとに CI のやり直しが始まったらマージしない" && {
+    sc_pr 7
+    sc_runs "runs-$H7.v2" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "shard 2/4" queued "" "$T2" 2)"
+    sc_go; want_unmerged 7; want_out "shard 2/4"; want_rc0; sc_end; }
+
+  sc "CI: 直前の見直しは、PR の状態とラベルの再確認のあと、マージの呼び出しの直前に行う" && {
+    sc_pr 7; sc_go
+    got=$(grep -B 4 -x 'merge 7' "$SC/calls" | tr '\n' ' ')
+    case "$got" in
+      "pr-7 labels-7 suites-$H7 runs-$H7 merge 7 "|"pr-7 labels-7 runs-$H7 suites-$H7 merge 7 ") ;;
+      *) SC_MISS=" 呼び出しの順: $got" ;;
+    esac
+    sc_end; }
+
+  # --- 合格の照合 ---
+  # 判定の部分で止まり、理由が $3 の 1 つだけで、PR に何も書かないこと。$1=名前 $2=コメントの中身
+  records_block() {
+    sc "照合: $1 ではマージしない" && {
+      sc_pr 7; sc_comments comments-7 "$2"
+      sc_go; want_unmerged 7; want_only_reason "$3"; want_no_writes; want_rc0; sc_end; }
+  }
+  records_pass() {
+    sc "照合: $1 はマージする" && {
+      sc_pr 7; sc_comments comments-7 "$2"; sc_go; want_merged 7; want_rc0; sc_end; }
+  }
+  # $3=足りない見出し
+  binding_blocks() { records_block "$1" "$2" "足りない記録: 「${3}」。"; }
+  D7=$(sc_declared "$H7"); S7=$(sc_spec "$H7"); E7=$(sc_evidence "$H7"); G7=$(sc_docs "$H7"); R7=$(sc_rest "$H7")
+  H_RISK='## リスク宣言'; H_SPEC='## 仕様宣言'; H_EVID='## 動作確認'; H_DOCS='## ドキュメント文字列の整合確認'
+
+  binding_blocks "リスク宣言だけ無い PR" "$R7" "$H_RISK"
+  binding_blocks "仕様宣言だけ無い PR" "$D7,$E7,$G7" "$H_SPEC"
+  binding_blocks "動作確認の証拠だけ無い PR" "$D7,$S7,$G7" "$H_EVID"
+  binding_blocks "文書の整合の記録だけ無い PR" "$D7,$S7,$E7" "$H_DOCS"
+
+  # 4 つのうち 1 つだけを、古い HEAD・HEAD が 2 行目に無い・関係者でない投稿者、に置き換える
+  # $1=呼び名 $2=見出し $3=その記録を作る関数 $4・$5=前と後ろに並べるほかの記録（コンマ付き）
+  one_missing() {
+    binding_blocks "${1}が古い HEAD の PR" "$4$("$3" "$OLD")$5" "$2"
+    binding_blocks "HEAD が 2 行目に無い宣言や証拠（${1}）の PR" "$4$(sc_comment owner "$T1" "$2\\n\\n対象 HEAD: $H7\\nリスクなし — 中身")$5" "$2"
+    # 関係者（OWNER・MEMBER・COLLABORATOR）でない投稿者の分は、書式と HEAD が正しくても数えない
+    for assoc_out in CONTRIBUTOR NONE missing; do
+      binding_blocks "${1}だけ投稿者が関係者でない（${assoc_out}）PR" "$4$("$3" "$H7" "$assoc_out")$5" "$2"
+    done
+  }
+  one_missing "リスク宣言" "$H_RISK" sc_declared "" ",$S7,$E7,$G7"
+  one_missing "仕様宣言" "$H_SPEC" sc_spec "$D7," ",$E7,$G7"
+  one_missing "動作確認の証拠" "$H_EVID" sc_evidence "$D7,$S7," ",$G7"
+  one_missing "文書の整合の記録" "$H_DOCS" sc_docs "$D7,$S7,$E7," ""
+  binding_blocks "1 つのコメントに両方の見出しがある PR" "$(sc_comment owner "$T1" "$H_RISK\\n対象 HEAD: $H7\\nリスクなし — 中身\\n$H_EVID\\n対象 HEAD: $H7"),$S7,$G7" "$H_EVID"
+  binding_blocks "動作確認を主に依頼したコメントしか無い PR" "$D7,$S7,$(sc_comment owner "$T1" "$H_EVID: 主に依頼\\n対象 HEAD: $H7"),$G7" "$H_EVID"
+  binding_blocks "宣言も証拠も投稿者が関係者でない PR" "$(sc_declared "$H7" NONE),$S7,$(sc_evidence "$H7" NONE),$G7" "${H_RISK}」「${H_EVID}"
+
+  for assoc_in in OWNER MEMBER COLLABORATOR; do
+    records_pass "投稿者が ${assoc_in} の宣言と証拠は数えるので、4 つの記録がそろった PR" "$(sc_declared "$H7" "$assoc_in"),$(sc_spec "$H7" "$assoc_in"),$(sc_evidence "$H7" "$assoc_in"),$(sc_docs "$H7" "$assoc_in")"
+  done
+  sc "照合: 関係者の宣言と証拠がそろっていれば、関係者でない投稿者の同じ書式のコメントが混じってもマージする" && {
+    sc_pr 7; sc_comments comments-7 "$(sc_declared "$H7" NONE),$D7,$R7,$(sc_evidence "$H7" CONTRIBUTOR)"
+    sc_go; want_merged 7; want_rc0; sc_end; }
+
+  # --- リスク宣言の種類と、許容の記録 ---
+  # 今の HEAD のリスク宣言を作る。引数は 3 行目からの行
+  risk() { b="$H_RISK\\n対象 HEAD: $H7"; for l in "$@"; do b="$b\\n$l"; done; sc_comment owner "$T1" "$b" "${RISK_ASSOC:-}"; }
+  # 論点なしの確認。$1=結果 $2=宣言が何件目のコメントか $3=HEAD $4=author_association
+  no_point() { sc_comment owner "$T1" "論点なしの確認: $1\\n対象 HEAD: ${3:-$H7}\\n宣言: $C_URL${2:-1}" "${4:-}"; }
+  # $1=名前 $2=リスク宣言から始まるコメントの列 $3=止める宣言が何件目か（省略時は 1）
+  allow_blocks() { records_block "$1" "$2,$R7" "主のリスク許容が要る宣言に、成立する許容の記録が無い: $C_URL${3:-1} "; }
+  refused_blocks() { records_block "$1" "$2,$R7" "主の最後の回答が許容でない: ${C_URL}1 "; }
+  allow_passes() { records_pass "$1" "$2,$R7"; }
+  NEED='主のリスク許容が必要。'
+  ALLOW='主の回答: 許容 — https://example.test/reply'
+  REFUSE='主の回答: 許容しない — https://example.test/no'
+  AUTH='真正性確認: 済 — 確認者 G / 2026-01-01'
+  CARRY='主の回答: 許容（引き継ぎ） — https://example.test/reply'
+  CARRY_FROM='引き継ぎ元: 前の HEAD の宣言'
+  CARRY_WHY='引き継ぎの根拠: 根拠ファイルの差分なし'
+  LIST_URL='https://example.test/o/r/issues/1#issuecomment-9'
+  DENY="主の回答: 許容 — 禁止の一覧（pr-risk が子 #12 の一覧に無い。${LIST_URL}）"
+  ISSUE_OK='issue で承認済み — issue #1 の目的'
+  ISSUE_PROOF='承認の証拠: https://example.test/start'
+  ISSUE_AGAIN='確かめ直し: 済 — 確認者 G / 2026-01-01'
+  NOPOINT='論点なし — 新たに生じるリスクは無い'
+
+  # 種類を読めない宣言
+  for bad in '中身' '' '主のリスク許容は不要' 'リスクなし'; do
+    records_block "リスク宣言の 3 行目が「${bad}」の PR" "$(risk "$bad"),$R7" "リスク宣言の種類を読めない: ${C_URL}1 "
+  done
+  records_block "読める宣言のあとに読めない宣言が続く PR" "$D7,$(risk 不明),$R7" "リスク宣言の種類を読めない: ${C_URL}2 "
+  sc "照合: 種類を読めない宣言で止めたログに、3 行目に書く 2 つの形を出す" && {
+    sc_pr 7; sc_comments comments-7 "$(risk 不明),$R7"
+    sc_go; want_unmerged 7; want_out "「リスクなし — …」"; want_out "「主のリスク許容が必要。」"; sc_end; }
+  allow_passes "読めない宣言のあとに「リスクなし」を投稿し直した PR" "$(risk 不明),$D7"
+  allow_passes "読めない宣言のあとに許容のある宣言を投稿し直した PR" "$(risk 不明),$(risk "$NEED" "$ALLOW" "$AUTH")"
+  allow_passes "許容のある宣言・読めない宣言・「リスクなし」の順の PR" "$(risk "$NEED" "$ALLOW" "$AUTH"),$(risk 不明),$D7"
+  allow_blocks "読めない宣言のあとに許容の無い宣言が続く PR" "$(risk 不明),$(risk "$NEED")" 2
+  allow_blocks "許容の無い宣言・読めない宣言・「リスクなし」の順の PR" "$(risk "$NEED"),$(risk 不明),$D7"
+
+  # 成立する形
+  allow_passes "主から直接の許容と真正性確認がある PR" "$(risk "$NEED" "" "論点あり — 中身" "$ALLOW" "$AUTH")"
+  allow_passes "主から直接の許容が会話で受領で、行が箇条書きの PR" "$(risk "$NEED" "- 主の回答: 許容 — 会話で受領" "- $AUTH")"
+  allow_passes "許容の記録が CRLF の PR" "$(risk "$NEED\\r" "$ALLOW\\r" "$AUTH\\r")"
+  allow_passes "前の HEAD から引き継いだ許容の 4 行がある PR" "$(risk "$NEED" "$CARRY" "$CARRY_FROM" "$CARRY_WHY" "$AUTH")"
+  allow_passes "禁止の一覧の許容がある PR" "$(risk "$NEED" "$DENY")"
+  allow_passes "禁止の一覧の許容で、番号と URL の間に説明の文がある PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（pr-risk が子 #12 の一覧に無い。説明の文。 ${LIST_URL}）")"
+  allow_passes "issue で承認済みの 4 行がある PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH" "$ISSUE_AGAIN")"
+  allow_passes "論点なしの確認が通すの PR" "$(risk "$NEED" "" "$NOPOINT"),$(no_point 通す)"
+
+  # 成立する形が無い
+  allow_blocks "許容が要るのに許容の記録が無い PR" "$(risk "$NEED" "" "論点あり — 中身")"
+  sc "照合: 許容の記録が無くて止めたログに、することを出す" && {
+    sc_pr 7; sc_comments comments-7 "$(risk "$NEED"),$R7"
+    sc_go; want_unmerged 7; want_out "主の許容を得て宣言に記録する"; want_out "agent-review:passed を外して保留にする"; sc_end; }
+  allow_blocks "前の HEAD の宣言にだけ許容がある PR" "$(risk "$NEED"),$(risk "$NEED" "$ALLOW" "$AUTH" | sed "s/$H7/$OLD/")"
+  allow_blocks "許容の行を持つ宣言の投稿者が関係者でない PR" "$(risk "$NEED"),$(RISK_ASSOC=NONE; risk "$NEED" "$ALLOW" "$AUTH")"
+  allow_blocks "主から直接の許容に真正性確認が無い PR" "$(risk "$NEED" "$ALLOW")"
+  allow_blocks "主から直接の許容の真正性確認が回答より前にしか無い PR" "$(risk "$NEED" "$AUTH" "$ALLOW")"
+  allow_blocks "引き継ぎ元の行が無い PR" "$(risk "$NEED" "$CARRY" "引き継ぎ元: " "$CARRY_WHY" "$AUTH")"
+  allow_blocks "引き継ぎの根拠の行が無い PR" "$(risk "$NEED" "$CARRY" "$CARRY_FROM" "$AUTH")"
+  allow_blocks "引き継ぎの根拠の中身が無い PR" "$(risk "$NEED" "$CARRY" "$CARRY_FROM" "引き継ぎの根拠: " "$AUTH")"
+  allow_blocks "引き継ぎ元が回答より前にしか無い PR" "$(risk "$NEED" "$CARRY_FROM" "$CARRY" "$CARRY_WHY" "$AUTH")"
+  allow_blocks "引き継ぎの根拠が回答より前にしか無い PR" "$(risk "$NEED" "$CARRY_WHY" "$CARRY" "$CARRY_FROM" "$AUTH")"
+  allow_blocks "引き継ぎの真正性確認の行が無い PR" "$(risk "$NEED" "$CARRY" "$CARRY_FROM" "$CARRY_WHY")"
+  allow_blocks "禁止の一覧の許容が書きかけの PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（" "$AUTH")"
+  allow_blocks "禁止の一覧の許容に子の番号が無い PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（pr-risk が子の一覧に無い。${LIST_URL}）" "$AUTH")"
+  allow_blocks "禁止の一覧の許容にコメントの URL が無い PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（pr-risk が子 #12 の一覧に無い。https://example.test/o/r/issues/1）" "$AUTH")"
+  allow_blocks "issue で承認済みの見出しの行が無い PR" "$(risk "$NEED" "$ISSUE_PROOF" "$AUTH" "$ISSUE_AGAIN")"
+  allow_blocks "issue で承認済みの見出しの中身が無い PR" "$(risk "$NEED" "issue で承認済み — " "$ISSUE_PROOF" "$AUTH" "$ISSUE_AGAIN")"
+  allow_blocks "issue で承認済みの証拠の行が無い PR" "$(risk "$NEED" "$ISSUE_OK" "承認の証拠: " "$AUTH" "$ISSUE_AGAIN")"
+  allow_blocks "issue で承認済みの真正性確認の行が無い PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$ISSUE_AGAIN")"
+  allow_blocks "issue で承認済みの確かめ直しの行が無い PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH")"
+  allow_blocks "論点なしの行が無い宣言に確認だけがある PR" "$(risk "$NEED"),$(no_point 通す)"
+  allow_blocks "論点なしの確認が無い PR" "$(risk "$NEED" "$NOPOINT")"
+  allow_blocks "論点なしの確認が別の宣言の URL の PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す 9)"
+  allow_blocks "論点なしの確認が古い HEAD の PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す 1 "$OLD")"
+  allow_blocks "論点なしの確認の投稿者が関係者でない PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す 1 "" NONE)"
+  allow_blocks "最新の論点なしの確認が論点ありの PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり)"
+  allow_blocks "最新の論点なしの確認が判断できないの PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 判断できない)"
+
+  # 書きかけや関係ない確認が残っていても、成立する形がある
+  allow_passes "issue で承認済みが書きかけで、主から直接の許容がある PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH" "$ALLOW" "$AUTH")"
+  allow_passes "論点なしの確認が論点ありで、主から直接の許容がある PR" "$(risk "$NEED" "$NOPOINT" "$ALLOW" "$AUTH"),$(no_point 論点あり)"
+  allow_passes "論点なしの確認の通すのあとに、別の宣言への論点ありがある PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり 9)"
+  allow_passes "論点なしの確認の通すのあとに、古い HEAD の論点ありがある PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり 1 "$OLD")"
+  allow_passes "論点なしの確認の通すのあとに、関係者でない投稿者の論点ありがある PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり 1 "" NONE)"
+
+  # 不許容
+  refused_blocks "許容のあとに不許容が続く PR" "$(risk "$NEED" "$ALLOW" "$AUTH" "$REFUSE")"
+  refused_blocks "不許容のあとに真正性確認だけがある PR" "$(risk "$NEED" "$REFUSE" "$AUTH")"
+  refused_blocks "最後の回答に中身が無い PR" "$(risk "$NEED" "主の回答: 許容 — " "$AUTH")"
+  refused_blocks "issue で承認済みの 4 行があっても最後の回答が不許容の PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH" "$ISSUE_AGAIN" "$REFUSE")"
+  refused_blocks "論点なしの確認が通すでも最後の回答が不許容の PR" "$(risk "$NEED" "$NOPOINT" "$REFUSE"),$(no_point 通す)"
+  allow_blocks "不許容のあとの許容に新しい真正性確認が無い PR" "$(risk "$NEED" "$ALLOW" "$AUTH" "$REFUSE" "$ALLOW")"
+  allow_passes "不許容のあとの許容に新しい真正性確認がある PR" "$(risk "$NEED" "$ALLOW" "$AUTH" "$REFUSE" "$ALLOW" "$AUTH")"
+
+  # 宣言が 2 つ以上
+  allow_blocks "許容の無い宣言のあとに「リスクなし」を投稿した PR" "$(risk "$NEED"),$D7"
+  allow_blocks "句点の無い「許容が必要」のあとに「リスクなし」を投稿した PR" "$(risk "${NEED%。}"),$D7"
+  allow_passes "許容が要る宣言が 2 つあり、最後の 1 つに許容がある PR" "$(risk "$NEED"),$(risk "$NEED" "$ALLOW" "$AUTH")"
+  allow_blocks "許容が要る宣言が 2 つあり、前の 1 つにだけ許容がある PR" "$(risk "$NEED" "$ALLOW" "$AUTH"),$(risk "$NEED")" 2
+  allow_passes "関係者でない投稿者が「許容が必要」の宣言を足した PR" "$D7,$(RISK_ASSOC=NONE; risk "$NEED")"
+
+  sc "照合: A で合格したあと B を push したらマージしない" && {
+    sc_pr 7
+    sed "s/$H7/$H8/" "$SC/pr-7.json" > "$SC/pr-7.new" && mv "$SC/pr-7.new" "$SC/pr-7.json"
+    for k in runs suites compare; do cp "$SC/$k-$H7.json" "$SC/$k-$H8.json"; done
+    sc_go; want_unmerged 7; want_out "対象 HEAD"; want_rc0
+    # 対照: B に記録を出し直せばマージする
+    sc_comments comments-7 "$(sc_passed "$H8")"
+    sc_go; want_merged 7; sc_end; }
+
+  sc "照合: コメントの取得に失敗したらマージしない" && {
+    sc_pr 7; echo "1 999 partial" > "$SC/fail-comments-7"; sc_go; want_unmerged 7; sc_end; }
+
+  sc "照合: 一致するコメントのうしろに 64KB を超えるコメントが続いてもマージする" && {
+    sc_pr 7
+    big=$(awk 'BEGIN { for (i = 0; i < 1500; i++) printf "%s", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n" }')
+    sc_comments comments-7 "$(sc_passed "$H7"),$(sc_comment owner "$T2" "$big"),$(sc_comment owner "$T2" "$big")"
+    [ "$(wc -c < "$SC/comments-7.json")" -gt 131072 ] || SC_MISS=" 例が 64KB を超えていない;"
+    sc_go; want_merged 7; want_rc0; sc_end; }
+
+  # --- 待ち行列と全 PR の見直し ---
+  # concurrency の group の式を jq の式に読み替えて評価する（and / or の優先順位は同じ）
+  GROUP=$(extract_block "$WF" "concurrency-group" | grep -v '^ *#' | tr '\n' ' ' | tr -s ' ')
+  COND=$(printf '%s\n' "$GROUP" | sed -n "s/^.*group: >- \${{ (\(.*\)) && 'auto-merge' || format('auto-merge-{0}', github\.run_id) }} cancel-in-progress: false \$/\1/p")
+  if [ -z "$COND" ]; then
+    ng "待ち行列: concurrency の group を読めない（# >>> concurrency-group の間を、共有か実行ごとかを選ぶ式で書く）"
   else
-    ng '照合が $HEAD_SHA を使っていない（別途取り直した SHA では隙間が再発する）'
-  fi
-  if grep -qF 'head.sha' "$TMPD/binding.txt"; then
-    ng "束縛ブロック内で SHA を取り直している（判定時の \$HEAD_SHA と食い違いうる）"
-  else
-    ok "束縛ブロック内で SHA を取り直していない"
+    printf '%s\n' "$COND" | sed "s/&&/and/g; s/||/or/g; s/'/\"/g; s/github\.event/.github.event/g; s/inputs\./.inputs./g" > "$TMPD/group.jq"
+    group_is() { # $1=shared か own $2=名前 $3=文脈の JSON
+      got=$(printf '%s' "$3" | jq -r -f "$TMPD/group.jq" 2>&1)
+      case "$1:$got" in
+        shared:true|own:false) ok "待ち行列: $2" ;;
+        *) ng "待ち行列: $2 —（共有の group に入るか: ${got}）" ;;
+      esac
+    }
+    label_event() { printf '{"github":{"event_name":"pull_request_target","event":{"label":{"name":"%s"}}},"inputs":{}}' "$1"; }
+    group_is own "判定に関係ないラベルの実行は共有の group に入らない" "$(label_event agent-review:pending)"
+    group_is own "見送りラベルの実行は共有の group に入らない" "$(label_event human-merge)"
+    group_is shared "合格ラベルの実行は共有の group に入る" "$(label_event agent-review:passed)"
+    group_is shared "親の判断の印の実行は共有の group に入る" "$(label_event parent-merge-approved)"
+    group_is shared "CI 完了の実行は共有の group に入る" '{"github":{"event_name":"workflow_run"},"inputs":{}}'
+    group_is shared "定期実行は共有の group に入る" '{"github":{"event_name":"schedule"},"inputs":{}}'
+    group_is shared "入力の無い手動実行は共有の group に入る" '{"github":{"event_name":"workflow_dispatch"},"inputs":{"dry_run":false,"pr":""}}'
+    group_is own "dry_run の手動実行は共有の group に入らない" '{"github":{"event_name":"workflow_dispatch"},"inputs":{"dry_run":true,"pr":""}}'
+    group_is own "pr 指定の手動実行は共有の group に入らない" '{"github":{"event_name":"workflow_dispatch"},"inputs":{"dry_run":false,"pr":"7"}}'
   fi
 
-  # (c) 不一致の分岐は continue（マージ側へ落ちない fail-closed）
-  if grep -qF 'continue' "$TMPD/binding.txt"; then
-    ok "SHA 不一致の分岐が continue（マージへ落ちない）"
-  else
-    ng "SHA 不一致でも continue しない（未レビュー HEAD がマージされうる）"
-  fi
+  sc "見直し: ラベルの実行は、その PR を先に見て、合格済みの全 open PR も 1 回ずつ見る" && {
+    sc_pr 7; sc_pr 8; sc_go pull_request_target 8; want_merged 7 8; want_rc0
+    [ "$(grep '^merge ' "$SC/writes" | tr '\n' ' ')" = "merge 8 merge 7 " ] || SC_MISS="$SC_MISS 順か回数が違う: $(grep '^merge ' "$SC/writes" | tr '\n' ' ');"
+    [ "$(grep -c -- '^--- PR #8 ---' "$SC/out")" -eq 1 ] || SC_MISS="$SC_MISS PR #8 を 2 回見ている;"
+    sc_end; }
 
-  # コメント取得の失敗が fail-open にならない（|| true で空 → 照合失敗 → スキップ）
-  if grep -qF '|| true' "$TMPD/binding.txt"; then
-    ok "コメント取得の失敗はスキップ側に倒れる（fail-closed）"
-  else
-    ng "コメント取得失敗時の扱いが不明（fail-open になっていないか確認）"
-  fi
+  # PR 7 のラベルの実行が、後から来た PR 8 のラベルの実行に置き換わった形
+  sc "見直し: 置き換えられた実行の PR が一覧の 2 ページ目にあってもマージする" && {
+    sc_pr 7; sc_pr 8; sc_list pulls 8; sc_list pulls.p2 7
+    sc_go pull_request_target 8; want_merged 7 8; want_rc0; sc_end; }
 
-  # 順序: ラベルチェックの後・マージ呼び出しの前に無いと効かない
-  PASSED_LINE=$(grep -n 'agent-review:passed が無い' "$WF" | head -1 | cut -d: -f1)
-  BIND_LINE=$(grep -n '# >>> passed-head-binding' "$WF" | head -1 | cut -d: -f1)
-  MERGE_LINE_B=$(grep -n 'gh api -X PUT "repos/\$REPO/pulls/\$N/merge"' "$WF" | head -1 | cut -d: -f1)
-  if [ -n "$PASSED_LINE" ] && [ -n "$BIND_LINE" ] && [ -n "$MERGE_LINE_B" ] \
-     && [ "$PASSED_LINE" -lt "$BIND_LINE" ] && [ "$BIND_LINE" -lt "$MERGE_LINE_B" ]; then
-    ok "HEAD 束縛の照合がラベルチェックの後・マージ呼び出しの前にある"
-  else
-    ng "HEAD 束縛の照合位置が不正（ラベルチェック後〜マージ前に無いと効かない）"
+  sc "見直し: 合格ラベルの無い PR は一覧で除く" && {
+    sc_pr 7; sc_pr 8
+    printf '[{"number":8,"labels":[{"name":"agent-review:pending"}]},{"number":7,"labels":[{"name":"agent-review:passed"}]}]' > "$SC/pulls.json"
+    sc_go; want_merged 7; want_unmerged 8
+    if grep -qx 'pr-8' "$SC/calls"; then SC_MISS="$SC_MISS 合格ラベルの無い PR を取りに行っている;"; fi
+    sc_end; }
+
+  sc "見直し: pr 指定の手動実行はその PR だけを見る" && {
+    sc_pr 7; sc_pr 8; sc_go workflow_dispatch "" 7; want_merged 7; want_unmerged 8; want_rc0; sc_end; }
+
+  sc "見直し: open PR の一覧が途中のページで失敗したら、途中までを使わず失敗で終える" && {
+    sc_pr 7; echo "1 999 partial" > "$SC/fail-pulls"
+    sc_go; want_unmerged 7; want_failed; want_out "::error::"; sc_end; }
+
+  sc "見直し: 一覧に失敗しても、ラベルの実行はその PR だけを判定してから失敗で終える" && {
+    sc_pr 7; sc_pr 8; echo "1 999 partial" > "$SC/fail-pulls"
+    sc_go pull_request_target 7; want_merged 7; want_unmerged 8; want_failed; want_out "::error::"; sc_end; }
+
+  # --- 1 つの PR の処理の失敗 ---
+  # PR 7 の $2 を $3 の回に失敗させ、後続の PR 8 がマージされることを見る。$4 があれば準備として評価する
+  one_fails() {
+    sc "失敗の切り離し: 先頭の PR の${1}が失敗しても後続を判定する" && {
+      sc_pr 7; sc_pr 8; [ -z "${4:-}" ] || "$4"
+      echo "$3" > "$SC/fail-$2"
+      sc_go; want_unmerged 7; want_merged 8; want_failed; want_error_for 7; sc_end; }
+  }
+  touch_sacred() { sc_files "compare-$H7" ".claude/settings.json"; }
+  robot_hold() { # 実差分を取れずにロボットが付けた human-merge が残っている PR 7
+    sc_labels labels-7 "agent-review:passed human-merge"; sc_labels labels-7.v2 "agent-review:passed"
+    printf '[%s]' "$(hm_event 'github-actions[bot]' "$T2")" > "$SC/events-7.json"
+    sc_comments comments-7 "$(sc_passed "$H7"),$(sc_comment 'github-actions[bot]' "$T2" "$UNKNOWN_DIFF")"
+  }
+  hm_event() { printf '{"event":"labeled","label":{"name":"human-merge"},"actor":{"login":"%s"},"created_at":"%s"}' "$1" "$2"; }
+  UNKNOWN_LINE='🔒 **auto-merge 対象外（差分を確かめられない）**'
+  UNKNOWN_DIFF="$UNKNOWN_LINE\\n理由"
+  one_fails "情報の取得" pr-7 "1 999"
+  one_fails "ラベルの取得" labels-7 "1 999"
+  one_fails "check-runs の取得" "runs-$H7" "1 999"
+  one_fails "check-suites の取得" "suites-$H7" "1 999"
+  one_fails "直前の状態の取り直し" pr-7 "2 999"
+  one_fails "直前のラベルの取り直し" labels-7 "2 999"
+  one_fails "ラベルの付与" addlabel-7 "1 999" touch_sacred
+  one_fails "ラベルの取り外し" dellabel-7 "1 999" robot_hold
+  one_fails "見送りの理由のコメント" comment-7 "1 999" touch_sacred
+
+  one_fails "ラベルの 2 ページ目の取得" labels-7 "1 1 partial"
+  one_fails "直前のラベルの 2 ページ目の取り直し" labels-7 "2 2 partial"
+
+  # --- 見送りラベルとマージ条件の照合 ---
+  sc "見送りラベル: 一覧の 2 ページ目にあってもマージしない" && {
+    sc_pr 7; sc_labels labels-7.p2 "needs-approval"; sc_labels labels-7.v2 "agent-review:passed"
+    sc_go; want_unmerged 7; want_out "needs-approval"; want_rc0; sc_end; }
+
+  sc "見送りラベル: マージ直前に付いた分が一覧の 2 ページ目にあってもマージしない" && {
+    sc_pr 7; sc_labels labels-7.v2 "agent-review:passed"; sc_labels labels-7.v2.p2 "needs-approval"
+    sc_go; want_unmerged 7; want_out "needs-approval"; want_rc0; sc_end; }
+
+  # $1=場所 $2=準備 $3=照合の語 $4・$5=失敗させる回（最初から最後）
+  match_fails() {
+    sc "照合の失敗: ${1}の grep が終了コード 2 なら、一致なしと見なさず失敗で終える" && {
+      sc_pr 7; sc_pr 8; sc_labels labels-8 "agent-review:pending"; "$2"; grep_fails "$3" "$4" "$5"
+      sc_go; want_unmerged 7; want_failed; want_error_for 7; want_out "--- PR #8 ---"; sc_end; }
+  }
+  held_first() { sc_labels labels-7 "agent-review:passed needs-approval"; sc_labels labels-7.v2 "agent-review:passed"; }
+  held_later() { sc_labels labels-7.v2 "agent-review:passed needs-approval"; }
+  marked() { # $1=足すラベル $2=変更ファイル
+    sc_labels labels-7 "agent-review:passed human-merge parent-merge-approved $1"; sc_files "compare-$H7" "$2"
+    sc_comments comments-7 "$(sc_passed "$H7"),$(sc_mark "$H7")"
+  }
+  marked_held() { marked needs-approval ".claude/settings.json"; }
+  marked_condition() { marked "" ".claude/settings.json .github/workflows/ci.yml"; }
+  CONDITION=$(extract_block "$WF" "merge-condition-paths" | sed -n "s/^ *MERGE_CONDITION='\(.*\)'\$/\1/p")
+  match_fails "最初の見送りラベル" held_first needs-approval 1 1
+  match_fails "マージ直前の見送りラベル" held_later needs-approval 2 2
+  match_fails "親の判断の中の見送りラベル" marked_held needs-approval 1 1
+  match_fails "親の判断の中のマージ条件" marked_condition "$CONDITION" 2 3
+
+  # 個別に扱っていないコマンドの失敗。扱いの漏れがあると、後ろの行へ進んでマージに届く
+  sc "失敗の切り離し: 個別に扱っていないコマンドが失敗したら後ろの行へ進まない" && {
+    sc_pr 7; sc_pr 8
+    awk '{ print } /# >>> pre-merge-recheck/ { print "[ \"$N\" != 7 ] || false" }' "$TMPD/am.sh" > "$SC/am.sh"
+    keep="$TMPD/am.sh"; cp "$keep" "$SC/am.keep"; cp "$SC/am.sh" "$keep"
+    sc_go; cp "$SC/am.keep" "$keep"
+    want_unmerged 7; want_merged 8; want_failed; want_error_for 7; sc_end; }
+
+  # マージ前の失敗とは分けて見る: マージは済んでいるので、済んだことがログから分かること
+  sc "失敗の切り離し: マージしたあとの報告コメントの失敗は、マージ済みとして知らせる" && {
+    sc_pr 7; sc_pr 8; echo "1 999" > "$SC/fail-comment-7"
+    sc_go; want_merged 7 8; want_failed; want_error_for 7; want_out "PR #7 はマージ済み"; sc_end; }
+
+  # --- 聖域と実差分 ---
+  sc "実差分: main から取り込んだ聖域のファイルが pulls の一覧にだけあるなら human-merge を付けない" && {
+    sc_pr 7; printf '[{"filename":".claude/settings.json"},{"filename":"src/app.js"}]' > "$SC/files-7.json"
+    sc_go; want_merged 7; want_no_write "label 7"; want_rc0; sc_end; }
+
+  sc "実差分: 聖域に触れる PR には human-merge を付けて見送る" && {
+    sc_pr 7; touch_sacred; sc_go; want_unmerged 7; want_write "label 7  labels[]=human-merge"; want_write "comment 7"; want_rc0; sc_end; }
+
+  sc "実差分: 聖域のファイルを別名に移す PR も見送る" && {
+    sc_pr 7; printf '{"files":[{"filename":"docs/x.md","previous_filename":".claude/settings.json"}]}' > "$SC/compare-$H7.json"
+    sc_go; want_unmerged 7; want_write "label 7  labels[]=human-merge"; sc_end; }
+
+  PARENT_LABELS="agent-review:passed human-merge parent-merge-approved"
+  with_mark() { sc_comments comments-7 "$(sc_passed "$H7"),$(sc_mark "$H7")"; }
+  sc "実差分: 通常の聖域だけなら、有効な親の印でマージする" && {
+    sc_pr 7 "$PARENT_LABELS"; with_mark; touch_sacred; sc_go; want_merged 7; want_rc0; sc_end; }
+
+  sc "実差分: 親の印があっても CI が未完了ならマージしない" && {
+    sc_pr 7 "$PARENT_LABELS"; with_mark; touch_sacred
+    sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "shard 2/4" queued "" "$T2" 2)"
+    sc_go; want_unmerged 7; want_out "shard 2/4"; sc_end; }
+
+  sc "実差分: マージ条件そのものに触れるなら、親の印があってもマージしない" && {
+    sc_pr 7 "$PARENT_LABELS"; with_mark; sc_files "compare-$H7" ".claude/settings.json .github/workflows/ci.yml"
+    sc_go; want_unmerged 7; want_rc0; sc_end; }
+
+  sc "実差分: マージ条件そのものに触れ、human-merge が無ければ付ける" && {
+    sc_pr 7 "agent-review:passed parent-merge-approved needs-approval"; with_mark; sc_files "compare-$H7" ".github/workflows/ci.yml"
+    sc_go; want_unmerged 7; want_write "label 7  labels[]=human-merge"; sc_end; }
+
+  sc "実差分: マージ条件のパスが長い一覧の先頭にあっても見落とさない" && {
+    sc_pr 7 "$PARENT_LABELS"; with_mark
+    awk 'BEGIN { p = sprintf("%240s", ""); gsub(/ /, "d", p)
+      printf "{\"files\":[{\"filename\":\".github/workflows/ci.yml\"}"
+      for (i = 0; i < 298; i++) printf ",{\"filename\":\"src/%s%d.js\",\"previous_filename\":\"old/%s%d.js\"}", p, i, p, i
+      printf "]}" }' > "$SC/compare-$H7.json"
+    sc_go; want_unmerged 7; want_no_write "merge 7"; want_rc0; sc_end; }
+
+  unknown_diff_holds() { # $1=名前 $2=compare の JSON（空なら取得の失敗）
+    sc "実差分: ${1}ら、human-merge と理由のコメントを付けて見送る" && {
+      sc_pr 7; if [ -n "$2" ]; then printf '%s' "$2" > "$SC/compare-$H7.json"; else echo "1 3" > "$SC/fail-compare-$H7"; fi
+      sc_go; want_unmerged 7; want_rc0
+      [ "$(tr '\n' ',' < "$SC/writes")" = "label 7  labels[]=human-merge,comment 7," ] || SC_MISS="$SC_MISS 書き込みの順: $(tr '\n' ',' < "$SC/writes");"
+      [ "$(head -1 "$SC/posted-7")" = "$UNKNOWN_LINE" ] || SC_MISS="$SC_MISS コメントの 1 行目が違う;"
+      sc_end; }
+    sc "実差分: ${1}ら、親の印があっても見送り、ラベルもコメントも足さない" && {
+      sc_pr 7 "$PARENT_LABELS"; with_mark
+      if [ -n "$2" ]; then printf '%s' "$2" > "$SC/compare-$H7.json"; else echo "1 3" > "$SC/fail-compare-$H7"; fi
+      sc_go; want_unmerged 7; want_rc0; [ ! -e "$SC/writes" ] || SC_MISS="$SC_MISS 書き込みがある;"; sc_end; }
+  }
+  unknown_diff_holds "compare が 3 回続けて失敗した" ""
+  unknown_diff_holds "compare に files が無かった" '{"status":"ahead"}'
+  awk 'BEGIN { printf "{\"files\":["; for (i = 0; i < 300; i++) printf "%s{\"filename\":\"src/%d.js\"}", (i ? "," : ""), i; printf "]}" }' > "$TMPD/files300.json"
+  unknown_diff_holds "compare の files が 300 件あった" "$(cat "$TMPD/files300.json")"
+
+  sc "実差分: compare が 2 回失敗しても 3 回目で取れれば進む" && {
+    sc_pr 7; echo "1 2" > "$SC/fail-compare-$H7"; sc_go; want_merged 7; want_rc0; sc_end; }
+
+  # --- 実差分を取れずに付けた human-merge を外す ---
+  sc "取り外し: 実差分を取れずにロボットが付けた human-merge を外してマージする" && {
+    sc_pr 7; robot_hold; sc_go; want_write "unlabel 7 human-merge"; want_merged 7; want_rc0; sc_end; }
+
+  sc "取り外し: ほかの見送りラベルは外さず見送る" && {
+    sc_pr 7; robot_hold; sc_labels labels-7 "agent-review:passed human-merge needs-approval"; sc_labels labels-7.v2 "agent-review:passed needs-approval"
+    sc_go; want_write "unlabel 7 human-merge"; want_unmerged 7; want_out "needs-approval"; want_rc0; sc_end; }
+
+  # $1=名前 $2=ラベルの履歴 $3=足すコメント
+  hold_stays() {
+    sc "取り外し: ${1}は外さず見送る" && {
+      sc_pr 7; robot_hold; printf '[%s]' "$2" > "$SC/events-7.json"
+      sc_comments comments-7 "$(sc_passed "$H7")${3:+,$3}"
+      sc_go; want_no_write "unlabel"; want_unmerged 7; want_out "human-merge"; want_rc0; sc_end; }
+  }
+  BOT='github-actions[bot]'
+  BOT_NOTE=$(sc_comment "$BOT" "$T2" "$UNKNOWN_DIFF")
+  hold_stays "人が付けた human-merge" "$(hm_event owner "$T1")" "$BOT_NOTE"
+  hold_stays "ロボットのあと人が付け直した human-merge" "$(hm_event "$BOT" "$T1"),$(hm_event owner "$T2")" "$BOT_NOTE"
+  hold_stays "revert PR の作成時に付いた human-merge" "$(hm_event "$BOT" "$T1")" ""
+  hold_stays "聖域接触の理由で付いた human-merge" "$(hm_event "$BOT" "$T1")" "$(sc_comment "$BOT" "$T2" "🔒 **auto-merge 対象外（聖域パス接触）**: 理由")"
+  hold_stays "付ける前のコメントしか無い human-merge" "$(hm_event "$BOT" "$T3")" "$BOT_NOTE"
+  hold_stays "同じ文面を人が書いただけの human-merge" "$(hm_event "$BOT" "$T1")" "$(sc_comment owner "$T2" "$UNKNOWN_DIFF")"
+
+  sc "取り外し: ラベルの履歴を取れなければ外さず見送る" && {
+    sc_pr 7; robot_hold; echo "1 999 partial" > "$SC/fail-events-7"
+    sc_go; want_no_write "unlabel"; want_unmerged 7; sc_end; }
+
+  sc "取り外し: 理由のコメントを取れなければ外さず見送る" && {
+    sc_pr 7; robot_hold; echo "1 999 partial" > "$SC/fail-comments-7"
+    sc_go; want_no_write "unlabel"; want_unmerged 7; sc_end; }
+
+  sc "取り外し: 実差分が聖域に触れていれば外さない" && {
+    sc_pr 7; robot_hold; touch_sacred; sc_go; want_no_write "unlabel"; want_unmerged 7; want_rc0; sc_end; }
+
+  # --- dry_run ---
+  dry_writes_nothing() { # $1=名前 $2=準備 $3=ログに出る文
+    sc "dry_run: ${1}でも PR に何も書かず、することをログに出す" && {
+      sc_pr 7; "$2"; sc_go workflow_dispatch "" "" true
+      [ ! -e "$SC/writes" ] || SC_MISS="$SC_MISS 書き込みがある: $(tr '\n' ',' < "$SC/writes");"
+      [ ! -e "$SC/repo-labels" ] || SC_MISS="$SC_MISS リポジトリのラベルを作っている;"
+      want_unmerged 7; want_out "$3"; want_rc0; sc_end; }
+  }
+  no_diff() { printf '{}' > "$SC/compare-$H7.json"; }
+  sc "dry_run でない実行は、human-merge と親の判断の印のラベルをリポジトリに用意する" && {
+    sc_pr 7; sc_go
+    [ "$(tr '\n' ',' < "$SC/repo-labels")" = "create human-merge,create parent-merge-approved," ] || SC_MISS=" ラベルの作成が違う;"
+    sc_end; }
+  dry_writes_nothing "全条件を満たす PR" : "全条件を満たしています"
+  dry_writes_nothing "聖域接触" touch_sacred "[dry-run] 聖域接触"
+  dry_writes_nothing "実差分の取得失敗" no_diff "[dry-run] 差分を確かめられない"
+  dry_writes_nothing "human-merge を外す条件" robot_hold "[dry-run] human-merge を外す"
+  dry_writes_nothing "human-merge を外す条件（残りの判定）" robot_hold "全条件を満たしています"
+
+  if [ "$SC_COUNT" -eq 0 ] && [ -n "${AUTOMERGE_TEST_ONLY:-}" ]; then
+    ng "AUTOMERGE_TEST_ONLY=$AUTOMERGE_TEST_ONLY に合う場面が無い"
   fi
 fi
+# <<< behavior-tests
 
 # ── (1-g) 親の判断の印: human-merge を外す入口が条件どおりに狭いこと ───
 # 挙動（印の真偽）は plugins/dev-workflow/tests/automerge-templates.bats がスタブの gh で

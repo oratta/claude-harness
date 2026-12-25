@@ -13,7 +13,8 @@
 #
 # ジョブの構成（issue #990）:
 #   lint（チェック名 shellcheck）   scripts/lint.sh と auto-merge workflow の不変条件の検査
-#                                   PR では openspec/changes/ への追加と openspec/specs/ の追加・書き換えも落とす
+#                                   PR では openspec/changes/ への追加と openspec/specs/ の追加・書き換え、
+#                                   手順書の文を確かめるテストと目安を超えるテスト用データの追加も落とす
 #   test（matrix で 4 つに分ける）  bats の全スイートを 4 組に分け、1 組ずつ別のジョブで回す
 #                                   （scripts/test.sh の TEST_SHARD=k/N）。1 本で回すと
 #                                   10 分前後かかるので、同時に走らせて PR の待ちを縮める
@@ -76,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # actions/checkout は GitHub 公式 action なので SHA 固定の対象外（方針は上記コメント参照）
-      # PR では取り込み先と合わせたマージコミットが取れる。下の openspec の検査が
+      # PR では取り込み先と合わせたマージコミットが取れる。下の openspec とテストの検査が
       # 1 つ目の親（取り込み先の先頭）と比べるので、親まで取る
       - uses: actions/checkout@v4
         with:
@@ -95,6 +96,11 @@ jobs:
       - name: no additions to openspec/changes, no edits to openspec/specs
         if: github.event_name == 'pull_request'
         run: scripts/openspec-changes-guard.sh HEAD^1 HEAD
+      # 手順書の文があるかを確かめるテストか、目安を超えるテスト用データを PR が足したら落とす
+      # （代わりのやり方と、理由を書いて通す書き方は出力に出る）
+      - name: no wording tests, no oversized test data
+        if: github.event_name == 'pull_request'
+        run: scripts/test-growth-guard.sh HEAD^1 HEAD
 
   test:
     # bats suites とは別の名前にする（bats suites は下の test-result ジョブが名乗る必須チェック名）

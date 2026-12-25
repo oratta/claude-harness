@@ -16,19 +16,6 @@ setup() {
   [ -f "$SKILL" ]
 }
 
-@test "SKILL.md: description is the before-external-service trigger phrase" {
-  python3 - "$SKILL" <<'PY'
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-m = re.match(r"---\n(.*?)\n---", text, re.S)
-assert m, "frontmatter missing"
-fm = m.group(1)
-assert re.search(r"^name:\s*capability-registry\s*$", fm, re.M), fm
-desc = re.search(r"^description:\s*(.+)$", fm, re.M).group(1)
-assert re.search(r"外部サービス(（[^）]*）)?を操作する前", desc), desc
-PY
-}
-
 @test "SKILL.md: stays within one screen (80 lines)" {
   lines="$(wc -l <"$SKILL")"
   [ "$lines" -le 80 ]
@@ -39,19 +26,6 @@ PY
     grep -q "^| .* | ${svc} |" "$SKILL"
   done
   ! grep -q "^| 1Password |" "$SKILL" || return 1
-}
-
-@test "SKILL.md: has no private token tool, points token location to the owner's index, keeps verify principle" {
-  # 個人版の 2 節は #1129 で個人版のリポジトリに移したので、SKILL.md の全体を見る
-  ! grep -q "fmt[o]ken" "$SKILL" || return 1
-  ! grep -Eq '^## (表記規約|資格情報の階層)' "$SKILL" || return 1
-  grep -q "オーナーの環境の索引" "$SKILL"
-  # 「記述を信じず verify を実行する」原則
-  grep -Eq "(verify|認証確認)" "$SKILL"
-}
-
-@test "SKILL.md: negative entries (no CLI) section exists" {
-  grep -Eq "CLI (が|の)?(無い|なし)" "$SKILL"
 }
 
 @test "per-service detail files exist (lazy-loaded)" {

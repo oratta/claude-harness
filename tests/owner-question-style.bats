@@ -46,79 +46,6 @@ referrers() {
     rules/perspective-casting.md
 }
 
-@test "canonical: one question per message, no number as subject, details below" {
-  local s; s="$(section3)"
-  printf '%s\n' "$s" | grep -qF '1 通で聞くのは 1 件'
-  printf '%s\n' "$s" | grep -qF '番号で物を指さず'
-  printf '%s\n' "$s" | grep -qF '区切って下に置く'
-  printf '%s\n' "$s" | grep -qF '確かめ済み'
-}
-
-@test "canonical: first line rule, answers excluded, examples are fenced" {
-  local s; s="$(section3)"
-  printf '%s\n' "$s" | grep -qF '1 行目を題名にし'
-  printf '%s\n' "$s" | grep -qF '2 行目を `アクション:` で始まる'
-  ! printf '%s\n' "$s" | grep -qF '1 行目を質問にし' || return 1
-  printf '%s\n' "$s" | grep -qF '`主がすること: なし`'
-  printf '%s\n' "$s" | grep -qF '主の質問に答える発言'
-  [ $(( $(printf '%s\n' "$s" | grep -c '^```') % 2 )) -eq 0 ]
-}
-
-@test "canonical: owner terms are paraphrased" {
-  section3 | grep -qF '主（'
-}
-
-@test "canonical and short: the old five-step and six-step forms are gone" {
-  local f t
-  for f in "$READABLE" "$SHORT"; do
-    for t in '目的 → いま取り組んでいる場所' 'これを飲めるならAで進める' '質問 → 主に聞く理由' \
-      'OK すると何が起きるか' 'いま困っていること' 'Discord' '住人'; do
-      if grep -qF -- "$t" "$f"; then echo "$f keeps: $t"; return 1; fi
-    done
-  done
-  ! grep -qF '判断依頼は背景から' "$READABLE" || return 1
-  ! grep -qF '判断依頼は質問から' "$READABLE" || return 1
-}
-
-# 実ファイルと一時コピーの変異を同じ参照検査に通す。
-check_style_reference() {
-  local f=$1
-  # epic-stop は一般の文章規則への参照だけでは足りない。
-  # エピック固有の報告規則を先に読む経路を必須にする（#1699 P1-F2）。
-  case "$f" in
-    */epic-stop.md|epic-stop.md)
-      grep -qE 'references/epic-loop\.md`( の)?「主への報告」を先に読む' "$f" || { echo "no reference: $f"; return 1; }
-      return 0
-      ;;
-  esac
-  grep -qE 'readable\.md|communication-style|references/epic-loop\.md`( の)?(「[^」]*」と)*「主への報告」[^。]*を(先に)?読む' "$f" || { echo "no reference: $f"; return 1; }
-}
-
-@test "referrers: no copy of the old form and each points at the canonical style" {
-  local f
-  while IFS= read -r f; do
-    if grep -qF '目的 → いま取り組んでいる場所' "${REPO_ROOT}/$f"; then echo "old order: $f"; return 1; fi
-    if grep -qF '決めてほしいこと・推奨・受け入れるリスク' "${REPO_ROOT}/$f"; then echo "old items: $f"; return 1; fi
-    if grep -qF '「飲めるか」を 1 問だけ' "${REPO_ROOT}/$f"; then echo "old ask: $f"; return 1; fi
-    check_style_reference "${REPO_ROOT}/$f" || return 1
-  done < <(referrers)
-}
-
-@test "regress: removing only epic-stop report reading instruction fails" {
-  local original="${REPO_ROOT}/plugins/dev-workflow/skills/develop/references/epic-stop.md"
-  local f="$BATS_TEST_TMPDIR/epic-stop.md"
-  cp "$original" "$f"
-  run check_style_reference "$f"
-  [ "$status" -eq 0 ]
-  sed 's/主への発言は `references\/epic-loop.md`「主への報告」を先に読む。//' "$original" > "$f"
-  # 一般の文章規則への参照と、他の epic-loop 参照は残した変異。
-  grep -qE 'readable\.md|communication-style' "$f"
-  grep -qF 'references/epic-loop.md' "$f"
-  run check_style_reference "$f"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'no reference:'* ]] || return 1
-}
-
 @test "referrers: readable.md is named by the home path" {
   local f
   while IFS= read -r f; do
@@ -126,23 +53,6 @@ check_style_reference() {
       echo "repo-relative path: $f"; return 1
     fi
   done < <(referrers)
-}
-
-@test "no document keeps its own first-line form for the owner" {
-  local hits
-  hits="$(cd "$REPO_ROOT" && git grep -n -F \
-    -e '主がすること: このチャンネルで' -e '主がすること: PR #' -e '主がすること: 親のタブで' \
-    -e '主がすること: 子のタブで' -e '主がすること: <どの画面' \
-    -- plugins rules ':!plugins/*/changes/*' ':!plugins/*/tests/*' || true)"
-  [ -z "$hits" ] || { echo "$hits"; return 1; }
-  if grep -qF '`主がすること:` の規定' "${REPO_ROOT}/plugins/dev-workflow/skills/develop/SKILL.md"; then return 1; fi
-}
-
-# --- issue #1209: 論点の有無で書き分ける ---------------------------------------
-
-@test "issue1209: perspective-casting step 2 says the view needed for the decision" {
-  grep -qE '^2\. \*\*判断に必要な観点を特定する\*\*' "${REPO_ROOT}/rules/perspective-casting.md"
-  ! grep -qF '論点に必要な観点' "${REPO_ROOT}/rules/perspective-casting.md" || return 1
 }
 
 @test "issue1209: the risk declaration does not demand a made-up risk" {
@@ -156,18 +66,3 @@ check_style_reference() {
   grep -qxF '主のリスク許容が必要。' "$f"
   grep -qF '対象 HEAD: <$HEAD_SHA 40桁フル>' "$f"
 }
-
-@test "issue1209: an epic child's stop record says whether there is a point to discuss" {
-  local f="${REPO_ROOT}/plugins/dev-workflow/skills/develop/references/epic-child-stop.md"
-  grep -E '^主に聞く理由:' "$f" | grep -qF '論点'
-  grep -E '^受け入れるリスク:' "$f" | grep -qF '新たに生じる'
-}
-
-@test "issue1209: the parent's step 8 and the merge-wait example follow the canonical form" {
-  local e="${REPO_ROOT}/plugins/dev-workflow/skills/develop/references/epic-stop.md"
-  local c="${REPO_ROOT}/plugins/dev-workflow/references/ci-watch.md"
-  ! grep -qF '親経由のリスク許容の依頼' "${REPO_ROOT}/plugins/dev-workflow/skills/develop/references/"epic*.md || return 1
-  grep -E '^8\. ' "$e" | grep -qF '論点'
-  grep -F 'マージで新たに生じるリスク:' "$c" | grep -qF '新たに生じるもの'
-}
-

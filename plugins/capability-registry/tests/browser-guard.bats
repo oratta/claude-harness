@@ -76,12 +76,18 @@ PY
   [ -n "$output" ]
 }
 
-@test "fail-soft: empty stdin still exits 0" {
-  run bash -c "printf '' | '$SCRIPT'"
-  [ "$status" -eq 0 ]
+told() {  # 通すが、案内を出せないことを終了コード 1 と 1 行で知らせる（#1641）
+  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] \
+    && [[ "$output" == "[capability-registry browser-guard] 効いていない: "* ]] \
+    || { echo "status=$status output=[$output]"; return 1; }
 }
 
-@test "fail-soft: unwritable marker dir still exits 0 (never blocks)" {
+@test "failure: empty stdin is told and does not block" {
+  run bash -c "printf '' | '$SCRIPT'"
+  told
+}
+
+@test "failure: an unwritable marker dir is told and does not block" {
   run bash -c "printf '{\"session_id\":\"sess-x\",\"tool_name\":\"mcp__claude-in-chrome__navigate\"}' | TMPDIR=/nonexistent-dir-xyz '$SCRIPT'"
-  [ "$status" -eq 0 ]
+  told
 }

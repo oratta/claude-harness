@@ -34,16 +34,6 @@ step_headings() {
   [ "$(wc -c < "$SKILL")" -le 10000 ]
 }
 
-@test "index: SKILL.md has no code block" {
-  ! grep -q '^[[:space:]]*```' "$SKILL" || return 1
-}
-
-@test "index: description is unchanged" {
-  expected='description: PR を作成したら通す品質ゲート。「PR を作った」「レビューして」「マージまで進めて」「auto-merge に載せたい」ときに読み込む。保留中の PR の再開（「主の回答が来た」「リスクを許容する/しない」「動作確認の結果を伝える」「保留を進めて」「レビュー指摘を直したので再レビュー」）もこのスキルで復帰手順を確認する。このゲートを通っていない PR は主の承認なしにマージしてはならない。'
-  actual="$(awk '/^description:/{print; exit}' "$SKILL")"
-  [ "$actual" = "$expected" ]
-}
-
 @test "index: stage files exist" {
   for f in prepare review-run reviewer-brief triage pass hold; do
     [ -f "${GATE_DIR}/stages/${f}.md" ]
@@ -68,9 +58,6 @@ step_headings() {
     [ "$(printf '%s\n' "$rows" | grep -c "^| ${id} |")" -eq 1 ] || { echo "missing or duplicated: $id"; return 1; }
   done
   [ "$(printf '%s\n' "$rows" | grep -c '^| 2-1 |')" -eq 3 ]
-  printf '%s\n' "$rows" | grep '^| 2-1 |' | grep -qF '2-1. レビューの実行（レビュー実行者）'
-  printf '%s\n' "$rows" | grep '^| 2-1 |' | grep -qF '2-1. レビューの実行（レビュアー向け指示）'
-  printf '%s\n' "$rows" | grep '^| 2-1 |' | grep -qF '2-1. レビューの実行（止める判定と仕分け）'
 }
 
 @test "index: each step-map row's file has that heading" {
@@ -92,54 +79,7 @@ step_headings() {
   [ -z "$dup" ] || { echo "duplicated: $dup"; return 1; }
 }
 
-@test "headings: SKILL.md has no step heading" {
-  ! grep -qE '^#{3,4} [0-9](-[0-9a-z])?\. ' "$SKILL" || return 1
-}
-
-@test "stages: each stage file has an entry condition and an exit" {
-  for f in stages/prepare stages/review-run stages/reviewer-brief stages/triage stages/pass stages/hold declarations; do
-    grep -q '^## 入口' "${GATE_DIR}/${f}.md" || { echo "no entry: $f"; return 1; }
-    grep -q '^## 出口' "${GATE_DIR}/${f}.md" || { echo "no exit: $f"; return 1; }
-  done
-}
-
-@test "stages: each conditional detail opens with its read condition and ends with its exit" {
-  local count=0 f name first last
-  for f in "${GATE_DIR}"/stages/*.md; do
-    name="$(basename "$f" .md)"
-    case "$name" in prepare|review-run|reviewer-brief|triage|pass|hold) continue ;; esac
-    count=$((count + 1))
-    # 1 行目はタイトル、その次の非空行が「入口:」
-    [ "$(head -1 "$f")" = "# ${name} — pr-review-gate" ] || { echo "title: $name"; return 1; }
-    first="$(sed -n '2,$p' "$f" | grep -v '^[[:space:]]*$' | head -1)"
-    [[ "$first" == 入口:\ * ]] || { echo "entry not first: $name: $first"; return 1; }
-    last="$(grep -v '^[[:space:]]*$' "$f" | tail -1)"
-    [[ "$last" == 出口:\ * ]] || { echo "exit not last: $name: $last"; return 1; }
-    [ "$(grep -c '^入口: ' "$f")" -eq 1 ] || { echo "entry count: $name"; return 1; }
-    [ "$(grep -c '^出口: ' "$f")" -eq 1 ] || { echo "exit count: $name"; return 1; }
-  done
-  [ "$count" -eq 20 ] || { echo "detail count: $count"; return 1; }
-}
-
-# --- Requirement: develop 以外で本体がスキルを直接使うときは索引から段ごとに読む ---
-
-@test "index: direct-use section names prepare.md first and hold.md for resuming" {
-  sec="$(awk '/^## develop 以外で本体が直接使うとき/{f=1; next} /^## /{f=0} f' "$SKILL")"
-  printf '%s' "$sec" | grep -qF 'stages/prepare.md'
-  printf '%s' "$sec" | grep -qF 'stages/hold.md'
-  printf '%s' "$sec" | grep -qF '出口'
-}
-
 # --- issue #1708: 分割後の入口条件と参照先 ---
-
-@test "routing (#1708): gate-triage accepts every round and points to convergence rules" {
-  local file="${GATE_DIR}/stages/gate-triage.md"
-  grep '^入口:' "$file" | grep -qF '周の数に関係なく'
-  ! grep -qF '入口: 一周目' "$file" || return 1
-  grep -qF '`stages/triage-convergence.md` の周の終わりの段落' "$file"
-  grep -qF '`stages/triage-convergence.md` の混在の段落' "$file"
-  ! grep -qE 'pr-review-gate 手順 2-1 の(周の終わり|混在)の段落' "$file" || return 1
-}
 
 @test "routing (#1708): carryover reads record selection even when a judgment already exists" {
   local file="${GATE_DIR}/stages/carryover.md" line
@@ -149,25 +89,4 @@ step_headings() {
   done
   grep '^入口:' "${GATE_DIR}/stages/carryover-judge.md" | grep -qF '判定の記録を選ぶとき'
   ! grep -qF '回す条件を満たすときだけ' "$file" || return 1
-}
-
-@test "routing (#1708): carryover references existing judge and no-point sections" {
-  local file="${GATE_DIR}/stages/carryover.md"
-  ! grep -qE '下の「終了コード 4 の判定役」|下の 6-0' "$file" || return 1
-  [ "$(grep -cF 'stages/carryover-judge.md` の「終了コード 4 の判定役」' "$file")" -eq 2 ]
-  grep '^論点なしの確認の記録' "$file" | grep -qF '`stages/no-point-check.md` の 6-0'
-  grep -q '^##### 終了コード 4 の判定役' "${GATE_DIR}/stages/carryover-judge.md"
-  grep -q '^#### 6-0\.' "${GATE_DIR}/stages/no-point-check.md"
-}
-
-@test "routing (#1708): callers point directly to carryover for step 3-c" {
-  local file
-  for file in pass prepare triage; do
-    grep '^このファイルが番号で指す' "${GATE_DIR}/stages/${file}.md" | grep -qF '`stages/carryover.md`（手順 3-c）'
-    ! grep -qF '`stages/hold.md`（手順 3-c・6）' "${GATE_DIR}/stages/${file}.md" || return 1
-  done
-  grep '^このファイルが番号で指す' "${GATE_DIR}/declarations.md" | grep -qF '`stages/carryover.md`（手順 3-c）、`stages/hold.md`（手順 6）'
-  grep '^\- 手順 3 で' "${GATE_DIR}/declarations.md" | grep -qF 'まず `stages/carryover.md` の手順 3-c'
-  grep -F -- '- **照合と振り分けのあと**' "${GATE_DIR}/stages/pass.md" | grep -qF '`stages/carryover.md` を読んで手順 3-c'
-  grep -F -- '- **保留の解除のあと**' "${GATE_DIR}/stages/pass.md" | grep -qF '`stages/carryover.md` の 3-c'
 }

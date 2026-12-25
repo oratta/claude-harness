@@ -173,94 +173,6 @@ check_table() {
 
 # ---- 文面の検査 ----
 
-@test "long comment (#1249): the rule section sits right before the exit section of triage" {
-  rule="$(grep -n '^## コメント長の上限を超えるとき（三表と順 3 の一覧）$' "$TRIAGE" | cut -d: -f1)"
-  exit_section="$(grep -n '^## 出口$' "$TRIAGE" | cut -d: -f1)"
-  [ -n "$rule" ] && [ -n "$exit_section" ]
-  [ "$rule" -lt "$exit_section" ]
-}
-
-@test "long comment (#1249): length is measured in bytes with wc -c against 65,536" {
-  s="$(section)"
-  echo "$s" | grep -qF '65,536'
-  echo "$s" | grep -qF 'wc -c'
-  echo "$s" | grep -qF '分けずに'
-}
-
-@test "long comment (#1249): the rule fixes the first lines of parents and parts" {
-  s="$(section)"
-  echo "$s" | grep -qF '部分 k/n: <コメントの URL>'
-  echo "$s" | grep -qF '`レビュー三表の部分 k/n`'
-  echo "$s" | grep -qF '`一覧（順 3）の部分 k/n`'
-  echo "$s" | grep -qF '`レビュー三表:`'
-  echo "$s" | grep -qF '`## 一覧（順 3）`'
-  echo "$s" | grep -qF '`固定 HEAD: <40 桁>`'
-  echo "$s" | grep -qF '`修正前 SHA: <40 桁>`'
-  echo "$s" | grep -qF '`補足済み回数: <0 \| 1>`'
-  echo "$s" | grep -qF '`一周目の区画: <なし \| n>`'
-  echo "$s" | grep -qF '`検索コマンド: <コマンド>`'
-}
-
-@test "long comment (#1571): every definition of the review-tables comment carries the same three heading lines" {
-  gate="${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
-  received="$(grep -F '**レビュアーの要約受領**' "$TRIAGE")"
-  supplement="$(grep -F '補足の `needs-reviewer` を返す前に、元の三表' "${PLUGIN_DIR}/skills/pr-review-gate/stages/gate-triage.md")"
-  input_row="$(grep -E '^\| レビューの三表と補足済み回数' "$gate")"
-  [ -n "$received" ] && [ -n "$supplement" ] && [ -n "$input_row" ]
-  for line in "$received" "$supplement" "$input_row"; do
-    echo "$line" | grep -qF '`固定 HEAD: <40 桁>`'
-    echo "$line" | grep -qF '補足済み回数:'
-  done
-  echo "$received" | grep -qF '`一周目の区画: <なし | n>`'
-  echo "$supplement" | grep -qF '`一周目の区画: <なし | n>`'
-  # 表の行の中では | をエスケープする（triage.md の表と同じ）
-  echo "$input_row" | grep -qF '`一周目の区画: <なし \| n>`'
-  echo "$input_row" | grep -qF '`補足済み回数: <0 \| 1>`'
-}
-
-@test "long comment (#1249): the rule cuts at line boundaries and never repeats the table header" {
-  s="$(section)"
-  echo "$s" | grep -qF '行の境界で切る'
-  echo "$s" | grep -qF '部分を空行で終えない'
-  echo "$s" | grep -qF '表の見出しを部分ごとに繰り返さない'
-  echo "$s" | grep -qF '全ヒット要約に置き換えない'
-}
-
-@test "long comment (#1249): parts are posted first and the parent last" {
-  s="$(section)"
-  echo "$s" | grep -qF 'gh pr comment'
-  echo "$s" | grep -qF -- '--body-file'
-  echo "$s" | grep -qF '親を最後に投稿する'
-  echo "$s" | grep -qF '親のない部分は読まない'
-  echo "$s" | grep -qF '`needs-reviewer` を返す前に'
-  echo "$s" | grep -qF 'push の前に'
-}
-
-@test "long comment (#1249): the rule carries the two restore lines and the checks" {
-  s="$(section)"
-  echo "$s" | grep -qF 'body="$(gh api repos/$R/issues/comments/<コメント ID> --jq .body)"'
-  echo "$s" | grep -qF "printf '%s\\n' \"\$body\" | tail -n +4 >> <table-file>"
-  echo "$s" | grep -qF '行区切りを 1 個'
-  echo "$s" | grep -qF '`部分 k/n:` の行が n 行'
-  echo "$s" | grep -qF '同じ PR'
-  echo "$s" | grep -qF '`部分 k/n:` の行を入れない'
-}
-
-@test "long comment (#1573): the reader takes only the two parent first lines as parents" {
-  s="$(section)"
-  echo "$s" | grep -qF '1 行目が `レビュー三表:` または `## 一覧（順 3）` のコメントだけを親として扱う'
-}
-
-@test "long comment (#1573): a parent without part lines is read as its own body" {
-  s="$(section)"
-  echo "$s" | grep -qF '親に `部分 k/n:` の行が無ければ、これまでどおり親の本文を読む'
-}
-
-@test "long comment (#1573): the reader compares the k/n and the SHA line of each part with the parent" {
-  s="$(section)"
-  echo "$s" | grep -qF '部分の 1 行目の k/n が親の行と一致すること、部分の 2 行目が親の SHA の行（三表は `固定 HEAD:`、順 3 は `修正前 SHA:`）と一致すること'
-}
-
 @test "long comment (#1249): unreadable parts stop the existing way" {
   s="$(section)"
   echo "$s" | grep -qF '`review-incomplete`'
@@ -275,25 +187,6 @@ check_table() {
   echo "$s" | grep -qF '場合分けの軸はスクリプトへ渡さず'
   echo "$s" | grep -qF '全域との集合一致'
 }
-
-@test "long comment (#1249): a single line over the limit stops both writers" {
-  s="$(section)"
-  echo "$s" | grep -qF '1 行だけで部分に収まらない'
-  echo "$s" | grep -qF '投稿も push もせず'
-  echo "$s" | grep -qF '補足の `needs-reviewer` を返さず'
-}
-
-@test "long comment (#1249): row 3 of triage points at the rule and keeps its one-comment sentence" {
-  grep -qF '全ヒットに「直した／該当しない理由」を付けた表を 1 つの PR コメントに投稿してから push する' "$TRIAGE"
-  grep -E '^- 一覧が 65,536 バイトを超えるときは' "$TRIAGE" | grep -qF '「コメント長の上限を超えるとき（三表と順 3 の一覧）」'
-}
-
-@test "long comment (#1249): the worker brief points at the rule and at stopping" {
-  grep -F '「コメント長の上限を超えるとき（三表と順 3 の一覧）」' "$IMPLEMENT" | grep -qF 'stages/comment-parts.md'
-  grep -F '「コメント長の上限を超えるとき（三表と順 3 の一覧）」' "$IMPLEMENT" | grep -qF '投稿も push もせず'
-}
-
-# ---- 動きの検査 ----
 
 @test "long comment (#1249): a table within the character limit but over in bytes is split and restores exactly" {
   make_repo

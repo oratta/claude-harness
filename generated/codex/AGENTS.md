@@ -136,7 +136,7 @@ PR・issue・ダッシュボードの操作依頼は番号だけで済ませず�
 Claude Code プラグイン（コマンド・スキル・エージェント・ルール）を編集しようと思ったら、またはその動きをメモリで補おうと思ったら、書き始める前に読む。
 
 - インストールされたフォルダ（`~/.claude/plugins/marketplaces/...`）は自動更新されるので直接編集しない。`~/.claude/commands/` `~/.claude/skills/` へのローカルコピーも編集しない
-- `~/.claude/rules/*.md` は marketplace のフォルダを指す symlink なので、ルールもその部品を持つリポジトリ側で直す
+- `~/.claude/rules/claude-harness/` の下の `*.md` は marketplace のフォルダを指す symlink なので、ルールもその部品を持つリポジトリ側で直す
 - 部品は、その部品を持つリポジトリの開発用 clone（marketplace のフォルダの外）で直す
 - 状態がおかしくなっても手動で削除しない（`/plugin uninstall` → `/reload-plugins` → `/plugin install` → `/reload-plugins`）
 - プラグインの動きへの指摘をメモリにその場しのぎで書くときは、同じターンでその部品を持つリポジトリに直し先の issue を立て、メモリの frontmatter に `patches: <issue の URL>` を書く（閉じたら消す候補になる。書き方は dev-workflow の memory-refresh スキル）
@@ -154,7 +154,7 @@ Claude Code プラグイン（コマンド・スキル・エージェント・�
 |---|---|---|
 | 最安 | `haiku` | ファイル探索・grep 的な調査・機械的編集・fan-out ワーカー・要約 |
 | 中位 | `sonnet`（重めの実装・レビューは `opus`） | 通常の実装・複数ファイルにまたがる調査・通常のコードレビュー。**迷ったらここ** |
-| 最上位 | `fable` | 判断が一点に集中する仕事だけ（最終 verify・マージ可否・アーキテクチャ判断）。手を動かす仕事は聖域パスでも中位ティア止まり。使う前に `FABLE_BUDGET_MODE` を確認（未設定は conserve 扱い） |
+| 最上位 | `fable` | 判断が一点に集中する仕事だけ（最終 verify・マージ可否・アーキテクチャ判断）。手を動かす仕事は聖域パスでも中位ティア止まり。使う前に `FABLE_BUDGET_MODE` を確認（未設定なら使用量の記録から自動で導く。読めないときは conserve） |
 
 最上位ティアは決める役の種別（`dev-workflow:decider`）でだけ spawn する。`general-purpose` / `Explore` / `Plan` に `model: fable` を付けない。
 
@@ -206,13 +206,13 @@ CI の設計指針は `docs/ci-design.md` を参照。
 2. 判断が要るものは、いつ・なぜの文にする
 3. 無くても困らないものは消す
 
-指示文の決まりを足す前に、`CONTRIBUTING.md`「決まりを足す前に回数を数える」を読む。
+指示文の決まりを足す前と、テストを足す・直す前に、`CONTRIBUTING.md`「品質基準」を読む。
 
 openspec の変更フォルダ（`openspec/changes/`）と archive は作らず、古い仕様（`openspec/specs/`）は更新しない（CI が落とす）。決まりは `specs/` の紙とテストに残す。
 
 ## 常時注入の予算
 
-常時注入される固定分（`rules/` / `CLAUDE.md` / `output-styles/` / 各種 `description`）の合計は、`tests/injection-budget.bats` が `tests/injection-budget.txt` の予算と突き合わせ、増えすぎても減らしすぎても落ちる。予算ファイルは聖域（機械マージの対象外）なので、値を動かす PR は本文に理由（何を削ろうとして、なぜその値にするか）を書くこと。
+常時注入される固定分（`rules/` / `CLAUDE.md` / `output-styles/` / 各種 `description` / 起動時の hook の文）の合計は、`tests/injection-budget.bats` が `tests/injection-budget.txt` の予算と突き合わせ、増えすぎても減らしすぎても落ちる。予算ファイルは聖域（機械マージの対象外）なので、値を動かす PR は本文に理由（何を削ろうとして、なぜその値にするか）を書くこと。
 
 ## 適用範囲
 

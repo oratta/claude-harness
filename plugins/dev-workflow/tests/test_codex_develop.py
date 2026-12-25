@@ -2676,137 +2676,11 @@ class DocumentationContracts(unittest.TestCase):
     def setUp(self):
         self.root = SCRIPT.parents[1]
         self.adapter = (self.root / 'references/codex-develop.md').read_text()
-        self.claude = (self.root / 'references/develop-providers/claude.md').read_text()
-        self.skill = (self.root / 'skills/develop/SKILL.md').read_text()
 
-    def test_removed_transport_vocabulary_is_absent(self):
-        documents = [
-            self.root / 'scripts/CODEX-WORKER.md',
-            self.root / 'docs/codex-develop.md',
-            self.root / 'references/codex-develop.md',
-        ]
-        for path in documents:
-            text = path.read_text()
-            with self.subTest(path=path):
-                self.assertIsNone(re.search(r'\b(?:ledger|ack|unknown|reap)\b', text))
-                self.assertNotIn('継続記録', text)
-
-    def test_automatic_selection_contracts_are_documented_without_statusline_dependency(self):
+    def test_automatic_selection_does_not_read_the_statusline(self):
         source = SCRIPT.read_text()
         self.assertNotIn('statusline-codex', source)
         self.assertNotIn('.statusline-codex', source)
-        decision = (self.root / 'skills/develop/references/decision-criteria.md').read_text()
-        self.assertNotIn('<= 300', decision)
-        self.assertNotIn('> 300', decision)
-        self.assertIn('リセット時刻', decision)
-        documents = (self.adapter, self.skill,
-                     (self.root / 'docs/codex-develop.md').read_text())
-        # Positive content belongs to the resolver; negative scope stays unchanged.
-        for text in (self.claude, documents[2]):
-            self.assertIn('claude-write-codex-review', text)
-            self.assertIn('margin', text)
-        for text in documents:
-            self.assertNotIn('age 300', text)
-            self.assertNotIn('<=300', text)
-        self.assertIn('references/codex-develop.md', self.skill)
-
-    def test_exception_callers_obey_request_and_record_nonlaunch(self):
-        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
-        for text, kinds in ((self.skill, ('visual-check',)),
-                            (gate, ('carryover-judge', 'no-point-check')),
-                            ((self.root / 'references/codex-develop-exceptions.md').read_text(), ('temp-write-review',))):
-            for kind in kinds:
-                with self.subTest(kind=kind):
-                    self.assertIn('--request-kind ' + kind, text)
-            for value in ('request', '起動不可', '起こさず', 'dispatch', '理由'):
-                self.assertIn(value, text)
-        for stale in ('`request` を通らない', '`request` を通らず'):
-            self.assertNotIn(stale, self.skill)
-        self.assertIn('実行不能', self.skill)
-        for value in ('引き継ぎ判定: 判断できない', '論点なしの確認: 判断できない',
-                      'SHARED_BUDGET_MODE=depleted'):
-            self.assertIn(value, gate)
-
-    def test_exception_reference_is_required_at_each_call_site(self):
-        reference = 'references/codex-develop-exceptions.md'
-        for text in (self.claude, self.skill):
-            self.assertRegex(text, r'[^\n]*' + re.escape(reference) + r'` を Read')
-        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
-        for status in ('needs-carryover-judge', 'needs-no-point-check'):
-            section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
-            self.assertIn(reference + '` を Read', section)
-            self.assertIn('起動不可', section)
-            self.assertIn('理由', section)
-            self.assertIn('URL', section)
-
-    def test_exception_paths_reasons_and_hold_ownership(self):
-        reference = 'plugins/dev-workflow/references/codex-develop-exceptions.md'
-        for path in ('skills/develop/references/gate-result.md',
-                     'skills/pr-review-gate/stages/hold-resume.md',
-                     'skills/pr-review-gate/stages/reviewer-brief.md'):
-            text = (self.root / path).read_text()
-            self.assertIn('`' + reference + '`', text)
-            self.assertTrue((self.root.parent.parent / reference).is_file())
-        gate = (self.root / 'skills/develop/references/gate-result.md').read_text()
-        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
-        nonlaunch = shared.split('## 判定役の非起動\n', 1)[1].split('\n## ', 1)[0]
-        for status, field, verdict in (
-                ('needs-carryover-judge', '理由:', '引き継ぎ判定: 判断できない'),
-                ('needs-no-point-check', '根拠:', '論点なしの確認: 判断できない')):
-            section = gate.split('## ' + status + '\n', 1)[1].split('\n## ', 1)[0]
-            for value in (reference + '` を Read', '--request-kind ' + status[6:],
-                          '起動不可は共有契約で理由を記録し、URL を渡して復帰',
-                          'request の返す値'):
-                self.assertIn(value, section)
-            self.assertLess(section.index(reference + '` を Read'), section.index('--request-kind'))
-            self.assertIn(f'`{verdict}` と `{field}` に error を', nonlaunch)
-        for value in ('本体', 'error', 'dispatch', 'PR に代理投稿', '記録 URL',
-                      'fresh G（合格処理）', 'carryover-judge.md` 3-c',
-                      'no-point-check.md` 6-0'):
-            self.assertIn(value, nonlaunch)
-        visual = self.skill.split('--request-kind visual-check', 1)[1].split('(3) を', 1)[0]
-        for value in ('起動不可も実行不能', '理由を (3b) の W に渡す', '画面証拠は書かず'):
-            self.assertIn(value, visual)
-        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
-        for value in ('待ちの所有者は本体', 'G は役を起こさず',
-                      '`needs-approval` を外す',
-                      '`needs-approval` を維持', '別の保留理由', '本体が以下を実行'):
-            self.assertIn(value, shared)
-        handover = (self.root / 'skills/develop/references/handover.md').read_text()
-        row = next(line for line in handover.splitlines() if line.startswith('| 待ち理由 |'))
-        self.assertIn('一時書き込みレビュー待ち', row)
-        self.assertIn('復帰手順を本体が実行する', handover)
-        resume = (self.root / 'skills/pr-review-gate/stages/hold-resume.md').read_text()
-        self.assertIn('一時書き込みレビュー待ちは本体へ返し', resume)
-
-    def test_cli_absence_is_separate_from_claude_coordinator_selection(self):
-        for value in ('--coordinator claude', '--coordinator cli', 'PATH',
-                      'margin が 0 以上', '負・欠測・未登録・オフ',
-                      '起動前に blocked・exit 2', '明示 profile',
-                      'claude-write-codex-review', 'codex-off',
-                      'DEVELOP_SPARE_PACE_MULTIPLIER'):
-            self.assertIn(value, self.claude)
-
-    def test_temp_review_recovery_contract_is_shared_and_gates_completion(self):
-        heading = '通常レビューへの復帰'
-        shared = (self.root / 'references/codex-develop-exceptions.md').read_text()
-        contract = shared.split('## ' + heading, 1)[1]
-        for value in ('同じ固定 HEAD', '主の再実行は求めない', 'W と別 thread',
-                      'コード/三表レビュー', '自己再実行', '独立レビュー完了結果',
-                      'fresh G', '手順 5 に直行しない', 'CI/W の結果では代用しない',
-                      'review_integrity.valid=true', 'error_kind=null', 'exit 0', 'completed'):
-            with self.subTest(value=value):
-                self.assertIn(value, contract)
-        for path in ('skills/pr-review-gate/stages/reviewer-brief.md',
-                     'skills/pr-review-gate/stages/hold-resume.md'):
-            text = (self.root / path).read_text()
-            with self.subTest(path=path):
-                self.assertIn(f'references/codex-develop-exceptions.md`「{heading}」を適用', text)
-        for value in ('一時書き込みレビュー待ち', '独立レビュー完了結果', 'fresh G',
-                      '--request-kind temp-write-review',
-                      '同じ固定 HEAD'):
-            with self.subTest(value=value):
-                self.assertIn(value, shared)
 
     def test_margin_formula_is_not_counted_here(self):
         # 週の秒数が残っていれば margin を自分で数えている（数えるのは headroom.py だけ）
@@ -2815,47 +2689,6 @@ class DocumentationContracts(unittest.TestCase):
         self.assertNotIn('WEEK_SECONDS', source)
         self.assertNotIn('86400', source)
         self.assertIn('import headroom', source)
-
-    def test_executor_branch_is_documented_on_exactly_one_line(self):
-        # #424: `--failure executor`（失敗の段の値）は分岐ではないので数えない
-        start = self.claude.split('## op:role-start\n', 1)[1].split('## op:role-resume\n', 1)[0]
-        executor_lines = [line for line in start.splitlines()
-                          if 'executor' in line.replace('--failure executor', '')
-                          .replace('first|executor|judgment', '')]
-        self.assertEqual(len(executor_lines), 1)  # 分岐を書く行は 1 行だけ
-        branch = executor_lines[0]
-        for value in ('role', 'claude', 'Agent', 'codex', '前景'):
-            self.assertIn(value, branch)
-        self.assertIn('references/codex-develop.md', self.skill)
-        self.assertNotIn('`executor` で一度だけ分岐', self.skill)
-
-    def test_resume_rechecks_caps_and_hands_off_without_changing_requested_tuple(self):
-        for value in ('SendMessage', '上限', 'fresh thread', 'requested tuple',
-                      '工程完了', '停止確認', 'FABLE_BUDGET_MODE',
-                      'SHARED_BUDGET_MODE'):
-            self.assertIn(value, self.claude)
-        self.assertIn('references/codex-develop.md', self.skill)
-        self.assertIn('を Read', self.skill)
-        self.assertIn('exhausted', self.claude)
-        self.assertIn('depleted', self.claude)
-        self.assertIn('requested model / applied model / reason', self.claude)
-
-    def test_claude_roles_use_what_request_returned_and_resume_compares_tiers(self):
-        for field in ('requested_model', 'tier_reason', 'executed_tier', 'tier_cap'):
-            self.assertIn(f'`{field}`', self.claude)
-        self.assertIn('本体は上限を計算し直さない', self.claude)
-        self.assertNotIn('再計算', self.claude)
-        # The removed example is covered by the existing canonical cap rule.
-        decision = (self.root / 'skills/develop/references/decision-criteria.md').read_text()
-        self.assertIn('`haiku` の役割（explore と summarize）', decision)
-        self.assertIn('上限なので最安を上げない', decision)
-        self.assertNotIn('applied=sonnet に固定', self.claude)
-        self.assertIn('その段の `--failure` の値を含む。実行先オプションも同じ）で `request` を呼び直し', self.claude)
-        self.assertIn('呼び直しで書かれた依頼ファイルは使わず捨てる', self.claude)
-        for flag in ('--pre-class', '--design-judgment', '--failure', '--unmanned'):
-            self.assertIn(flag, self.claude)
-            self.assertIn(flag, (self.root / 'docs/codex-develop.md').read_text())
-
 
 if __name__ == '__main__':
     unittest.main()
@@ -2875,7 +2708,7 @@ class SharedTierCaps(unittest.TestCase):
 
     def test_the_refusal_names_the_role_and_both_tiers(self):
         text = m.tier_caps.refusal('implement', '最上位', '上位')
-        for word in ('implement', '最上位', '上位', 'role_caps'):
+        for word in ('implement', '格 最上位', '上限は 上位', 'role_caps'):
             self.assertIn(word, text)
 
 
@@ -2908,7 +2741,7 @@ class RoleCaps(RequestFixture, unittest.TestCase):
         with patch.object(m, 'TIER_MAP', self.lowered_map()):
             with self.assertRaises(RuntimeError) as caught:
                 self.request('--pre-class', 'contract', profile='codex-standard')
-        for word in ('implement', '上位', '中位'):
+        for word in ('implement', '格 上位', '上限は 中位'):
             self.assertIn(word, str(caught.exception))
         self.assertFalse(self.out.exists())
 
@@ -2918,6 +2751,9 @@ class RoleCaps(RequestFixture, unittest.TestCase):
             depleted = {'FABLE_BUDGET_MODE': 'abundant', 'SHARED_BUDGET_MODE': 'depleted'}
             self.assertEqual(self.request('--pre-class', 'contract', modes=depleted)['executed_tier'],
                              '中位')
+            # The cap is held against the executed tier, not the requested one.
+            economy = self.request('--pre-class', 'merge', profile='codex-economy')
+            self.assertEqual((economy['tier'], economy['executed_tier']), ('上位', '最安'))
 
     def test_readers_are_not_capped(self):
         with patch.object(m, 'TIER_MAP', self.lowered_map()):
@@ -2935,12 +2771,12 @@ class LegacyRoleCaps(RequestFixture, unittest.TestCase):
 
     def test_a_top_tier_model_on_a_writer_is_refused(self):
         for model in ('gpt-6-astra', 'astra'):
-            for phase in ('implement', 'spec'):
+            for phase in ('implement', 'spec', 'finish', 'gate'):
                 with self.subTest(model=model, phase=phase):
                     with self.assertRaises(RuntimeError) as caught:
                         self.legacy(model, phase)
-                    role = 'implement' if phase == 'implement' else 'spec-write'
-                    for word in (role, '最上位', '上位'):
+                    role = m.PHASES[phase][0]
+                    for word in (role, '格 最上位', '上限は 上位'):
                         self.assertIn(word, str(caught.exception))
                     self.assertFalse(self.out.exists())
 
@@ -2949,6 +2785,7 @@ class LegacyRoleCaps(RequestFixture, unittest.TestCase):
             with self.subTest(model=model):
                 result = self.legacy(model)
                 self.assertEqual((result['model'], result['tier']), (model, None))
+                self.assertEqual(json.loads(self.out.read_text())['model'], model)
 
     def test_an_unreadable_table_stops_a_writer(self):
         with patch.object(m, 'TIER_MAP', self.root / 'absent.json'), self.assertRaises(RuntimeError):
