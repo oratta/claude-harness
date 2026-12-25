@@ -376,3 +376,21 @@ pane_list_fails() {
   [ "$output" = "skipped 11 not-stopped" ]
   [ "$(calls '^orca terminal ')" -eq 0 ]
 }
+
+# 実物の tmux は、UTF-8 と指定されない C ロケールではパスの非 ASCII 文字を _ に置き換える
+@test "launch dead child: a pane in a non-ASCII worktree path is evidence of life (tmux is asked for UTF-8 output)" {
+  make_stub orca; dead_stubs
+  set_files 11 a/x.sh; set_files 12 a/x.sh
+  local wt="$BATS_TEST_TMPDIR/work/日本語"
+  mkdir -p "$wt"
+  put_peer 11 worktree="$wt"
+  # 古い会話ログを、この worktree の置き場（スクリプトの transcript_dir と同じ決め方）に置く
+  put_log 11 99999
+  mv "$CLAUDE_PROJECTS_DIR/$(printf '%s' "$BATS_TEST_TMPDIR/work/issue-11" | sed 's/[^A-Za-z0-9]/-/g')" \
+    "$CLAUDE_PROJECTS_DIR/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
+  printf '#!/bin/bash\nif [ "$1" = -u ]; then echo %q; else echo %q; fi\n' "$wt" "$BATS_TEST_TMPDIR/work/______" > "$STUB_BIN/tmux"
+  chmod +x "$STUB_BIN/tmux"
+  run dispatch launch 400 12
+  [ "$output" = "deferred 12 overlap 11=a/x.sh" ]
+  [ "$(rec_get 11 stop)" = "" ]
+}

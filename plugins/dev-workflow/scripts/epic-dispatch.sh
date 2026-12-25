@@ -1279,11 +1279,12 @@ dead_child_check() {
     fail=1
   fi
   if command -v tmux >/dev/null 2>&1; then
-    if out="$(LC_ALL=C tmux list-panes -a -F '#{pane_current_path}' 2>&1)" && [[ $'\n'"$out" == *$'\n'/* ]]; then
+    if out="$(LC_ALL=C tmux -u list-panes -a -F '#{pane_current_path}' 2>&1)" && [[ $'\n'"$out" == *$'\n'/* ]]; then
       if printf '%s\n' "$out" | awk -v w="$wt" '$0==w || index($0, w "/")==1 { f=1 } END { exit f?0:1 }'; then
         dc_state=alive; return 0
       fi
     else
+      # -u は、C ロケールでも非 ASCII のパスを _ に置き換えさせないため（LC_ALL=C はエラー文の言語を固定する）
       # tmux のサーバーが無いと分かるときだけ「ペインは無い」。空の一覧やほかの失敗は確かめられなかったものにする
       case "$out" in
         *"no server running"*|*"(No such file or directory)"*) ;;
