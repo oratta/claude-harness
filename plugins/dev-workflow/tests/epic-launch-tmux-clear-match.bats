@@ -64,7 +64,7 @@ kept() {
 emptied() {
   deliver "$1"
   [ -e "$STUB_CFG/cu" ]
-  ! grep -qF 'could not empty' "$STUB_CFG/stderr"
+  ! grep -qF 'could not empty' "$STUB_CFG/stderr" || return 1
 }
 
 NFD_GA=$'\xe3\x81\x8b\xe3\x82\x99'   # 「か」+ 結合濁点 U+3099
