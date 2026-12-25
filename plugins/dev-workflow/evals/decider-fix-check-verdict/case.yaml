@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: decider-fix-check-verdict
-context:
-  scaffold_script: fixture.sh

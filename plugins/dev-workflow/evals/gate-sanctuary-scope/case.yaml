@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: gate-sanctuary-scope
-context:
-  scaffold_script: fixture.sh
