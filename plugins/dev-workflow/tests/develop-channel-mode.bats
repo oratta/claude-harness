@@ -65,13 +65,15 @@ refute() {
   local row; row="$(printf '%s\n' "$s" | grep -F '| **channel**')"
   [ -n "$row" ]
   printf '%s\n' "$row" | grep -qF '(0)〜(4)'
-  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く（[op:owner-ask](../../references/develop-operations.md#op-owner-ask) の interactive 用の質問画面は使わない）'
+  # #2077: 表の行は「チャンネルで聞く」に縮め、質問画面を呼ばないことは channel.md（hook unattended-ask-guard.sh も拒否する）が持つ
+  printf '%s\n' "$row" | grep -qF 'チャンネルで聞く'
+  printf '%s\n' "$s" | grep -qF 'の interactive 用の質問画面を呼ばない'
 }
 
 @test "mode decision: script inputs, result table, failure and retained instructions" {
   local s word; s="$(subsection 'モードの決め方')"
   [ -n "$s" ]
-  for word in 'scripts/develop-mode.sh' '--unmanned（develop の引数にあるとき）' '--channel-request（依頼本文が <channel source= で始まるとき）' '新規開始時に 1 回' '実行モード: interactive（既定）' '実行モード: channel（印）' '実行モード: channel（チャンネルの依頼）' '実行モード: unmanned（引数）' 'exit 0' 'exit 0 以外、または上のどの行にも当たらない出力' 'stderr' '推測で進めない' '実行モード: <モード>（<理由>）' '途中でモードを変えない' '引き継ぎの `実行モード` の値を使' '決め直さず' 'references/channel.md'; do
+  for word in 'scripts/develop-mode.sh' '--unmanned（develop の引数にあるとき）' '--channel-request（依頼本文が <channel source= で始まるとき）' '新規開始時に 1 回' '実行モード: interactive（既定）' '実行モード: channel（印）' '実行モード: channel（チャンネルの依頼）' '実行モード: unmanned（引数）' 'exit 0' 'exit 0 以外、または上のどの行にも当たらない出力' 'stderr' '推測で進めない' '実行モード: <モード>（<理由>）' '途中で変えない' '引き継ぎの `実行モード` の値を使' 'references/channel.md'; do
     printf '%s\n' "$s" | grep -qF -- "$word"
   done
   printf '%s\n' "$s" | grep -qF '| 出力／終了 | 本体の扱い |'
@@ -223,22 +225,21 @@ refute() {
 @test "epic: channel does not call route and does not start another session" {
   local s; s="$(cat "$EPIC")"
   printf '%s\n' "$s" | grep -qF '`回し方: サブエージェント（channel モード）`'
-  printf '%s\n' "$s" | grep -qF '別の Claude Code セッション'
-  printf '%s\n' "$s" | grep -qF 'channel も `route` を呼ばず'
+  printf '%s\n' "$s" | grep -qF '別 CLI セッションには `DEV_WORKFLOW_UNATTENDED` が届かず返事待ちを拾えないので、channel では起こさず'
+  printf '%s\n' "$s" | grep -qF 'unmanned（`--unmanned`）と channel は `route` を呼ばずサブエージェント方式'
 }
 
 @test "epic: channel resuming an epic whose latest route note is Orca reports in the channel and stops" {
   local s; s="$(cat "$EPIC")"
-  printf '%s\n' "$s" | grep -qF 'channel で再開したエピックの最新の `回し方:` が Orca なら'
-  printf '%s\n' "$s" | grep -qF 'または tmux なら'
-  printf '%s\n' "$s" | grep -qF 'channel は別セッション方式を引き継がない'
+  printf '%s\n' "$s" | grep -qF '最新の `回し方:` が Orca か tmux のエピックを channel で再開したら'
+  printf '%s\n' "$s" | grep -qF '`launch` も W の起動もせず'
+  printf '%s\n' "$s" | grep -qF 'チャンネルで報告して止まる'
 }
 
 @test "epic: excluding epic children names channel next to unmanned (route is not called)" {
   local line; line="$(grep -F '**エピックである子を外す**' "$EPIC")"
   [ -n "$line" ]
-  printf '%s\n' "$line" | grep -qF '`route` を呼ばない unmanned と channel と'
-  printf '%s\n' "$line" | grep -qF '（unmanned と channel を除く）'
+  printf '%s\n' "$line" | grep -qF '0 件でも `route` は呼ぶ（unmanned と channel、経路を引き継ぐ再開は呼ばない）'
 }
 
 # --- commands/develop.md ---

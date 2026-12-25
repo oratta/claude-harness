@@ -47,7 +47,7 @@ TABLE_HEADER = ["部品", "分類", "理由"]
 LIST_HEADER = ["場所", "種別", "内容", "直す issue"]
 MOVED_HEADER = ["部品", "移した先", "写し元の commit"]
 ATTACH_FILES = {".claude-plugin/plugin.json", "README.md", "CHANGELOG.md", "hooks/hooks.json"}
-ATTACH_DIRS = ("changes/", "tests/")
+ATTACH_DIRS = ("changes/", "tests/", "evals/")
 
 def git_files(*paths):
     out = subprocess.run(["git", "-C", root, "ls-files", "--", *paths],

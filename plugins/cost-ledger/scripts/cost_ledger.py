@@ -2732,7 +2732,9 @@ def assign_epic_rows(issues, interval_facts, branch_facts, unknown_facts, pricin
     しないので、割り当てた額の和は「行ごとに 1 回だけ足した額」になる。
 
     金額は、ブランチごと・(issue, ブランチ) ごとにマイクロドルの整数へ丸めてから足し、ドルへの
-    変換は最後に行う（割り当てた額の和と合計が、浮動小数の誤差なしで一致するように）。
+    変換は最後に行う。割り当てた額の和と合計が誤差なしで一致するのは、マイクロドルの整数どうし。
+    返す ``*_usd`` はドルの浮動小数なので、``own_usd`` の和や ``children_usd + self_usd`` は
+    ``total_usd`` と最後の桁がずれうる（一致するのは小数 6 桁に丸めた値）。
 
     返す ``children_usd`` と、エピックの直下の子の ``usd`` を浮動小数で足した値は、最後の桁が
     ずれうる（0.1 + 0.2 は 0.30000000000000004）。一致するのは小数 6 桁に丸めた値（マイクロ
@@ -3133,8 +3135,9 @@ def cmd_epic(args, pricing: Pricing, resolver: RepoResolver) -> int:
               % (result["unknown_repo_messages"], _dollars(result["unknown_repo_usd"])))
     for line in render_inferred(result["inferred_repo_usd"], result["inferred_repo_messages"]):
         print(line)
-    print("  ※ 額は区間分割による推定です。issue ごとの区間の内訳は /cost <その issue の番号> で"
-          "見られます（区間だけの額なので、閉じた PR の分を含むこの内訳の額とは一致しません）。")
+    print("  ※ 額は区間分割による推定です。issue ごとの額は /cost <その issue の番号> でも見られます"
+          "（1 行目は、子を持たない issue では区間だけの額、子を持つ issue では子 issue 込みの額なので、"
+          "この内訳の額と一致するとは限りません）。")
     for line in render_price_drift(drift):
         print(line)
     return 0

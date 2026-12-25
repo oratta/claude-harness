@@ -3,12 +3,17 @@
 # セッション）が skills/develop/references/epic-loop.md の手順どおりに呼ぶ。出力語の意味は --help が出す。
 #
 #   epic-dispatch.sh route <child>...
-#   epic-dispatch.sh launch [--note <text>] [--base <branch>] <epic> <child>...
-#   epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+#   epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
+#   epic-dispatch.sh retry-start <epic> <child> <original-prompt>
+#   epic-dispatch.sh reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
 #   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
-#   epic-dispatch.sh wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+#   epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
 #   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
 #     （stopped / resumed は更新前の版の子のために受け続けるだけで、子の義務ではない）
+#   epic-dispatch.sh mark split-wait <issue> <PR の URL>
+#     （区切りの PR のマージを主に頼んで止まる子が呼ぶ。記録に split_wait = {url, turn: 今の turn_input の
+#     {generation, session_id}} を書く。turn_input が無ければ `skipped <N> no-turn`。URL は
+#     https://github.com/<owner>/<repo>/pull/<N> の形だけ受ける。#2011）
 #   epic-dispatch.sh reap <child>...
 #   epic-dispatch.sh pending-owner <child>...
 #   epic-dispatch.sh dismiss <child>...
@@ -17,6 +22,7 @@
 #   epic-dispatch.sh adopt <epic> <child>...
 #   epic-dispatch.sh clear <epic>
 #   epic-dispatch.sh max-parallel
+#   epic-dispatch.sh in-use
 #
 # Orca のコマンドはこのスクリプトから直接呼ばず、同じディレクトリの起動部品 epic-launch-orca.sh の
 #   サブコマンドを別のプロセスとして呼ぶ（develop の手順書には orca のコマンドを書かない）。下の各コマンドの説明に
@@ -53,7 +59,11 @@
 #   --worktree path:<子> --command "EPIC_DISPATCH_PARENT_EPIC=<epic>
 #   <cmd> --settings '{"idleCompaction":false}' --model <model>"`
 #   （<cmd> の既定は bin/cld の絶対パス、EPIC_DISPATCH_CLAUDE_CMD で変える。親の環境に CLD_DEFAULT_ARGS があれば
-#   EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に CLD_DEFAULT_ARGS='<値>' の代入として渡す。<model> の既定は opus、
+#   EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に CLD_DEFAULT_ARGS='<値>' の代入として渡す。起動の前に epic-denylist.sh で
+#   エピックの禁止の一覧（無ければ default で作る）からその子のコピーを書き、EPIC_DISPATCH_PARENT_EPIC=<epic> の直後に
+#   EPIC_DENYLIST_FILE='<コピーの絶対パス>' の代入として渡す（書けなければ付けずに stderr に出す。reply の起動し直しも同じ）。
+#   EPIC_DENYLIST_FILE の後ろ・CLD_DEFAULT_ARGS より前に DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 を付け、破壊的 git 操作を
+#   確認画面でなく deny にする（Claude の子だけ。reply の起動し直しも同じ）。<model> の既定は opus、
 #   EPIC_DISPATCH_MODEL で変える。どちらも空なら使い方を出して exit 1。--settings は子のアイドル時の
 #   コンパクトをそのプロセスだけ切る（通常の自動コンパクトは止めない。Claude Code v2.1.290 以降。
 #   根拠は skills/develop/references/reply-after-idle.md）。
@@ -97,6 +107,10 @@
 #   `error gh <N>...`（失敗したポーリングが 3 回続いた。3 回目で失敗した子）exit 1
 #   失敗したポーリング = 1 件以上の子が失敗（gh が非 0、または出力が open / closed 以外）し、
 #   閉じた子が 1 件も無いポーリング。失敗の無いポーリングで数え直す。
+#   --watch-stopped のときは、間隔の待ちを EPIC_DISPATCH_FAST_INTERVAL 秒（既定 15。0 なら刻まない。間隔以上でも刻まない）
+#   に刻み、刻みの間に子の記録だけを読む短い確認をする（gh・会話ログ・--resolve の判断・orca・keepalive は呼ばず、
+#   何も書かない）。待ちの初めに無かった子が、新しい止まり・owner-away の条件・--watch-done の子の done の印に当たったら、
+#   残りの待ちを打ち切って通常の確認（上の全部）を 1 回する。出力と記録の書き換えは通常の確認だけが行う（#2010）。
 #   間隔・上限は秒。間隔の既定は 300（EPIC_DISPATCH_INTERVAL、フラグが優先）。上限は --timeout、なければ
 #   空でない EPIC_DISPATCH_TIMEOUT。どちらも無いときだけ、待つ前に親のワークツリーの会話キャッシュの有効期限
 #   （cache_ttl_of）で決める: 5m なら 21600、1h か判定できなければ 3000。このときだけ待つ前に stderr へ
@@ -122,9 +136,15 @@
 #   --watch-stopped（値なし）を付け、位置引数の子が 1 件以上あるときは、閉じていない位置引数の子のうち
 #   記録の stop が stopped のものを排他つきで stopped-seen に書き換え（そのあと Orca の印へ写す）、書けたら
 #   「止まった子」とする（書けなければ失敗したポーリングに数える）。出力は `closed <N>...`・
-#   `done <N>...`・`stopped <N>...`・`owner-away <N>...` を該当するものだけこの順に（1〜4 行）出して exit 0。
-#   主が子のタブで打った入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
-#   止まりに数えない。turn_state.recorded_at から EPIC_DISPATCH_OWNER_AWAY_SEC（非負整数・既定 3600 秒）以上たち、
+#   `done <N>...`・`stopped <N>...`・`owner-away <N>...` を該当するものだけこの順に（1〜4 行）出し、末尾に `split-merged <N>...` を（該当すれば）足して exit 0。
+#   split-merged: 記録の split_wait の組が今の turn_input の組と同じで、その PR（gh api repos/<o>/<r>/pulls/<P>。
+#   URL の repo が記録の repo と同じときだけ読む）が merged・base の repo が記録の repo・head.ref が記録の branch の
+#   子は、記録を受領済みの止まり（stop を stopped-seen、stop_turn を今の組）にし、split_merged に組を残して
+#   split_wait を消し、stderr に `split-merged <N> <PR の URL>` を出し、stopped・owner-away には出さず
+#   `split-merged <N>...` にだけ出す（#2011）。PR が open・
+#   マージされずに閉じた・組が古い（gh を呼ばない）ときは何もしない。gh の失敗は失敗したポーリングに数える。
+#   主が子のタブに打ち込んだ入力から始まった主の返事待ち（turn_input.sender が owner・有効な turn_state の値が主の返事待ち）は
+#   止まりに数えない。turn_state.recorded_at から EPIC_DISPATCH_OWNER_AWAY_SEC（非負整数・既定 1800 秒）以上たち、
 #   主の新しい入力が無ければ、排他つきで記録の owner_away_told に今回のターンを書いてから `owner-away <N>...` を
 #   unrecorded の次の行に出して exit 0（同じターンでは二度出さない）。子には何も送らず、端末を閉じず、起動し直さず、
 #   stop・stop_uuid も変えず、--resolve・声かけ・長い待ちにも渡さない（#1745。references/epic-stop.md）。
@@ -144,7 +164,7 @@
 #   形の崩れは `親の判断: 判断できなかった`、通すで送信の失敗は `親の判断: 通すが送れなかった` を、2 行目
 #   `止まりの発言: <uuid か 不明>`、3 行目 `停止の記録: <URL か なし か 不明>` 付きで投稿して
 #   `stopped` に残す（投稿に失敗したら stderr に投稿し直しのコマンド）。出力は closed / done / stopped /
-#   unrecorded / owner-away の順の 1〜5 行。--resolve が無ければ判断を呼ばず、unrecorded も出さない。
+#   unrecorded / owner-away の順の 1〜5 行（末尾に split-merged の行が足されることがある）。--resolve が無ければ判断を呼ばず、unrecorded も出さない。
 #   --resolve の値が無い・数字でない、または返事の送り方の環境変数が誤っていれば使い方を出して exit 1
 #   長い待ち: --watch-stopped で間隔と上限が 0 より大きいとき、失敗の無いポーリングで位置引数の子の全員が
 #   主に伝え済みの止まり（記録の stop が stopped-seen・status が done でない・stop_uuid が空でなく、文字列の
@@ -172,7 +192,12 @@
 #   端末はあるが子のセッションの端末を決められない（シェルの端末だけ・1 端末の画面を読めない・下端に入力枠が無いも含む）
 #   ときは `failed <child> ambiguous-terminal`。記録が 0 件は `failed <child> no-worktree`、2 件以上は
 #   `failed <child> ambiguous-worktree`、読めない記録は `failed <child> state-unreadable`。送信 / 作成 / 閉じるの失敗は `failed <child> <段>` で exit 1
-#   （送り直しか作り直しのコマンドを stderr に出す）。引数の誤りは orca を呼ばずに使い方を出して exit 1
+#   （送り直しか作り直しのコマンドを stderr に出す）。引数の誤りは orca を呼ばずに使い方を出して exit 1。
+#   子が止まっていない（主が子のタブで答えて再開済み・owner-away を含む）ときも捨てず、起動し直さずに今の端末へ送る
+#   （notify-closed と同じ。送る段が失敗したら `skipped <child> busy` で exit 0。答え済みの返事は子が無視する）
+#   --cli <claude|codex>（--relaunch と一緒にだけ。#2117）は止まっている子をその CLI で起動し直し、成功したときだけ記録の
+#   child_cli を変えて前の CLI 専用の欄を外す（Codex へは launch --cli codex と同じくアカウントを選び直す）。止まっていない
+#   子には今の端末へも送らず `skipped <child> not-stopped` で exit 0。記録と同じ CLI なら --cli なしと同じ
 # notify-closed: 子 issue の state が closed でなければ `skipped <child> not-closed`、state_reason が completed で
 #   なければ `skipped <child> not-completed`（gh の失敗は `failed <child> issue`）。今のワークツリーを parent_worktree に
 #   持つ <child> の記録が 0 件なら `skipped <child> no-worktree`、2 件以上は `failed <child> ambiguous-worktree`、
@@ -184,12 +209,14 @@
 #   `親の判断: 子 #<child> 通した — 記録先が completed で閉じたので、完了報告と mark done を促した <URL>`（記録に stop_uuid があれば URL の前に `発言 <uuid> ` を足す）を投稿して
 #   `notified <child>`（投稿に失敗したら `unrecorded <child>` と stderr に投稿し直しのコマンド）。--relaunch は送る直前の
 #   止まりの確かめで止まっていると決まった子にだけ効き、止まっていない子は端末を閉じず今の端末に送る。skipped / notified /
-#   unrecorded は exit 0、送信の失敗は `failed <child> <段>` で exit 1。skipped のときはどこにも投稿しない
+#   unrecorded は exit 0、送信の失敗は `failed <child> <段>` で exit 1。ただし止まっていない子への送信の段（send）の
+#   失敗は、ターンの途中で入力が待ち行列に入ったものとして `skipped <child> busy`（exit 0）にする。skipped のときはどこにも投稿しない
 # mark: stopped / resumed は更新前の版の子のために受け続けるだけで、子の義務ではない（止まりは wait が会話ログで検知する）。
 #   今のワークツリーを worktree に持つ自分の記録の number（<owner>/<repo>#<N> なら repo も）が <issue> の
 #   ときだけ、排他つきで done / waiting は status を done / waiting に、stopped は stop を stopped に、resumed は
 #   stop が stopped / stopped-seen のときだけ resumed に書き換え（それ以外は `skipped <issue> not-stopped`）、
-#   書けたら Orca の印（--workspace-status completed / in-review、--comment epic-stopped / epic-resumed）へ写す。
+#   split-wait は split_wait に PR の URL と今の turn_input の組を書き（turn_input が無ければ `skipped <issue> no-turn`。
+#   Orca の印へは写さない）、書けたら Orca の印（--workspace-status completed / in-review、--comment epic-stopped / epic-resumed）へ写す。
 #   stdout は `marked <issue> <kind>`（exit 0）/ `failed <issue>`（書けない・自分の記録が 2 件以上。exit 1）/
 #   `skipped <issue> not-linked`（記録が別の子）/ `skipped <issue> no-workspace`（記録が無い・jq が無い。exit 0）。
 #   EPIC_DISPATCH_PARENT_EPIC は見ない
@@ -253,7 +280,7 @@
 #   両条件は独立し、どちらも真と確認できなければそのまま送る。両閾値は未設定時だけ既定を使い、空か数字でなければ使い方を出して exit 1。
 #   --watch-done があるとき、EPIC_DISPATCH_DONE_IDLE_SEC が空か数字でなければ gh を呼ばずに使い方を出して exit 1
 # 引数の誤り（launch は epic か子が無い、wait は子も --watch-done も 0 件（--watch-stopped だけも含む）、
-#   mark の種別（done / waiting / stopped / resumed 以外）・引数の数、
+#   mark の種別（done / waiting / stopped / resumed / split-wait 以外）・引数の数・split-wait の URL の形、
 #   reap は子が 0 件、番号が数字でない、フラグ値の誤り）は
 #   stderr に使い方を出して exit 1。route は子 0 件でも subagent（エピックの子のセッションなら nested）。
 #
@@ -280,12 +307,14 @@ set -uo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage:
+  epic-dispatch.sh retry-start <epic> <child> <original-prompt>
   epic-dispatch.sh route <child>...
-  epic-dispatch.sh launch [--note <text>] [--base <branch>] <epic> <child>...
-  epic-dispatch.sh reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+  epic-dispatch.sh launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
+  epic-dispatch.sh reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
   epic-dispatch.sh notify-closed [--relaunch] <epic> <child>
-  epic-dispatch.sh wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+  epic-dispatch.sh wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
   epic-dispatch.sh mark <done|waiting|stopped|resumed> <issue>
+  epic-dispatch.sh mark split-wait <issue> <PR の URL>
   epic-dispatch.sh reap <child>...
   epic-dispatch.sh pending-owner <child>...
   epic-dispatch.sh dismiss <child>...
@@ -294,6 +323,7 @@ usage:
   epic-dispatch.sh adopt <epic> <child>...
   epic-dispatch.sh clear <epic>
   epic-dispatch.sh max-parallel
+  epic-dispatch.sh in-use
 EOF
   exit 1
 }
@@ -318,7 +348,8 @@ route <child>...
   subagent   どちらでもない（サブエージェント方式）。子が 0 件のときも subagent
   EPIC_DISPATCH_LAUNCHER=orca|tmux で部品を固定できる（使えなければ subagent）。
 
-launch [--note <text>] [--base <branch>] <epic> <child>...
+launch [--note <text>] [--base <branch>] [--cli <claude|codex>] <epic> <child>...
+  --cli の既定は claude。codex は bin/cdx と CDX_DEFAULT_ARGS を使う。返事・再起動は記録の CLI に従う。
   子ごとに 1 行。exit 0、1 件でも failed なら 1。
   launched <N>         最初の指示を子の入力欄に送り、ターンの開始まで確かめた
   skipped <N>          既存 worktree があれば二重起動しない
@@ -331,11 +362,13 @@ launch [--note <text>] [--base <branch>] <epic> <child>...
   同時上限: 環境変数 EPIC_DISPATCH_MAX_PARALLEL（1 以上の整数）。無ければ物理メモリの GiB を 4 で割って切り捨てた値
   （最小 1。メモリ量を読めなければ 2）。実際の値は max-parallel が出す。
 
-reply [--relaunch] --as <parent|owner> <epic> <child> <text>
+reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <text>
   子の端末に返事を届ける。1 行。exit 0、failed なら 1。
+  --cli は --relaunch と一緒にだけ使い、止まっている子をその CLI に切り替えて起動し直す。起動し直せたときだけ記録の
+  child_cli を変え、前の CLI 専用の欄（codex_ で始まる欄）を外す。止まっていない子は切り替えず skipped <N> not-stopped
   sent <N>          子のセッションへ送った
   relaunched <N>    明示 --relaunch・reply の自動判定・端末なしで起動し直した
-  skipped <N> not-stopped  止まりの印が無く何も送らない
+  skipped <N> busy  止まっていない子に送ろうとして送る段が失敗した（ターンが終われば届く）
   failed <N> <理由>
 
 notify-closed [--relaunch] <epic> <child>
@@ -343,25 +376,33 @@ notify-closed [--relaunch] <epic> <child>
   notified <N>        子に送り、エピックに「親の判断」の 1 行を残した
   unrecorded <N>      子には届いたが、エピックへの 1 行を残せなかった（stderr に投稿し直しのコマンド）
   skipped <N> <理由>  何も送らない（not-closed・not-completed・no-worktree・already-done）。止まった印の有無によらず、
-                      完了の印の無い子に送る（--relaunch は止まっている子にだけ効く）
+                      完了の印の無い子に送る（--relaunch は止まっている子にだけ効く）。busy は止まっていない子への
+                      送信が失敗した（ターンの途中で入力が待ち行列に入った。エピックに投稿しない）
   failed <N> <段>     送れなかった（stderr に送り直しか作り直しのコマンド）
 
-wait [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+wait [--codex <home> <cwd> <thread>] [--interval <sec>] [--timeout <sec>] [--watch-done <child>]... [--watch-stopped] [--resolve <epic>] [<child>...]
+  --codex は親の会話を明示する。確認したキャッシュの残り秒で明示上限も制限する。
   子の変化を待つ。起こす行は該当する語だけ（複数行ありうる）。子の番号が空白区切りで続く。
   closed <N>...      記録先の issue が閉じた。exit 0
   done <N>...        子が完了の印を付けた、または --watch-done の子の完了を推定した。exit 0
   stopped <N>...     子が主の返事待ちで止まった（--watch-stopped）。exit 0
   unrecorded <N>...  --resolve で子には返事を送ったが、エピックへの 1 行を残せなかった。exit 0
-  owner-away <N>...  主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 3600 秒）続いた（--watch-stopped）。子には何も送らない。同じターンでは一度だけ。exit 0
+  owner-away <N>...  主が子のタブに打ち込んだ入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC（既定 1800 秒）続いた（--watch-stopped）。wait は子に何も送らない（親は主が親のタブで答えたら reply で送ってよい）。同じターンでは一度だけ。exit 0
+  （--watch-stopped の間隔の待ちは EPIC_DISPATCH_FAST_INTERVAL 秒（既定 15。0 で刻まない）に刻み、子の記録だけを読む短い確認で、新しい止まり・owner-away・done の印が出たら通常の確認を早める）
+  split-merged <N>... 子が mark split-wait で残した区切りの PR が、同じターンのうちにマージされた（--watch-stopped）。
+                     記録は受領済みの止まりにし、その子は stopped・owner-away に出さない。stderr に split-merged <N> <PR の URL>。
+                     親が reply --as parent で続きを送る。exit 0
   expired <N>...     主に伝え済みの止まりだけが続き、EPIC_DISPATCH_OWNER_WAIT_SEC（既定 43200 秒）たった。exit 0
   timeout [<N>...]   上限に達した。exit 2。上限は --timeout か EPIC_DISPATCH_TIMEOUT。どちらも無ければ親の会話キャッシュの有効期限から決める
   error gh <N>... / error workspaces  3 回続けて確認に失敗した（stderr に理由）。exit 1
   keepalive          出力語ではなく、長い待ちのあいだ止まった子に送る固定の声かけ。結果は子の記録に残る
 
 mark <done|waiting|stopped|resumed> <issue>
+mark split-wait <issue> <PR の URL>
   今いるワークツリーの記録に印を付ける。exit 0、失敗は 1。
+  split-wait は区切りの PR のマージを主に頼んで止まる子が呼び、PR の URL と今のターンの組を記録に書く。
   marked <N> <kind>   印を付けた
-  skipped <N> <理由>  付けない（no-workspace・not-linked・not-stopped）
+  skipped <N> <理由>  付けない（no-workspace・not-linked・not-stopped・no-turn（split-wait でターンの記録が無い））
 
 reap <child>...
   完了の印が付いた子の端末を閉じ、ワークツリーとローカルブランチを消す。子ごとに 1 行。exit 0。
@@ -409,6 +450,9 @@ clear <epic>
 max-parallel
   同時に動く子の上限（整数 1 行）を出す。exit 0。
 
+in-use
+  launch と同じ数え方で、同じ親ワークツリーの全エピックの子の枠の使用数と空きを 1 行で出す。exit 0。
+
 子の起動コマンド（launch・reply が組み立てる）:
   [CLD_DEFAULT_ARGS=...] <コマンド> --settings '{"idleCompaction":false}' --model '<model>'
   コマンド: 環境変数 EPIC_DISPATCH_CLAUDE_CMD（既定は bin/cld の絶対パス。クォートせずそのまま置くので引数付きも可）
@@ -443,6 +487,10 @@ child_record() { es_pick "$(es_find_for_parent "$1" "$2")"; }
 
 # 親の側の前提: jq と今のワークツリーの最上位のパス（PARENT_TOP に入れる）。無ければ stderr に理由を出して exit 1
 PARENT_TOP=""
+# reply --cli で切り替える先の CLI（#2117）。空なら記録の CLI のまま。deliver_reply が読む
+REPLY_CLI=""
+# reply --cli が止まりの確かめに使う記録の写しの置き場（cmd_reply が作り、終わるときに消す）
+REPLY_PROBE_DIR=""
 need_parent() {
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
   PARENT_TOP="$(toplevel)" && [ -n "$PARENT_TOP" ] \
@@ -478,6 +526,10 @@ launcher_run() {
   shift
   EPIC_DISPATCH_READY_TIMEOUT_MS="${ready-}" EPIC_DISPATCH_SUBMIT_WAIT="${submit-}" \
     EPIC_DISPATCH_REAP_CLOSE_RETRY_WAIT="$close_wait" \
+    EPIC_DISPATCH_CHILD_CLI="${child_cli:-claude}" \
+    EPIC_CODEX_RETRY="${codex_retry-}" EPIC_CODEX_ATTEMPT="${codex_attempt-}" EPIC_CODEX_HOME="${codex_home-}" \
+    EPIC_CODEX_THREAD="${codex_thread-}" EPIC_CODEX_HANDLE="${codex_handle-}" \
+    EPIC_CODEX_TURN="${codex_turn-}" EPIC_CODEX_KEEPALIVE_DEADLINE="${codex_keepalive_deadline-}" \
     EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT="${KEEPALIVE_BG_ALLOW-}" bash "$LAUNCHER_DIR/epic-launch-$name.sh" "$@"
 }
 
@@ -625,17 +677,36 @@ shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # 子のセッションの起動コマンドと、起動完了待ち・送信の観測時間を環境変数から組み立てる（launch と reply が共用）。
 # 結果は ready / submit / agent_cmd に入れる。値が誤っていれば stderr に理由を出して 1 を返す（orca は呼ばない）
 ready=""; submit=""; agent_cmd=""; agent_rest=""; agent_notes=""
-agent_setup() {
+agent_timeouts() {
   ready="${EPIC_DISPATCH_READY_TIMEOUT_MS:-60000}" submit="${EPIC_DISPATCH_SUBMIT_WAIT:-30}"
   is_num "$ready" || { echo "EPIC_DISPATCH_READY_TIMEOUT_MS must be a non-negative integer: $ready" >&2; return 1; }
   is_num "$submit" || { echo "EPIC_DISPATCH_SUBMIT_WAIT must be a non-negative integer: $submit" >&2; return 1; }
+}
+
+agent_setup() {
+  agent_timeouts || return 1
+  local bin_dir
+  bin_dir="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/bin"
+  agent_notes=""
+  develop_cmd=/develop
+  if [ "$2" = codex ]; then
+    [ -x "$bin_dir/cdx" ] || { echo "bin/cdx is not executable at $bin_dir/cdx" >&2; return 1; }
+    local cdx_assign=""
+    if [ "${CDX_DEFAULT_ARGS+set}" = set ]; then
+      cdx_assign="CDX_DEFAULT_ARGS=$(shq "$CDX_DEFAULT_ARGS") "
+    fi
+    # The launch script must hand its foreground process to cdx and then Codex.
+    agent_rest="${cdx_assign}exec $(shq "$bin_dir/cdx")"
+    develop_cmd='$develop'
+    agent_cmd_for "$1"
+    return 0
+  fi
   local model="${EPIC_DISPATCH_MODEL-opus}"
   [ -n "$model" ] || { echo "EPIC_DISPATCH_MODEL must not be empty" >&2; return 1; }
   # 既定は bin/cld の絶対パス（ログイン zsh のシェル関数 cld に頼らない。非ログインのシェルでも解ける）。
   # 空白の有無によらず単一引用符で包む。実行ファイルが無い古い clone では従来の cld に戻す
   local default_cmd="cld" bin_cld
-  bin_cld="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/bin/cld"
-  agent_notes=""
+  bin_cld="$bin_dir/cld"
   if [ -x "$bin_cld" ]; then
     default_cmd="$(shq "$bin_cld")"
   elif [ -z "${EPIC_DISPATCH_CLAUDE_CMD+set}" ]; then
@@ -654,16 +725,221 @@ agent_setup() {
     agent_notes="${agent_notes:+$agent_notes
 }CLD_DEFAULT_ARGS is not set in this shell; the child starts without --dangerously-skip-permissions and will stop at the first permission prompt"
   fi
-  agent_rest="${cld_assign}$claude_cmd --settings '{\"idleCompaction\":false}' --model $(shq "$model")"
-  agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 $agent_rest"
+  # 破壊的 git 操作の確認画面は子のタブに出て記録に残らず、親の見張りが拾えない。確認画面を出さずに deny させる印を
+  # Claude の子にだけ付ける（Codex の guard はもともと NO_ASK 固定。印のある子のメインの扱いは git-destructive-guard.sh）
+  agent_rest="DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 ${cld_assign}$claude_cmd --settings '{\"idleCompaction\":false}' --model $(shq "$model")"
+  agent_cmd_for "$1"
 }
 
 # agent_setup が貯めた注意書きを stderr に出す。子を起動する launch だけが 1 回呼ぶ（reply・wait などでは出さない）
 agent_warn() { [ -z "$agent_notes" ] || printf '%s\n' "$agent_notes" >&2; }
 
 # 起動コマンドの EPIC_DISPATCH_PARENT_EPIC の値を差し替える（別のリポジトリのエピックの子は <owner>/<repo>#<E>）。
+# denylist_for が子の禁止の一覧のコピーを書けていれば、その直後に EPIC_DENYLIST_FILE を付ける。
 # agent_setup を済ませてから呼ぶ
-agent_cmd_for() { agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 $agent_rest"; }
+agent_cmd_for() { agent_cmd="EPIC_DISPATCH_PARENT_EPIC=$1 ${denylist_assign}$agent_rest"; }
+
+# 子を起動する前に、エピックの禁止の一覧（無ければ default で作る）からその子のコピーを書き、
+# 起動コマンドに付ける代入を denylist_assign に入れる（<エピックの repo> <エピック番号> <子の repo> <子の番号>）。
+# 書けなければ付けずに stderr に出して続ける（子の check は一覧が無いので禁止になり、親に返る）
+denylist_assign=""
+denylist_for() {
+  local dl child p rc
+  dl="$(dirname "$0")/epic-denylist.sh"
+  denylist_assign=""
+  if [ "$3" = "$1" ]; then child="$4"; else child="$3#$4"; fi
+  bash "$dl" init --epic "$2" --repo "$1" >/dev/null 2>"${TMPDIR:-/tmp}/epic-denylist-init.$$"
+  rc=$?
+  [ "$rc" -eq 0 ] || sed 's/^/denylist: /' "${TMPDIR:-/tmp}/epic-denylist-init.$$" >&2
+  rm -f "${TMPDIR:-/tmp}/epic-denylist-init.$$"
+  if ! p="$(bash "$dl" copy --epic "$2" --repo "$1" --child "$child" 2>/dev/null)" || [ -z "$p" ]; then
+    echo "could not write the denylist copy for $child; the child starts without EPIC_DENYLIST_FILE" >&2
+    return 0
+  fi
+  denylist_assign="EPIC_DENYLIST_FILE=$(shq "$p") "
+}
+
+# The runtime beside dispatch verifies the parent distribution before terminal changes.
+# The child's selected account home is independent of this source lookup.
+codex_hook_preflight() {
+  local runtime="$LAUNCHER_DIR/codex-hook-runtime.py"
+  if [ ! -r "$runtime" ] || [ -L "$runtime" ]; then
+    echo "hook_runtime_dependency_unavailable: $runtime" >&2
+    return 1
+  fi
+  codex_guards="$(python3 -I "$runtime" --preflight)"
+}
+
+# cdx owns the fetch and version check. Resolve its comparison checkout in the parent cwd.
+codex_comparison_preflight() {
+  local checkout="${CLAUDE_HARNESS_DEV_DIR:-}"
+  if [ -z "$checkout" ]; then
+    echo 'Set CLAUDE_HARNESS_DEV_DIR to the Git checkout used for procedure comparison.' >&2
+    return 1
+  fi
+  case "$checkout" in /*) ;; *) checkout="./$checkout" ;; esac
+  if ! codex_comparison="$(cd -P -- "$checkout" 2>/dev/null && pwd -P)" ||
+    [ "$(git -C "$codex_comparison" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
+    echo 'CLAUDE_HARNESS_DEV_DIR must point to a readable Git checkout.' >&2
+    return 1
+  fi
+  if ! git -C "$codex_comparison" remote get-url origin >/dev/null 2>&1; then
+    echo 'Configure the origin remote in the Git checkout specified by CLAUDE_HARNESS_DEV_DIR.' >&2
+    return 1
+  fi
+}
+
+# Optional trial evidence belongs to the input, independent of the child shell.
+codex_trial_preflight() {
+  local proof="${EPIC_DISPATCH_CODEX_VERIFIED_JSON-}"
+  [ "${EPIC_DISPATCH_CODEX_VERIFIED_JSON+x}" = x ] || return 0
+  if [[ "$proof" != /* || "$proof" = *$'\n'* ]] ||
+    ! codex_trial_fields="$(jq -ers --arg proof "$proof" '
+      def absolute: type == "string" and startswith("/") and (test("[[:cntrl:]]") | not);
+      select(length == 1) | .[0]
+      | select((.cwd | absolute) and (.worker_run | absolute)
+               and (.head | test("^[a-f0-9]{40}$")))
+      | "preview_worktree=\(.cwd)\ncandidate_head=\(.head)\nworker_run=\(.worker_run)\nverified_json=\($proof)"
+    ' "$proof" 2>/dev/null)"; then
+    echo 'EPIC_DISPATCH_CODEX_VERIFIED_JSON must name readable verified.json evidence with absolute cwd and worker_run, and a candidate HEAD.' >&2
+    return 1
+  fi
+}
+
+codex_cleanup_attempt() {
+  [ -n "${codex_attempt-}" ] || return 0
+  rm -f "$codex_attempt/registry.json" "$codex_attempt/selection.json" \
+    "$codex_attempt/delivery.json" "$codex_attempt/launch.sh"
+  rmdir "$codex_attempt"
+  codex_attempt=""
+}
+
+codex_prepare_attempt() {
+  local rec="$1" mode="$2"
+  local registry selection command bytes tmp="${TMPDIR:-/tmp}"
+  local key value guard_assign=""
+  for key in DEV_WORKFLOW_CODEX_GUARD_DIR DEV_WORKFLOW_CODEX_GIT_GUARD \
+    DEV_WORKFLOW_CODEX_SECRET_GUARD DEV_WORKFLOW_CODEX_ASK_GUARD; do
+    value="$(jq -er --arg key "$key" '.[$key]' <<< "$codex_guards")" || return 1
+    guard_assign+="${key}=$(shq "$value") "
+  done
+  command="CLAUDE_HARNESS_DEV_DIR=$(shq "$codex_comparison") $guard_assign$agent_cmd"
+
+  case "$tmp" in /*) ;; *) tmp="$PWD/$tmp" ;; esac
+  if ! codex_attempt="$(umask 077; mktemp -d "$tmp/epic-codex.XXXXXXXX" 2>/dev/null)"; then
+    echo 'could not create Codex launch directory' >&2
+    return 1
+  fi
+  registry="${CLAUDE_ACCOUNTS_FILE:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/accounts.json}"
+  case "$registry" in /*) ;; *) registry="$PWD/$registry" ;; esac
+  selection="$codex_attempt/selection.json"
+  if [ "$mode" = deliver ]; then
+    registry="$codex_attempt/registry.json"
+    python3 -B "$LAUNCHER_DIR/subscription-launch.py" epic-registry \
+      "$(es_get "$rec" codex_account)" "$codex_home" "$registry" \
+      && CLAUDE_ACCOUNTS_FILE="$registry" EPIC_CODEX_PREFLIGHT=1 EPIC_CODEX_SELECTION='' \
+        bash -c "$command" >&2 || return 2
+  fi
+  if ! (umask 077; set -o noclobber; printf '%s\n' \
+    "CLAUDE_ACCOUNTS_FILE=$(shq "$registry") EPIC_CODEX_SELECTION=$(shq "$selection") $command" \
+    > "$codex_attempt/launch.sh") 2>/dev/null; then
+    echo 'could not write Codex launch script' >&2
+    return 1
+  fi
+  codex_line="bash $(shq "$codex_attempt/launch.sh")"
+  bytes="$(printf '%s' "$codex_line" | LC_ALL=C wc -c)"
+  if [ "$((bytes + 1))" -ge 1024 ]; then
+    printf 'Codex launch line is %d bytes including Enter (must be under 1024 bytes)\n' "$((bytes + 1))" >&2
+    return 1
+  fi
+}
+
+codex_dispatch_hint() {
+  local script arg
+  script="$(cd "$LAUNCHER_DIR" && pwd -P)/epic-dispatch.sh"
+  if [ "${EPIC_DISPATCH_CODEX_VERIFIED_JSON+x}" = x ]; then
+    printf 'EPIC_DISPATCH_CODEX_VERIFIED_JSON=%s ' "$(shq "$EPIC_DISPATCH_CODEX_VERIFIED_JSON")"
+  fi
+  printf 'bash %s' "$(shq "$script")"
+  for arg in "$@"; do printf ' %s' "$(shq "$arg")"; done
+}
+
+codex_relaunch() (
+  local codex_attempt="" codex_line codex_retry codex_trial_fields="" rc codex_from_cli="${9:-codex}" select=deliver
+  codex_trial_preflight || { echo 'failed launch-config'; return 1; }
+  trap codex_cleanup_attempt EXIT
+  # Claude からの切り替え（#2117）には保存したアカウントが無いので、launch と同じく選び直す
+  [ "$codex_from_cli" = codex ] || select=start
+  codex_prepare_attempt "$1" "$select"
+  rc=$?
+  case "$rc" in
+    0) ;;
+    2) echo 'failed saved-account'; return 1 ;;
+    *) echo 'failed launch-config'; return 1 ;;
+  esac
+  if [ "$codex_from_cli" = codex ]; then
+    codex_retry="$(codex_dispatch_hint reply --relaunch --as "$5" "$6" "$7" "$8")"
+  else
+    codex_retry="$(codex_dispatch_hint reply --relaunch --cli codex --as "$5" "$6" "$7" "$8")"
+  fi
+  # Claude からの切り替えは、端末を閉じる直前に元の Claude の記録で止まりを確かめ直す（#2117）
+  codex_launch_attempt "$1" "$2" deliver "$3" "$4" "${10-}" "${11-}"
+)
+
+codex_launch_attempt() {
+  local rec="$1" wt="$2" mode="$3" text="$4" prompt="$5" recheck_key="${6-}" recheck_expected="${7-}"
+  local result handle record rc saved_account=""
+  if [ -n "${codex_trial_fields:-}" ]; then
+    local repo number suffix
+    repo="$(es_get "$rec" repo)" && number="$(es_get "$rec" number)" || return 1
+    suffix="$(printf '\n%s\nrecord_url=https://github.com/%s/issues/%s\n%s\n実読込 dev-workflow plugin root の references/codex-trial-start.md を読み、環境確認、固定照合、開始時の版検査、委譲の順に進む。' \
+      "$codex_trial_fields" "$repo" "$number" \
+      '環境変数は `printenv` / `env` で読まず、`echo "${名前:-unset}"` で 1 つずつ読む。')"
+    if [ "$mode" = start ]; then text+="$suffix"; else prompt+="$suffix"; fi
+  fi
+  if [ "$mode" = deliver ]; then saved_account="$(es_get "$rec" codex_account)"; fi
+  if [ "$mode" = start ]; then
+    result="$(launcher start "$wt" "$codex_line" "$text" "$prompt")"
+    rc=$?
+  else
+    if [ -n "$recheck_key" ]; then
+      switch_recheck "$rec" "$recheck_key" "$recheck_expected"
+      case $? in
+        0) ;;
+        2) echo 'skipped not-stopped'; return 2 ;;
+        *) echo 'failed state-unreadable'; return 1 ;;
+      esac
+    fi
+    result="$(launcher deliver "$wt" 1 "$text" "$codex_line" "$prompt")"
+    rc=$?
+  fi
+  case "$result" in
+    started\ *|relaunched\ *) handle="${result#* }" ;;
+    *) printf '%s\n' "$result"; return 1 ;;
+  esac
+  [ "$rc" -eq 0 ] && [ -n "$handle" ] || { echo "failed terminal $handle"; return 1; }
+  local real_wt
+  real_wt="$(cd "$wt" && pwd -P)" || { echo "failed launch-identity $handle"; return 1; }
+  record="$(jq -ces --arg wt "$real_wt" --arg home "${codex_home-}" --arg account "$saved_account" '
+    select(length == 2) | .[0] as $s | .[1] as $d
+    | select($d.worktree == $wt and $d.home == $s.home and ($home == "" or $s.home == $home))
+    | select(($account == "" or $s.account == $account) and ($s.account | test("^[A-Za-z0-9-]{1,32}$"))
+      and ($s.home | startswith("/")) and ($s.plugin_root | startswith("/"))
+      and ($s.fingerprint | test("^sha256:[a-f0-9]{64}$"))
+      and ($d.thread | test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")))
+    | {codex_account:$s.account, codex_home:$s.home, codex_plugin_root:$s.plugin_root,
+       codex_plugin_fingerprint:$s.fingerprint, codex_thread_id:$d.thread}' \
+    "$codex_attempt/selection.json" "$codex_attempt/delivery.json")" || { echo "failed launch-identity $handle"; return 1; }
+  # 記録の CLI は起動前の CLI で確かめ、起動し直せたときだけ codex に書き換える（Claude からの切り替え。#2117）
+  es_modify "$rec" 'select(.worktree == $wt and (.child_cli // "claude") == $from
+    and (.session // "") == $old and (.codex_thread_id // "") == $thread)
+    | . + $identity | .child_cli = "codex" | .session = $handle | .worktree = $real_wt | .launch_failed = ""' \
+    --argjson identity "$record" --arg wt "$wt" --arg real_wt "$real_wt" --arg handle "$handle" \
+    --arg from "${codex_from_cli:-codex}" \
+    --arg old "${codex_handle-}" --arg thread "${codex_thread-}" >/dev/null \
+    || { echo "failed state-save $handle"; return 1; }
+  printf '%s\n' "$result"
+}
 
 # 同時に枠を使う子の上限を決める（launch と max-parallel が共用）。結果は max_par（数）と max_par_src
 # （出どころ）に入れる。EPIC_DISPATCH_MAX_PARALLEL の値が誤っていれば stderr に理由を出して 1 を返す。
@@ -822,9 +1098,11 @@ EOF
 # --- launch: 触るファイルの重なり ---
 # spec: dev-workflow-develop「launch は触る予定のファイルが重なる子を後回しにする」とそこから指す要件
 
-# 子 issue の本文（標準入力）の「触るファイル」「触る範囲」の欄から、触る予定のパスを 1 行 1 件で出す
+# 子 issue の本文（標準入力）の「触るファイル」「触る範囲」の欄から、触る予定のパスを 1 行 1 件で出す。
+# <子の issue 番号>。<番号>・<N>・<issue 番号>・<issue番号> はこの番号に置き換える（changes/<番号>.md を丸めると、
+# 子ごとに別のファイルなのに全部の子と重なる）。`<issue 番号>` は空白を含むので語に分ける前に置き換える
 ov_paths() {
-  jq -Rrs '
+  jq -Rrs --arg num "$1" '
     def section: gsub("\r"; "") | split("\n")
       | reduce .[] as $l ({level: 0, out: []};
           (($l | capture("^(?<h>#{1,6})[ \t]+(?<t>.*)$")) // null) as $h
@@ -835,7 +1113,7 @@ ov_paths() {
             elif .level > 0 then .out += [$l] else . end)
       | .out | join("\n");
     def norm: sub("[:：#].*$"; "") | sub("^(\\./)+"; "") | sub("(^|/)[^/]*[*?{<].*$"; "") | sub("/+$"; "");
-    section | gsub("https?://[^\\s　`、・,。()（）「」『』【】\\[\\]]+"; " ")
+    section | gsub("<(番号|N|issue ?番号)>"; $num) | gsub("https?://[^\\s　`、・,。()（）「」『』【】\\[\\]]+"; " ")
     | ([scan("`([^`\n]+)`")[0] | splits("[\\s　]+") | {w: ., dir: test("/")}]
        + [gsub("`[^`\n]+`"; " ") | splits("[\\s　、・,。()（）「」『』【】\\[\\]]+") | {w: ., dir: false}])
     | map(select((.w | test("^[/~]") or test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]")) | not)
@@ -867,7 +1145,7 @@ ov_add() {
 # 1 つも取れなければ stderr に出して 1
 ov_plan() {
   local body plan=""
-  body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths)"
+  body="$(gh api "$1" --jq .body)" && plan="$(printf '%s' "$body" | ov_paths "${1##*/}")"
   [ -n "$plan" ] || { echo "could not read the touched files of $2${3-}" >&2; return 1; }
   printf '%s\n' "$plan"
 }
@@ -949,12 +1227,58 @@ ${OV_DIFF[i]}")"
   if [ "$OV_CUNREAD" -eq 1 ]; then OV_REASON="files-unreadable$list"; else OV_REASON="overlap$list"; fi
 }
 
+# 枠を使っている子の数（in_use）・一覧（in_use_list）・記録ファイル（in_use_files）を、呼び出し側の変数に入れる。
+# $1 = 親ワークツリー、$2 = 重なりの相手に足すエピックのリポジトリ（空なら足さない。in-use が読むだけのとき）
+count_slots_in_use() {
+  local parent="$1" erepo="$2"
+  # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
+  # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
+  local rf rec cst clabel capi cwt cstopped
+  in_use=0 in_use_list="" in_use_files=" "
+  for rf in "$ES_ROOT"/*/*.json; do
+    [ -f "$rf" ] || continue
+    if ! rec="$(es_read "$rf")"; then
+      echo "unreadable state record (counted as in use): $rf" >&2
+      in_use=$(( in_use + 1 )); in_use_list="$in_use_list $rf"; in_use_files="$in_use_files$rf "; continue
+    fi
+    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 || continue
+    # 止まった子は枠を使わないが、差分がまだ起点に無いので重なりの相手にはする（worktree が空なら相手にもしない）
+    cstopped=0
+    case "$(printf '%s' "$rec" | jq -r '.stop')" in stopped|stopped-seen) cstopped=1 ;; esac
+    cwt="$(printf '%s' "$rec" | jq -r '.worktree')"
+    [ "$cstopped" -eq 0 ] || [ -n "$cwt" ] || continue
+    clabel="$(printf '%s' "$rec" | jq -r 'if .repo == (.epic | split("#")[0]) then "#\(.number)" else .child end')"
+    capi="$(issue_api "${clabel#\#}" "$rf")"
+    cst="$(gh api "$capi" --jq .state)" || cst=""
+    [ "$cst" = closed ] && continue
+    [ -z "$cwt" ] || [ -z "$erepo" ] || ov_add_record "$erepo" "$rf" "$capi"
+    [ "$cstopped" -eq 0 ] || continue
+    [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
+    in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
+  done
+}
+
+# in-use: launch と同じ数え方（全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの記録）で枠の使用数を出す。
+# launch を呼ばない起こし直しのターンで、同じ親ワークツリーの別エピックの子まで空きに数えるために使う（読むだけ）。
+# stdout に `max parallel <上限>; in use <使用数>:<一覧>; free <空き>` の 1 行
+cmd_in_use() {
+  [ "$#" -eq 0 ] || usage
+  max_parallel_setup || usage
+  command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
+  local parent in_use=0 in_use_list="" in_use_files=" " free
+  parent="$(git rev-parse --show-toplevel)" && [ -n "$parent" ] || { echo "git rev-parse failed" >&2; exit 1; }
+  count_slots_in_use "$parent" ""
+  free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
+  echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list; free $free"
+}
+
 cmd_launch() {
-  local note="" base_opt="${EPIC_DISPATCH_BASE:-}" base
+  local note="" base_opt="${EPIC_DISPATCH_BASE:-}" base child_cli=claude
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --note) [ "$#" -ge 2 ] || usage; note="$2"; shift 2 ;;
       --base) [ -n "${2-}" ] || usage; base_opt="$2"; shift 2 ;;
+      --cli) [ "$#" -ge 2 ] || usage; child_cli="$2"; shift 2 ;;
       --*) usage ;;
       *) break ;;
     esac
@@ -964,7 +1288,8 @@ cmd_launch() {
   local epic="$1"; shift
   is_num "$epic" || { echo "not an issue number: $epic" >&2; usage; }
   check_children "$@"
-  agent_setup "$epic" || usage
+  case "$child_cli" in claude|codex) ;; *) echo "--cli must be claude or codex" >&2; usage ;; esac
+  agent_setup "$epic" "$child_cli" || usage
   agent_warn
   max_parallel_setup || usage
   if [ -n "${EPIC_DISPATCH_PARENT_EPIC-}" ]; then
@@ -976,6 +1301,13 @@ cmd_launch() {
   pick_launcher
   launcher available || exit 1
   command -v jq >/dev/null 2>&1 || { echo "jq is not on PATH" >&2; exit 1; }
+  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry codex_trial_fields=""
+  if [ "$child_cli" = codex ]; then
+    trap codex_cleanup_attempt EXIT
+    codex_trial_preflight || exit 1
+    codex_hook_preflight || exit 1
+    codex_comparison_preflight || exit 1
+  fi
 
   local current repo parent list erepo lname="$LAUNCHER_NAME" lname_label=Orca
   [ "$lname" = tmux ] && lname_label=tmux
@@ -1010,30 +1342,8 @@ cmd_launch() {
   # 起動部品が知っている子のワークツリー（1 行 1 件の JSON。読めなければ部品が理由を出す）
   list="$(launcher list)" || exit 1
 
-  # 枠を使っている子を状態の記録から数える。全エピックのディレクトリを横断し、parent_worktree が今のワークツリーの
-  # 記録のうち、done・止まった印・閉じた子は数えない。state を読めない子と、ほかの読めない記録は 1 枠に数える
-  local rf rec cst clabel capi cwt cstopped in_use=0 in_use_list="" in_use_files=" " free
-  for rf in "$ES_ROOT"/*/*.json; do
-    [ -f "$rf" ] || continue
-    if ! rec="$(es_read "$rf")"; then
-      echo "unreadable state record (counted as in use): $rf" >&2
-      in_use=$(( in_use + 1 )); in_use_list="$in_use_list $rf"; in_use_files="$in_use_files$rf "; continue
-    fi
-    printf '%s' "$rec" | jq -e --arg p "$parent" '.parent_worktree == $p and .status != "done"' >/dev/null 2>&1 || continue
-    # 止まった子は枠を使わないが、差分がまだ起点に無いので重なりの相手にはする（worktree が空なら相手にもしない）
-    cstopped=0
-    case "$(printf '%s' "$rec" | jq -r '.stop')" in stopped|stopped-seen) cstopped=1 ;; esac
-    cwt="$(printf '%s' "$rec" | jq -r '.worktree')"
-    [ "$cstopped" -eq 0 ] || [ -n "$cwt" ] || continue
-    clabel="$(printf '%s' "$rec" | jq -r 'if .repo == (.epic | split("#")[0]) then "#\(.number)" else .child end')"
-    capi="$(issue_api "${clabel#\#}" "$rf")"
-    cst="$(gh api "$capi" --jq .state)" || cst=""
-    [ "$cst" = closed ] && continue
-    [ -z "$cwt" ] || ov_add_record "$erepo" "$rf" "$capi"
-    [ "$cstopped" -eq 0 ] || continue
-    [ "$cst" = open ] || echo "could not read the state of $clabel; counting it as in use" >&2
-    in_use=$(( in_use + 1 )); in_use_list="$in_use_list $clabel"; in_use_files="$in_use_files$rf "
-  done
+  local in_use=0 in_use_list="" in_use_files=" " free
+  count_slots_in_use "$parent" "$erepo"
   echo "max parallel $max_par ($max_par_src); in use $in_use:$in_use_list" >&2
   free=$(( max_par - in_use )); [ "$free" -ge 0 ] || free=0
   ov_warn_running "$erepo"
@@ -1108,12 +1418,13 @@ cmd_launch() {
       free=$(( free - 1 ))
     fi
     # 子のワークツリーを作る前に記録を書く（作成に失敗したら消す）
-    if ! es_write "$f" "$(es_new_record "$erepo" "$epic" "$crepo" "$num" "$lname" "$parent" "" "" "$cbase" running "")"; then
+    if ! es_write "$f" "$(es_new_record "$erepo" "$epic" "$crepo" "$num" "$lname" "$parent" "" "" "$cbase" running "" "$child_cli")"; then
       echo "could not write the state record: $f" >&2
       echo "failed $n"; failed=1; continue
     fi
     if [ "$xrepo" -eq 1 ]; then
-      prompt="/develop $crepo#$num （エピック #$epic の子。エピックのリポジトリ ${erepo}。親ワークツリー $parent から ${lname_label} で起動）"
+      prompt="$develop_cmd $crepo#$num （エピック #$epic の子。エピックのリポジトリ ${erepo}。親ワークツリー $parent から ${lname_label} で起動）"
+      denylist_for "$erepo" "$epic" "$crepo" "$num"
       agent_cmd_for "$erepo#$epic"
       # 子の clone の origin から起点を取る（失敗したら記録を消して作らない）
       if ! git -C "$cclone" fetch origin "$cbase" >&2; then
@@ -1122,17 +1433,27 @@ cmd_launch() {
         echo "failed $n"; failed=1; continue
       fi
     else
-      prompt="/develop #$num （エピック #$epic の子。親ワークツリー $parent から ${lname_label} で起動）"
+      prompt="$develop_cmd #$num （エピック #$epic の子。親ワークツリー $parent から ${lname_label} で起動）"
       # 前の子が別のリポジトリの子でも、起動コマンドをエピックの番号だけに戻す
+      denylist_for "$erepo" "$epic" "$crepo" "$num"
       agent_cmd_for "$epic"
       # 同じリポジトリの子は親と同じリポジトリに作る（部品に repo_id を渡さない）
       crid=""
     fi
     [ -n "$note" ] && prompt="$prompt $note"
+    if [ "$child_cli" = codex ]; then
+      if ! codex_prepare_attempt "$f" start; then
+        codex_cleanup_attempt
+        rm -f "$f"
+        echo "failed $n launch-config"; failed=1; continue
+      fi
+      codex_retry="$(codex_dispatch_hint retry-start "$epic" "$n" "$prompt")"
+    fi
     # 子のワークツリーを作る（部品の出力は {"path","branch"} の 1 行。1 = 作れなかった / 2 = パスを読めない）
     out="$(launcher create "$cclone" "$crid" "$num" "$cbase" "$parent")"
     rc=$?
     if [ "$rc" -eq 1 ] || { [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; }; then
+      codex_cleanup_attempt
       rm -f "$f"
       echo "failed $n"; failed=1; continue
     fi
@@ -1156,6 +1477,7 @@ cmd_launch() {
     child=""
     [ "$rc" -eq 0 ] && child="$(printf '%s' "$out" | jq -r '.path // empty' 2>/dev/null)"
     if [ -z "$child" ]; then
+      codex_cleanup_attempt
       echo "no worktree path for #$num in orca worktree create --json" >&2
       es_modify "$f" '.launch_failed = "create"' >/dev/null || true
       echo "failed $n"; failed=1; continue
@@ -1167,11 +1489,16 @@ cmd_launch() {
     ov_add "$crepo" "$num" "$(issue_api "$n")" "$OV_CPLAN" "" "$OV_CUNREAD"
     # セッションを起動して最初の指示を送る（部品の出力は `started <session>` か `failed <段> [<session>]`）
     handle=""; stage=""
-    sent="$(launcher start "$child" "$agent_cmd" "$prompt" "$num")"
+    if [ "$child_cli" = codex ]; then
+      sent="$(codex_launch_attempt "$f" "$child" start "$prompt" "$num")"
+      codex_cleanup_attempt
+    else
+      sent="$(launcher start "$child" "$agent_cmd" "$prompt" "$num")"
+    fi
     case "$sent" in
       "started "*)
         handle="${sent#started }"
-        es_modify "$f" '.session = $s | .launch_failed = ""' --arg s "$handle" >/dev/null \
+        [ "$child_cli" = codex ] || es_modify "$f" '.session = $s | .launch_failed = ""' --arg s "$handle" >/dev/null \
           || echo "could not write the session to the state record: $f" >&2
         echo "launched $n"; continue ;;
       "failed "*)
@@ -1187,18 +1514,100 @@ cmd_launch() {
   exit "$failed"
 }
 
+# The parent inspects the failed terminal before retrying in the recorded worktree.
+cmd_retry_start() (
+  [ "$#" -eq 3 ] && is_num "$1" && [ -n "$3" ] || usage
+  local epic="$1" n="$2" prompt="$3" child_cli=codex
+  check_children "$n"
+  need_parent
+  local rec wt sent stage handle="" epic_ref repo parent_epic codex_handle
+  local codex_guards codex_comparison codex_attempt="" codex_line codex_retry codex_trial_fields=""
+  child_record "$PARENT_TOP" "$n" || { echo "failed $n no-worktree"; return 1; }
+  rec="$ES_HIT"
+  codex_handle="$(es_get "$rec" session)"
+  wt="$(es_get "$rec" worktree)"
+  epic_ref="$(es_get "$rec" epic)"
+  repo="$(es_get "$rec" repo)"
+  if [ -z "$wt" ] || [ "${epic_ref##*#}" != "$epic" ] || [ "$(es_child_cli "$rec")" != codex ] ||
+    [ -n "$(es_get "$rec" codex_thread_id)" ]; then
+    echo "failed $n retry-state"; return 1
+  fi
+  case "$(es_get "$rec" launch_failed)" in
+    terminal|ready|create) ;;
+    *) echo "failed $n retry-state"; return 1 ;;
+  esac
+  LAUNCHER_NAME="$(es_get "$rec" launcher)"
+  launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
+  parent_epic="$epic"
+  [ "$repo" = "${epic_ref%%#*}" ] || parent_epic="$epic_ref"
+  denylist_for "${epic_ref%%#*}" "$epic" "$repo" "$(es_get "$rec" number)"
+  trap codex_cleanup_attempt EXIT
+  if ! codex_trial_preflight || ! agent_setup "$parent_epic" codex || ! codex_hook_preflight || ! codex_comparison_preflight ||
+    ! codex_prepare_attempt "$rec" start; then
+    echo "failed $n launch-config"; return 1
+  fi
+  codex_retry="$(codex_dispatch_hint retry-start "$epic" "$n" "$prompt")"
+  if sent="$(codex_launch_attempt "$rec" "$wt" start "$prompt" "$n")"; then
+    echo "launched $n"; return 0
+  fi
+  stage="${sent#failed }"
+  case "$stage" in *" "*) handle="${stage#* }"; stage="${stage%% *}" ;; esac
+  es_modify "$rec" '.launch_failed = $st | .session = $s' --arg st "$stage" --arg s "$handle" >/dev/null ||
+    echo "could not write launch_failed to the state record: $rec" >&2
+  echo "failed $n"; return 1
+)
+
+# CLI を切り替える前後で比べる止まりの組（#2117）。止まり・止まりの発言・受領した組・入力の世代・CLI・セッション・thread
+SWITCH_KEY='{stop: (.stop // ""), stop_uuid: (.stop_uuid // ""), stop_turn: (.stop_turn // null),
+  input: (.turn_input // null | if type == "object" then {generation, session_id} else . end),
+  child_cli: (.child_cli // "claude"), session: (.session // ""), thread: (.codex_thread_id // "")}'
+
+# CLI を切り替える直前に、最初の確かめのときと同じ止まりのままかを確かめ直す（<実記録> <最初の SWITCH_KEY> <expected>。#2117）。
+# expected（受領した組）が空の旧記録でも、止まりの組を比べて再開や新しい入力を見つける。会話ログの進みと依存待ちの例外は
+# 最初の確かめと同じ。Codex の記録は実記録の今の写しを REPLY_PROBE_DIR に取り直して同期し、実記録には書かない。
+# 写す前の実記録を SWITCH_LIVE、同期した写しを SWITCH_SYNCED に残す。止まったままなら 0、変わっていれば 2、読めなければ 1
+SWITCH_LIVE=""; SWITCH_SYNCED=""
+switch_recheck() {
+  local f="$1" json="" uuid
+  SWITCH_LIVE="$(es_read "$1")" || return 1
+  if [ "$(jq -r '.child_cli // "claude"' <<< "$SWITCH_LIVE")" = codex ]; then
+    f="$REPLY_PROBE_DIR/recheck.json"
+    printf '%s\n' "$SWITCH_LIVE" > "$f" || return 1
+    sync_child "$f" || return 1
+  fi
+  SWITCH_SYNCED="$(es_read "$f")" || return 1
+  [ "$(jq -c "$SWITCH_KEY" <<< "$SWITCH_SYNCED")" = "$2" ] || return 2
+  case "$(jq -r '.stop // ""' <<< "$SWITCH_SYNCED")" in
+    stopped|stopped-seen) ;;
+    *) return 2 ;;
+  esac
+  if [ -n "$3" ]; then wait_received "$f" "$3" >/dev/null || return 2; fi
+  uuid="$(jq -r '.stop_uuid // ""' <<< "$SWITCH_SYNCED")"
+  if [ "$(jq -r '.stop // ""' <<< "$SWITCH_SYNCED")" = stopped-seen ] && [ -n "$uuid" ] && ! received_dependency_stop "$f"; then
+    json="$(record_log_json "$f")" || json=""
+    if [ -n "$json" ] && log_moved "$json" "$uuid"; then return 2; fi
+  fi
+  if [ "$(jq -r '.child_cli // "claude"' <<< "$SWITCH_SYNCED")" = codex ]; then
+    [ -n "$json" ] || json="$(record_log_json "$f")" || return 1
+    jq -e '.turn_ended' <<< "$json" >/dev/null || return 2
+  fi
+  return 0
+}
+
 # 子の端末に、送り手を付けた返事を届ける（<relaunch 0|1> <parent|owner> <epic> <child> <text>）。
-# 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_setup を
+# 子のワークツリーは、親のワークツリー（PARENT_TOP）の記録の worktree から読む。need_parent と agent_timeouts を
 # 済ませてから呼ぶ。stdout に `sent <child>` / `relaunched <child>` / `failed <child> <理由>` の
 # 1 行を出し、failed なら 1 を返す。orca 自身の出力は stderr。reply・notify-closed・wait --resolve が共用する。
-# 6 つ目は wait --resolve が渡す受領した組（stop_turn）。7 つ目の closed_notify が 1（notify-closed だけが渡す）のときは、
+# 6 つ目は wait --resolve が渡す受領した組（stop_turn）。7 つ目の closed_notify が 1（reply と notify-closed が渡す。
+# wait --resolve の自動の判断は止まり 1 回に対するものなので渡さない）のときは、
 # 送る直前の止まりの確かめ（stop の値・stop_turn・会話ログの進み）で止まっていないと決まっても skipped にせず、
 # relaunch を 0 にして送り続ける（完了の促しは止まった印の有無によらず要る）。止まっていない子はターンの途中か
 # 主が子のタブで会話中でありうるので、--relaunch を当てて端末を閉じ起動し直すと作業と会話を失わせる。
-# relaunch が 0 なら deliver は端末があれば子のセッションの端末に送るだけで閉じない（0 個なら作る）
+# relaunch が 0 なら deliver は端末があれば子のセッションの端末に送るだけで閉じない（0 個なら作る）。
+# そうして止まっていない子に送り、送信の段（send）だけが失敗したら `skipped <child> busy` を出して 2 を返す（#1841）
 deliver_reply() {
   local relaunch="$1" as="$2" epic="$3" n="$4" text="$5"
-  local msg rec path res prompt json erefs=" " xrepo_epic="" expected="${6-}" closed_notify="${7-}"
+  local msg rec path res prompt json erefs=" " xrepo_epic="" expected="${6-}" closed_notify="${7-}" not_stopped=0
   child_record "$PARENT_TOP" "$n"
   case $? in
     0) ;;
@@ -1207,22 +1616,40 @@ deliver_reply() {
     *) echo "failed $n no-worktree"; return 1 ;;
   esac
   rec="$ES_HIT"
+  local child_cli from_cli switching=0
+  child_cli="$(es_child_cli "$rec")" || { echo "failed $n state-unreadable"; return 1; }
+  from_cli="$child_cli"
+  [ -z "$REPLY_CLI" ] || [ "$REPLY_CLI" = "$child_cli" ] || switching=1
   path="$(es_get "$rec" worktree)"
   [ -n "$path" ] || { echo "failed $n no-worktree"; return 1; }
+  # Codex から切り替えるときは、止まりの確かめを記録の写し（cmd_reply が作る REPLY_PROBE_DIR）で行い、
+  # 止まっていなくて skipped を返す子の記録を書き換えない。同期は Claude へ一時変更するときにあわせて書く（#2117）
+  local live_rec="$rec"
+  if [ "$switching" = 1 ] && [ "$from_cli" = codex ]; then
+    { [ -n "$REPLY_PROBE_DIR" ] && cp "$rec" "$REPLY_PROBE_DIR/record.json"; } || { echo "failed $n state-unreadable"; return 1; }
+    rec="$REPLY_PROBE_DIR/record.json"
+  fi
+  sync_child "$rec" || { echo "failed $n state-unreadable"; return 1; }
+  # 切り替えるときは、最初に確かめた止まりの組を固定し、端末を変える直前に同じ組のままかを確かめ直す（#2117）
+  local first_key=""
+  if [ "$switching" = 1 ]; then
+    first_key="$(es_read "$rec" | jq -c "$SWITCH_KEY")" && [ -n "$first_key" ] || { echo "failed $n state-unreadable"; return 1; }
+  fi
   # 送る直前に、子がまだ止まっているかを確かめる（主が子のタブで答えて再開済みなら、重ねて送らない）。
   # 止まっていなければ送らず `skipped <child> not-stopped` を出して 2 を返す
   # closed_notify が 1 なら、止まっていない子は skipped にせず relaunch を 0 にして送る
   case "$(es_get "$rec" stop)" in
     stopped|stopped-seen) ;;
-    *) if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi ;;
+    *) if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi ;;
   esac
   # 親の判断として送るときは、受領した組（stop_turn）が今も有効な停止かを状態記録で確かめる（ログは読まない）。
-  # stop_turn の無い旧記録と --as owner は今までどおり。
-  if [ -z "$expected" ] && [ "$as" = parent ]; then
+  # stop_turn の無い旧記録と、切り替えない --as owner は今までどおり。CLI を切り替えるときは送り手によらず確かめる
+  # （主が子のタブで答えて入力だけが記録された子の端末を閉じない。#2117）
+  if [ -z "$expected" ] && { [ "$as" = parent ] || [ "$switching" = 1 ]; }; then
     expected="$(es_read "$rec" 2>/dev/null | jq -ce '.stop_turn | select(type == "object")' 2>/dev/null)" || expected=""
     if [ -n "$expected" ]; then
       if ! wait_received "$rec" "$expected" >/dev/null; then
-        if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+        if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
       fi
     fi
   fi
@@ -1233,13 +1660,40 @@ deliver_reply() {
     && ! received_dependency_stop "$rec"; then
     json="$(record_log_json "$rec")" || json=""
     if [ -n "$json" ] && log_moved "$json" "$(es_get "$rec" stop_uuid)"; then
-      if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+      if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
+    fi
+  fi
+  if [ "$child_cli" = codex ]; then
+    json="$(record_log_json "$rec")" || { echo "failed $n state-unreadable"; return 1; }
+    if ! jq -e '.turn_ended' <<< "$json" >/dev/null; then
+      if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
+    fi
+  fi
+  # 切り替えは止まっている子にだけ行う。止まっていない子には今の端末へも送らない（#2117）
+  if [ "$switching" = 1 ] && [ "$not_stopped" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
+  # 実記録へはここで同期を書かない。Claude へ一時変更する直前の確かめ直しで、取り直した写しの同期を書く（#2117）
+  rec="$live_rec"
+  # ここから先は切り替え先の CLI で起動し直す（止まりの確かめまでは記録の CLI のログを読んだ）
+  [ "$switching" = 0 ] || child_cli="$REPLY_CLI"
+  if [ "$relaunch" = auto ]; then
+    if [ "$child_cli" = codex ]; then
+      relaunch="$(codex_decide_relaunch "$json")"
+    else
+      relaunch="$(decide_relaunch "$path" "$(es_get "$rec" stop_uuid)")"
     fi
   fi
   # 返事は記録の launcher の部品で届ける。その部品が使えない子だけ launcher-unavailable
   LAUNCHER_NAME="$(es_get "$rec" launcher)"
   launcher_usable "$LAUNCHER_NAME" || { echo "failed $n launcher-unavailable"; return 1; }
+  # 起動し直すときに渡す禁止の一覧のコピーを書く（記録のエピックのリポジトリと子のリポジトリから）
+  local rec_epic
+  rec_epic="$(es_get "$rec" epic)"
+  case "$rec_epic" in
+    *"#"*) denylist_for "${rec_epic%%#*}" "${rec_epic##*#}" "$(es_get "$rec" repo)" "$(es_get "$rec" number)" ;;
+    *) denylist_assign="" ;;
+  esac
   # 記録の repo がエピックのリポジトリと違う子は、返事の頭・起動コマンド・起動し直しの指示にエピックのリポジトリを足す
+  agent_setup "$epic" "$child_cli" || { echo "failed $n launch-config"; return 1; }
   xrepo_epic="$(es_get "$rec" epic)"
   if [ -n "$xrepo_epic" ] && [ "$(es_get "$rec" repo)" != "${xrepo_epic%%#*}" ]; then
     erefs="（${xrepo_epic%%#*}）"
@@ -1252,24 +1706,95 @@ deliver_reply() {
     *) msg="主の返事（親エピック #$epic${erefs}経由）: $text" ;;
   esac
   if [ -n "$xrepo_epic" ]; then
-    prompt="/develop $(es_get "$rec" repo)#$(es_get "$rec" number) （エピック #$epic の子。エピックのリポジトリ ${xrepo_epic%%#*}。返事を受けて起動し直し） $msg"
+    prompt="$develop_cmd $(es_get "$rec" repo)#$(es_get "$rec" number) （エピック #$epic の子。エピックのリポジトリ ${xrepo_epic%%#*}。返事を受けて起動し直し） $msg"
   else
-    prompt="/develop $(child_label "$n") （エピック #$epic の子。返事を受けて起動し直し） $msg"
+    prompt="$develop_cmd $(child_label "$n") （エピック #$epic の子。返事を受けて起動し直し） $msg"
   fi
   # 部品がセッションの一覧を 1 回だけ読み、子のセッションへ送るか、閉じて起動し直すかを決める
   # （出力は sent / relaunched <session> / failed <理由> の 1 行）
   if [ -n "$expected" ] && ! wait_received "$rec" "$expected" >/dev/null; then
-    if [ "$closed_notify" = 1 ]; then relaunch=0; else echo "skipped $n not-stopped"; return 2; fi
+    if [ "$switching" = 1 ]; then echo "skipped $n not-stopped"; return 2; fi
+    if [ "$closed_notify" = 1 ]; then relaunch=0; not_stopped=1; else echo "skipped $n not-stopped"; return 2; fi
   fi
-  res="$(launcher deliver "$path" "$relaunch" "$msg" "$agent_cmd" "$prompt")"
+  if [ "$child_cli" = codex ]; then
+    local codex_home codex_thread codex_handle codex_turn=""
+    codex_home="$(es_get "$rec" codex_home)"
+    codex_thread="$(es_get "$rec" codex_thread_id)"
+    codex_handle="$(es_get "$rec" session)"
+    # Claude からの切り替えには Codex のターンが無い（読むのは Claude のログ）
+    if [ "$switching" = 0 ]; then
+      codex_turn="$(jq -er '.turn_id' <<< "$json")" || { echo "failed $n state-unreadable"; return 1; }
+    fi
+    if [ "$relaunch" = 1 ]; then
+      local codex_guards codex_comparison
+      if ! codex_hook_preflight || ! codex_comparison_preflight; then
+        echo "failed $n launch-config"; return 1
+      fi
+      res="$(codex_relaunch "$rec" "$path" "$msg" "$prompt" "$as" "$epic" "$n" "$text" "$from_cli" "$first_key" "$expected")"
+    else
+      [ -n "$codex_handle" ] || { echo "failed $n no-session"; return 1; }
+      res="$(launcher deliver "$path" 0 "$msg" "$agent_cmd" "$prompt")"
+    fi
+  else
+    local switch_before=""
+    if [ "$switching" = 1 ]; then
+      # Claude の入力フックは記録の CLI が claude の子の入力だけを記録するので、端末に送る前に記録の CLI を claude にし
+      # Codex 専用の欄を外す（送信の最中に走る初回の入力を記録させる）。起動し直しに失敗したら呼ぶ前の記録に戻す（#2117）。
+      # 変える直前に止まりを確かめ直し、実記録が確かめたときのまま（止まり・入力世代・CLI・セッション）のときだけ、
+      # 取り直した写しの同期とあわせて書き換える
+      switch_recheck "$rec" "$first_key" "$expected"
+      case $? in
+        0) ;;
+        2) echo "skipped $n not-stopped"; return 2 ;;
+        *) echo "failed $n state-unreadable"; return 1 ;;
+      esac
+      switch_before="$SWITCH_LIVE"
+      es_modify "$rec" "def k: $SWITCH_KEY; select(k == (\$live | k))
+        | . + (\$synced | {turn_input, turn_state} | with_entries(select(.value != null)))
+        | .child_cli = \"claude\" | with_entries(select(.key | startswith(\"codex_\") | not))" \
+        --argjson live "$SWITCH_LIVE" --argjson synced "$SWITCH_SYNCED" >/dev/null
+      case $? in
+        0) ;;
+        4) echo "skipped $n not-stopped"; return 2 ;;
+        *) echo "failed $n state-save"; return 1 ;;
+      esac
+    fi
+    res="$(launcher deliver "$path" "$relaunch" "$msg" "$agent_cmd" "$prompt")"
+    if [ -n "$switch_before" ] && [[ "$res" != "relaunched "* ]]; then
+      es_modify "$rec" '$old' --argjson old "$switch_before" >/dev/null \
+        || echo "could not restore the state record before the switch: $rec" >&2
+    fi
+  fi
   case "$res" in
     sent) echo "sent $n"; return 0 ;;
+    # Claude からの切り替えで、端末を閉じる直前の確かめ直しで止まっていなかった（#2117）
+    "skipped not-stopped") echo "skipped $n not-stopped"; return 2 ;;
     "relaunched "*)
       # 起動し直した子のセッションの端末を記録に残す（見張りの判定には使わない。書けなくても送信は成功）
-      es_modify "$rec" '.session = $s' --arg s "${res#relaunched }" >/dev/null || echo "could not write the session to the state record: $rec" >&2
+      if [ "$switching" = 1 ] && [ "$child_cli" = claude ]; then
+        # Claude への切り替えは、起動し直せたときだけ記録の CLI を変え、Codex 専用の欄を外す（#2117）
+        es_modify "$rec" '.child_cli = "claude" | .session = $s | .launch_failed = ""
+          | with_entries(select(.key | startswith("codex_") | not))' --arg s "${res#relaunched }" >/dev/null \
+          || { echo "failed $n state-save"; return 1; }
+      else
+        [ "$child_cli" = codex ] || es_modify "$rec" '.session = $s' --arg s "${res#relaunched }" >/dev/null || echo "could not write the session to the state record: $rec" >&2
+      fi
       echo "relaunched $n"; return 0 ;;
-    "failed "*) echo "failed $n ${res#failed }"; return 1 ;;
-    *) echo "failed $n send"; return 1 ;;
+    "failed "*)
+      local reason="${res#failed }"
+      if [ "$child_cli" = codex ] && [ "$switching" = 0 ] && [ "$relaunch" = 1 ] && [[ "$reason" = *" "* ]]; then
+        es_modify "$rec" 'select(.session == $old and .codex_thread_id == $thread)
+          | .session = $s | .launch_failed = $stage' \
+          --arg old "$codex_handle" --arg thread "$codex_thread" \
+          --arg s "${reason#* }" --arg stage "${reason%% *}" >/dev/null || true
+      fi
+      # 止まっていない子への完了の促しで送信の段だけが失敗したら、ターンの途中で待ち行列に入ったもの（#1841）。
+      # 文面はターンが終われば届くので失敗にしない
+      if [ "$not_stopped" = 1 ] && [ "$reason" = send ]; then echo "skipped $n busy"; return 2; fi
+      echo "failed $n $reason"; return 1 ;;
+    *)
+      if [ "$not_stopped" = 1 ]; then echo "skipped $n busy"; return 2; fi
+      echo "failed $n send"; return 1 ;;
   esac
 }
 
@@ -1279,35 +1804,42 @@ cmd_reply() {
     case "$1" in
       --relaunch) relaunch=1; shift ;;
       --as) [ "$#" -ge 2 ] || usage; as="$2"; shift 2 ;;
+      --cli)
+        # 空文字も省略と区別して使い方の誤りにする（値は claude か codex だけ）
+        [ "$#" -ge 2 ] || usage
+        case "$2" in claude|codex) ;; *) echo "--cli must be claude or codex" >&2; usage ;; esac
+        REPLY_CLI="$2"; shift 2 ;;
       --*) usage ;;
       *) break ;;
     esac
   done
   case "$as" in parent|owner) ;; *) echo "--as must be parent or owner" >&2; usage ;; esac
+  # --cli は起動し直すときだけ、子の CLI を切り替える（#2117）。記録と同じ CLI なら --relaunch と同じ
+  [ -z "$REPLY_CLI" ] || [ "$relaunch" -eq 1 ] || { echo "--cli needs --relaunch" >&2; usage; }
   [ "$#" -eq 3 ] || usage
   is_num "$1" || { echo "not an issue number: $1" >&2; usage; }
   check_children "$2"
   [ -n "$3" ] || { echo "the reply text must not be empty" >&2; usage; }
-  agent_setup "$1" || usage
+  agent_timeouts || usage
   need_parent
   if [ "$relaunch" -eq 0 ]; then
     is_num "${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" || { echo "EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS must be a non-negative integer" >&2; usage; }
     is_num "${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" || { echo "EPIC_DISPATCH_RELAUNCH_IDLE_SEC must be a non-negative integer" >&2; usage; }
-    # 判定できない記録のエラーは deliver_reply が従来どおり返す。
-    # notify-closed の手動分類には広げず、直接の返事だけ既存判定を使う。
-    if child_record "$PARENT_TOP" "$2"; then
-      local rec="$ES_HIT" path
-      path="$(es_get "$rec" worktree)"
-      [ -z "$path" ] || relaunch="$(decide_relaunch "$path" "$(es_get "$rec" stop_uuid)")"
-    fi
+    relaunch=auto
   fi
   launchers_gate "$2"
-  deliver_reply "$relaunch" "$as" "$1" "$2" "$3"
+  if [ -n "$REPLY_CLI" ]; then
+    REPLY_PROBE_DIR="$(mktemp -d)" || { echo "could not create a temporary directory" >&2; exit 1; }
+    trap 'rm -rf "$REPLY_PROBE_DIR"' EXIT
+  fi
+  # 止まっていない子（主が子のタブで答えて再開済み・owner-away の子を含む）にも捨てずに今の端末へ送る（closed_notify と同じ経路）
+  deliver_reply "$relaunch" "$as" "$1" "$2" "$3" "" 1
   case $? in 0|2) exit 0 ;; *) exit 1 ;; esac
 }
 
 # 完了の印の無いまま completed で閉じた子に（止まった印の有無によらず）、完了報告と mark done を促す返事を送り、
-# エピックに 1 行残す。止まっていない子に --relaunch を当てないのは deliver_reply（closed_notify）が決める。stdout に notified / unrecorded / skipped <理由> / failed <段> の 1 行
+# エピックに 1 行残す。止まっていない子に --relaunch を当てないのは deliver_reply（closed_notify）が決める。stdout に notified / unrecorded / skipped <理由> / failed <段> の 1 行。
+# 止まっていない子への送信の段の失敗は skipped <child> busy（exit 0。エピックに投稿しない）
 cmd_notify_closed() {
   local relaunch=0
   while [ "$#" -gt 0 ]; do
@@ -1321,7 +1853,7 @@ cmd_notify_closed() {
   is_num "$1" || { echo "not an issue number: $1" >&2; usage; }
   check_children "$2"
   local epic="$1" n="$2"
-  agent_setup "$epic" || usage
+  agent_timeouts || usage
   need_parent
   local info state reason issue_url rec="" rrc api
   child_record "$PARENT_TOP" "$n"; rrc=$?
@@ -1360,6 +1892,7 @@ cmd_notify_closed() {
   res="$(deliver_reply "$relaunch" parent "$epic" "$n" "$text" "" 1)"
   case "$res" in
     "sent $n"|"relaunched $n") ;;
+    "skipped $n busy") echo "$res"; exit 0 ;;
     *) echo "$res"; exit 1 ;;
   esac
   # エピックへの記録は送れたあとに残す（送る前に残すと、送れなかったときに送っていない判断が残る）
@@ -1377,9 +1910,20 @@ cmd_notify_closed() {
 # 今いるワークツリーを worktree に持つ自分の記録に印を付ける（done / waiting は status、stopped / resumed は stop）。
 # 記録の number（<owner>/<repo>#<N> で渡したときは repo も）が引数と一致するときだけ書き、書けたら Orca の印へ写す
 cmd_mark() {
-  [ "$#" -eq 2 ] || usage
-  local kind="$1" n="$2" filter
+  local kind="${1-}" n="${2-}" filter url=""
+  if [ "$kind" = split-wait ]; then
+    [ "$#" -eq 3 ] || usage
+    url="$3"
+    [[ "$url" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$ ]] \
+      || { echo "split-wait needs a pull request URL (https://github.com/<owner>/<repo>/pull/<N>): $url" >&2; usage; }
+  else
+    [ "$#" -eq 2 ] || usage
+  fi
   case "$kind" in
+    # 区切りの PR のマージ待ち（#2011）。今のターンの組と PR の URL を残す。送り手は問わない
+    split-wait) filter='if (.turn_input | type) == "object" and (.turn_input.session_id | type) == "string"
+      and (.turn_input.generation | type) == "number"
+      then .split_wait = {url: $url, turn: (.turn_input | {generation, session_id})} else empty end' ;;
     done) filter='.status = "done"' ;;
     waiting) filter='.status = "waiting"' ;;
     stopped) filter='.stop = "stopped"' ;;
@@ -1412,13 +1956,13 @@ cmd_mark() {
     echo "skipped $n not-linked"
     return 0
   fi
-  es_modify "$f" "$filter" >/dev/null; rc=$?
+  es_modify "$f" "$filter" --arg url "$url" >/dev/null; rc=$?
   case "$rc" in
     0) ;;
-    4) echo "skipped $n not-stopped"; return 0 ;;
+    4) if [ "$kind" = split-wait ]; then echo "skipped $n no-turn"; else echo "skipped $n not-stopped"; fi; return 0 ;;
     *) echo "failed $n"; exit 1 ;;
   esac
-  mirror_state "$f" current "$kind"
+  [ "$kind" = split-wait ] || mirror_state "$f" current "$kind"
   echo "marked $n $kind"
   return 0
 }
@@ -1545,6 +2089,21 @@ PY
   [ $((now - last)) -ge "$idle" ] && echo 1 || echo 0
 }
 
+codex_decide_relaunch() {
+  local tokens last now
+  tokens="$(jq -r '.request_input_tokens // empty' <<< "$1")"
+  if is_num "$tokens" && [ "$tokens" -ge "${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" ]; then
+    echo 1; return 0
+  fi
+  last="$(jq -r '.request_epoch // empty' <<< "$1")"
+  now="$(date +%s)"
+  if is_num "$last" && [ $((now - last)) -ge "${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" ]; then
+    echo 1
+  else
+    echo 0
+  fi
+}
+
 # トランスクリプトの置き場（<ディレクトリ>）の全部の .jsonl と、そのセッションのサブエージェントの
 # トランスクリプト（<ディレクトリ>/<セッション>/subagents/*.jsonl）を通して、timestamp を持つ行（種類を問わない）の
 # 最大値を「<epoch 秒> <元の文字列>」で出す。置き場の直下に .jsonl が無い・読めない・timestamp が 1 つも無い・
@@ -1586,12 +2145,17 @@ PY
 # 戻り値 0 = 推定して書いた / 1 = 推定しない / 3 = 書けなかった（失敗したポーリングに数える）。
 # gh と es_modify の stderr は呼び出し側（cmd_wait）の $errf に足す
 infer_done() {
-  local n="$1" f="$2" w facts last ts st state reason age
+  local n="$1" f="$2" w facts last ts st state reason age log
   [ "$(es_get "$f" status)" = running ] || return 1
   [ "$(es_get "$f" stop)" = stopped ] && return 1
   w="$(es_get "$f" worktree)"
   [ -n "$w" ] || return 1
-  facts="$(last_activity "$(transcript_dir "$w")")" || return 1
+  if [ "$(es_child_cli "$f")" = codex ]; then
+    log="$(record_log_json "$f")" || return 1
+    facts="$(jq -er 'select(.turn_ended) | "\(.last_activity_epoch) \(.last_activity_at)"' <<< "$log")" || return 1
+  else
+    facts="$(last_activity "$(transcript_dir "$w")")" || return 1
+  fi
   last="${facts%% *}"; ts="${facts#* }"
   is_num "$last" || return 1
   [ $(( $(date +%s) - last )) -ge "${EPIC_DISPATCH_DONE_IDLE_SEC-1800}" ] || return 1
@@ -1619,7 +2183,7 @@ EOF_ST
 }
 
 # wait --resolve: 止まった子 1 件を判断のコマンドに渡し、結果どおりに送るか子 issue に残す
-# （<epic> <child>）。need_parent と agent_setup を済ませてから呼ぶ。
+# （<epic> <child>）。need_parent と agent_timeouts を済ませてから呼ぶ。
 # 戻り値 0 = 通して返事を送り、エピックに 1 行残した（出力から外す）/ 2 = 通して送ったが
 # エピックに残せなかった（unrecorded）/ 1 = 主に上げる・親が動く・判断できなかった（stopped に残す。親が動くは
 # 子 issue に `親の判断: 親の操作が要る` と送るはずだった返事を残し、子には送らない）。
@@ -1627,7 +2191,7 @@ EOF_ST
 resolve_stopped() {
   local epic="$1" n="$2"
   local judge="${EPIC_DISPATCH_JUDGE:-$(dirname "$0")/stop-judge.sh}"
-  local out rc l1 l2 l3 l4 reason="" reply="" url="" why="" res line body rl wpath
+  local out rc l1 l2 l3 l4 reason="" reply="" url="" why="" res line body
   local head1="親の判断: 判断できなかった"
   local rec="" su="" stopjson turn check_rc
   stopjson="$STOP_DIR/$(var_key "$n")"
@@ -1690,14 +2254,9 @@ resolve_stopped() {
   elif [ -z "$reply" ]; then
     why="判断は通すだが、返事の行が空"
   else
-    rl=0
-    # 子のワークツリーのパスは記録の worktree から読む（読めなければそのまま送る）
-    wpath=""
-    [ -z "$rec" ] || wpath="$(es_get "$rec" worktree)"
     wait_received "$rec" "$turn" >/dev/null; check_rc=$?
     case "$check_rc" in 0) ;; 3) return 1 ;; *) return 0 ;; esac
-    [ -z "$wpath" ] || rl="$(decide_relaunch "$wpath" "$su")"
-    res="$(deliver_reply "$rl" parent "$epic" "$n" "$reply" "$turn")"
+    res="$(deliver_reply auto parent "$epic" "$n" "$reply" "$turn")"
     case "$res" in
       # 送る直前に子が再開済みだった（主が子のタブで答えた）。送らず、エピックにも残さない
       "skipped $n not-stopped") return 0 ;;
@@ -1729,16 +2288,20 @@ resolve_stopped() {
 # matched by that uuid; a stop without one is matched by the stop comment's URL.
 # Missing/ambiguous measurements fail closed without changing wait's exit reason.
 keepalive_candidate() {
-  local rec="$1" childcomments="$2" epiccomments="$3" now="$4" text="$5" wt ttl main
+  local rec="$1" childcomments="$2" epiccomments="$3" now="$4" text="$5" wt ttl main="" reader=""
   wt="$(es_get "$rec" worktree)"
   [ -d "$wt" ] || { echo no-worktree; return 1; }
   # 本体の会話のログ 1 本だけで判定する（記録の session は端末のハンドルなのでログの選択に使わない）
-  main="$(main_transcript "$(transcript_dir "$wt")" "$(es_get "$rec" stop_uuid)")" || { echo no-transcript; return 1; }
-  ttl="$(cache_ttl_of "$wt" "$main")" || { echo cache-unknown; return 1; }
-  [ "${ttl%% *}" = 1h ] || { echo cache-unknown; return 1; }
-  [ "${ttl#* }" -le "$now" ] 2>/dev/null || { echo cache-future; return 1; }
+  if [ "$(es_child_cli "$rec")" = codex ]; then
+    reader="$LAUNCHER_DIR/codex-session-read.py"
+  else
+    main="$(main_transcript "$(transcript_dir "$wt")" "$(es_get "$rec" stop_uuid)")" || { echo no-transcript; return 1; }
+    ttl="$(cache_ttl_of "$wt" "$main")" || { echo cache-unknown; return 1; }
+    [ "${ttl%% *}" = 1h ] || { echo cache-unknown; return 1; }
+    [ "${ttl#* }" -le "$now" ] 2>/dev/null || { echo cache-future; return 1; }
+  fi
   REC="$rec" CHILD_COMMENTS="$childcomments" EPIC_COMMENTS="$epiccomments" \
-    MAIN_LOG="$main" NOW="$now" KEEPALIVE_TEXT="$text" \
+    MAIN_LOG="$main" NOW="$now" KEEPALIVE_TEXT="$text" CODEX_READER="$reader" \
     OWNER_WAIT="$(num_or_default "${EPIC_DISPATCH_OWNER_WAIT_SEC-}" 43200)" \
     FORCE="${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" IDLE="${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" \
     python3 - <<'PY' 2>/dev/null
@@ -1776,7 +2339,8 @@ def pages(raw):
 try:
     now = int(os.environ["NOW"])
     force, idle = os.environ["FORCE"], os.environ["IDLE"]
-    if not force.isdecimal() or not idle.isdecimal(): reject("out-of-window")
+    codex_reader = os.environ["CODEX_READER"]
+    if not force.isdecimal() or (not codex_reader and not idle.isdecimal()): reject("out-of-window")
     rec = json.load(open(os.environ["REC"]))
     if rec.get("stop") != "stopped-seen" or rec.get("status") == "done": reject("not-stopped")
     if rec.get("launch_failed"): reject("launch-failed")
@@ -1785,6 +2349,7 @@ try:
     stops = [c for c in child if trusted(c) and c.get("body", "").splitlines()[:1] == ["子の停止: 主の返事待ち"]]
     stop = stops[-1] if stops else None
     uuid = rec.get("stop_uuid") or ""
+    if codex_reader and not uuid: reject()
     if not uuid and stop is None: reject("expired")
     url = stop.get("html_url") if stop else None
     if not uuid and not url: reject("expired")
@@ -1799,6 +2364,10 @@ try:
         if uuid:
             if any(re.search(" 発言 " + re.escape(uuid) + r"( |$)", line) for line in lines): reject("answered")
         elif url in body and (lines or (c in child and body.startswith("親の判断: 通した"))): reject("answered")
+    if codex_reader:
+        os.execv(sys.executable, [sys.executable, "-B", codex_reader, "--keepalive",
+                os.environ["REC"], "stopped", str(now), os.environ["OWNER_WAIT"], force,
+                os.environ["KEEPALIVE_TEXT"], str(math.ceil(stopped_at + int(os.environ["OWNER_WAIT"])))])
     # The main conversation's log was chosen by the caller (main_transcript); only that file is read.
     files = [os.environ["MAIN_LOG"]]
     last_request = None
@@ -1870,9 +2439,11 @@ PY
 # Only a normal continuing poll calls this. Recheck local state and substantive
 # input after remote reads, then use the launcher's own screen reobservation.
 keepalive_child() {
-  local n="$1" f wt name childcomments epiccomments epic repo enum text now out why turn
+  local n="$1" f wt name childcomments epiccomments epic repo enum text now out why turn child_cli uuid
   child_record "$PARENT_TOP" "$n" || return 0
   f="$ES_HIT"
+  child_cli="$(es_child_cli "$f")" || return 0
+  sync_child "$f" || { keepalive_note "$f" "skipped no-transcript"; return 0; }
   # 受領済みの返事待ちでなければ、作業待ちの別経路だけを見る（#1777。停止済み子の条件は流用しない）
   turn="$(wait_received "$f")" || { keepalive_background "$n" "$f"; return 0; }
   # 声かけは主の返事待ちだけ。依存待ちの停止には送らない。
@@ -1888,18 +2459,26 @@ keepalive_child() {
   epic="$(es_get "$f" epic)"; repo="${epic%#*}"; enum="${epic##*#}"
   epiccomments="$(gh api "repos/$repo/issues/$enum/comments" --paginate)" || { keepalive_note "$f" "skipped gh-failed"; return 0; }
   text="$(keepalive_text)" || return 0
+  uuid="$(es_get "$f" stop_uuid)"
   now="$(date +%s)"
   why="$(keepalive_candidate "$f" "$childcomments" "$epiccomments" "$now" "$text")" \
     || { keepalive_note "$f" "skipped ${why:-no-transcript}"; return 0; }
   child_record "$PARENT_TOP" "$n" || return 0
   [ "$ES_HIT" = "$f" ] || return 0
+  sync_child "$f" || { keepalive_note "$f" "skipped no-transcript"; return 0; }
   [ "$(es_get "$f" worktree)" = "$wt" ] || return 0
   [ "$(es_get "$f" launcher)" = "$name" ] || return 0
   why="$(keepalive_candidate "$f" "$childcomments" "$epiccomments" "$(date +%s)" "$text")" \
     || { keepalive_note "$f" "skipped ${why:-no-transcript}"; return 0; }
   wait_received "$f" "$turn" >/dev/null || { keepalive_note "$f" "skipped not-stopped"; return 0; }
   ! received_dependency_stop "$f" || { keepalive_note "$f" "skipped not-stopped"; return 0; }
-  out="$(launcher_run "$name" keepalive "$wt" "$text")"
+  if [ "$child_cli" = codex ]; then
+    [ "$uuid" = "$(es_get "$f" stop_uuid)" ] || { keepalive_note "$f" "skipped no-transcript"; return 0; }
+    local eligible="${why#ok }"
+    out="$(codex_keepalive_send "$f" "$name" "$wt" "$text" "${eligible% *}" "${eligible##* }")"
+  else
+    out="$(launcher_run "$name" keepalive "$wt" "$text")"
+  fi
   case "$out" in
     sent) keepalive_note "$f" "sent" ;;
     skipped\ *) keepalive_note "$f" "$out" ;;
@@ -1909,6 +2488,16 @@ keepalive_child() {
   return 0
 }
 
+codex_keepalive_send() {
+  local codex_home codex_thread codex_handle codex_turn="$5" codex_keepalive_deadline="${6-}"
+  codex_home="$(es_get "$1" codex_home)"
+  codex_thread="$(es_get "$1" codex_thread_id)"
+  codex_handle="$(es_get "$1" session)"
+  [ -n "$codex_home" ] && [ -n "$codex_thread" ] && [ -n "$codex_handle" ] \
+    || { echo 'skipped no-transcript'; return 0; }
+  launcher_run "$2" keepalive "$3" "$4"
+}
+
 # 作業待ちの子（#1777）への声かけ（<子> <記録>）。Stop が保存した background_wait・parent/startup の作業報告・
 # Orca の登録セッションを記録で確かめ、turn_input.transcript_path の現行 CLI 1 本（keepalive_background_log）で、
 # 最後の通常発言が同じ作業待ちの行と状態行であること・TTL 1h・最後の成功リクエストから 3000 以上 3600 秒未満・
@@ -1916,7 +2505,7 @@ keepalive_child() {
 # 150k の除外は使わない。部品を呼ぶ直前に記録と会話を読み直し、どちらかが変わっていれば記録を書かずに見送る
 # （同じポーリングで取り直して送らない）。Orca の画面の背景待機の許可はこの一呼び出しだけに渡す
 keepalive_background() {
-  local n="$1" f="$2" key key2 wt text now why why2 out
+  local n="$1" f="$2" key key2 wt text now why why2 out eligible
   key="$(es_read "$f" 2>/dev/null | jq -ce "$WAIT_TURN_DEFS"'select(bg_turn) | bg_key' 2>/dev/null)" \
     || { keepalive_note "$f" "skipped not-stopped"; return 0; }
   [ -z "$(es_get "$f" launch_failed)" ] || { keepalive_note "$f" "skipped launch-failed"; return 0; }
@@ -1926,14 +2515,21 @@ keepalive_background() {
   text="$(keepalive_text background)" || return 0
   now="$(date +%s)"
   why="$(keepalive_background_log "$f" "$now" "$text")" || { keepalive_note "$f" "skipped ${why:-no-transcript}"; return 0; }
-  now="$(date +%s)"
+  if [ "$child_cli" != codex ]; then now="$(date +%s)"; fi
   child_record "$PARENT_TOP" "$n" || return 0
   [ "$ES_HIT" = "$f" ] || return 0
+  sync_child "$f" || { keepalive_note "$f" "skipped no-transcript"; return 0; }
   key2="$(es_read "$f" 2>/dev/null | jq -ce "$WAIT_TURN_DEFS"'select(bg_turn) | bg_key' 2>/dev/null)" || return 0
   [ "$key2" = "$key" ] || return 0
+  if [ "$child_cli" = codex ]; then now="$(date +%s)"; fi
   why2="$(keepalive_background_log "$f" "$now" "$text")" || return 0
   [ "$why2" = "$why" ] || return 0
-  out="$(KEEPALIVE_BG_ALLOW=1 launcher_run orca keepalive "$wt" "$text")"
+  if [ "$child_cli" = codex ]; then
+    eligible="${why2#ok }"
+    out="$(codex_keepalive_send "$f" orca "$wt" "$text" "${eligible% *}" "${eligible##* }")"
+  else
+    out="$(KEEPALIVE_BG_ALLOW=1 launcher_run orca keepalive "$wt" "$text")"
+  fi
   case "$out" in
     sent) keepalive_note "$f" "sent" ;;
     skipped\ *) keepalive_note "$f" "$out" ;;
@@ -1948,6 +2544,11 @@ keepalive_background() {
 # 送れるなら stdout に `ok <行数> <バイト数>` を出して 0、送れなければ skipped の理由の語を出して 1
 keepalive_background_log() {
   command -v python3 >/dev/null 2>&1 || { echo no-transcript; return 1; }
+  if [ "$(es_child_cli "$1")" = codex ]; then
+    python3 -B "$LAUNCHER_DIR/codex-session-read.py" --keepalive "$1" background "$2" \
+      "$(num_or_default "${EPIC_DISPATCH_OWNER_WAIT_SEC-}" 43200)" 0 "$3" 2>/dev/null
+    return $?
+  fi
   REC="$1" NOW="$2" KEEPALIVE_TEXT="$3" \
     OWNER_WAIT="$(num_or_default "${EPIC_DISPATCH_OWNER_WAIT_SEC-}" 43200)" python3 - <<'PY' 2>/dev/null
 import datetime, json, math, os, re
@@ -2065,12 +2666,37 @@ keepalive_note() {
 }
 
 # 記録（<f>）の子の会話ログを child-log-read.py で読む。読めなければ何も出さずに 1
+sync_child() {
+  [ "$(es_child_cli "$1")" = codex ] || return 0
+  "$LAUNCHER_DIR/epic-child-state.sh" --sync-codex "$1"
+}
+
 record_log_json() {
-  local w
-  w="$(es_get "$1" worktree)"
+  local f="$1" w
+  shift
+  w="$(es_get "$f" worktree)"
   [ -n "$w" ] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
+  if [ "$(es_child_cli "$f")" = codex ]; then
+    python3 "$LAUNCHER_DIR/child-log-read.py" --codex "$(es_get "$f" codex_home)" "$w" \
+      "$(es_get "$f" codex_thread_id)" "$@" 2>/dev/null
+    return $?
+  fi
   child_log_json "$(transcript_dir "$w")"
+}
+
+# Bind a stop to the final event of its saved Codex turn.
+record_stop_log() {
+  local turn sid
+  if [ "$(es_child_cli "$1")" != codex ]; then
+    record_log_json "$1"
+    return $?
+  fi
+  turn="$(jq -er '.turn_input.codex_turn_id | select(type == "string" and length > 0)' <<< "$2")" || return 1
+  sid="$(jq -r .turn_input.session_id <<< "$2")"
+  record_log_json "$1" "$turn" | jq -ce --arg sid "$sid" --arg turn "$turn" '
+    select(.session == $sid and .turn_id == $turn and .turn_ended
+      and .uuid != "" and .uuid == .current_final_id)'
 }
 
 # 受けた止まり（stopped-seen で stop_uuid がある）を再開に書き換え、Orca の印へ写す（<記録>）。stop_uuid・stop_at は変えない。
@@ -2126,6 +2752,8 @@ WAIT_TURN_DEFS='
   def owner_question: stop_base and .turn_state.value == "主の返事待ち";
   def dependency_stop: stop_base and .turn_state.value == "作業報告" and .turn_state.dependency_wait == true;
   def target: owner_question or dependency_stop;
+  # 区切りの PR のマージを wait が見て受領した組（#2011）。送り手が主のターンでも親が続きを送れる
+  def split_merged: valid_input and (.split_merged // null) == turn_key;
   # #1777 作業待ち（Orca の外部起こし）。停止済み子の target とは別。Stop が保存した background_wait を厳密に読む。
   def bg_marker:
     (.turn_state.background_wait | type == "object" and (keys == ["id","started_at"])
@@ -2145,7 +2773,7 @@ wait_received() {
   local current
   current="$(es_read "$1")" || return 3
   printf '%s\n' "$current" | jq -ce "$WAIT_TURN_DEFS"'
-    select(target and .stop == "stopped-seen" and turn_key == .stop_turn)
+    select((target or split_merged) and .stop == "stopped-seen" and turn_key == .stop_turn)
     | turn_key | select($expected == null or . == $expected)' \
     --argjson expected "${2:-null}" 2>/dev/null
 }
@@ -2161,6 +2789,7 @@ resume_moved() {
   local n="$1" f rc=0
   child_record "$PARENT_TOP" "$n" 2>/dev/null || return 0
   f="$ES_HIT"
+  sync_child "$f" 2>>"$errf" || return 3
   # 旧版の受領済み記録は再受領しない。owner 入力か受領より後の入力なら再開、現在の停止なら受領キーを補う。
   if es_read "$f" | jq -e "$WAIT_TURN_DEFS"'
     .stop == "stopped-seen" and .stop_turn == null and valid_input' >/dev/null 2>&1; then
@@ -2198,7 +2827,7 @@ detect_stopped() {
     select(target and .stop == "stopped-seen" and turn_key == .stop_turn and (.stop_uuid // "") == "")
     | {turn_input,turn_state}')" || snapshot=""
   if [ -n "$snapshot" ]; then
-    json="$(record_log_json "$f")" || json=""
+    json="$(record_stop_log "$f" "$snapshot")" || json=""
     uuid="$(printf '%s' "$json" | jq -r --arg sid "$(printf '%s' "$snapshot" | jq -r .turn_input.session_id)" '
       select(.session == $sid) | .uuid // empty')"
     if [ -n "$uuid" ]; then
@@ -2214,7 +2843,13 @@ detect_stopped() {
   snapshot="$(es_read "$f" | jq -ce "$WAIT_TURN_DEFS"'
     select(target and turn_key != .stop_turn) | {turn_input,turn_state}')" || return 1
   [ "$(es_get "$f" stop)" != stopped ] || marked=true
-  json="$(record_log_json "$f")" || json=""
+  if ! json="$(record_stop_log "$f" "$snapshot")"; then
+    if [ "$(es_child_cli "$f")" = codex ]; then
+      sync_child "$f" 2>>"$errf" || return 3
+      return 1
+    fi
+    json=""
+  fi
   [ -z "$json" ] || uuid="$(printf '%s' "$json" | jq -r .uuid)"
   es_modify "$f" "$WAIT_TURN_DEFS"'
     if target and turn_key != .stop_turn
@@ -2231,7 +2866,7 @@ detect_stopped() {
   return 0
 }
 
-# 主が子のタブで打った入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC 以上続いたかを見て、
+# 主が子のタブに打ち込んだ入力から始まった主の返事待ちが EPIC_DISPATCH_OWNER_AWAY_SEC 以上続いたかを見て、
 # 一度だけ owner_away_told に今回のターンを書く（<子の引数> <記録>）。0 = 今回知らせる、1 = 知らせない、3 = 記録を書けなかった。
 # 子に何も送らず、stop・stop_uuid も変えない。書く直前に入力が更新されていたら書かない。
 # 記録の条件を満たした子だけ会話ログを読み、最新の本体のログの session が空でなく turn_state.session_id と違い、
@@ -2239,7 +2874,7 @@ detect_stopped() {
 # 知らせず owner_away_told も書かない（1。書くと古いセッションに戻ったときに知らせが出なくなる）。
 # ログを読めない・値が空なら今までどおり知らせる
 detect_owner_away() {
-  local f="$2" snapshot rc=0 nowsec sec="${EPIC_DISPATCH_OWNER_AWAY_SEC-3600}" json
+  local f="$2" snapshot rc=0 nowsec sec="${EPIC_DISPATCH_OWNER_AWAY_SEC-1800}" json
   nowsec="$(date +%s)"
   snapshot="$(es_read "$f" | jq -ce --argjson now "$nowsec" --argjson sec "$sec" "$WAIT_TURN_DEFS"'
     select(owner_away($now; $sec)) | {turn_input,turn_state}')" || return 1
@@ -2341,7 +2976,7 @@ rj_changed() {
 # 長い待ちの以後のポーリングで、材料の変わった子（エピックが変われば全員）を 1 回ずつ判断にかける（<epic の番号> <子>...）。
 # 判断のあとの基準と処理済みの版は判断の直前に読んだ値にする。通して記録できなかった子を「 11 12」の形で出す
 rejudge_changed() {
-  local epic="$1" n snap esnap="" judge="" rec json out="" pend=""
+  local epic="$1" n snap esnap="" judge="" rec stop_snapshot json out="" pend=""
   shift
   [ -n "$RJ_DIR" ] || return 0
   # 判断の直前に読んだ子の値は「<子> <updated_at> <版>」の行で pend に溜め、判断のあとに控える
@@ -2360,7 +2995,9 @@ rejudge_changed() {
       wait_received "$rec" >/dev/null || continue
       # 判断し直すのは主の返事待ちだけ。依存待ちの停止は判断に渡さない。
       ! received_dependency_stop "$rec" || continue
-      json="$(record_log_json "$rec")" && [ -n "$json" ] && write_stop_json "$n" "$json" false
+      stop_snapshot="$(es_read "$rec" | jq -ce "$WAIT_TURN_DEFS"'
+        select(owner_question and .stop == "stopped-seen" and turn_key == .stop_turn)')" || continue
+      json="$(record_stop_log "$rec" "$stop_snapshot")" && [ -n "$json" ] && write_stop_json "$n" "$json" false
     fi
     resolve_stopped "$epic" "$n" >/dev/null
     [ "$?" -ne 2 ] || out="$out $n"
@@ -2382,10 +3019,84 @@ all_told() {
   done
 }
 
+# 区切りの PR のマージ待ち（#2011。<子の引数> <記録>）。記録の split_wait の組が今の turn_input の組と同じで、
+# その URL の PR（記録の repo の PR で、head が記録の branch）がマージ済みなら、排他つきで記録を受領済みの止まり
+# （stop を stopped-seen、stop_turn を今の組）にし、split_merged に組を残して split_wait を消し、stderr に
+# `split-merged <N> <PR の URL>` を出す（親が続きの文に URL を入れるため）。
+# 0 = 今回起こす、1 = 起こさない、3 = 読めない・書けない。組が違えば gh を呼ばない
+detect_split_merged() {
+  local n="$1" f="$2" snap url prepo pnum pr rc=0
+  snap="$(es_read "$f" | jq -ce "$WAIT_TURN_DEFS"'
+    select(valid_input and .status != "done" and (.split_wait | type) == "object"
+      and (.split_wait.url | type) == "string" and .split_wait.turn == turn_key)
+    | {turn: turn_key, url: .split_wait.url, repo, branch}')" || return 1
+  url="$(jq -r .url <<< "$snap")"
+  [[ "$url" =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$ ]] || return 1
+  prepo="${BASH_REMATCH[1]}"; pnum="${BASH_REMATCH[2]}"
+  # 別のリポジトリの PR は読まない（子の記録の repo の PR だけ）
+  [ "$prepo" = "$(jq -r .repo <<< "$snap")" ] || return 1
+  pr="$(gh api "repos/$prepo/pulls/$pnum" 2>>"$errf")" || return 3
+  jq -e --arg r "$prepo" --arg b "$(jq -r .branch <<< "$snap")" \
+    '.merged == true and .base.repo.full_name == $r and .head.ref == $b' <<< "$pr" >/dev/null 2>&1 || return 1
+  es_modify "$f" "$WAIT_TURN_DEFS"'
+    if valid_input and .status != "done" and (.split_wait | type) == "object" and .split_wait.turn == turn_key
+      and turn_key == $snap.turn and .split_wait.url == $snap.url
+    then (if .stop == "stopped-seen" and .stop_turn == turn_key then . else .stop_uuid = "" | .stop_at = $now end)
+      | .stop = "stopped-seen" | .stop_turn = turn_key | .split_merged = turn_key | del(.split_wait)
+    else empty end' --argjson snap "$snap" >/dev/null 2>>"$errf" || rc=$?
+  case "$rc" in
+    0) echo "split-merged $n $url" >&2; return 0 ;;
+    4) return 1 ;;
+    *) return 3 ;;
+  esac
+}
+
+# wait の短い確認（#2010）。記録（epic-state の JSON）だけを読み、gh・会話ログ・LLM・orca を呼ばず、何も書かない。
+# 通常の確認が拾う候補（位置引数の子の新しい止まり・owner-away の条件・--watch-done の子の done の印）の子を空白区切りで出す。
+# 通常の確認のあと何も出ずに待ちに入る子（新しいセッションで再開した子など）も出るので、呼び側は待ちの初めの組と比べる
+NAP_KIDS=""; NAP_WATCH=""; NAP_STOP=0
+light_hits() {
+  local n out="" now sec="${EPIC_DISPATCH_OWNER_AWAY_SEC-1800}"
+  now="$(date +%s)"
+  for n in $NAP_KIDS; do
+    child_record "$PARENT_TOP" "$n" 2>/dev/null || continue
+    if es_read "$ES_HIT" 2>/dev/null | jq -e --argjson now "$now" --argjson sec "$sec" "$WAIT_TURN_DEFS"'
+        (target and turn_key != .stop_turn) or owner_away($now; $sec)' >/dev/null 2>&1; then
+      out="$out $n"
+    fi
+  done
+  for n in $NAP_WATCH; do
+    child_record "$PARENT_TOP" "$n" 2>/dev/null || continue
+    if es_read "$ES_HIT" 2>/dev/null | jq -e '.status == "done"' >/dev/null 2>&1; then out="$out $n"; fi
+  done
+  printf '%s' "$out"
+}
+
+# 通常の間隔を待つ（<秒>）。--watch-stopped のときは EPIC_DISPATCH_FAST_INTERVAL（既定 15 秒）に刻み、
+# 刻みの間に短い確認をして、待ちの初めに無かった子が当たったら残りを打ち切って通常の確認へ戻す。
+# 刻みは経過時間でなく回数で数える（sleep を差し替えるテストでも止まるように）
+nap() {
+  local total="$1" fast="${EPIC_DISPATCH_FAST_INTERVAL-15}" left step base hits n
+  if [ "$NAP_STOP" -ne 1 ] || [ "$fast" -le 0 ] || [ "$total" -le "$fast" ]; then sleep "$total"; return 0; fi
+  base="$(light_hits)"
+  left="$total"
+  while [ "$left" -gt 0 ]; do
+    step="$fast"; [ "$left" -ge "$step" ] || step="$left"
+    sleep "$step"
+    left=$((left - step))
+    [ "$left" -gt 0 ] || break
+    hits="$(light_hits)"
+    for n in $hits; do
+      case " $base " in *" $n "*) ;; *) return 0 ;; esac
+    done
+  done
+}
+
 cmd_wait() {
   # 上限は --timeout か空でない EPIC_DISPATCH_TIMEOUT があればその値。どちらも無ければ（timeout が空のまま）、
   # 待つ前に親の会話キャッシュの有効期限で決める（下の SECONDS=0 の前）
   local interval="${EPIC_DISPATCH_INTERVAL:-300}" timeout="${EPIC_DISPATCH_TIMEOUT:-}" autolimit=0
+  local parent_cli=claude parent_home parent_cwd parent_thread
   [ -n "$timeout" ] || autolimit=1
   # --watch-done の子（空白区切り。bash 3.2 の set -u で空の配列を展開できないので文字列で持つ）
   local watch="" watchstop=0 resolve=""
@@ -2393,6 +3104,9 @@ cmd_wait() {
     case "$1" in
       --interval) [ "$#" -ge 2 ] || usage; interval="$2"; shift 2 ;;
       --timeout) [ "$#" -ge 2 ] || usage; timeout="$2"; autolimit=0; shift 2 ;;
+      --codex)
+        [ "$#" -ge 4 ] && [ "$parent_cli" = claude ] || usage
+        parent_cli=codex; parent_home="$2"; parent_cwd="$3"; parent_thread="$4"; shift 4 ;;
       --watch-done)
         [ "$#" -ge 2 ] || usage
         es_valid_arg "$2" || { echo "--watch-done needs an issue number or <owner>/<repo>#<number>: $2" >&2; usage; }
@@ -2425,13 +3139,15 @@ cmd_wait() {
       || { echo "EPIC_DISPATCH_OWNER_WAIT_SEC must be a non-negative integer: $ownerwait" >&2; usage; }
   fi
   if [ "$watchstop" -eq 1 ]; then
-    is_num "${EPIC_DISPATCH_OWNER_AWAY_SEC-3600}" \
+    is_num "${EPIC_DISPATCH_FAST_INTERVAL-15}" \
+      || { echo "EPIC_DISPATCH_FAST_INTERVAL must be a non-negative integer: ${EPIC_DISPATCH_FAST_INTERVAL-}" >&2; usage; }
+    is_num "${EPIC_DISPATCH_OWNER_AWAY_SEC-1800}" \
       || { echo "EPIC_DISPATCH_OWNER_AWAY_SEC must be a non-negative integer: ${EPIC_DISPATCH_OWNER_AWAY_SEC-}" >&2; usage; }
   fi
   # --resolve は --watch-stopped（子 1 件以上）のときだけ働く。返事の送り方の設定は待つ前に確かめる
   [ "$watchstop" -eq 1 ] || resolve=""
   if [ -n "$resolve" ]; then
-    agent_setup "$resolve" || usage
+    agent_timeouts || usage
     is_num "${EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS-150000}" || { echo "EPIC_DISPATCH_RELAUNCH_FORCE_TOKENS must be a non-negative integer" >&2; usage; }
     is_num "${EPIC_DISPATCH_RELAUNCH_IDLE_SEC-3600}" || { echo "EPIC_DISPATCH_RELAUNCH_IDLE_SEC must be a non-negative integer" >&2; usage; }
   fi
@@ -2446,7 +3162,7 @@ cmd_wait() {
     PARENT_TOP="$(toplevel)" || PARENT_TOP=""
   fi
 
-  local fails=0 n state closed failed marked stopped wsfail unrecorded still rec f seen away
+  local fails=0 n state closed failed marked stopped wsfail unrecorded still rec f seen away split
   # 長い待ちに入った時刻（SECONDS）。空は入っていない
   local lwstart="" pollfail
   # 止まりの JSON の置き場（子の引数を var_key にした名前で 1 ファイル。ポーリングごとに空にする）
@@ -2456,7 +3172,19 @@ cmd_wait() {
   # 上限の既定: 親の会話キャッシュが 5 分で書かれていれば 21600（起きるたびに書き直すので、起きる回数を減らす）、
   # 1 時間か判定できなければ 3000（キャッシュの 1 時間とアイドル時のコンパクトの約 54 分より前に起き、掛け直して延ばす）。
   # 起動の時点で 1 回だけ決める（待つ間は親がリクエストを出さないので変わらない）。references/reply-after-idle.md
-  if [ "$autolimit" -eq 1 ]; then
+  if [ "$parent_cli" = codex ]; then
+    local request now remaining=0 ttl=codex-unknown
+    if [ "$parent_cwd" = "$(toplevel)" ] &&
+      request="$(python3 "$LAUNCHER_DIR/codex-session-read.py" --last-request \
+        "$parent_home" "$parent_cwd" "$parent_thread" 2>/dev/null)" &&
+      now="$(date +%s)" && is_num "$request" && is_num "$now" && [ "$request" -le "$now" ]; then
+      ttl=codex
+      remaining=$((request + 1500 - now))
+      [ "$remaining" -ge 0 ] || remaining=0
+    fi
+    if [ "$autolimit" -eq 1 ] || [ "$timeout" -gt "$remaining" ]; then timeout="$remaining"; fi
+    echo "wait limit $timeout (parent cache $ttl)" >&2
+  elif [ "$autolimit" -eq 1 ]; then
     local ttl
     ttl="$(cache_ttl_of "$(toplevel)")" || ttl=""
     case "${ttl%% *}" in
@@ -2467,9 +3195,10 @@ cmd_wait() {
     is_num "$timeout" || { echo "--timeout must be a non-negative integer: $timeout" >&2; usage; }
     echo "wait limit $timeout (parent cache $ttl)" >&2
   fi
+  NAP_KIDS="$*"; NAP_WATCH="$watch"; NAP_STOP="$watchstop"
   SECONDS=0
   while :; do
-    closed=""; failed=""; marked=""; stopped=""; unrecorded=""; away=""; wsfail=0; : > "$errf"
+    closed=""; failed=""; marked=""; stopped=""; unrecorded=""; away=""; split=""; wsfail=0; : > "$errf"
     for n in "$@"; do
       rec=""
       if [ -n "$PARENT_TOP" ] && child_record "$PARENT_TOP" "$n" 2>/dev/null; then rec="$ES_HIT"; fi
@@ -2524,12 +3253,18 @@ cmd_wait() {
           3) wsfail=1; continue ;;
           *) continue ;;
         esac
+        # 区切りの PR のマージ待ちが解けた子は split-merged だけを出す（stopped・owner-away には出さない。#2011）
+        detect_split_merged "$n" "$ES_HIT"
+        case $? in
+          0) split="$split $n"; continue ;;
+          3) wsfail=1 ;;
+        esac
         detect_stopped "$n" "$ES_HIT"
         case $? in
           0) stopped="$stopped $n" ;;
           3) wsfail=1 ;;
         esac
-        # 主が子のタブで打った返事待ちが長く続いたら、主に知らせる（子には何もしない）
+        # 主が子のタブに打ち込んだ返事待ちが長く続いたら、主に知らせる（子には何もしない）
         detect_owner_away "$n" "$ES_HIT"
         case $? in
           0) away="$away $n" ;;
@@ -2550,12 +3285,13 @@ cmd_wait() {
       done
       stopped="$still"
     fi
-    if [ -n "$closed" ] || [ -n "$marked" ] || [ -n "$stopped" ] || [ -n "$unrecorded" ] || [ -n "$away" ]; then
+    if [ -n "$closed" ] || [ -n "$marked" ] || [ -n "$stopped" ] || [ -n "$unrecorded" ] || [ -n "$away" ] || [ -n "$split" ]; then
       [ -n "$closed" ] && echo "closed${closed}"
       [ -n "$marked" ] && echo "done${marked}"
       [ -n "$stopped" ] && echo "stopped${stopped}"
       [ -n "$unrecorded" ] && echo "unrecorded${unrecorded}"
       [ -n "$away" ] && echo "owner-away${away}"
+      [ -n "$split" ] && echo "split-merged${split}"
       exit 0
     fi
     pollfail=0
@@ -2577,11 +3313,13 @@ cmd_wait() {
     # 長い待ち: 位置引数の子が全員主に伝え済みの止まりのあいだは、普通の上限で起こさず、入ってから
     # ownerwait 秒で expired を返す。入ったあとの失敗したポーリングでは入った時刻を保ち、どの判定もしない
     # （一時の失敗で普通の上限に戻って timeout で起こさないため。続く失敗は上の連続失敗の error で返る）
-    if [ -n "$lwstart" ] && [ "$pollfail" -eq 1 ]; then
-      sleep "$interval"
+    if [ -n "$lwstart" ] && [ "$pollfail" -eq 1 ] &&
+      { [ "$parent_cli" = claude ] || [ $((SECONDS + interval)) -lt "$timeout" ]; }; then
+      nap "$interval"
       continue
     fi
     if [ "$watchstop" -eq 1 ] && [ "$interval" -gt 0 ] && [ "$timeout" -gt 0 ] && [ "$pollfail" -eq 0 ] \
+      && { [ "$parent_cli" = claude ] || [ $((SECONDS + interval)) -lt "$timeout" ]; } \
       && all_told "$@"; then
       if [ -z "$lwstart" ]; then
         lwstart="$SECONDS"
@@ -2595,7 +3333,7 @@ cmd_wait() {
         exit 0
       fi
       for n in "$@"; do keepalive_child "$n"; done
-      sleep "$interval"
+      nap "$interval"
       continue
     fi
     lwstart=""
@@ -2610,7 +3348,7 @@ cmd_wait() {
     if [ "$watchstop" -eq 1 ] && [ "$interval" -gt 0 ] && [ "$timeout" -gt 0 ] && [ "$fails" -eq 0 ]; then
       for n in "$@"; do keepalive_child "$n"; done
     fi
-    sleep "$interval"
+    nap "$interval"
   done
 }
 
@@ -2622,6 +3360,7 @@ cmd_pending_owner() {
   local n su json
   for n in "$@"; do
     child_record "$PARENT_TOP" "$n" || continue
+    sync_child "$ES_HIT" || continue
     [ "$(es_get "$ES_HIT" stop)" = stopped-seen ] || continue
     [ "$(es_get "$ES_HIT" status)" != "done" ] || continue
     su="$(es_get "$ES_HIT" stop_uuid)"
@@ -2730,7 +3469,7 @@ STOP_TEXT_CUT='.text |= .[((length - $max) | if . < 0 then 0 else . end):]'
 #   崩せないように JSON で出し、親は text を読むときに jq で取り出す。uuid と stop_uuid は [0-9a-f-] だけを残す
 child_log_line() {
   local json
-  json="$(child_log_json "$1")" || return 1
+  json="$(record_log_json "$1")" || return 1
   printf '%s' "$json" | python3 -c '
 import datetime, json, sys
 
@@ -2752,11 +3491,12 @@ print("\t".join(col(owner["at"], owner["text"]) + col(log["text_at"], log["text"
 
 # child-log --last の 1 人分の JSON を 1 行出す。読めなければ 1（<子> <dir> <記録の stop_uuid>）
 child_log_last() {
-  local json max
-  json="$(child_log_json "$2")" || return 1
+  local json max cli
+  json="$(record_log_json "$2")" || return 1
+  cli="$(es_child_cli "$2")" || return 1
   max="$(stop_text_max)"
-  printf '%s' "$json" | jq -c --argjson max "$max" --arg child "$1" --arg stop_uuid "$3" "$STOP_TEXT_CUT"' |
-    def id: gsub("[^0-9a-f-]"; "");
+  printf '%s' "$json" | jq -c --argjson max "$max" --arg child "$1" --arg stop_uuid "$3" --arg cli "$cli" "$STOP_TEXT_CUT"' |
+    def id: if $cli == "codex" then select(test("^[A-Za-z0-9_-]*$")) else gsub("[^0-9a-f-]"; "") end;
     {child: $child, uuid: (.uuid | id), at, stop_uuid: ($stop_uuid | id), last_input_at, questions, text}' 2>/dev/null
 }
 
@@ -2766,7 +3506,7 @@ cmd_child_log() {
   [ "$#" -ge 1 ] || usage
   check_children "$@"
   need_parent
-  local n rc wt dir line
+  local n rc line
   for n in "$@"; do
     rc=0
     child_record "$PARENT_TOP" "$n" || rc=$?
@@ -2775,16 +3515,13 @@ cmd_child_log() {
       continue
     fi
     if [ "$rc" -ne 0 ]; then echo "unreadable $n"; continue; fi
-    wt="$(es_get "$ES_HIT" worktree)"
-    if [ -z "$wt" ] || ! command -v python3 >/dev/null 2>&1; then echo "unreadable $n"; continue; fi
-    dir="$(transcript_dir "$wt")"
     if [ "$last" -eq 1 ]; then
-      if line="$(child_log_last "$n" "$dir" "$(es_get "$ES_HIT" stop_uuid)")" && [ -n "$line" ]; then
+      if line="$(child_log_last "$n" "$ES_HIT" "$(es_get "$ES_HIT" stop_uuid)")" && [ -n "$line" ]; then
         printf '%s\n' "$line"
       else
         echo "unreadable $n"
       fi
-    elif line="$(child_log_line "$dir")" && [ -n "$line" ]; then
+    elif line="$(child_log_line "$ES_HIT")" && [ -n "$line" ]; then
       printf '%s\t%s\n' "$n" "$line"
     else
       echo "unreadable $n"
@@ -2810,6 +3547,7 @@ ghpr() {
 }
 
 cmd_reap() {
+  local child_cli
   [ "$#" -ge 1 ] || usage
   check_children "$@"
   need_parent
@@ -2830,6 +3568,7 @@ cmd_reap() {
       *) echo "gone $n"; continue ;;
     esac
     f="$ES_HIT"
+    child_cli="$(es_child_cli "$f")" || { echo "kept $n state-unreadable"; continue; }
     path="$(es_get "$f" worktree)"
     # 子のワークツリーがもう無ければ記録を消して gone
     if [ -z "$path" ] || [ ! -d "$path" ]; then
@@ -3072,6 +3811,7 @@ es_root_init || { case "$sub" in route|mark|max-parallel) ;; *) exit 1 ;; esac; 
 case "$sub" in
   route) cmd_route "$@" ;;
   launch) cmd_launch "$@" ;;
+  retry-start) cmd_retry_start "$@"; exit $? ;;
   reply) cmd_reply "$@" ;;
   notify-closed) cmd_notify_closed "$@" ;;
   wait) cmd_wait "$@" ;;
@@ -3084,5 +3824,6 @@ case "$sub" in
   adopt) cmd_adopt "$@" ;;
   clear) cmd_clear "$@" ;;
   max-parallel) cmd_max_parallel "$@" ;;
+  in-use) cmd_in_use "$@" ;;
   *) usage ;;
 esac

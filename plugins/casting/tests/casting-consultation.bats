@@ -206,27 +206,10 @@ setup() {
 
 # --- 回帰: レビューゲート Blocking 指摘（2026-08-20） ---
 
-@test "skill: the assessment section no longer restates the old self-drive step and routes to consultation" {
-  # 判定節（## 論点が来たときの判定 〜 次の ## 見出し）に旧手順④「方針文・判断基準に従って自走する」が
-  # 残っていないこと、相談手順への接続があることをブロック単位で検査する（Blocking 1）
-  local section
-  section="$(awk '/^## 論点が来たときの判定/{on=1; next} /^## /{on=0} on' "$SKILL")"
-  [ -n "$section" ]
-  ! printf '%s' "$section" | LC_ALL=C grep -qF -- "方針文・判断基準に従って自走する" || return 1
-  printf '%s' "$section" | LC_ALL=C grep -qF -- "「論点相談・仲裁」の手順に入る"
-}
-
 @test "arbiter: the precedent link is declared caller-appended, not part of the verdict output" {
   # 仲裁は作業コンテキストを持たず判例リンクを知り得ない（Blocking 3）
   LC_ALL=C grep -qF -- "判例リンク" "$ARBITER"
   LC_ALL=C grep -qF -- "記録時に呼び出し側が付与する" "$ARBITER"
-}
-
-@test "spec: consultation protocol spec ends without a trailing blank line" {
-  # EOF の余分な空行（Blocking 4）。tail -1 が空でない＝末尾は本文行
-  local spec_file="${REPO_ROOT}/openspec/specs/casting-consultation-protocol/spec.md"
-  [ -f "$spec_file" ]
-  [ -n "$(tail -1 "$spec_file")" ]
 }
 
 @test "plugin.json: description does not carry the retired two-party wording; the claim list lives in injection.md" {

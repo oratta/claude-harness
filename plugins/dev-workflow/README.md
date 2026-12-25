@@ -10,7 +10,7 @@
 
 - **本体はオーケストレータ専任**: Edit でコードを書かず、レビューを代行しない。作業者 W（dev-workflow:worker）・仕様レビュアー R1・ゲート実行者 G（dev-workflow:gate-runner） を `model` 明示で spawn し、return の要約と記録先のコメント・ラベルだけを見て次に誰を起こすかを決める（役割の指示書は `skills/develop/references/roles/`）
 - **入口 0（記録先の決定）**: issue があればそれ、無ければ issue を切らず、worktree 直後の空 commit → push → Draft PR を記録先にする（受け入れ条件は PR 本文。PR 本文に issue 参照を書かない）
-- **1 ループ**: W（仕様化判断の記録 → 分割判定 → `openspec new change`）→ R1（別コンテキストの仕様レビュー・2 周キャップ）→ W 再開（(3a) TDD 実装 → verify で return。本体が計測してから (3b) archive → PR → 仕様宣言）→ G（pr-review-gate 手順 1〜5・2 周キャップ）
+- **1 ループ**: W（仕様化判断の記録 → 分割判定 → 仕様シナリオの投稿）→ R1（別コンテキストの仕様レビュー・2 周キャップ）→ W 再開（(3a) TDD 実装 → verify で return。本体が計測してから (3b) 紙に決まりを足す → PR → 仕様宣言）→ G（pr-review-gate 手順 1〜5・2 周キャップ）
 - **モデル**: W（dev-workflow:worker）と G（dev-workflow:gate-runner）は既定 `sonnet`、R1 は既定 `opus`。G が要求するレビュアーは既定 `opus` で、編集の道具を持たない `dev-workflow:reviewer` で起こす。**W（実行役）の上限は `opus`** で、`skills/develop/references/pre-classification.md` の事前分類（聖域パス・マージ権限・層間契約・課金/法務）に当たってもそこ止まり。Fable を使うのは読んで判断する役（R1・G が要求するレビュアー）が事前分類に当たるときだけで、`subagent_type: dev-workflow:decider` で spawn する（`general-purpose` に `model: fable` は付けない。判定は `scripts/agent-model-guard.sh`）。共有枠モード（`SHARED_BUDGET_MODE`。全モデル共通の週次枠から導出）が `throttled` / `depleted` なら全役割 `sonnet` 起点。W の SendMessage 再開は毎回 `scripts/subagent-context.sh` で測る（G は段ごとに新しく起こすので測らない）。上限超を検知したあとの扱い（送ってよい／送ってはならない SendMessage・手渡しを行ってよい条件・前任が動作中のまま交代させる手順）は `skills/develop/references/decision-criteria.md`「コンテキスト上限（サブエージェントの手渡し）」、W と G が return の 1 行目に置く宣言は `skills/develop/references/return-declaration.md` が正本で、正本を読むまで手渡さない。残量モード（`FABLE_BUDGET_MODE`）は `skills/develop/references/decision-criteria.md`
 - **エピック**: 条件・作り方・回し方・完了条件を skills/develop/references/epic.md に規定。子 issue ごとに 1 ループを並列に回し（`orca` があり本体が Orca 管理のワークツリーにいれば Orca の子ワークツリー、そうでなく本体が tmux の中にいれば tmux のウィンドウで独立した Claude Code セッションとして起動する。どちらでもないときと unmanned は `isolation: "worktree"` のサブエージェント。起動部品は `scripts/epic-launch-<名前>.sh` の差し替えで、`scripts/epic-dispatch.sh` が呼ぶ）、子が全部マージされただけでは閉じない。別セッション方式では、子がループの終わりに「用が済んだ」の印を付けたワークツリーを、親セッションが安全確認（マージ済み PR の最終コミットと HEAD の一致・作業ツリーがきれい・`LLM/` が無い）のうえで片付ける。Orca を使う場合の前提は、`orca` CLI があり本体が Orca 管理のワークツリーにいること。子セッションの起動コマンドは `EPIC_DISPATCH_CLAUDE_CMD` で決め、未設定なら `epic-dispatch.sh` の既定（`bin/cld` の絶対パス。シェル関数には頼らず、非ログインのシェルでも起動できる。説明は下の「Claude アカウントの起動時選択」）になる。Orca 側の Claude の起動コマンドを変えたら `EPIC_DISPATCH_CLAUDE_CMD` も合わせて変える
 
@@ -23,6 +23,7 @@ PR を作成したら必ず通す品質ゲート。「PR を作った」「レ�
 - 実装と**別コンテキスト**（既定 Codex CLI、フォールバック Task サブエージェント）でレビューする
 - **リスク宣言の positive affirmation**: 「リスクなし」か「主のリスク許容が必要」のどちらかを必ず PR コメントに残す（書かないは選べない・fail-closed）
 - 動作確認の**証拠**（HEAD SHA 付き）を添付し、API で実在を実測してから `agent-review:passed` を付ける
+- **実装とドキュメント文字列の整合確認**: 変えた振る舞いを説明する JSDoc・usage・README・エラーメッセージを `git grep` で確かめ、HEAD SHA 付きの PR コメントに残す。食い違いが残れば合格にせず同じ PR で直す
 - 収束ルール: レビューは既定2周キャップ・再レビューは差分限定（方式の書き換え後は全体レビュー）・マージ後に直せるものは blocking にしない・マージを止めるのは全周共通で `blocking` かつ `confirmed` かつ違反文の引用（または例外 3 種）を G が照合できた指摘だけで、それ以外は止めない指摘の振り分け表に通す（段 A〜E。無条件では issue にしない）・2周目の終わりに止める指摘が残れば `needs-approval` で主に上げる（3周目を自動で開けない）。レビュアーには手順 2-1 の固定書式（深刻度・検証・根拠・受け入れ条件の要否・場所・何が起きるか・直し方）で指摘を書かせ、「何が起きるか」は「こういう条件だと、こうなる」の形にする
 - auto-merge workflow 配備済みリポでは passed 付与で機械マージ、未配備リポではマージは人間操作（ゲート手順は同一）
 
@@ -95,7 +96,7 @@ Codex を使わない期間は、`accounts.json` のトップレベル（`accoun
 "$CLAUDE_HARNESS_SCRIPTS/accounts.sh" codex on personal
 ```
 
-add は home の中身を変更せず、`CODEX_HOME=<引用済み home> codex` という手動ログイン用コマンドを表示するだけ。各 home の認証と dev-workflow / hook の導入・更新・信頼を利用者が個別に確認する。登録は導入保証ではなく、古い / 未導入 home も選ばれ得る暫定運用である。未確認 home は個別 off、または上記の `codex.enabled: false` で全体を止める。全体オフが個別オンより優先する。登録操作は未知キーを保ち、変更前を .bak に保存する。
+add は home の中身を変更せず、`CODEX_HOME=<引用済み home> codex` という手動ログイン用コマンドを表示するだけ。各 home の認証と dev-workflow / hook の導入・更新・信頼を利用者が個別に確認する。登録後も、起動候補にするには dev-workflow の版検査を通る必要がある。未確認 home は個別 off、または上記の `codex.enabled: false` で全体を止める。全体オフが個別オンより優先する。登録操作は未知キーを保ち、変更前を .bak に保存する。
 
 登録と導入確認を先に済ませてから、`.zshrc` に PATH と任意の既定引数を置く。
 
@@ -110,13 +111,23 @@ export CDX_DEFAULT_ARGS=""  # 任意の空白区切り引数。モデル等は C
 
 両コマンドはリセット権を含めない `surplus_pct`（週次リセットまでの予測消費を引いた余裕）で比較する。margin やアカウント間の絶対容量補正ではない。天井と通常ペースは既存 HEADROOM 設定を使い、同点は Claude 優先、provider 内は宣言順。既存 cld の選び方は変わらない。Codex は今回の更新失敗で旧キャッシュがあっても除外し、Claude は既存の実効値（有効な旧観測値も含む）を使う。5 時間枠 90% 以上も除外するが、未知の短期使用率や余裕 0 の適格行は選べる。
 
-起動前の stderr 一行に `selected=provider:id reason=max-surplus` と各アカウントの余裕（小数点以下2桁）または `off` / `missing` / `stale` / `refresh-failed` / `five-hour-limit` / `unattended` を示す。全件除外なら `no-candidate` と理由を出して exit 1、CLI は起動しない。設定エラーは exit 2。更新失敗時は、確認済み home で次のように直接起動できる。この直接起動には CDX_DEFAULT_ARGS は適用されないので、必要な引数は直接渡す。
+`cdx` と `sbscllm` は登録 home の CLI 導入一覧から実キャッシュを特定し、`CLAUDE_HARNESS_DEV_DIR` の比較用 checkout で取得した `origin/main` と [develop の手順書と同じ範囲](skills/develop/references/procedure-freshness.md) を照合する。内容が同じ版と、有効な既存の `mark-preview` の印がある明示 local 登録版を候補にする。古い版、未導入、比較用 checkout の未設定や取得失敗を含む判定不能の home は除外する。
+
+Claude の設定を読み込まない端末でも、`cdx`・`sbscllm` や Orca・tmux の Codex 子を起動する親シェルで、用意した比較用 Git checkout の絶対パスを export する。
+
+```bash
+export CLAUDE_HARNESS_DEV_DIR="<比較用 Git checkout の絶対パス>"
+```
+
+`procedure-comparison-unavailable` が出たら、起動元のシェルで export したパスが読み取り可能な Git checkout を指し、`origin` が設定され、その `main` を取得できることを確認する。
+
+起動前の stderr 一行に `selected=provider:id reason=max-surplus` と各アカウントの余裕（小数点以下2桁）または `off` / `missing` / `stale` / `refresh-failed` / `five-hour-limit` / `unattended` や、版の除外理由 `procedure-*` を示す。全件除外なら `no-candidate` と理由を出して exit 1、CLI は起動しない。設定エラーは exit 2。更新失敗時は、確認済み home で次のように直接起動できる。この直接起動には CDX_DEFAULT_ARGS は適用されないので、必要な引数は直接渡す。
 
 ```bash
 CODEX_HOME="<確認済みホームの絶対パス>" codex
 ```
 
-無人印 `DEV_WORKFLOW_UNATTENDED` が trim 後に空でも `0` でもなければ、sbscllm は Codex の取得・選択を止め、適格な Claude だけを使う。無人の Codex 制限を外すのは歯止め整備後。モデル既定と根拠は #1850、版検知と古い home の自動除外は #1860 / #1864 を待つ。実アカウント2つの出力は配布後に主が issue #1851 に残す作業であり、この PR のスタブ試験では達成済みにしない。
+無人印 `DEV_WORKFLOW_UNATTENDED` が trim 後に空でも `0` でもなければ、sbscllm は Codex の取得・選択を止め、適格な Claude だけを使う。無人の Codex 制限を外すのは歯止め整備後。指揮役（Codex 本体）の既定はモデル `gpt-6.2-sol`、推論の強さは既定のままとする。根拠は Orca で計測した消費で、本体 4 件とも 1 回の入力の最大が窓の 3 割未満・自動コンパクト 0 回・週の使用率の増分 0〜2 % だった（[changes/1917.md の「指揮役（Codex 本体）の消費の記録」](changes/1917.md)）。二つの実アカウントでの選択結果は未確認で、主の実アカウントを 2 つ登録したあとの実機で確かめる。
 
 ## references/（他プラグインと共有する契約）
 
@@ -160,7 +171,7 @@ plugin.json の `description` は /plugin メニューに出るため 1 文に�
 
 - この開発ハーネスでの標準開発ワークフローを集めるプラグイン。
 - develop: コード・スキル・コマンド・規範文書を変えるときは入口（issue 番号/URL/自然文・会話・cron・エピックの子）を問わず必ず通すワークフロー。
-- 本体はオーケストレータ専任（Edit でコードを書かず、レビューを代行しない）で、作業者 W（dev-workflow:worker）・仕様レビュアー R1・ゲート実行者 G（dev-workflow:gate-runner）・G が要求するレビュアー（dev-workflow:reviewer）を model 明示で spawn し 1 ループ（入口 0 で記録先＝issue または Draft PR を確定 → W が `仕様化判断: する|しない` を記録先に記録し change 分割と openspec new change → R1 が別コンテキストで仕様レビュー（2 周キャップ・結果を `仕様レビュー: APPROVE|REQUEST_CHANGES` で記録）→ W が (3a) TDD 実装・verify まで行って return し、本体が計測してから (3b) archive・PR・仕様宣言 → G が pr-review-gate 手順 1〜5）を回す。
+- 本体はオーケストレータ専任（Edit でコードを書かず、レビューを代行しない）で、作業者 W（dev-workflow:worker）・仕様レビュアー R1・ゲート実行者 G（dev-workflow:gate-runner）・G が要求するレビュアー（dev-workflow:reviewer）を model 明示で spawn し 1 ループ（入口 0 で記録先＝issue または Draft PR を確定 → W が `仕様化判断: する|しない` を記録先に記録し change 分割と仕様シナリオの投稿 → R1 が別コンテキストで仕様レビュー（2 周キャップ・結果を `仕様レビュー: APPROVE|REQUEST_CHANGES` で記録）→ W が (3a) TDD 実装・verify まで行って return し、本体が計測してから (3b) 紙に決まりを足す・PR・仕様宣言 → G が pr-review-gate 手順 1〜5）を回す。
 - issue が無ければ issue を切らず、空 commit → Draft PR を記録先にする（issue を切るのは追跡・キュー・議論が要るときだけ）。
 - エピックの条件・作り方・回し方・完了条件も規定。
 - 役割のモデルは pre-classification.md の事前分類（4 分類のいずれでも W は 1 周目から opus 止まりで、W の上限は opus。
@@ -183,7 +194,7 @@ plugin.json の `description` は /plugin メニューに出るため 1 文に�
 - auto-merge workflow のリポ展開テンプレートは templates/auto-merge/）。
 - レビュー failed からの修正は実装品質起因のときだけ昇格し、失敗の原因が判断側か実行側かで、決める役（dev-workflow:decider。`--failure first|judgment` を渡して `codex-develop.py request` が返した値で上げる）と実行役（`--failure executor` を渡して返った値で上げる。最上位の格には上げない）のどちらか一方だけを上げる（仕様曖昧・レビュアー誤検出はモデル昇格しない。
 - フォールバック記録の正本は pr-review-gate）。
-- 上流の壁打ち（/opsx:explore）は呼ばず、issue 化前の壁打ちとは切り分ける。
+- 上流の壁打ち（issue の体裁になる前の構想の整理）は呼ばず、先に issue（受け入れ条件付き）にしてから入る。
 - references/（プラグイン直下）: 複数プラグインで共有する契約 — self-verification.md（自己検証の共通原則）・pr-body-format.md（PR / issue 本文の型）・model-tiers.md（Workflow 実行のロール別ティア → opts.model エイリアス）・workflow-execution.md（1 ループに収まらない規模をネイティブ Workflow で回す型。
 - Review → Build → Verify・Build Contract・verifier のしきい値）。
 - 旧プラグイン 3 本は 2026-08 に解散し、契約はここへ移設（CHANGELOG.md に uninstall 手順）。

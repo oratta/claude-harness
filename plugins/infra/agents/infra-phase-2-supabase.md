@@ -245,7 +245,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY={PROD_ANON_KEY}
 SUPABASE_SERVICE_ROLE_KEY={PROD_SERVICE_ROLE_KEY}
 ```
 
-**`service_role` key の扱い**: `service_role` key は RLS を完全にバイパスする最強権限のため、`.env.production.local`（gitignore 済み）にのみ書き込む。`.env.local` には**絶対に書かない**（dev 側は service_role を使わない設計のため）。ログ・state・完了報告メッセージにも実値を出力しない。
+**`service_role` key の扱い**: `service_role` key は RLS を完全にバイパスする最強権限のため、`.env.production.local`（gitignore 済み）にのみ書き込む。`.env.local` には**書かない**（dev 側は service_role を使わない設計のため）。ログ・state・完了報告メッセージにも実値を出力しない。
 
 **なぜ別ファイルか**:
 - 以前は `.env.local` に prod 値をコメントアウトで保存していたが、コメント化値を `grep`/`sed` で抽出する設計が脆すぎた
@@ -335,7 +335,7 @@ AskUserQuestion: 既存の .env.production.local を検出しました。上書�
 - **`.env.local` の既存内容を壊さない**。同名キーの値のみ上書き、他キーは保持
 - **`.mcp.json` の他サーバー設定を壊さない**。supabase セクションのみ追加/上書き
 - **Free tier 制限エラーは即座にユーザー報告**。勝手に別アカウント作成しない
-- **確認メールクリックはユーザーにしか実行できない**。必ず AskUserQuestion で依頼
+- **確認メールクリックはユーザーにしか実行できない**。AskUserQuestion で依頼
 
 ## トラブルシューティング
 

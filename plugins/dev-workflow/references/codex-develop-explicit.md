@@ -6,6 +6,8 @@
 
 明示 profile と旧形式の併用、旧形式の片方欠落、profile-file だけの指定は依頼ファイルを作らず拒否する。明示指定は自動選択より優先し、構成の選択に usage snapshot を使わず、usage probe も走らせない（残量モードの導出には Claude の実効値を読む）。形式版 2 の profile は全 canonical role の `executor` / account / effort と任意の `tier_cap` を検証する。
 
+実行先オプション（`--profile` / `--profile-file` / `--account` / `--model` / `--account-home` / `--account-home-file` / `--executor`）は本体が依頼本文から分離し、`--executor` 以外はそのまま `request` へ渡す。`--executor codex` は後方互換の別名で、profile 形式か旧形式のどちらかを必須とする（どちらも無ければ依頼ファイルを作らず拒否する）。`request` に `--executor` の引数は無いので `request` には渡さない。`codex` 以外の値（`--executor foo`）と値の無い `--executor` は未知の executor として、`request` を呼ばず、値を示して拒否する（無視して自動選択に進まない）。
+
 Codex オフのあいだ、Codex の role を含む明示 profile と旧形式は `codex is off: set "codex"."enabled" to true or remove it in <登録簿のパス>` を出して拒否し、Claude へ差し替えない（Codex に投げる role が 1 つも無い profile は通る）。`codex` が無い・`enabled` が `false` 以外の登録簿では選択も evidence も変わらない。
 
 ## profile の種類と外部設定

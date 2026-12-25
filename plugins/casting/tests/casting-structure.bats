@@ -63,24 +63,11 @@ lint_template_paths() {
   SKILL="${PLUGIN_DIR}/skills/casting/SKILL.md"
   [ -f "$RULE" ]
   [ "$(wc -l < "$RULE" | tr -d ' ')" -le 30 ]
-  LC_ALL=C grep -qF -- "聖域" "$RULE"
   LC_ALL=C grep -qF -- "判例台帳" "$RULE"
   # rule はリポジトリ相対パスを書かず skill 名で指す（issue #260）。カタログ本文への
   # ポインタは skill 側が持つので、そちらで正本の所在を照合する。
   LC_ALL=C grep -qF -- "casting:casting" "$RULE"
   LC_ALL=C grep -qF -- "catalog/catalog.md" "$SKILL"
-}
-
-@test "rule (#1035): step 1 treats reverting own unique mistakes as recoverable, except git and the sanctuary" {
-  RULE="${REPO_ROOT}/rules/perspective-casting.md"
-  SKILL="${PLUGIN_DIR}/skills/casting/SKILL.md"
-  for f in "$RULE" "$SKILL"; do
-    step1="$(grep -E '^1\. \*\*聖域か\*\*' "$f")"
-    [ -n "$step1" ] || { echo "no step 1 in $f"; return 1; }
-    for token in "戻し先が差分から一意" "git の破壊的操作と聖域への変更を戻す操作は除く" "回復不能側に倒す"; do
-      echo "$step1" | grep -qF -- "$token" || { echo "$f step 1 lacks: $token"; return 1; }
-    done
-  done
 }
 
 @test "rule: listed in rules/README.md" {
@@ -629,16 +616,16 @@ SH
 # 「N項目」と書いている全文書を、出現ごとに実装のカテゴリ数と突き合わせる。
 # 全角数字（「５項目」）も半角に正規化してから比較するので、片側だけ全角で
 # 残した状態も落ちる。失敗時は実装側の数と文書側の表記の両方を出す。
-@test "docs: item-count wording in README, SKILL, script, the spec and (when present) the manifest descriptions matches the implementation" {
+@test "docs: item-count wording in README, SKILL, script and (when present) the manifest descriptions matches the implementation" {
   local n
   n="$(detection_category_count)"
   [ "$n" -ge 1 ]
 
-  run python3 - "$n" "${PLUGIN_DIR}" "${REPO_ROOT}/.claude-plugin/marketplace.json" "${REPO_ROOT}/openspec/specs/casting-project-files/spec.md" <<'PY'
+  run python3 - "$n" "${PLUGIN_DIR}" "${REPO_ROOT}/.claude-plugin/marketplace.json" <<'PY'
 import json, re, sys, unicodedata
 
 n = int(sys.argv[1])
-plugin_dir, marketplace_path, spec_path = sys.argv[2], sys.argv[3], sys.argv[4]
+plugin_dir, marketplace_path = sys.argv[2], sys.argv[3]
 
 targets = {}
 for rel in ("README.md", "skills/casting/SKILL.md",
@@ -647,7 +634,7 @@ for rel in ("README.md", "skills/casting/SKILL.md",
         targets[rel] = fh.read()
 
 # manifest の description は /plugin メニュー用に 1 文へ短縮したので「N項目」の記載は必須にしない。
-# ただし spec は両 manifest も突き合わせ対象に挙げているので、書かれていれば件数を実装と照合する
+# ただし書かれていれば件数を実装と照合する
 # （短縮後の説明文に誤った件数が再混入しても落ちる）。
 optional = {}
 with open(f"{plugin_dir}/.claude-plugin/plugin.json", encoding="utf-8") as fh:
@@ -659,11 +646,6 @@ if desc is None:
     print("marketplace.json に casting エントリが無い")
     raise SystemExit(1)
 optional["marketplace.json (casting description)"] = desc
-
-# 規範の正本。実装とプラグイン文書だけを揃えても spec が取り残されると、
-# 「何項目を検査しなければならないか」の MUST が実装と食い違ったまま残る。
-with open(spec_path, encoding="utf-8") as fh:
-    targets["openspec/specs/casting-project-files/spec.md"] = fh.read()
 
 pattern = re.compile(r"([0-9０-９]+)項目")
 failures = []

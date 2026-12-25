@@ -11,6 +11,9 @@ setup() {
   SCRIPT="${PLUGIN_DIR}/scripts/session-tripwires.sh"
   TEMPLATE="${PLUGIN_DIR}/templates/escalation-tripwires.md"
   TMPDIR_EMPTY="$(mktemp -d)"
+  # memory-tripwire.sh が開発者のメモリを読んで本物の gh を呼び、実ホームに控えを書かないように向け先を替える（#1661）
+  export DEV_WORKFLOW_MEMORY_DIR="${TMPDIR_EMPTY}/no-memory"
+  export DEV_WORKFLOW_MEMORY_PATCHES_CACHE="${TMPDIR_EMPTY}/patches-cache.tsv"
   # 導出は active スロットの実効値（レジストリ・セッション記録・snapshot）を読み、hook は probe も
   # 走らせるので、実環境の ~/.claude と実行中セッションのアカウントを読まないよう一時ディレクトリへ向ける
   export CLAUDE_ACCOUNTS_FILE="${TMPDIR_EMPTY}/accounts.json"
@@ -422,4 +425,12 @@ CHECK
     [ "$status" -eq 0 ]
     [ -z "$output" ]
   done
+}
+
+# 「あと少し」を乗り換えない理由にしない決まりが、注入される節に残る（#2105）
+@test "injection: the tripwire section forbids finishing instead of switching because it is almost done" {
+  run env CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" "$SCRIPT"
+  [ "$status" -eq 0 ]
+  python3 -c "import json,sys;print(json.loads(sys.argv[1])['hookSpecificOutput']['additionalContext'])" "$output" \
+    | grep -qF '「あと少しで終わるから」を乗り換えない理由にしない'
 }

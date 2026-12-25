@@ -39,7 +39,7 @@ step_headings() {
 }
 
 @test "index: description is unchanged" {
-  expected='description: PR を作成したら必ず通す品質ゲート。「PR を作った」「レビューして」「マージまで進めて」「auto-merge に載せたい」ときに必ず読み込む。保留中の PR の再開（「主の回答が来た」「リスクを許容する/しない」「動作確認の結果を伝える」「保留を進めて」「レビュー指摘を直したので再レビュー」）も必ずこのスキルで復帰手順を確認する。このゲートを通っていない PR は主の承認なしにマージしてはならない。'
+  expected='description: PR を作成したら通す品質ゲート。「PR を作った」「レビューして」「マージまで進めて」「auto-merge に載せたい」ときに読み込む。保留中の PR の再開（「主の回答が来た」「リスクを許容する/しない」「動作確認の結果を伝える」「保留を進めて」「レビュー指摘を直したので再レビュー」）もこのスキルで復帰手順を確認する。このゲートを通っていない PR は主の承認なしにマージしてはならない。'
   actual="$(awk '/^description:/{print; exit}' "$SKILL")"
   [ "$actual" = "$expected" ]
 }
@@ -118,7 +118,7 @@ step_headings() {
     [ "$(grep -c '^入口: ' "$f")" -eq 1 ] || { echo "entry count: $name"; return 1; }
     [ "$(grep -c '^出口: ' "$f")" -eq 1 ] || { echo "exit count: $name"; return 1; }
   done
-  [ "$count" -eq 22 ] || { echo "detail count: $count"; return 1; }
+  [ "$count" -eq 20 ] || { echo "detail count: $count"; return 1; }
 }
 
 # --- Requirement: develop 以外で本体がスキルを直接使うときは索引から段ごとに読む ---

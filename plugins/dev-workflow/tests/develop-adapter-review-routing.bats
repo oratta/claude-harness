@@ -37,10 +37,8 @@ step4() { develop_procedures; }
 startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 
 @test "review (#1649): temp-writing tests use the shared exception contract" {
-  for file in "$CODEX_DEVELOP" "$REVIEWER_BRIEF"; do
-    grep -qF 'references/codex-develop-exceptions.md' "$file"
-    grep -qF '必ず' "$file"
-  done
+  grep -qF '`references/codex-develop-exceptions.md` を Read' "$CODEX_DEVELOP"
+  grep -q 'references/codex-develop-exceptions\.md`.*適用' "$REVIEWER_BRIEF"
   contract="$PLUGIN_DIR/references/codex-develop-exceptions.md"
   for token in 'bats' '`mktemp`' 'bash' 'TMPDIR' 'BATS_TMPDIR' 'pytest' '--request-kind temp-write-review'; do
     grep -qF -- "$token" "$contract"
@@ -53,6 +51,41 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
     grep -qF "$token" "$contract"
   done
   grep -qF '親の一時領域' "$REVIEWER_BRIEF"
+}
+
+# #1891: 例外契約の検査は、対応する文・段落・節だけを取り出して読む。別の文に同じ語があっても通さない
+exceptions_line() { grep -F -- "$1" "$PLUGIN_DIR/references/codex-develop-exceptions.md"; }
+
+# 文は「。」区切りの何番目かで取り出して全文を比べる（語の有無だけでは否定・条件の反転が通る）
+nth_sentence() { awk -F'。' -v n="$1" '{print $n}' <<<"$2"; }
+same_sentence() {
+  [ "$(nth_sentence "$1" "$2")" = "$3" ] || { echo "sentence $1 differs: $(nth_sentence "$1" "$2")"; return 1; }
+}
+
+@test "review (#1891): the launch-allowed and launch-refused rules are checked on their own sentence" {
+  line="$(exceptions_line '残る 3 例外は V の')"
+  [ "$(wc -l <<<"$line")" -eq 1 ] && [ -n "$line" ] || { echo "three-exception sentence missing or duplicated"; return 1; }
+  # 起動不可の文
+  same_sentence 2 "$line" '開始時の指定を保持して request を通し、`status: blocked` / `launchable: false`（exit 2）なら起こさず、dispatch に phase・request_kind・role・理由（error）・selection と構成/hash を記録する'
+  # 起動許可の文
+  same_sentence 3 "$line" 'Claude 不使用の構成では、V はその構成の implement の entry の Codex で、判定役の 2 つは decider の entry の Codex（読み取り専用の判定役）で起こす（Claude を使う構成では Claude で起こす）'
+  same_sentence 4 "$line" '未実行を合格にしない'
+}
+
+@test "review (#1891): V's non-launch contract is checked in the V paragraph" {
+  para="$(exceptions_line 'V が起動不可（')"
+  [ "$(wc -l <<<"$para")" -eq 1 ] && [ -n "$para" ] || { echo "V non-launch paragraph missing or duplicated"; return 1; }
+  same_sentence 1 "$para" 'V が起動不可（claude が使えない Claude の構成、上限で止まった V の回し直し先が無いとき）なら本体は「実行不能」と request の error を (3b) の W に渡す'
+  same_sentence 2 "$para" '画面証拠を作らず既存の動作確認の保留へ進む'
+}
+
+@test "review (#1891): the judge non-launch section keeps both verdict forms and the depleted separation" {
+  s="$(section "$PLUGIN_DIR/references/codex-develop-exceptions.md" '判定役の非起動')"
+  [ -n "$s" ] || { echo "no 判定役の非起動 section"; return 1; }
+  grep -qF '`引き継ぎ判定: 判断できない` と `理由:` に error を' <<<"$s"
+  grep -qF '`論点なしの確認: 判断できない` と `根拠:` に error を' <<<"$s"
+  grep -qF 'fresh G（合格処理）に渡す' <<<"$s"
+  grep -qF 'request の拒否を共有枠 depleted の理由に置き換えない' <<<"$s"
 }
 
 @test "docs (#405): model example and explanation accept families and exact IDs" {
@@ -184,16 +217,17 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 # ===== develop SKILL.md（1.3） =====
 
 @test "develop (#392): reviewer model source differs between legacy and adapter routes" {
-  row="$(grep -F '| G が要求するレビュアー（読んで判断する役） |' "$DEVELOP")"
+  row="$(grep -F '| G が要求するレビュアー |' "$DEVELOP")"
   [ -n "$row" ] || { echo "reviewer model row missing"; return 1; }
-  grep -qF '従来経路では G の `needs-reviewer` の推奨モデルに従う' <<<"$row"
-  grep -qF 'adapter 経路では `request` が返した `model` を使い' <<<"$row"
+  grep -qF '従来経路では G の `needs-reviewer` の推奨モデルに従い' <<<"$row"
+  grep -qF 'adapter 経路では `request` が返した `model` を使う' <<<"$row"
   grep -qF '推奨モデルは参考値' <<<"$row"
 }
 
 @test "develop (#395): defect discovery names the adapter reviewer and legacy Codex" {
-  s="$(step4)"
-  grep -qF '欠陥探索は needs-reviewer で本体が起こすレビュアー（従来経路では Codex）が担う' <<<"$s"
+  # #2077: G の行の理由に縮めた。従来経路で G が Codex を呼ぶことは gate-runner.md の表が持つ
+  grep -F '| G（`dev-workflow:gate-runner`） |' "$DEVELOP" | grep -qF '欠陥探索はレビュアーが担う'
+  grep -F '| `レビュー経路: adapter` |' "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md" | grep -qF '`codex exec`'
 }
 
 @test "develop (#385): Role profile section always writes the adapter route line and never writes the legacy value" {
@@ -206,8 +240,9 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 @test "develop (#554): Role profile section writes the route line on every stage G and treats a missing line as legacy" {
   s="$(section "$DEVELOP" 'Role profile の選択')"
   grep -qF '段ごとに新しく起こす G と、手渡しで起こす後任 G のすべて' <<<"$s"
-  grep -qF '起動指示に行が無い G は従来経路' <<<"$s"
-  grep -qF 'どの段の起動指示でも行を省略しない' <<<"$s"
+  # #2077: 「行が無い G は従来経路として動くので、どの段でも省略しない」の 1 文に言い換えた
+  grep -qF '行が無い G は従来経路' <<<"$s"
+  grep -qF 'どの段でも省略しない' <<<"$s"
   ! grep -qF '起動済みの同一 G' <<<"$s" || return 1
 }
 
@@ -215,7 +250,8 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
   s="$(startup_step4)"
   [ -n "$s" ] || { echo "no (4) block"; return 1; }
   grep -qF '常に `レビュー経路: adapter`' <<<"$s"
-  grep -qF '`レビュー経路: 従来` は書かない' <<<"$s"
+  # #2077: 従来の値を書かないことは「Role profile の選択」節の 1 か所にまとめた（上のテストが読む）
+  ! grep -qF '`レビュー経路: 従来` を書く' <<<"$s" || return 1
 }
 
 @test "develop (#385): step (4) re-selects phase review, records dispatch before starting the reviewer, and hands results to G" {
@@ -296,8 +332,41 @@ startup_step4() { awk '/^\(4\) G を/{f=1} f && /^```/{exit} f' "$DEVELOP"; }
 }
 
 @test "develop (#385): prerequisites table Codex CLI row separates the adapter route from the legacy route" {
-  row="$(grep -F '| **Codex CLI** |' "$DEVELOP")"
-  [ -n "$row" ] || { echo "Codex CLI row missing"; return 1; }
-  grep -qE 'adapter 経路.*`needs-reviewer`.*phase `review` で投げ先を選び直す' <<<"$row"
-  grep -qE '従来経路.*G が full レビューを Bash から' <<<"$row"
+  # #2077: 前提の表を消した。adapter 経路は (4) の行、従来経路は gate-runner.md の表が持つ
+  startup_step4 | grep -qE '`?needs-reviewer`? では本体が phase `review` で投げ先を選び直'
+  grep -F '| `レビュー経路: 従来`' "${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md" | grep -qF 'G の Bash から Codex を直接呼ぶ'
+}
+
+@test "Codex reviewer observations travel independently to either fresh gate" {
+  local handoff
+  handoff="$(step4)"
+  for field in execution.model_resolution.requested execution.model_resolution.resolved execution.effective.model execution.evidence.model; do
+    grep -qF "$field" <<<"$handoff"
+    grep -qF "$field" "$TRIAGE"
+    grep -qF "$field" "$REVIEW_RUN"
+  done
+  grep -qF 'Claude の G は照合と振り分けの G を新しく起こし' <<<"$handoff"
+  grep -qF 'Codex の G は新しい phase gate の入力に渡す' <<<"$handoff"
+  grep -qF '通常の初回レビュー依頼も補足要求も同じ ①〜④' <<<"$handoff"
+  for file in "$TRIAGE" "$REVIEW_RUN"; do
+    grep -qF '実効モデル: <実効値>（観測元: <観測元>）' "$file"
+    grep -qF '観測元の `unavailable`' "$file"
+    grep -qF '各欄を独立に' "$file"
+  done
+}
+
+@test "Codex child owns the whole supplemental reviewer handoff within its turn" {
+  local contract="$PLUGIN_DIR/skills/develop/references/gate-result.md" supplement wait
+  supplement="$(section "$contract" needs-reviewer)"
+  wait="$(section "$PLUGIN_DIR/references/develop-providers/codex.md" op:role-wait)"
+  for required in 'phase `review`' 'dispatch 記録' '固定 HEAD' '元の三表' '残差' '補足済み回数' 'op:role-wait'; do
+    grep -qF "$required" <<<"$supplement"
+  done
+  for required in '子の Codex 本体' '新しい独立レビュアー' '同じターン' 'gate-result.md' \
+    '前の Gate Result と補足結果・実行証拠' 'fresh G' '親エピックの返事を要求しない'; do
+    grep -qF "$required" <<<"$wait"
+  done
+  grep -qF '未回収のまま fresh G を起こさない' <<<"$wait"
+  grep -qF 'reviewer を再起動しない' <<<"$(section "$contract" review-incomplete)"
+  grep -qF '残差を報告して工程を止め' <<<"$(section "$contract" review-incomplete)"
 }

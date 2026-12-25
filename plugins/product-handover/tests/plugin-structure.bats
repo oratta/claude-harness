@@ -154,6 +154,21 @@ setup() {
   [ "$status" -ne 0 ]
 }
 
+@test "README states the default SACRED range of the auto-merge template (issue #2305)" {
+  local readme="${PLUGIN_DIR}/README.md"
+  local workflow="${PLUGIN_DIR}/../dev-workflow/templates/auto-merge/.github/workflows/auto-merge.yml"
+  # README が書く範囲の前提。テンプレートの既定が変わったら README も直す
+  grep -qF "SACRED='^\.github/workflows/|^\.claude/(settings[^/]*\.json$|hooks/)'" "$workflow"
+  local para
+  para="$(awk '/dev-workflow の既定/,/^$/' "$readme")"
+  [ -n "$para" ]
+  grep -qF '`.github/workflows/`・`.claude/settings*.json`・`.claude/hooks/`' <<<"$para"
+  # CLAUDE.md と憲法 doc は既定に含まれず、人間マージにしたければ自分で足すと読める
+  grep -qF '`CLAUDE.md`・スキル・手順書は既定に含まれず' <<<"$para"
+  ! grep -qF '自己言及コア' "$readme" || return 1
+  ! grep -qF '憲法 doc' "$readme" || return 1
+}
+
 @test "auto-merge wiring templates are not duplicated here" {
   run bash -c "find '${TPL}' -name 'auto-merge.yml' -o -name 'staging-smoke.yml' -o -name 'settings-permissions-deny.json' | grep ."
   [ "$status" -ne 0 ]

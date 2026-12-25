@@ -5,7 +5,10 @@
 # frontmatter の patches: の issue が閉じたメモリも同じ 1 行で知らせる（#1654）。
 # 実ホームの控えと本物の gh に触れないよう、控えは一時ディレクトリに向け、偽の gh を PATH の先頭に置く。
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/memory-tripwire.sh"
   SESSION="${PLUGIN_DIR}/scripts/session-tripwires.sh"
@@ -25,7 +28,7 @@ setup() {
     USAGE_PROBE_RESPONSE_FILE="${WORK}/nonexistent.json"
   )
   # 偽の gh: 呼ばれたら引数を gh.log に残し、gh-responses の「URL<TAB>応答」で決めた状態を返す。
-  # 応答は "CLOSED COMPLETED" / "CLOSED NOT_PLANNED" / "OPEN" / "fail" / "hang"。載っていない URL は fail。
+  # 応答は "CLOSED COMPLETED" / "CLOSED NOT_PLANNED" / "OPEN" / "fail" / "hang" / "gate"。載っていない URL は fail。
   # hang は PID を spawned.pids に残してから exec sleep にする。sh のまま sleep を子に持つと、スクリプトが
   # 打ち切りで gh の PID を止めても子の sleep が孤児で残る（Linux の dash）。exec なら止めた PID が sleep
   # そのもので、止め損ねた分は teardown が spawned.pids の PID で回収する（wt_track_pid と同じ考え方）。
@@ -40,6 +43,10 @@ case "$resp" in
   "CLOSED "*) printf '{"state":"CLOSED","stateReason":"%s"}\n' "${resp#CLOSED }" ;;
   OPEN) printf '{"state":"OPEN","stateReason":""}\n' ;;
   hang) echo "$$" >> "$w/spawned.pids"; exec sleep 30 ;;
+  gate) # $w/release が置かれるまで返事をしない（最大 10 秒）
+    i=0; while [ ! -e "$w/release" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+    [ -e "$w/release" ] || exit 1
+    printf '{"state":"CLOSED","stateReason":"COMPLETED"}\n' ;;
   *) echo "HTTP 401: Bad credentials" >&2; exit 1 ;;
 esac
 GH
@@ -336,6 +343,26 @@ PY
   awk -F '\t' -v u="$I1" -v d="$TODAY" '$1 == u && $2 == d && $3 == "CLOSED" && $4 == "COMPLETED" { f = 1 } END { exit !f }' "$CACHE"
   run_check
   [[ "$output" == *"old.md ← ${I1}"* ]] || return 1
+}
+
+@test "patches: cached and uncached URLs mixed — the cached one is reported and only the uncached one is looked up" {
+  add_mem known.md "name: k\nmetadata:\n  patches: ${I1}"
+  add_mem fresh.md "name: f\nmetadata:\n  patches: ${I2}"
+  printf '%s\t%s\t%s\t%s\n' "$I1" "$TODAY" CLOSED COMPLETED > "$CACHE"
+  respond "$I2" "gate"
+  run_check DEV_WORKFLOW_MEMORY_PATCHES_TIMEOUT=20
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"known.md ← ${I1}"* ]] || return 1
+  [[ "$output" != *"fresh.md"* ]] || return 1
+  # 開始の処理は gh の返事を待たずに返る: この時点で裏の確認はまだ動いている
+  [ -d "${CACHE}.lock" ]
+  : > "${WORK}/release"
+  wait_bg
+  [ "$(gh_calls)" -eq 1 ]
+  grep -qF "issue view ${I2}" "${WORK}/gh.log"
+  run_check
+  [[ "$output" == *"known.md ← ${I1}"* ]] || return 1
+  [[ "$output" == *"fresh.md ← ${I2}"* ]] || return 1
 }
 
 @test "patches: the background check keeps cache lines of URLs it did not look up" {

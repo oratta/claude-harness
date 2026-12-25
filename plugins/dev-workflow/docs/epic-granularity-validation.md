@@ -4,8 +4,13 @@
 
 ## 固定資料と収集方法
 
-- `tests/fixtures/epic-granularity/sources.json`: 元の親本文・権限コメント（投稿者 OWNER）、全24子の本文・状態・結論を含むコメント・閉鎖／相互参照履歴、対応22 PRの本文・base/head/merge SHA・変更ファイル・追加削除行数。#1777 の #1801 だけは未マージの計画対象であり、マージ済みと数えない。複数の対応マージPRがある子は今回の閉鎖参照検索ではなかった。
+2026-12-24 に次の 2 つのファイルを main から消した（#2308。計算器の動きを確かめるテストは読まないため）。元のデータはコミット `93e9cb2bd16123dae7234edebed426a8305fa5a8` の `plugins/dev-workflow/tests/fixtures/epic-granularity/` にあり、`git show <コミット>:<パス>` で読める。
+
+- `sources.json`: 元の親本文・権限コメント（投稿者 OWNER）、全24子の本文・状態・結論を含むコメント・閉鎖／相互参照履歴、対応22 PRの本文・base/head/merge SHA・変更ファイル・追加削除行数。#1777 の #1801 だけは未マージの計画対象であり、マージ済みと数えない。複数の対応マージPRがある子は今回の閉鎖参照検索ではなかった。
 - `outputs.json`: 読取予定の固定出力文字列398件。各 read_id の revision・行範囲／diff command・文字数・追加削除数は sources.outputs にある。JSON の文字列を復号した Unicode 文字数を数え、`ceil(chars × 0.65)` を使用する。行数から tokens を推定しない。
+
+main に残した計算器の入力（`epic-1701.json`・`epic-1732.json`）の収集方法は次のとおり。各ファイルの `source` は文字数と換算式だけにし、revision と範囲は `read_scope` にある。
+
 - PR は `gh api repos/oratta/claude-harness/pulls/<PR>` と `.../files?per_page=100` から取得（全件100未満）。子は GraphQL の ClosedEvent / CrossReferencedEvent から、mergedAt があり closingIssuesReferences に子番号がある全PRを抽出。comments / timelineItems の hasNextPage=false を確認した。
 - PR の `base` と `head` から `git merge-base <base> <head>` を求め、`git diff --no-ext-diff --no-renames --no-color --unified=3 <diff_base> <head> -- <path>` の完全出力を固定。各ファイルの追加・削除数は GitHub API の値と一致することを収集時に確認した。API patch は使わず、欠落や打切りを0で代用しない。
 - 各変更hunkのbase側の範囲を前後15行広げ、重なる範囲を併合して周辺読取を固定した。新規ファイルは完全diffが本文を含む。各担当は自分の変更ファイルのdiffと周辺範囲、同じPRの実装（scripts/bin/hooks）の完全diff、固定revisionの共通集約手順を読む。diffヘッダー・コンテキストもFに入る。追加＋削除だけをLに使う。
@@ -101,13 +106,15 @@
 
 #1732 は元が 21 子で、計算後は 24 group になる。差の 3 は承認待ちの分離による。承認待ちの項目は 5 つあり、#1264 の 1 項目はそれだけで 1 group（元の子と同数）、#1777 は 4 項目すべてが承認待ちなので 4 group になる（元の 1 子より 3 多い）。別 repo の項目は無い。計画用上限を超える子は #1670・#1744・#1756 で、どれも割らず、超過を手渡しと上限確認の見込み回数として記録した。前の計算（容量・聖域・W 枠を境界にしたもの）は #1701 が 2 子、#1732 が 23 子だった。体験をまとめて詰めることをやめ、容量で割ることもやめたので、数だけの増減に意味は無い。最適解や実時間の短縮は実証しない。TとE/Sは異なる計測対象で、#1799 の係数・1.6・政策値0.8だけを使い、外挿の0.9〜4.2倍という不確かさを維持する。
 
+#1939 で、同じファイルを編集する子を実装の見積もりの合計 500 行以下のあいだまとめるようにした。上の表はまとめる前の値で、今の計算器では #1732 は 20 group になる（#1545・#1761・#1773 の 3 体験が L 281 で、#1754・#1755・#1784 の 3 体験が L 465 で 1 つずつにまとまる）。#1701 は 3 group、下の容量で割られた実例は 6 group のまま中身も変わらない。今の出力は `tests/fixtures/epic-granularity/*.expected.json`。
+
 ## 容量で割られた実例（匿名化した固定データ）
 
 `split-by-capacity.json` は、容量を理由に 11 group に割られた実際の入力（14 項目・1 リポジトリ）を匿名化し、experience を書き足したもの。id・repo・パス・read_id・範囲・出典・issue URL・capability は総称に置き換え、項目の並び順・tokens・変更行数・依存・sanctuary・approval_wait・同じ値どうしの異同は保存した。元の文字列が 1 つも残っていないことは、変換のときに元の入力の全文字列と突き合わせて確かめた。計算結果は 6 group、single_E=49,603,000、groups_E_total=90,603,000（割られた当時の 11 group の合計は 131,603,000）。
 
 ## 再実行記録
 
-2026-12-01、ネットワーク不要。次の各コマンドは exit 0。期待JSONとの一致・全項目保存・依存辺保存・DAG・境界・見込み回数・固定文字数とBash換算・PR別追加削除総数をunittestで検査する。
+2026-12-01、ネットワーク不要。次の各コマンドは exit 0。期待JSONとの一致・全項目保存・依存辺保存・DAG・境界・見込み回数をunittestで検査する。固定文字数とBash換算・PR別追加削除総数は、元のデータを消す前のコミット（上の節）のunittestが検査していた。
 
 ```sh
 python3 -B -m unittest discover -s plugins/dev-workflow/tests -p test_epic_granularity.py -v

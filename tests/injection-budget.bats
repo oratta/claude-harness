@@ -490,8 +490,8 @@ check_all_frontmatter_shapes() { list_all_description_files | check_frontmatter_
 # 「よく考えて」「Think deeply.」の類は、現行モデルでは効かないか余計な長考を招く
 # （/doctor prompt-audit の指摘）。一度消した句が戻るのを止めるための検査である。
 #
-# 守備範囲: 違反が入る経路は、openspec CLI が .claude/・.agents/ 配下を再生成したときと、対象
-# ファイルを手で編集したときの 2 つ。拾うのは下の 5 つの句が 1 行にそのまま現れた場合だけ。
+# 守備範囲: 違反が入る経路は、対象ファイルを手で編集したときと、外の道具が .claude/・.agents/
+# 配下にファイルを作ったときの 2 つ。拾うのは下の 5 つの句が 1 行にそのまま現れた場合だけ。
 # 言い換え（じっくり考えて・ultrathink 等）と改行またぎは通り、逆に think hard-coded の
 # ような無関係な英文にも当たりうる。句や例外を足して塞ぎ切ることは目指さない（言い換えを
 # 見つけるのは診断コマンドの役目。手順は docs/injection-budget-review.md）。
@@ -957,8 +957,15 @@ EOF
   [ "$(list_plugin_skills | count_z)" -ge 1 ]
   [ "$(list_plugin_agents | count_z)" -ge 1 ]
   [ "$(list_plugin_commands | count_z)" -ge 1 ]
-  [ "$(list_local_skills | count_z)" -ge 1 ]
-  [ "$(list_local_commands | count_z)" -ge 1 ]
+  # .claude/ のスキルとコマンドは今のリポジトリに無いので、一時フォルダに同じ配置を作って数える。
+  mkdir -p "$TMPD/repo/.claude/skills/b" "$TMPD/repo/.claude/commands/c"
+  printf 'x\n' > "$TMPD/repo/.claude/skills/b/SKILL.md"
+  printf 'x\n' > "$TMPD/repo/.claude/commands/c/a.md"
+  [ "$(REPO_ROOT="$TMPD/repo"; list_local_skills | count_z)" -eq 1 ]
+  [ "$(REPO_ROOT="$TMPD/repo"; list_local_commands | count_z)" -eq 1 ]
+  local output; output="$(REPO_ROOT="$TMPD/repo"; list_all_description_files | lines_of)"
+  [[ "$output" == *"/.claude/skills/b/SKILL.md"* ]] || return 1
+  [[ "$output" == *"/.claude/commands/c/a.md"* ]] || return 1
   # 合計は description を集計する対象と一致する。
   [ "$(list_all_description_files | count_z)" -eq "$(( $(list_plugin_skills | count_z) + $(list_plugin_agents | count_z) + $(list_plugin_commands | count_z) + $(list_local_skills | count_z) + $(list_local_commands | count_z) ))" ]
 }
@@ -1284,7 +1291,7 @@ read_first_byte_fixtures() {
 }
 
 @test "a quoted description without a backslash passes the guard" {
-  # .claude/commands/opsx/explore.md:3 に実在する形。
+  # 引用符で囲んだだけの値。
   printf -- '---\nname: x\ndescription: "Enter explore mode - think through ideas"\n---\n' > "$TMPD/quoted-ok.md"
   run check_frontmatter_shape "$TMPD/quoted-ok.md"
   [ "$status" -eq 0 ]
@@ -1382,19 +1389,26 @@ read_first_byte_fixtures() {
   if ! hits=$(list_thinking_phrase_targets | check_thinking_phrases_z); then
     echo "思考の深さを文で指示する言い回しが見つかった（該当の文を削る）:"
     printf '%s\n' "$hits"
-    echo "openspec CLI の再生成で戻った場合も同じ文を削り直す。手順: $REVIEW_DOC"
+    echo "手順: $REVIEW_DOC"
     return 1
   fi
 }
 
-@test "the phrase check covers plugin skills and the generated .claude and .agents files" {
-  run bash -c "$(declare -f list_thinking_phrase_targets list_synced_md list_plugin_skills list_plugin_category list_dir_files); REPO_ROOT='$REPO_ROOT'; list_thinking_phrase_targets | tr '\\000' '\\n'"
+@test "the phrase check covers plugin skills and the .claude and .agents files" {
+  # .claude/・.agents/ のスキルは今のリポジトリに無いので、一時フォルダに同じ配置を作って確かめる。
+  local root="$TMPD/repo" f
+  for f in rules/r.md plugins/p/skills/s/SKILL.md plugins/p/skills/s/references/x.md \
+    .claude/commands/c/a.md .claude/skills/b/SKILL.md .agents/skills/d/SKILL.md; do
+    mkdir -p "$root/$(dirname "$f")"
+    printf 'x\n' > "$root/$f"
+  done
+  run bash -c "$(declare -f list_thinking_phrase_targets list_synced_md list_plugin_skills list_plugin_category list_dir_files); REPO_ROOT='$root'; list_thinking_phrase_targets | tr '\\000' '\\n'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"/rules/communication-style.md"* ]] || return 1
-  [[ "$output" == *"/plugins/dev-workflow/skills/develop/SKILL.md"* ]] || return 1
-  [[ "$output" == *"/.claude/commands/opsx/explore.md"* ]] || return 1
-  [[ "$output" == *"/.claude/skills/openspec-explore/SKILL.md"* ]] || return 1
-  [[ "$output" == *"/.agents/skills/openspec-explore/SKILL.md"* ]] || return 1
+  [[ "$output" == *"/rules/r.md"* ]] || return 1
+  [[ "$output" == *"/plugins/p/skills/s/SKILL.md"* ]] || return 1
+  [[ "$output" == *"/.claude/commands/c/a.md"* ]] || return 1
+  [[ "$output" == *"/.claude/skills/b/SKILL.md"* ]] || return 1
+  [[ "$output" == *"/.agents/skills/d/SKILL.md"* ]] || return 1
   [[ "$output" != *"/references/"* ]] || return 1
 }
 

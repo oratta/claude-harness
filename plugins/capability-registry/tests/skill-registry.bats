@@ -25,7 +25,7 @@ assert m, "frontmatter missing"
 fm = m.group(1)
 assert re.search(r"^name:\s*capability-registry\s*$", fm, re.M), fm
 desc = re.search(r"^description:\s*(.+)$", fm, re.M).group(1)
-assert "外部サービスを操作する前" in desc, desc
+assert re.search(r"外部サービス(（[^）]*）)?を操作する前", desc), desc
 PY
 }
 

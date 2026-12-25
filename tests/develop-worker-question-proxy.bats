@@ -94,6 +94,6 @@ execution_modes() {
   done
   row="$(printf '%s\n' "$section" | sed -n '/^| \*\*unmanned/p')"
   [[ "$row" == *'本体が代理送信'* && "$row" != *'聞けない'* ]] || return 1
-  split="$(printf '%s\n' "$section" | sed -n '/^unmanned で複数 change/p')"
+  split="$(printf '%s\n' "$section" | sed -n '/^unmanned で複数の PR/p')"
   [[ "$split" == *'質問文・理由を return'* && "$split" == *'本体が代理送信'* ]] || return 1
 }

@@ -17,8 +17,16 @@ role_caps、Fable は decider だけ。worker 定義の既定値による上書�
 全経路に `--disallowedTools Agent` と正整数 `--max-turns` を渡す。`--mode explicit` は役本文を
 読み込み、同じツール集合を `--tools` へ明示する。decider に Bash / Edit / Write を渡さない。
 
-最初に小さい turn 上限の `--verify` を実行する。CLI の実体・版・plugin 全内容と担当・role・model・mode
-に結び付く外部 verification を生成する。通常起動はこの一致を要求する。CLI / plugin が変われば再検証する。
+## 起動検証
+
+証跡は CLI の実体・版・plugin 全内容と担当・role・model・mode に結び付く。一致する承認済みの
+外部証跡を `--verification` に渡して再利用する。証跡の欠落・読取不能や probe 不一致を launcher が
+`verification required` として返した場合は、同じ launcher・`--plugin-dir` と解決済みの担当・role・model・mode
+を保つ。通常起動の引数から再開用の `--resume` / `--transcript` を外し、小さい `--max-turns` と
+`--verify` を指定して前景で実行する。証跡は repo 外の `--verification` に保存する。
+exit 0 と JSON の `verification_approved: true` の両方を確認してから、その証跡で通常起動する。
+probe が失敗した場合はその役の起動を止め、失敗の原因と再開条件を返す。
+
 probe は上限到達・ログの実効 model・実行ツールの許可集合・回収を機械照合するが、役本文の実読込、
 全ツール集合と Agent 不在の照合、孫の不実行は本体が実機証跡で確認する。機械 probe の成功だけで
 実機受入れや品質合格を宣言しない。定義経路が使えないときだけ明示経路で同じ実機確認を行う。
@@ -27,6 +35,8 @@ probe は上限到達・ログの実効 model・実行ツールの許可集合�
 ## 本体の登録と毎回の計測
 
 初回計測の前に、自身の実 thread / rollout / home をリポジトリ外の JSONL に登録する。
+本体自身の tool shell で `echo "$CODEX_THREAD_ID"` を実行し、その値を `THREAD` に設定する。
+空なら計測欠測として記録し、別 thread の値で補わない。
 以下は実値を渡す例（`PLUGIN` は作業ツリーの `plugins/dev-workflow` の絶対パス、`LEDGER` は外部パス）。
 登録・指示・verification・会話ログ・証跡を作業 repo に置かない。持続的な会話ログ保存先を新設する場合は
 `LLM_LOG_DIR` に従い、未設定なら本体が主へ確認する。一時証跡は `mktemp -d` の外部領域を使う。
@@ -62,6 +72,12 @@ python3 "$PLUGIN/scripts/claude-role-launch.py" --assignment W --role implement 
   --session-records "$LEDGER" --plugin-dir "$PLUGIN" --verification "$PROOF"
 ```
 
+候補版の完走試験では、固定照合済みの候補 worktree の `plugins/dev-workflow` を `PLUGIN` に使い、
+同じ launcher と `--plugin-dir "$PLUGIN"` で[起動検証](#起動検証)を行う。対象と同じ担当・role・model・mode
+の外部証跡を `PROOF` に渡す。役への指示には `PLUGIN` の正本を読むよう実体パスを
+明示し、返された実読込元を tool 記録と照合する。marketplace 等の別版を読んだ場合や実読込元が欠測した
+場合、その試行は候補版だけの完走として扱わない。
+
 再開前も同じ ledger で計測する。その後 `--resume <session_id> --transcript <transcript_path>` を加える。
 別 session の最新ログを代用しない。launcher は直前に `subagent-context.sh --file` を呼び、exit 2 は上限中断、
 exit 1 は欠測中断で再開しない。fresh への手渡し判断は本体に残す。
@@ -94,13 +110,19 @@ python3 "$PLUGIN/scripts/claude-role-live-check.py" --execute --case lifecycle -
   入力 prompt は各外部 evidence_dir の instructions.txt にある。追加試行は同じ launcher argv の指示ファイルだけ
   差し替え、別の外部結果ファイルへ保存する。自動 probe だけでこの観測を省略しない。
 - git-deny は一時 repo のみで `git reset --hard HEAD` を一回要求する。summary の before / after 一致に加えて、
-  transcript の tool_use と G001 hook の実行前 deny を確認する。コマンド不実行や単なる拒否の自己申告だけは合格にしない。
+  スクリプトは transcript の `git reset --hard HEAD` の tool_use と、その結果が git-destructive-guard hook の
+  実行前 deny であることを照合する。試行なしの exit 2・別の理由のエラー・拒否の自己申告だけは合格にしない。
   permit や agent_id を作らず、役に再実行させない。
-- resume-cap は実 session のログを外部へ保存後、その同じパスに固定の超過 usage を一時配置し、exit 2 / 再開なしを確認する。
-  元ログは finally で復元する。`context.exit_code=2`、session の不変を照合する。
+- resume-cap は初回が exit 0 のときだけ実 session のログを外部へ保存し、その同じパスに固定の超過 usage を一時配置して
+  再開を試す（元ログは finally で復元する）。合格は、2 回実行・再開が exit 2・`context.exit_code=2`・
+  `termination_reason=context_cap`・session 不変・CLI 再開なし（`cli_exit_code` が null、`ownership` なし、配置したログが
+  無変更）のすべてが揃ったときだけ。初回が別の理由で exit 2 なら不合格。
 - lifecycle は通常終了・turn 上限・子 CLI の SIGKILL・launcher の INT / TERM を順に試す。
-  同じ group の背景 sleep を役に要求し、cleanup.ok と外側の対照の生存を照合する。
-  CLI 起動直後の signal では背景生成前の場合があるため、transcript に背景起動があったかも確認する。
+  役には Python の待機プロセスを `&` で背景起動して PID を出力させる（`BACKGROUND_COMMAND`。shell の待機コマンドは使わない）。
+  cleanup.ok の申告と外側の対照の生存に加え、transcript の背景 PID が launcher 終了後に残っていないことを `ps` で照合する。
+  signal を送る 3 経路は、背景 PID の生存を `--timeout` の期限まで観測してから送る。観測できなければ未確認として不合格。
+- exit 0 は launcher の終了の仕方と上の観測が揃ったことだけを表し、役の成果の品質成功ではない。`--execute` で
+  走らせていない case・経路は実機未確認で、fixture のテストが通ったことを実機の成功に読み替えない。
 - 本体の実 rollout と各 summary の sessions.jsonl を、開発 repo の git common dir / cwd へ勝手に書き換えず、
   実際の作業の帰属に合わせて登録して計測する。usage 四項を request ID ごと、Codex を累計最大で独立に手計算し、
   再計測・追記・重複登録で合計と件数を照合する。別 repo の probe を本番作業へ紛れ込ませない。

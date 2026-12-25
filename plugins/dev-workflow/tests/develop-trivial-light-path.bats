@@ -54,8 +54,8 @@ light_section() {
     printf '%s\n' "$row" | grep -q "$phrase"
   done
 }
-@test "loop: only light path permits main edits and bypasses workers" {
-  grep 'Edit でコードを書かない' "$SKILL" | grep -q '例外は軽い通し方だけ'
+@test "loop: main decides on workers by the 3 criteria and light path bypasses workers" {
+  grep -q 'W を起こすかは 3 基準.*で本体が決める' "$SKILL"
   line="$(grep '^     軽い通し方なら' "$SKILL")"
   printf '%s\n' "$line" | grep -q 'W を起こさず本体が直して G の工程'
   printf '%s\n' "$line" | grep -q 'light-path.md'
@@ -104,9 +104,36 @@ light_ci_worker() {
     printf '%s\n' "$unrelated" | grep -qF "$phrase"
   done
 }
+# #1602: 複数のチェックが同時に落ちたときの返し方。全件無関係と、関係ありとの混在。
+@test "ci fix: all real failures unrelated returns every check name" {
+  unrelated="$(light_ci_worker | grep '差分と無関係と判断できた場合')"
+  for phrase in '`cause` が `real` の落ちたチェックのすべてが' '2 条件を満たし' '判断できた場合だけ' '該当するすべてのチェック名と根拠を本体へ返す' '返されたチェック名ごとに `--unrelated` を並べ'; do
+    printf '%s\n' "$unrelated" | grep -qF "$phrase"
+  done
+  step="$(sed -n '/^## 7\. 直し方/,/^## 8\./p' "$PLUGIN_DIR/references/ci-watch.md" | grep '^2\.')"
+  for phrase in '`cause` が `real` の落ちたチェックのすべてを' '判断したときだけ' '該当するチェック名をすべて呼び出し側へ返し' '返されたチェック名ごとに `--unrelated` を並べ'; do
+    printf '%s\n' "$step" | grep -qF "$phrase"
+  done
+}
+@test "ci fix: one related or undecidable failure among unrelated ones takes the normal return" {
+  normal="$(light_ci_worker | grep '実装前に同じ記録先')"
+  for phrase in '関係がある、または無関係と判断できない' 'チェックが 1 つでもあれば' 'ほかのチェックが無関係でも無関係返却をせず' '仕様化判断を投稿し直す'; do
+    printf '%s\n' "$normal" | grep -qF "$phrase"
+  done
+  step="$(sed -n '/^## 7\. 直し方/,/^## 8\./p' "$PLUGIN_DIR/references/ci-watch.md" | grep '^2\.')"
+  for phrase in 'チェックが 1 つでもあれば' 'ほかのチェックが無関係でも返さずに修正へ進む'; do
+    printf '%s\n' "$step" | grep -qF "$phrase"
+  done
+}
+@test "ci fix: callers state the all-checks condition" {
+  for f in plugins/dev-workflow/commands/ci-watch.md plugins/dev-workflow/skills/develop/references/roles/worker/spec.md; do
+    grep -qF '`cause` が `real` の落ちたチェックの' "$BATS_TEST_DIRNAME/../../../$f"
+  done
+  grep -qF '0 件のとき' "$PLUGIN_DIR/references/ci-watch.md"
+}
 @test "ci fix: spec entry exits unrelated branch before general decision recording" {
   spec="$PLUGIN_DIR/skills/develop/references/roles/worker/spec.md"
-  entry="$(sed '/^## 仕様化判断（opsx /,$d' "$spec")"
+  entry="$(sed '/^## 仕様化判断と記録$/,$d' "$spec")"
   printf '%s\n' "$entry" | grep -q '軽い通し方.*ci-fail.*新しい W'
   printf '%s\n' "$entry" | grep -qF 'light-path.md'
   printf '%s\n' "$entry" | grep -qF 'CI 見張りの fix からの戻し方'
@@ -126,7 +153,8 @@ light_ci_worker() {
 }
 @test "ci fix: new worker records a normal decision before implementation and always writes tests" {
   section="$(ci_reentry)"
-  for phrase in '実装前に同じ記録先' '通し方:` の行の無い仕様化判断' 'する」か「しない」かは W' 'artifact 一式' 'R1 の APPROVE' 'どちらの判断でもテスト' '同じ PR' '以後は通常の通し方' '通し方: 軽い` を投稿し直さない'; do
+  if printf '%s\n' "$section" | grep -qF 'artifact 一式'; then echo "ci fix still names artifact 一式"; return 1; fi
+  for phrase in '実装前に同じ記録先' '通し方:` の行の無い仕様化判断' 'する」か「しない」かは W' '仕様シナリオ' 'R1 の APPROVE' 'どちらの判断でもテスト' '同じ PR' '以後は通常の通し方' '通し方: 軽い` を投稿し直さない'; do
     printf '%s\n' "$section" | grep -qF "$phrase"
   done
 }
@@ -162,14 +190,6 @@ light_ci_worker() {
   printf '%s\n' "$light" | grep -q '起動指示.*ci-watch.md.*7.*最初の push.*3'
   body="$(develop_procedures)"
   grep -q '仕様化途中の push.*見張りに戻らず.*(3b).*return.*wait` → `next' <<<"$body"
-}
-@test "ci fix: published and archived specs require safeguards before push and finish before watch" {
-  local root="$PLUGIN_DIR/../../openspec" prefix
-  for prefix in "$root/specs" "$root/changes/archive/2026-11-07-develop-light-ci-fix-reentry/specs"; do
-    spec="$prefix/dev-workflow-develop/spec.md"
-    grep -q '起動指示.*ci-watch.md.*7.*最初の push.*3' "$spec"
-    grep -q '仕様化途中の push.*見張りに戻らず.*(3b).*return.*wait` → `next' "$spec"
-  done
 }
 
 # #1597: エージェントの実起動ではなく、CI fix の担当引き継ぎの文書契約。
@@ -397,32 +417,11 @@ printf 'SELECTED=%s\n' \"\$DEC\""
   printf '%s\n' "$output" | grep -qx 'MACHINE_RESULT=条件内'
   ! printf '%s\n' "$output" | grep -q 'Status: failed' || return 1
 }
-@test "specs: published and archived requirements keep the repaired contracts" {
-  local root="$PLUGIN_DIR/../../openspec" prefix
-  for prefix in "$root/specs" "$root/changes/archive/2026-11-07-develop-trivial-light-path/specs"; do
-    grep -q '周回: 1.*全体レビュー' "$prefix/dev-workflow-develop/spec.md"
-    grep -q '同じ worktree' "$prefix/dev-workflow-develop/spec.md"
-    grep -q 'unmanned では G を起こさず' "$prefix/dev-workflow-spec-review/spec.md"
-    grep -q '終了コードが 0 でなければ.*passed を付けず.*failed' "$prefix/dev-workflow-pr-review-gate/spec.md"
-    grep -q '種類:.*1 行ちょうど' "$prefix/dev-workflow-pr-review-gate/spec.md"
-    ! grep -q '1 行以上あること' "$prefix/dev-workflow-pr-review-gate/spec.md" || return 1
-  done
-}
 
 @test "CI handover: gate failure after ready invalidates permission before review fixes" {
-  local root="$PLUGIN_DIR/../../openspec" spec
   ci_handover | grep -q 'CI 用引き継ぎが最新の可である間に W を起動・再開するとき（CI fix とゲート failed の直しを含む）'
   ci_handover | grep '^2\.' | grep -q '手渡し: 不可（W を起動／再開するため、今回の工程完了または停止確認待ち）'
   ci_handover | grep '^2\.' | grep -q '投稿成功を確認してから起動／再開を指示'
-  for spec in "$root/specs/dev-workflow-develop/spec.md" "$root/changes/archive/2026-11-07-develop-ci-fix-worker-handover/specs/dev-workflow-develop/spec.md"; do
-    grep -q 'CI 用引き継ぎが最新の可である間に W を起動／再開するたびに（CI fix とゲート failed の直しを含む）' "$spec"
-    local scenario
-    scenario="$(LC_ALL=C awk '/^#### Scenario: CI fix 後のゲート failed で W を再開する/{f=1;next} /^#### Scenario:|^### Requirement:/{f=0} f' "$spec")"
-    printf '%s\n' "$scenario" | grep -q '可.*ready.*ゲート.*failed.*W.*再開.*HEAD.*作業ツリー.*本体が交代'
-    printf '%s\n' "$scenario" | grep -q '再開前.*不可.*投稿成功'
-    printf '%s\n' "$scenario" | grep -q '二人目の W を起こさず'
-    printf '%s\n' "$scenario" | grep -q '今回の工程完了または停止確認.*新しい可'
-  done
 }
 
 # #1604: 正本に記述が残っていても、各入口の接続漏れを検出する。
@@ -434,7 +433,8 @@ printf 'SELECTED=%s\n' \"\$DEC\""
 @test "ci handover entry: failed dispatch and read occasions invalidate before instructions" {
   local failed occasions section
   failed="$(LC_ALL=C awk '/^## failed$/{f=1;next} /^## /{f=0} f' "$PLUGIN_DIR/skills/develop/references/gate-result.md")"
-  occasions="$(LC_ALL=C awk '/^## 保留で止まるときの引き継ぎ/{f=1;next} /^## /{f=0} f' "$SKILL")"
+  # SKILL.md の節「保留で止まるときの引き継ぎ」は handover.md へ移し、この場面は SKILL.md の「場面 → 読む」の表の行で読む（#2077）
+  occasions="$(grep -F '最新 CI 用引き継ぎが可' "$SKILL")"
   for section in "$failed" "$occasions"; do
     printf '%s\n' "$section" |
       grep -F '最新 CI 用引き継ぎが可' |
@@ -447,5 +447,12 @@ printf 'SELECTED=%s\n' \"\$DEC\""
 @test "ci handover entry: unrelated completion renews permission before next without push" {
   section="$(ci_handover | LC_ALL=C awk '/^### /{exit} {print}')"
   printf '%s\n' "$section" | grep '修正後の待ちへ戻る前' | grep '今回の W' | grep '無関係' | grep 'push せず工程完了' | grep -qF 'next --unrelated'
-  printf '%s\n' "$section" | grep 'next --unrelated' | grep '前' | grep '今回の工程完了' | grep -qF '新しい手渡し可'
+  printf '%s\n' "$section" | grep 'next --unrelated' | grep -qF 'next の前に今回の工程完了を根拠とする新しい手渡し可'
+}
+
+@test "loop: a change outside the 3 criteria without a record gets a Draft PR from main and never resumes a missing W" {
+  grep -qF '3 基準に当たらない変更で当てないなら' "$CRITERIA"
+  grep -qF '存在しない W を再開しない' "$CRITERIA"
+  grep '入口 0 の例外' "$SKILL" | grep -qF '3 基準に当たらない'
+  if grep -qF '作業を自分ではせず' "$SKILL"; then echo "SKILL.md still says the main session does no work itself"; return 1; fi
 }

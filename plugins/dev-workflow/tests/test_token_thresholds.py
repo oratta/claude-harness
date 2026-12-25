@@ -16,10 +16,12 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/token_thresholds.py'
 TABLE = SCRIPT.parent.parent / 'references/token-thresholds.json'
 MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5']
 VALUES = dict(context_cap=150000, context_hard_cap=220000,
-              pr_token_cap=30000000, epic_child_token_cap=60000000)
+              pr_token_cap=30000000)
 ENVS = dict(context_cap='DEV_WORKFLOW_CONTEXT_CAP',
             context_hard_cap='DEV_WORKFLOW_CONTEXT_HARD_CAP',
             pr_token_cap='DEV_WORKFLOW_PR_TOKEN_CAP')
+CARRIED = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2']
+CARRIED_SOURCE = 'https://github.com/oratta/claude-harness/issues/2272#issuecomment-7941757685'
 GUIDE = 'plugins/dev-workflow/skills/develop/references/token-thresholds.md'
 SOURCE = 'https://github.com/oratta/claude-harness/issues/1799#issuecomment-7120074012'
 
@@ -44,8 +46,8 @@ class ThresholdTests(unittest.TestCase):
     def test_table_values_and_evidence(self):
         table = json.loads(TABLE.read_text())
         self.assertEqual(table['schema_version'], 1)
-        self.assertEqual(set(table['models']), set(MODELS))
-        for row in [*table['models'].values(), table['fallback']]:
+        self.assertEqual(set(table['models']), set(MODELS + CARRIED))
+        for row in [*(table['models'][m] for m in MODELS), table['fallback']]:
             for metric, value in VALUES.items():
                 with self.subTest(metric=metric):
                     record = row[metric]
@@ -57,9 +59,26 @@ class ThresholdTests(unittest.TestCase):
         self.assertIn('1410', table['fallback']['context_cap']['evidence'])
         self.assertIn('17', table['fallback']['context_cap']['evidence'])
         self.assertIn('未検証', table['fallback']['context_hard_cap']['evidence'])
-        for metric in ('pr_token_cap', 'epic_child_token_cap'):
-            self.assertIn('混合', table['fallback'][metric]['evidence'])
-            self.assertIn('単一モデル', table['fallback'][metric]['evidence'])
+        self.assertIn('混合', table['fallback']['pr_token_cap']['evidence'])
+        self.assertIn('単一モデル', table['fallback']['pr_token_cap']['evidence'])
+
+    def test_current_models_carry_values_without_claiming_measurement(self):
+        table = json.loads(TABLE.read_text())
+        for model in CARRIED:
+            for metric, value in VALUES.items():
+                with self.subTest(model=model, metric=metric):
+                    record = table['models'][model][metric]
+                    self.assertEqual(record['value'], value)
+                    self.assertEqual(record['decided_models'], MODELS + CARRIED)
+                    self.assertEqual(record['decided_at'], '2026-12-24')
+                    self.assertEqual(record['source'], CARRIED_SOURCE)
+                    self.assertIn('未測定', record['evidence'])
+                    self.assertIn('引き継', record['evidence'])
+            result = self.resolve(model)
+            self.assertEqual(result['matched_model'], model)
+            self.assertFalse(result['fallback_used'])
+            self.assertEqual(result['diagnostics'], [])
+        self.assertIn('測定対象に無', table['models']['claude-fable-5-2']['context_cap']['evidence'])
 
     def test_known_models_and_silent_api(self):
         for model in MODELS:
@@ -122,12 +141,11 @@ class ThresholdTests(unittest.TestCase):
 
     def test_override_diagnostics_environment_default_and_authority(self):
         env = {name: str(index) for index, name in enumerate(ENVS.values())}
-        env['DEV_WORKFLOW_EPIC_CHILD_TOKEN_CAP'] = '999'
         result = self.resolve('unknown', env)
         self.assertTrue(result['fallback_used'])
         self.assertTrue(result['revalidation_required'])
-        self.assertEqual(len(result['diagnostics']), 5)
-        self.assertEqual(result['thresholds']['epic_child_token_cap']['value'], 60000000)
+        self.assertEqual(len(result['diagnostics']), 4)
+        self.assertNotIn('epic_child_token_cap', result['thresholds'])
         self.assertEqual(result['thresholds']['pr_token_cap']['value'], 2)
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(self.module.resolve_thresholds('unknown'), result)

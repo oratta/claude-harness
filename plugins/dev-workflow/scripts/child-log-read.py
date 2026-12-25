@@ -2,6 +2,7 @@
 """Read a child's conversation log for epic-dispatch.sh (wait, pending-owner, child-log).
 
   child-log-read.py <dir>            print one JSON object, or exit 1 when no log is readable
+  child-log-read.py --codex <home> <cwd> <thread> <current-turn> [stop-id]
   child-log-read.py --keepalive-text [background]
                                      print the fixed keepalive request (stopped child by default,
                                      the waiting-on-background-work one with "background")
@@ -39,6 +40,7 @@ The spec is dev-workflow-develop "wait・pending-owner・child-log は子の会�
 """
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -282,7 +284,7 @@ def walk(rows, definition):
             last_input = d["timestamp"]
             input_index = i
             turn_ended = False
-            said = owner_text(s)
+            said = None if d.get("codex_non_owner") else owner_text(s)
             if said is not None:
                 owner = (d["timestamp"], said)
         else:
@@ -306,7 +308,7 @@ def walk(rows, definition):
             awaiting_keepalive = None
             if matched:
                 continue
-            child = {"index": i, "uuid": d.get("uuid") or "", "at": d["timestamp"], "text_at": d["timestamp"], "text": s}
+            child = {"index": i, "uuid": d.get("codex_id") or d.get("uuid") or "", "codex": "codex_id" in d, "at": d["timestamp"], "text_at": d["timestamp"], "text": s}
 
     questions = []
     text = child["text"] if child else ""
@@ -317,7 +319,7 @@ def walk(rows, definition):
             child = {"index": i, "uuid": uuid, "at": at, "text_at": text_at if text else at, "text": text}
             text_at = child["text_at"]
     return {
-        "uuid": safe_uuid(child["uuid"]) if child else "",
+        "uuid": (child["uuid"] if child.get("codex") else safe_uuid(child["uuid"])) if child else "",
         "at": child["at"] if child else "",
         "text_at": text_at,
         "text": text,
@@ -330,7 +332,63 @@ def walk(rows, definition):
     }
 
 
+def codex_log(args):
+    # The Claude callers use isolated Python, which excludes this script directory.
+    spec = importlib.util.spec_from_file_location(
+        "codex_session_read", os.path.join(os.path.dirname(__file__), "codex-session-read.py")
+    )
+    reader = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(reader)
+    if len(args) not in (3, 4, 5):
+        return 1
+    try:
+        session = reader.read_session(*args[:4])
+        rows = []
+        for turn in session["turns"]:
+            for event in turn["events"]:
+                if event["kind"] == "commentary":
+                    continue
+                text = event["text"]
+                kind = "assistant"
+                if event["kind"] == "input":
+                    if reader.input_kind(text) == "notification":
+                        continue
+                    kind = "user"
+                rows.append((reader.timestamp(event["at"]), {
+                    "type": kind, "codex_id": event["id"], "timestamp": event["at"],
+                    "message": {"content": text},
+                    "codex_non_owner": kind == "user" and (
+                        reader.input_kind(text) == "startup" or not any(
+                            part.strip() for part in reader.unquoted(text))
+                    ),
+                }))
+        out = walk(rows, load_keepalive())
+        current = session["turns"][-1]
+        final = next((event for event in reversed(current["events"]) if event["kind"] == "final"), None)
+        if len(args) == 5:
+            if out["uuid"] != args[4] or not args[4] or current["status"] != "completed":
+                return 1
+            print(session["path"])
+            return 0
+        request = reader.last_request(session)
+        if request is not None:
+            out.update(request_input_tokens=request["request_input_tokens"],
+                       request_epoch=int(reader.timestamp(request["request_at"]).timestamp()))
+        out.update(session=session["thread_id"], turn_id=current["id"],
+                   turn_ended=current["status"] == "completed",
+                   current_final_id=final["id"] if final else "",
+                   last_activity_at=session["last_activity_at"],
+                   last_activity_epoch=int(reader.timestamp(session["last_activity_at"]).timestamp()))
+        print(json.dumps(out))
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return 1
+
+
 def main(argv):
+    if argv[1:2] == ["--codex"]:
+        return codex_log(argv[2:])
     if len(argv) == 4 and argv[1] == "--main-log":
         path = main_log(argv[2], argv[3])
         if path is None:

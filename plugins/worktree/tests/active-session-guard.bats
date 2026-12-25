@@ -49,10 +49,11 @@ teardown() {
 }
 
 @test "skill: wt-clean SKILL.md keeps the later prohibitions renumbered (branch name, LLM escrow)" {
-  grep -Eq '^4\. \*\*削除判定は必ず実ブランチ名で行う' "$WT_CLEAN_SKILL"
+  grep -Eq '^4\. \*\*削除判定は実ブランチ名で行う' "$WT_CLEAN_SKILL"
   grep -Eq '^5\. \*\*破壊操作の前に LLM 保全を済ませ' "$WT_CLEAN_SKILL"
-  # 本文中の参照も 5 に揃っていること（絶対禁則 4 という古い参照が残っていない）
-  run grep -q '絶対禁則 4' "$WT_CLEAN_SKILL"
+  # 本文中の参照も 5 に揃っていること（LLM 保全を禁則 4 と呼ぶ古い参照が残っていない）
+  grep -q '退避検証（禁則 5）' "$WT_CLEAN_SKILL"
+  run grep -qE '退避検証（(絶対)?禁則 4' "$WT_CLEAN_SKILL"
   [ "$status" -ne 0 ]
 }
 
@@ -181,6 +182,7 @@ wt_load_detect_helpers() {
   # 入る前にまとめて定義しておくこと」と指示しており実行時は揃っているが、
   # ここで抽出しないと abs_path 未定義で全ヘルパが「検査不能」を返してしまう。
   awk '/^abs_path\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" >"$snippet"
+  awk '/^proc_comm\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" >>"$snippet"
   awk '/^proc_tree_top\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" >>"$snippet"
   awk '/^worktree_has_recent_activity\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" >>"$snippet"
   awk '/^detect_active_procs_under\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" >>"$snippet"
@@ -312,4 +314,126 @@ wt_load_detect_helpers() {
 
   out=$(HOME="${BATS_TEST_TMPDIR}/empty-home" bash -c ". '$snippet'; detect_recent_session_log '$dir'")
   [ -z "$out" ]
+}
+
+# Claude Code は slug を作るとき `_` も `-` に置き換える（#1835）。
+# $1: detect に渡すパス / $2: ログの置き場の slug の元にするパス
+wt_assert_underscore_slug_detected() {
+  local target="$1" base="$2" snippet fake_home slug sh out
+  snippet="$(wt_load_detect_helpers)"
+  fake_home="${BATS_TEST_TMPDIR}/home-underscore"
+  slug=$(printf '%s' "$base" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects/$slug"
+  echo '{}' >"$fake_home/.claude/projects/$slug/underscore.jsonl"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$target'") || return 1
+    [[ "$out" == *"underscore.jsonl"* ]] || { echo "$sh: not detected: [$out]"; return 1; }
+  done
+}
+
+@test "detect_recent_session_log: finds the log of a physical path containing _ under bash and zsh" {
+  mkdir -p "${BATS_TEST_TMPDIR}/00_IndieDev/repo/.claude/worktrees/issue-123"
+  local dir
+  dir="$(cd "${BATS_TEST_TMPDIR}/00_IndieDev/repo/.claude/worktrees/issue-123" && pwd -P)"
+  wt_assert_underscore_slug_detected "$dir" "$dir"
+}
+
+@test "detect_recent_session_log: finds the log of a logical (symlinked) path containing _ under bash and zsh" {
+  mkdir -p "${BATS_TEST_TMPDIR}/physical/wt"
+  ln -s "${BATS_TEST_TMPDIR}/physical" "${BATS_TEST_TMPDIR}/link_name"
+  local link="${BATS_TEST_TMPDIR}/link_name/wt"
+  wt_assert_underscore_slug_detected "$link" "$link"
+}
+
+# ログの置き場があるのに読めないときは「ログなし」に数えない（#2318）。
+# $1: 権限を変える場所（slug = ログの置き場 / projects = ~/.claude/projects / claude = ~/.claude）
+# $2: mode
+wt_assert_unreadable_log_dir_is_active() {
+  local where="$1" mode="$2" snippet dir fake_home slug locked sh out failed=0
+  [ "$(id -u)" -ne 0 ] || skip "root は権限に関係なく読めるため"
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/unreadable-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-$where-$mode"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects/$slug"
+  echo '{}' >"$fake_home/.claude/projects/$slug/session.jsonl"
+  case "$where" in
+    slug) locked="$fake_home/.claude/projects/$slug" ;;
+    projects) locked="$fake_home/.claude/projects" ;;
+    claude) locked="$fake_home/.claude" ;;
+  esac
+
+  chmod "$mode" "$locked"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'") || failed=1
+    [[ "$out" == *"検査不能"* ]] || { echo "$sh $where $mode: [$out]"; failed=1; }
+  done
+  # 一時フォルダを消せるように、判定の前に権限を戻す
+  chmod 700 "$locked"
+  [ "$failed" -eq 0 ]
+}
+
+@test "detect_recent_session_log: an unreadable log dir (000) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 000
+}
+
+@test "detect_recent_session_log: a log dir without read permission (300) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 300
+}
+
+@test "detect_recent_session_log: a log dir without search permission (600) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 600
+}
+
+@test "detect_recent_session_log: an unreadable projects dir (000) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active projects 000
+}
+
+@test "detect_recent_session_log: a projects dir without search permission (600) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active projects 600
+}
+
+@test "detect_recent_session_log: an unsearchable ~/.claude counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active claude 000
+}
+
+@test "detect_recent_session_log: reports nothing when the log dir for the worktree does not exist" {
+  local snippet dir fake_home sh out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/noslot"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-noslot"
+  mkdir -p "$fake_home/.claude/projects"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [ -z "$out" ] || { echo "$sh: [$out]"; return 1; }
+  done
+}
+
+@test "detect_recent_session_log: a symlinked projects dir whose target cannot be searched counts as uninspectable" {
+  [ "$(id -u)" -ne 0 ] || skip "root は権限に関係なく読めるため"
+  local snippet dir fake_home slug sh out failed=0
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/linked-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-linked"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude" "${BATS_TEST_TMPDIR}/store/projects/$slug"
+  echo '{}' >"${BATS_TEST_TMPDIR}/store/projects/$slug/session.jsonl"
+  ln -s "${BATS_TEST_TMPDIR}/store/projects" "$fake_home/.claude/projects"
+
+  chmod 600 "${BATS_TEST_TMPDIR}/store"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'") || failed=1
+    [[ "$out" == *"検査不能"* ]] || { echo "$sh: [$out]"; failed=1; }
+  done
+  chmod 700 "${BATS_TEST_TMPDIR}/store"
+  [ "$failed" -eq 0 ]
 }

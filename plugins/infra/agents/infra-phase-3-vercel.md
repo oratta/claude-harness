@@ -278,7 +278,7 @@ vercel domains inspect {custom_domain}
 - **`vercel.json` の既存キーを壊さない**。JSON merge を正確に行う。特に `crons`, `redirects`, `rewrites`, `headers`, `functions` 等を保持する。
 - **Vercel 環境変数の既存値を残す**場合は`vercel env ls` で事前確認し、上書き前にユーザーに確認する（Preview/Production に NEXT_PUBLIC_SUPABASE_URL 系がすでにある場合）。
 - **カスタムドメインはユーザー所有のものを使う**。`vercel domains add` が失敗する場合、レジストラ側で所有権確認が必要な場合がある。
-- **dev Supabase を Vercel env vars に絶対入れない**。これは要件の根幹で、入れると staging が dev DB を見てしまう。
+- **dev Supabase を Vercel env vars に入れない**。これは要件の根幹で、入れると staging が dev DB を見てしまう。
 
 ## トラブルシューティング
 

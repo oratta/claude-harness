@@ -13,7 +13,7 @@
 
 引数なしの追加依頼でも各 phase で profile なしの request を使って自動選択する。明示 profile・旧形式を引き継ぐ場合は初回の設定を再推測せず、実行先オプションと account-home の対応の両方を改めて明示する。
 
-develop 開始コメントには「実行モード」の節の `実行モード:` の行と、channel のときは channel.md の規則による `チャンネルの返事の確認:` の行を残す。開始・dispatch・消費の印を書く前に `skills/develop/references/pr-token-budget.md` を必ず Read し、起動アカウントの印 `[消費記録 アカウント=claude:<登録名>]` もその規約に従って記録する。
+develop 開始コメントの本文は `develop 開始` で始める（読み取り側が本文の先頭で判定する）。このコメントには「実行モード」の節の `実行モード:` の行と、channel のときは channel.md の規則による `チャンネルの返事の確認:` の行を残す。開始・dispatch・消費の印を書く前に `skills/develop/references/pr-token-budget.md` を Read し、起動アカウントの印 `[消費記録 アカウント=claude:<登録名>]` もその規約に従って記録する。
 
 `/dev-workflow:develop --profile hybrid-standard <issue URL または依頼>`
 
@@ -21,11 +21,13 @@ develop 開始コメントには「実行モード」の節の `実行モード:
 
 Claude 本体は `--coordinator claude`（既定）で Agent ツールを使用できるため、PATH の claude の有無では実行不能としない。CLI が必要な本体はすべての request に `--coordinator cli` を渡す。この場合は PATH の実行可能な claude を検査し、不在なら通常の選択表より先に専用分岐を適用する。Codex の margin が 0 以上なら Codex 単独構成、負・欠測・未登録・オフなら理由を示して起動前に blocked・exit 2 で止まり、役も実行可能な依頼ファイルも作らない。明示 profile・旧形式の指定は上書きせず、解決した Claude の役が実行不能なら起動前に止める。Claude の役が実行可能な場合の通常の選択表は次のとおり維持する。
 
-無指定では各 canonical phase の開始時に Claude 起動 account と登録済み Codex accounts を再評価する。margin（週経過率 − 週次使用率）は headroom の行の値で、Codex は週次 snapshot、Claude はセッション記録と snapshot の実効値から取り、取得からの経過時間では捨てず、リセットを過ぎた窓は 0% で読む。Codex の margin が基準（`DEVELOP_ALL_CODEX_MIN_MARGIN_PCT`、既定 10、不正値は blocked）以上か、0 以上で Claude が負か欠測なら `codex-standard`、0 以上で Claude も 0 以上なら `claude-write-codex-review`、他は Claude 既定構成。開始済み role は途中で切り替えない。返された selection evidence（構成、reason、両 margin / fetched_at、代表 account）を最初の開始コメントと各 dispatch 記録に残し、欠測値は `missing` と書く。登録簿（`CLAUDE_ACCOUNTS_FILE`、未設定なら `${CLAUDE_CONFIG_DIR:-~/.claude}/accounts.json`）のトップレベルの `codex.enabled` が JSON の `false` のとき（Codex オフ）は使用量を読まずに `claude-default` を reason `codex-off` で選び、selection evidence の `codex` に `enabled: false` を載せる。
+無指定では各 canonical phase の開始時に Claude 起動 account と登録済み Codex accounts を再評価する。margin（週経過率 − 週次使用率）は headroom の行の値で、Codex は週次 snapshot、Claude はセッション記録と snapshot の実効値から取り、取得からの経過時間では捨てず、リセットを過ぎた窓は 0% で読む。Claude 実行可能時は Codex がオフ、または Codex の margin が欠測なら `claude-default`、Claude の margin だけが欠測なら `codex-standard` を選ぶ。双方が読めれば（負の値も外さず）余裕が （`DEVELOP_SPARE_PACE_MULTIPLIER` − 1）× 週の残り率以上の側が Claude だけなら `claude-default`、Codex だけなら `codex-standard`、判定が同じなら `claude-write-codex-review`（倍率は既定 1.3、不正値は blocked）。通常の自動 gate も他の phase と同じく、選んだ構成の implement の entry に投げる（`codex-standard` なら Claude が実行可能でも代表 Codex account）。開始済み role の thread を途中で別 provider/account へ切り替えない（利用上限で止まった役の起こし直しは下の段落）。返された selection evidence（構成、reason、両 margin / fetched_at、代表 account）を最初の開始コメントと各 dispatch 記録に残し、欠測値は `missing` と書く。登録簿（`CLAUDE_ACCOUNTS_FILE`、未設定なら `${CLAUDE_CONFIG_DIR:-~/.claude}/accounts.json`）のトップレベルの `codex.enabled` が JSON の `false` のとき（Codex オフ）は使用量を読まずに `claude-default` を reason `codex-off` で選び、selection evidence の `codex` に `enabled: false` を載せる。
 
 account 名から CODEX_HOME への対応は `--account-home NAME=PATH` の繰り返しか、平らな JSON を `--account-home-file PATH` で与える。2方式の併用は拒否し（合成も優先もしない）、値は既存の絶対ディレクトリでなければならない。profile も旧形式も対応表も無い自動選択だけは、`CODEX_HOME`（未設定なら `~/.codex`）が既存の絶対ディレクトリなら `current` の対応として評価し、存在しなければ Codex を欠測のままにする。明示対応表に無い名前を既定値や別 account へ倒さない。対応に無い名前は依頼ファイルを作る前に拒否する。
 
-この入口は人間が手動で使うためのもので、burn 窓や cron/tick を要求しない。Codex worker の認証失敗、利用上限による拒否、権限拒否は、そのまま停止理由とする。role の投げ先を暗黙に別 provider で代行してはならない。`codex` に解決した role で Codex が失敗しても Claude へ切り替えず、`claude` に解決した role で Claude が失敗しても Codex へ切り替えない。role をどこへ投げるかを決める場所は profile だけである。
+この入口は人間が手動で使うためのもので、burn 窓や cron/tick を要求しない。利用上限以外の失敗（Codex worker の認証失敗・権限拒否・`turn_failed`・`quota_unknown` など）は、そのまま停止理由とし、別 provider/account へ代行しない。同じ thread を別 account で続けない。
+
+利用上限で止まった役（codex-worker の `error_kind` が `quota_headroom_insufficient`・`quota_exhausted`・`quota_exhausted_during_run` のどれか、または Claude の役が利用上限のエラーで止まった）は、自動選択のときだけ枠の戻りを待たずに起こし直す。同じ phase と格の入力に `--stopped <provider>:<止まった account>`（繰り返し可。Claude は `claude:current` でもよい）と `--stop-reason <理由>`（codex-worker の `error_kind`、Claude なら `claude_usage_limit`）を足して `request` を呼び直し、返った回し先で同じ工程を新しく起こす。`request` は止まった account を除き、動かす直前の確認（Codex は codex-worker と同じ判定で、余白はその `request` の `--quota-margin-pct`、無指定なら 5。Claude は週次と 5 時間枠のどちらも 100 未満）を通る account を、止まった役と同じ provider から先に、margin の大きい順に選び、止まった phase の実行先（provider と account）だけを差し替えて model を格の表から引き直す（selection は `selection_mode: limit-stop`・`reason: limit-stop:<理由>`・`stopped`・`switched_to`。`configuration` は止まる前の構成）。候補が無ければ blocked・exit 2 で、停止理由として報告する。明示 profile・旧形式では `--stopped` を拒否するので回さない。回し先で動いている役を同じ phase で再開・差し戻すときは、[op:role-resume](#op-role-resume) の `request` にも同じ `--stopped` と `--stop-reason` を付ける（付けないと止まる前の実行先と model が返る）。次の phase には `--stopped` を引き継がず、今の表で選び直す。例外の点検（Claude の経路で起こす V と判定役）に `--stopped` を付けると exit 2 で拒否するので回さない。実行中に止まった役は前の return が無いので、止まった thread を再開せず、起動指示に「前の担い手が利用上限で途中で止まった。git status / git diff と記録先から再出発する」と書く。
 
 develop 開始時の profile の指定（`--profile NAME`・`--profile-file PATH`・旧形式の account/model・無指定のどれか）は、develop の終わりまで同じ値で `request` に渡し、工程の途中で変えない。無指定のときに phase ごとに構成を選び直す上の規則は変わらない（無指定から明示へ、明示から別の明示へ変えることを禁じる）。変える必要があるときは主に承認を求め、記録先に `profile 変更: <変更前の指定> → <変更後の指定>` の行と主の承認の発言を引いたコメントを残してから変える。この規則を `request` が機械的に拒否する仕組みは #615 の範囲で、ここでは文の規則だけを置く。
 
@@ -60,25 +62,24 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 | W: 仕様化判断・仕様作成・仕様差戻し | spec | spec-write |
 | R1: 独立仕様レビュー・再レビュー | spec-review | spec-review（read-only） |
 | W: 実装・TDD・verify・修正 | implement | implement |
-| W: archive・Draft PR・仕様宣言 | finish | implement |
+| W: 紙に決まりを足す・Draft PR・仕様宣言 | finish | implement |
 | G: ゲートの照合・記録 | gate | implement |
 | G が必要とする独立 PR レビュー | review | impl-review（砂場なし・対象編集禁止） |
 | 判断側の修正方針 | decider | decider（read-only） |
 
 ## 品質と transport 差分
 
-- 仕様要否、review、必須検査、archive、差戻し、次工程への進行は develop と roles の正本で管理する。adapter に別の承認台帳や品質 gate を置かない。phase は role 指示選択ラベルであり、工程順を強制しない。
+- 仕様要否、review、必須検査、差戻し、次工程への進行は develop と roles の正本で管理する。adapter に別の承認台帳や品質 gate を置かない。phase は role 指示選択ラベルであり、工程順を強制しない。
 - reviewer は GitHub 書き込み禁止。本体の代理投稿成功後に進む。write role は親環境で GitHub 読み書き・commit・push・Draft PR 作成まで完了する。read-only の強制は spec-review / decider / explore / summarize に維持し、review / impl-review は砂場なし・対象編集禁止と自己再実行の専用契約に従う。認証固定・実行失敗の扱いは維持する。
 - completed は transport 完了だけを表す。本体は PR レビューの exit 0 / completed / error_kind=null / review_integrity.valid=true を確認してから G へ渡す。比較欠落・無効は更新版 worker で取り直し、G も無効結果を合格にしない。自己再実行不能は未完了。仕様承認・テスト証拠・独立 review・gate を省略せず、merge / auto-merge は禁止する。
 - Claude hooks は Codex に自動適用されない。対象 repo の必須検査を指示と結果に明記し、実行不能を合格扱いしない。read-only policy 以外に sandbox 保証を推定しない。
 - 停止は Agent または起動した前景 command を止める。結果 JSON を受け取れず終了した場合は、記録先と worktree から同じ工程を fresh phase としてやり直す。
 - request は private directory に置く。worker は静的検証後、thread/start 前に model/list で系統名を解決するか完全 ID を照合し、そのモデルに対して effort を検証する。結果 JSON は要求値と実効値・観測元を分け、未観測値を推測しない。
 - G は通常経路の `codex exec`、companion、Claude reviewer を実行せず `needs-reviewer` を返す。本体は「起動と role 解決」で phase `review` を開始し、結果を新しい G に渡す。request は正本 `skills/develop/references/roles/gate-runner.md` と `skills/pr-review-gate/stages/reviewer-brief.md` を含み、fresh reviewer も手順 2-1 の三表を含む指示ブロックを参照する。G は return 前に着手確認と同一 PR/HEAD の重複防止を実施する。本体は手渡しの後任を含む G を段ごとに新しく起こし（Claude の G も再開しない）、起動指示に `レビュー経路: adapter` を書く。義務は `skills/develop/SKILL.md` の「Role profile の選択」節が、経路判別は `skills/develop/references/roles/gate-runner.md`「レビュー経路の判別」が正本。起動指示に行が無い G は従来経路とする（Claude の G は Codex を直接呼ぶ。Codex の G は prompt の禁止により呼ばない）。
-- 一時書き込みレビューと残る 3 例外を処理する前に `references/codex-develop-exceptions.md` を必ず Read し、通常レビューへの復帰と起動不可時の非起動・dispatch に従う。
-- `needs-reviewer` の補足要求と terminal `review-incomplete` は、処理前に `skills/develop/references/gate-result.md` の該当 Status を必ず Read して従う。
+- 一時書き込みレビューと残る 3 例外を処理する前に `references/codex-develop-exceptions.md` を Read し、通常レビューへの復帰と起動不可時の非起動・dispatch に従う。
+- `needs-reviewer` の補足要求と terminal `review-incomplete` は、処理前に `skills/develop/references/gate-result.md` の該当 Status を Read して従う。
 - burn 接続、全 account の配分、使用量集計は別 issue の範囲とする。
 - Codex が選ばれたことを理由に仕様を必須化しない。正本どおり W が理由付きで「仕様化判断: しない」を返した場合、本体は実装工程へ進む。仕様が必要な場合は正本の R1 承認条件を適用する。
-- 仕様化が必要な場合、opsx Skill 操作は対象 repo の openspec CLI 相当へ変換し、正本の仕様フォーマットを別テンプレートへ写さない。CLI 不在時の判断も既存 develop 正本に従う。
 - G には操作結果の証拠を渡し、照合させる。
 
 同じ worktree に2本の job を同時に投げてはならない。これは本体の責任である。前景経路は同時実行の枠管理も作業ディレクトリの排他も行わない。
@@ -86,7 +87,7 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 <a id="op-role-resume"></a>
 ## op:role-resume
 
-同じ phase/格入力/実行先で request を再実行する。tier/model だけを比較し、同一 model かつ tier 低下なしの W は名前付き SendMessage で再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従う。model 相違・tier 低下・役境界・独立レビュー・G は前任完了/停止確認後、返った model で fresh Agent を起こす。
+同じ phase/格入力/実行先で request を再実行する（利用上限で回し先に移した役は、同じ `--stopped` と `--stop-reason` も付ける）。tier/model だけを比較し、同一 model かつ tier 低下なしの W は名前付き SendMessage で再開する。再開前の計測は [op:context-refresh](#op-context-refresh) に従う。model 相違・tier 低下・役境界・独立レビュー・G は前任完了/停止確認後、返った model で fresh Agent を起こす。
 
 <a id="op-owner-ask"></a>
 ## op:owner-ask
@@ -151,7 +152,7 @@ disk 上の成功を live 反映済みとは扱わない。check / apply の後�
 <a id="op-launch-account"></a>
 ## op:launch-account
 
-起動アカウントと request の executor/account を別々に監査する。Claude 本体は --coordinator claude（既定）。profile と account-home の入力検査・自動選択は role-start の既存契約を使い、実行失敗を別 account/provider に代行しない。
+起動アカウントと request の executor/account を別々に監査する。Claude 本体は --coordinator claude（既定）。profile と account-home の入力検査・自動選択は role-start の既存契約を使い、利用上限以外の実行失敗を別 account/provider に代行しない（利用上限で止まった役は自動選択の段落のとおり `--stopped` で呼び直す）。
 
 <a id="op-record-result"></a>
 ## op:record-result
@@ -161,3 +162,41 @@ writer は gh/commit/push を自分で実行する。read-only と reviewer の�
 ### slash command の探索
 
 未解決時の探索ループは `commands/develop.md` にだけ置く。対応ファイルを読むための root が無い場合も、コマンド本文から探索を始める。
+
+<a id="op-child-session"></a>
+## op:child-session
+
+同じ plugin の `scripts/epic-dispatch.sh` と Orca/tmux 部品を使う。子 CLI 未指定・保存欄の無い既存子は Claude。明示 Codex 子の起動・返事には [Codex 子の対応](codex.md#op-child-session) を使う。Claude 子の launch/relaunch は `--model` と `--settings '{"idleCompaction":false}'` を渡し、親の `CLD_DEFAULT_ARGS` を引き継ぐ（`bin/cld` がこの値を起動引数の先頭に置くため、`--dangerously-skip-permissions` は親が指定したときに限って届く）。権限省略フラグは dispatch が追加する設定ではない。既定の起動コマンドは `bin/cld`。Orca 側で変更した場合は `EPIC_DISPATCH_CLAUDE_CMD` も合わせて変える。起動コマンドの組み立ては `scripts/epic-dispatch.sh --help` を参照する。アイドル時の設定は v2.1.290 以降でそのプロセスだけに効き、通常の自動コンパクトは止めない。Orca/tmux の実画面で入力可能と到達を確かめ、保存 launcher で reply、notify-closed、reap を行う。
+
+<a id="op-epic-watch"></a>
+## op:epic-watch
+
+`epic-dispatch.sh wait` は Bash の `run_in_background: true` で起動し、元タスク ID を控える。同じ親の手順に戻れると確認した場合は、途中報告後にターンを終え、完了通知で復帰し、元タスクの最終 stdout 全行・stderr・exit を回収する。結果は [共通契約](../develop-operations.md#op-epic-watch) に従い全行を処理する。Monitor を自己通知に使う場合はその ID も別に控え、通知自体を元結果にしない。待ちを中止するときは TaskStop で元タスクと残っている自己通知を止め、生存を確認する。背景実行・通知復帰が使えない場合は途中報告後も同一ターンで元タスクを回収する。背景実行を使えなければ前景で待つ。親の待ちの上限は [op:cache-keepalive](#op-cache-keepalive) のとおり。回収不能時は [op:epic-watch の共通契約](../develop-operations.md#op-epic-watch) に従い記録する。
+
+<a id="op-owner-reply-check"></a>
+## op:owner-reply-check
+
+現セッションは `CLAUDE_CODE_SESSION_ID`、引継ぎでは保存した元セッション ID を使う。 `bash <plugin>/scripts/owner-reply-check.sh` に既定の二引数（セッション ID と原文）または `--locate` と対応する引数を渡し、MATCH/MATCHES と exit を読む。本人経路と許可済みチャンネル経路の照合はスクリプトの既存規則に従う。
+
+<a id="op-child-log-read"></a>
+## op:child-log-read
+
+`epic-dispatch.sh child-log [--last] <子>...` で読む。Claude 子は従来の projects ログから本体一本を選ぶ。停止済み子の声かけに使うログは CLI 本体の assistant 行を持つ最新版一意の一本で、停止 uuid の一致を要する。保存 CLI が Codex の場合は [Codex 子の対応](codex.md#op-child-log-read) で読む。
+
+<a id="op-cache-keepalive"></a>
+## op:cache-keepalive
+
+親 CLI が Claude または未指定の wait は、明示 timeout と環境の指定を優先し、指定が無ければ `cache_ttl_of` を一度読み、5m なら21600秒、1h/unknown なら3000秒。最初に stderr へ `wait limit <秒> (parent cache <5m|1h|unknown>)` を出す。純粋な timeout の掛け直しではキャッシュを読み出しで延ばす。超過利用や `CLAUDE_CODE_PROMPT_CACHE_TTL`、`promptCacheTtl` の設定による差は実際の書き込みで判断する。
+
+- **使用量の超過中**: 使用量の上限を超えて追加の使用量で払っている間は、会話のキャッシュの有効期限が Claude Code によって 5 分に縮む（https://code.claude.com/docs/en/prompt-caching ）。トランスクリプトの書き込みが 5 分だけになるので、`wait` は 21600 秒に戻す。超過が明けると次のリクエストから 1 時間で書かれ、次の掛け直しから 3000 秒に戻る
+- **有効期限を固定した人**: `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` か設定 `promptCacheTtl` で 1 時間に固定していれば、超過中でも 1 時間で書かれるので 3000 秒で起きて延ばす。5 分に固定した人と、API キーの利用で 5 分になる人は常に 21600 秒になる
+- **PC が寝ている間は効かない**: `wait` の経過時間（bash の `SECONDS`）は寝ていた時間も数えるので、起きた直後に `timeout` で親が起き、そのときキャッシュは切れている。60 分以上なら短い wait を掛け直すより先に記録から新セッションで再開する。5m の 21600 秒の長い timeout も時間分類を優先する
+- **片付け待ちの子だけを待つ `wait`**（手順 2・4。位置引数の子なし）は `--timeout 21600` を付けて今までどおり最長 6 時間待つ。この待ちは `timeout` で終わったら待ちをやめるので、45 分でやめさせないため
+- 戻すときは、親の環境で `EPIC_DISPATCH_TIMEOUT=21600` を付ければ上限は今までどおりになる
+
+停止済みの Claude 子は最後のキャッシュ書き込みが TTL 1h で、最後の成功 CLI リクエストから3000 秒以上 3600 秒未満だけ送る。5m/unknown は送らない。超過利用などによる 5m への切替を観測するまでは検知できず、直後の書き直しを防げない場合がある。五分ごとには送らない。作業待ちの子は `turn_input.transcript_path` の一本と同じ送信窓を使い、Orca の補助判定にこの呼び出しだけ `EPIC_DISPATCH_KEEPALIVE_BACKGROUND_WAIT=1` を渡す。背景待機行と入力欄の間に空行と recap だけがある場合の例外で、前景・空欄・確認画面・到達は検査する。Codex 子の期限とログは [Codex 子の対応](codex.md#op-cache-keepalive) に従う。
+
+<a id="op-child-state-sync"></a>
+## op:child-state-sync
+
+Claude 子では入力 hook と Stop hook が `epic-child-state.sh` に保存した現入力と終端を確認する。欠落・不正な状態行は再停止でも Stop が差し戻す。既存 Stop の拒否は維持し、処理失敗時に `stop_hook_active: true` なら診断を残す。依存待ちは Stop が `dependency_wait: true` を保存する。hook が保存した証拠が無ければ、状態更新済みとは扱わない。Codex 子は [Codex 子の対応](codex.md#op-child-state-sync) で明示同期する。

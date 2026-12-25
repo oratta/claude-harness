@@ -133,7 +133,6 @@ ready_section() {
     printf '%s\n' "$r" | grep -qF -- "$k" || { echo "missing content: $k"; return 1; }
   done
   ! printf '%s\n' "$r" | grep -qF '残りの 6 項目' || return 1
-  printf '%s\n' "$r" | grep -F '決まりで主の承認が要る' | grep -qF '聖域のファイルに触れた PR'
   # 従来のオーナーへの依頼の文は残る（ci-watch.bats が見ている）
   printf '%s\n' "$r" | grep -qF '待たずに PR の URL を添えてオーナーにマージを頼み'
 }
@@ -141,7 +140,7 @@ ready_section() {
 @test "ci-watch: after the parent's reply the child watches with --until-merged and never marks" {
   r="$(ready_section)"
   printf '%s\n' "$r" | grep -qF '親エピック #<E> の判断（主の承認ではない）:'
-  printf '%s\n' "$r" | grep -F 'until-merged' | grep -qF 'run_in_background'
+  printf '%s\n' "$r" | grep -F 'until-merged' | grep -qF '3 の待ち方'
   printf '%s\n' "$r" | grep -qF 'PR のマージ待ち（human-merge、親の返事のあともマージされない）'
   printf '%s\n' "$r" | grep -qF '子は `parent-merge-approved` ラベルも `親のマージ判断:` のコメントも付けない'
   ! printf '%s\n' "$r" | grep -qF '親の判断の印のあともマージされない' || return 1

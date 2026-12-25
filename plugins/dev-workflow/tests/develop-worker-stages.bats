@@ -114,6 +114,7 @@ nchars() {
   printf '%s' "$s" | grep -qF '記録先に記録される前に実装へ進まない'
   printf '%s' "$s" | grep -qF 'R1 の APPROVE が記録先に記録されるまで実装に進まない'
   printf '%s' "$s" | grep -qF 'W はそのコメントを確認してから実装に入る'
+  printf '%s' "$s" | grep -qF '理由つきの `仕様レビュー: 省略` を除く'
   grep -qF '## 実装に入る前の確認' "${WDIR}/common.md"
   ! grep -qF '記録されるまで実装に進まない' "${WDIR}/spec.md" || return 1
   grep -qF '`worker/common.md`「実装に入る前の確認」' "${WDIR}/spec.md"

@@ -6,10 +6,13 @@
 #
 # spec: openspec/changes/add-pr-token-budget（dev-workflow-pr-token-budget）
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   unset DEVELOP_ROLE
   bats_require_minimum_version 1.5.0
-  PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd -P)"
   SCRIPT="${PLUGIN_DIR}/scripts/pr-token-budget.sh"
   WORK="$(cd "$(mktemp -d)" && pwd -P)"
   PROJECTS="${WORK}/projects"
@@ -374,6 +377,10 @@ two_models() {
 
 @test "thresholds: registered models only use the table value without diagnostics" {
   two_models '"claude-opus-5-5"' '"claude-sonnet-5-5"'
+  # 紐付かない体（別番号・別リポジトリ・作業ディレクトリ消失）のモデルは集合に入らない
+  arec r3 m3 u3 1 0 0 0 '"claude-x"' | make_agent b3 '{"description":"W for #2880"}' "$REPO"
+  arec r4 m4 u4 1 0 0 0 '"claude-x"' | make_agent b4 '{"description":"W for #288"}' "$OTHER"
+  arec r5 m5 u5 1 0 0 0 '"claude-x"' | make_agent b5 '{"description":"W for #288"}' "$GONE"
   cd "$REPO"
   run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
   [ "$status" -eq 0 ]
@@ -408,12 +415,73 @@ two_models() {
   [ "$(printf '%s\n' "$stderr" | grep -c 'unknown_model')" -eq 1 ]
 }
 
+# API エラーの合成レコード: $1=requestId $2=uuid $3=エラーの印のフィールド（末尾カンマ付き JSON）
+synthetic_rec() {
+  printf '{"type":"assistant",%s"requestId":"%s","uuid":"%s","message":{"model":"<synthetic>","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}\n' \
+    "$3" "$1" "$2"
+}
+
+@test "thresholds: API error records (isApiErrorMessage or error) add no model and no request" {
+  {
+    arec r1 m1 u1 100 0 0 0 '"claude-opus-5-5"'
+    synthetic_rec r2 u2 '"isApiErrorMessage":true,"error":"rate_limit",'
+    synthetic_rec r3 u3 '"isApiErrorMessage":true,'
+    synthetic_rec r4 u4 '"error":"rate_limit",'
+  } | make_agent b1 '{"description":"W for #288"}' "$REPO"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$(j 'd["claude_tokens"]')" = 100 ]
+  [ "$(j 'd["agents"][0]["requests"]')" = 1 ]
+}
+
+@test "thresholds: an API error record sharing a requestId keeps the real request's tokens and model" {
+  {
+    arec r1 m1 u1 100 10 1000 5 '"claude-sonnet-5"'
+    synthetic_rec r1 u2 '"isApiErrorMessage":true,"error":"rate_limit",'
+  } | make_agent b1 '{"description":"W for #288"}' "$REPO"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [ "$(j 'd["claude_tokens"]')" = 1115 ]
+  [ "$(j 'd["agents"][0]["requests"]')" = 1 ]
+  [[ "$stderr" == *"pr-token-budget: unknown_model: claude-sonnet-5"* ]] || false
+  [[ "$stderr" != *"<synthetic>"* ]] || false
+}
+
+@test "thresholds: a registered model outside decided_models asks for revalidation without unknown_model" {
+  budget_plugin
+  python3 - "$TABLE" <<'PYFIX'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1]); d = json.loads(p.read_text())
+d['models']['claude-opus-5-5']['pr_token_cap']['decided_models'] = ['claude-sonnet-5-5']
+p.write_text(json.dumps(d))
+PYFIX
+  arec r1 m1 u1 100 0 0 0 '"claude-opus-5-5"' | make_agent b1 '{"description":"W for #288"}' "$REPO"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"revalidation_required: claude-opus-5-5"*"対象=pr_token_cap"* ]] || false
+  [[ "$stderr" != *unknown_model* ]] || false
+}
+
 @test "thresholds: no counted request uses the fallback value without diagnostics" {
+  # fallback を登録行と違う値にして、0 件のとき登録行を引く実装と区別する
+  budget_plugin
+  python3 - "$TABLE" <<'PYFIX'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1]); d = json.loads(p.read_text())
+d['fallback']['pr_token_cap']['value'] = 10000000
+p.write_text(json.dumps(d))
+PYFIX
   fixture_codex
   cd "$REPO"
   run --separate-stderr "$SCRIPT" 999 --projects "$PROJECTS" --codex-records "$RECORDS" --codex-home "$HOME1" --codex-home "$HOME2"
   [ "$status" -eq 0 ]
-  [ "$(j 'd["cap"]')" = 30000000 ]
+  [ "$(j 'd["cap"]')" = 10000000 ]
   [ "$(j 'd["codex_tokens"]')" = 1550 ]
   [ -z "$stderr" ]
 }
@@ -442,6 +510,11 @@ two_models() {
   DEV_WORKFLOW_PR_TOKEN_CAP=abc run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS" --cap 9000
   [ "$status" -eq 0 ]
   [ "$(j 'd["cap"]')" = 9000 ]
+  # 累計計測は文脈系の env を読まないので、それらが不正でも落ちない
+  DEV_WORKFLOW_CONTEXT_CAP=abc DEV_WORKFLOW_CONTEXT_HARD_CAP=abc run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS"
+  [ "$status" -eq 0 ]
+  [ "$(j 'd["cap"]')" = 30000000 ]
+  [[ "$stderr" != *invalid_override* ]] || false
 }
 
 @test "thresholds: --cap still prints the diagnostics and keeps the JSON keys" {
@@ -451,7 +524,12 @@ two_models() {
   [ "$status" -eq 0 ]
   [ "$(j 'd["cap"]')" = 9000 ]
   [[ "$stderr" == *"pr-token-budget: unknown_model: claude-sonnet-5"* ]] || false
-  [[ "$stderr" == *"対象=pr_token_cap"* ]] || false
+  # grep -c は行数なので、同じ行の中の二重出力も見えるよう出現回数で数える
+  [ "$(printf '%s\n' "$stderr" | grep -oF 'pr-token-budget: unknown_model:' | grep -c .)" -eq 1 ]
+  [ "$(printf '%s\n' "$stderr" | grep -oF 'pr-token-budget: revalidation_required:' | grep -c .)" -eq 1 ]
+  local reval_line
+  reval_line="$(printf '%s\n' "$stderr" | grep '^pr-token-budget: revalidation_required:')"
+  [[ "$reval_line" == *"対象=pr_token_cap; 手順=${PLUGIN_DIR}/skills/develop/references/token-thresholds.md"* ]] || false
   [ "$(python3 -c 'import json,sys; print(json.dumps(sorted(json.loads(sys.argv[1])), separators=(",", ":")))' "$output")" = "$KEYS" ]
 }
 
@@ -461,8 +539,8 @@ two_models() {
 import json, sys
 from pathlib import Path
 p = Path(sys.argv[1]); d = json.loads(p.read_text())
-d['models']['claude-opus-5-5']['pr_token_cap']['value'] = 40000000
-d['models']['claude-sonnet-5-5']['pr_token_cap']['value'] = 20000000
+d['models']['claude-opus-5-5']['pr_token_cap']['value'] = 20000000
+d['models']['claude-sonnet-5-5']['pr_token_cap']['value'] = 40000000
 d['fallback']['pr_token_cap']['value'] = 10000000
 p.write_text(json.dumps(d))
 PYFIX
@@ -668,4 +746,270 @@ PYTHON
     [ "$status" -eq 2 ]
     [ "$(j 'd["total_tokens"]')" = 316 ]
   done
+}
+
+@test "explicit sessions: API error records add no model, and one sharing a requestId keeps the real request (#2191)" {
+  explicit_records
+  {
+    arec r1 m1 u1 100 0 0 0 '"claude-opus-5-5"'
+    synthetic_rec r1 u2 '"isApiErrorMessage":true,"error":"rate_limit",'
+    synthetic_rec r2 u3 '"isApiErrorMessage":true,'
+    synthetic_rec r3 u4 '"error":"rate_limit",'
+  } > "$LOG"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS" --session-records "$SESSIONS" --cap 1000
+  [ "$status" -eq 0 ]
+  [ "$(j '(d["claude_sessions"][0]["tokens"], d["claude_sessions"][0]["requests"], d["claude_tokens"])')" = "(100, 1, 100)" ]
+  [ "$(j 'd["session_unresolved"]')" = 0 ]
+  [[ "$stderr" != *unknown_model* ]] || false
+  [[ "$stderr" != *revalidation_required* ]] || false
+  [[ "$stderr" != *"<synthetic>"* ]] || false
+}
+
+@test "explicit sessions: a record holding only API error records is unresolved as usage unavailable (#2191)" {
+  explicit_records
+  {
+    synthetic_rec r1 u1 '"isApiErrorMessage":true,"error":"rate_limit",'
+    synthetic_rec r2 u2 '"error":"rate_limit",'
+  } > "$LOG"
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" 288 --projects "$PROJECTS" --session-records "$SESSIONS" --cap 1000
+  [ "$status" -eq 1 ]
+  [ "$(j 'd["session_unresolved"]')" = 1 ]
+  [ "$(j 'd["session_errors"][0]["reason"]')" = claude_unresolved ]
+  [ "$(j 'd["session_errors"][0]["detail"]')" = "usage unavailable" ]
+  [ "$(j 'd["claude_sessions"]')" = "[]" ]
+  [[ "$stderr" != *unknown_model* ]] || false
+}
+
+# --- 起動・再開の前に hook が測る（#2076。pr-token-guard.sh と入力ファイル） ---
+
+# 合計 416（Claude 216・Codex 200）の固定入力を、本物の計測処理と hook で測る場を作る。
+# スタブは Codex 消費コメントの取得（codex-records.sh）と、上限のコメントを返す gh だけ。
+# $1 = gh が #288 に返す、投稿者 OWNER の `PR トークン上限:` の値（空なら上限のコメントなし）。
+# $WORK/comments288.json があれば、#288 のコメントとしてその中身をそのまま返す
+guard_setup() {
+  explicit_records
+  arec legacy m u 100 0 0 0 | make_agent legacy '{"description":"W #288"}' "$REPO"
+  G="$WORK/guard"
+  mkdir -p "$G/scripts" "$G/references" "$WORK/bin"
+  cp "$PLUGIN_DIR/scripts/"{pr-token-guard.sh,pr-token-inputs.sh,pr-token-measure.sh,pr-token-budget.sh,token_thresholds.py} "$G/scripts/"
+  cp "$PLUGIN_DIR/references/token-thresholds.json" "$G/references/"
+  cat > "$G/scripts/codex-records.sh" <<'SH'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --out ]; then printf 'active 50\n' > "$2"; exit 0; fi
+  shift
+done
+exit 1
+SH
+  chmod +x "$G/scripts/codex-records.sh"
+  printf '%s' "${1-}" > "$WORK/cap"
+  cat > "$WORK/bin/gh" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$WORK/gh.log"
+case "\$*" in
+  "repo view"*) echo o/r ;;
+  *"issues/288/comments"*) if [ -f "$WORK/comments288.json" ]; then cat "$WORK/comments288.json"; exit 0; fi
+    c=\$(cat "$WORK/cap"); if [ -n "\$c" ]; then printf '[[{"author_association":"OWNER","body":"PR トークン上限: %s\\\\n決めた人: 主"}]]\n' "\$c"; else echo '[[]]'; fi ;;
+  *) echo '[[]]' ;;
+esac
+SH
+  chmod +x "$WORK/bin/gh"
+  export PATH="$WORK/bin:$PATH" CLAUDE_PROJECTS_DIR="$PROJECTS"
+}
+
+# $1 = tool_name、$2 = tool_input の JSON
+guard_run() {
+  printf '{"tool_name":"%s","tool_input":%s,"cwd":"%s","transcript_path":"%s"}' "$1" "$2" "$REPO" "$WORK/main.jsonl" > "$WORK/payload.json"
+  run --separate-stderr bash "$G/scripts/pr-token-guard.sh" < "$WORK/payload.json"
+}
+
+@test "pr-token guard: hooks.json runs it before Agent and SendMessage and it is a SACRED path" {
+  python3 - "$PLUGIN_DIR/hooks/hooks.json" <<'PY'
+import json, sys
+pre = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]
+hit = [h for e in pre if e.get("matcher") == "Agent|SendMessage" for h in e["hooks"] if "pr-token-guard.sh" in h["command"]]
+assert len(hit) == 1, pre
+PY
+  grep "SACRED='" "$PLUGIN_DIR/../../.github/workflows/auto-merge.yml" | grep -qF 'pr-token-guard\.sh'
+}
+
+@test "pr-token guard: with the input file, a total over the record's cap stops the spawn with exit 2" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  [ -f "$REPO/.git/dev-workflow/pr-token-inputs/288.json" ]
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 2 ]
+  grep -qF '"total_tokens": 416' <<<"$stderr" || grep -qF '"total_tokens":416' <<<"$stderr"
+}
+
+@test "pr-token guard: inside the cap passes with exit 0 and no context" {
+  guard_setup 500
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pr-token guard: SendMessage takes the number from the last Agent call with the same name" {
+  guard_setup 400
+  ( cd "$WT" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  python3 -c 'import json,sys; print(json.dumps({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"name":"W-1","description":"W: finish for PR #400 (#288)"}}]}}))' > "$WORK/main.jsonl"
+  guard_run SendMessage '{"to":"W-1","message":"続けて"}'
+  [ "$status" -eq 2 ]
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+  ! grep -q 'issues/400/comments' "$WORK/gh.log" || return 1
+}
+
+@test "pr-token guard: no #N in the description passes without measuring" {
+  guard_setup 400
+  guard_run Agent '{"description":"explore the code","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$WORK/gh.log" ]
+}
+
+@test "pr-token guard: without the input file, the cap comes from the (#N) number and repo from gh repo view" {
+  guard_setup 400
+  guard_run Agent '{"description":"G: gate for PR #400 (#288)","prompt":"x"}'
+  grep -q '^repo view' "$WORK/gh.log"
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+  ! grep -q 'issues/400/comments' "$WORK/gh.log" || return 1
+  # 入力ファイルが無いので外部の session-records は渡らず、合計は上限の内側
+  [ "$status" -eq 0 ]
+}
+
+@test "pr-token guard: when it cannot measure, it passes and adds the reason to the context" {
+  guard_setup 400
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$G/scripts/codex-records.sh"
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'additionalContext' <<<"$output"
+}
+
+@test "pr-token guard: a cap comment whose author is not OWNER, MEMBER or COLLABORATOR is ignored" {
+  guard_setup
+  cat > "$WORK/comments288.json" <<'JSON'
+[[{"author_association":"OWNER","body":"PR トークン上限: 500"},{"author_association":"NONE","body":"PR トークン上限: 400"},{"author_association":"CONTRIBUTOR","body":"PR トークン上限: 400"}]]
+JSON
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  # 合計 416。OWNER の 500 が効けば通り、外部の 400 が効けば止まる
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pr-token guard: an input file whose record differs from its file name is not used" {
+  guard_setup 400
+  # 別の記録先の入力ファイル（999.json。numbers に 288 を持たない）
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 999 --session-records "$SESSIONS" ) >/dev/null
+  # 名前は 288.json でも中の record が 288 でなければ読まない
+  cp "$REPO/.git/dev-workflow/pr-token-inputs/999.json" "$REPO/.git/dev-workflow/pr-token-inputs/288.json"
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  ! grep -q 'issues/999/comments' "$WORK/gh.log" || return 1
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+  # 入力ファイルを使わないので外部の session-records は渡らず、合計は上限の内側
+  [ "$status" -eq 0 ]
+}
+
+@test "pr-token guard: a PR number registered in the record's input file is measured against the record" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"G: gate for PR #400","prompt":"x"}'
+  # 400.json は無いが、288.json の numbers に 400 があるので記録先 #288 の上限 400 で測り、合計 416 で止まる
+  [ "$status" -eq 2 ]
+  grep -q 'issues/288/comments' "$WORK/gh.log"
+}
+
+@test "pr-token guard: a number registered under two records is treated as unmeasurable" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 999 --number 400 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"G: gate for PR #400","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF '288' <<<"$output"
+  grep -qF '999' <<<"$output"
+}
+
+@test "pr-token guard: without gh on PATH, it passes and adds the reason to the context" {
+  guard_setup 400
+  mkdir -p "$WORK/nogh"
+  for t in git python3 bash; do
+    printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v "$t")" > "$WORK/nogh/$t"
+    chmod +x "$WORK/nogh/$t"
+  done
+  ! PATH="$WORK/nogh" command -v gh >/dev/null || return 1
+  printf '{"tool_name":"Agent","tool_input":{"description":"W: impl for #288","prompt":"x"},"cwd":"%s","transcript_path":"%s"}' "$REPO" "$WORK/main.jsonl" > "$WORK/payload.json"
+  run --separate-stderr env PATH="$WORK/nogh" bash "$G/scripts/pr-token-guard.sh" < "$WORK/payload.json"
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'additionalContext' <<<"$output"
+}
+
+@test "pr-token guard: SendMessage with an unreadable transcript passes and adds the reason to the context" {
+  guard_setup 400
+  [ ! -e "$WORK/main.jsonl" ]
+  guard_run SendMessage '{"to":"W-1","message":"続けて"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'W-1' <<<"$output"
+}
+
+@test "pr-token guard: SendMessage to a name with no Agent call in a readable transcript passes without context" {
+  guard_setup 400
+  echo '{"type":"user"}' > "$WORK/main.jsonl"
+  guard_run SendMessage '{"to":"W-1","message":"続けて"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pr-token guard: an input file whose repo differs from gh repo view is treated as unmeasurable" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo x/y --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  grep -qF 'x/y' <<<"$output"
+  ! grep -q 'issues/288/comments' "$WORK/gh.log" || return 1
+}
+
+@test "pr-token guard: an input file whose numbers lack the record still measures the record" {
+  guard_setup 400
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo o/r --record 288 --session-records "$SESSIONS" ) >/dev/null
+  f="$REPO/.git/dev-workflow/pr-token-inputs/288.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["numbers"]=[400]; json.dump(d, open(sys.argv[1], "w"))' "$f"
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  # 記録先 #288 の消費（合計 416）を数え落とさず、上限 400 で止まる
+  [ "$status" -eq 2 ]
+}
+
+@test "pr-token guard: a repo that is not owner/name is treated as unmeasurable" {
+  guard_setup 400
+  # gh repo view が失敗して入力ファイルの repo を照合できない場合
+  sed -i.bak 's|"repo view"\*) echo o/r ;;|"repo view"*) exit 1 ;;|' "$WORK/bin/gh"
+  grep -qF '"repo view"*) exit 1 ;;' "$WORK/bin/gh"
+  ( cd "$REPO" && bash "$G/scripts/pr-token-inputs.sh" --repo 'o/r/../../x' --record 288 --session-records "$SESSIONS" ) >/dev/null
+  guard_run Agent '{"description":"W: impl for #288","prompt":"x"}'
+  [ "$status" -eq 0 ]
+  grep -qF 'PR トークンを測れなかった' <<<"$output"
+  ! grep -q '/issues/' "$WORK/gh.log" || return 1
+}
+
+@test "pr-token inputs: writes repo, record, numbers, codex_homes and session_records to the common dir" {
+  cd "$WT"
+  run bash "$PLUGIN_DIR/scripts/pr-token-inputs.sh" --repo o/r --record 288 --number 400 --number 288 --codex-home /h1 --session-records /s.jsonl
+  [ "$status" -eq 0 ]
+  f="$REPO/.git/dev-workflow/pr-token-inputs/288.json"
+  [ "$output" = "$(cd "$REPO/.git" && pwd -P)/dev-workflow/pr-token-inputs/288.json" ] || [ "$output" = "$f" ]
+  python3 - "$f" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d == {"repo": "o/r", "record": 288, "numbers": [288, 400], "codex_homes": ["/h1"], "session_records": "/s.jsonl"}, d
+PY
+  run bash "$PLUGIN_DIR/scripts/pr-token-inputs.sh" --record 288
+  [ "$status" -eq 1 ]
 }

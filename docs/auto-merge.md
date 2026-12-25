@@ -103,18 +103,28 @@ REST 読み取りは成功しないため。2026-08-03 実測）。run の寿命
 ## 聖域パス（人間がマージする。例外は下の「親の判断で human-merge を外す」）
 
 **パスベース判定**であり、内容の意味判定（LLM・レビューエージェント）には一切委ねない。
+聖域は**エージェントの権限とマージの条件を決めるファイル**だけ（権限の設定・ガードの hooks・マージの条件）。
+エージェントが自分の縛りを緩める変更を自分でマージに通すことを防ぐのが目的で、`CLAUDE.md`（どの階層でも）・
+`rules/`・`docs/agent-loop*`・`.claude/skills/`・`.claude/commands/`・`.claude/casting/`・`plugins/*/skills/`・
+`plugins/*/commands/` などの指示文・スキル・手順書は普通のファイルとして通す。ただし下の表の場所の下にあるもの
+（`plugins/dev-workflow/skills/pr-review-gate/` のスキルや、`plugins/dev-workflow/templates/auto-merge/` の下の文書など）は聖域のまま。
+スキル・コマンド・エージェント定義・ルールの frontmatter（`allowed-tools`・`tools:`・`hooks:`・`permissionMode`）を
+変える PR も通す側に入る。frontmatter の `hooks:` は hook を足せるだけでガードの hooks を外せず、`allowed-tools`・`tools:`・
+`permissionMode` で広げても `.claude/settings*.json` の `permissions.deny` と PreToolUse のガードの hooks はそれより先に効く。
+縛りの実体である `.claude/settings*.json` と `.claude/hooks/` は聖域に残す。
+指示文の書き換えで振る舞いを変える経路は PR レビューで見て、聖域を足して塞ぎ切ることは目的にしない。
 聖域に触れる PR には `human-merge` ラベルが自動で付き、理由がコメントされ、以後スキップされる（親の判断の印がある PR だけ例外。マージ条件そのもののパスに触れる PR は例外なくスキップされる）。
 
 | パス | なぜ聖域か |
 |---|---|
 | `.github/workflows/`（**ディレクトリ丸ごと**） | **マージ条件そのもの**。判定ルールをエージェントが書き換えて main に入れる経路を塞ぐ（自己参照的な保護）。ci.yml も新規に足した workflow もすべて含む |
-| `CLAUDE.md`（どの階層でも） | 全エージェントに毎ターン効く絶対ルール |
-| `.claude/`（ディレクトリ丸ごと） | スキル・設定・フック。エージェントの振る舞いの実体 |
-| `docs/agent-loop*.md` と `docs/agent-loop*/` | 自律開発ループの憲法（`agent-loop.md` / `agent-loop-steps.md`。将来ディレクトリに割れても効く） |
-| `rules/`（ディレクトリ丸ごと） | **claude-harness 固有**。全プロジェクトに配られるグローバル指示（CLAUDE.md 相当の自己統治物件） |
+| `.claude/settings*.json` | 権限の設定（`permissions.deny` など）。エージェントが使える操作の範囲そのもの |
+| `.claude/hooks/` | ガードの hooks。実行前に操作を止める仕組みの実体 |
 | `plugins/*/hooks/` | **claude-harness 固有**。セッションで自動実行されるフックの定義 |
 | `plugins/dev-workflow/skills/pr-review-gate/` | **claude-harness 固有**。`agent-review:passed` を発行するレビューゲートの定義そのもの（マージ条件の一部） |
 | `plugins/dev-workflow/templates/auto-merge/` | **claude-harness 固有**。各リポに展開されるマージロボットの原本 |
+| `tests/injection-budget.txt` | **claude-harness 固有**。常時注入される固定分の予算値。`rules/`・`CLAUDE.md` の膨らみはここで止まる |
+| `tests/injection-budget.bats` | **claude-harness 固有**。上の予算値と常時注入の合計を突き合わせる検査そのもの。測る範囲を緩めると予算が効かなくなる |
 | `plugins/<name>/scripts/` のうち hook の本体（**ファイル名ちょうど**） | **claude-harness 固有**。全 `plugins/*/hooks/hooks.json` の `command` が呼ぶスクリプト（`git-destructive-guard.sh` など）と、許可を判定する hook が判定の本体として直接読み込む補助 3 本（`plugins/dev-workflow/scripts/git-guard-scratchpad.py`・`plugins/dev-workflow/scripts/usage_view.py`・`plugins/capability-registry/scripts/secret-guard.py`）。hooks.json の定義だけを聖域にしても、本体を変える PR が素通りするため（#1163） |
 
 hook の本体は、ディレクトリ丸ごとにする方針の例外としてファイル名ちょうどで列挙している（`plugins/*/scripts/` を丸ごとにすると、
@@ -128,11 +138,14 @@ hook の本体は、ディレクトリ丸ごとにする方針の例外として
 - 補助がさらに読み込むもの（`usage_view.py` の先など）は聖域に入らない
 - hook が実行しない `plugins/dev-workflow/scripts/git-guard-permit.sh`（親が許可を書くスクリプト）は聖域に入らない
 
-リポ固有の憲法 doc があれば `auto-merge.yml` の `SACRED`（`# >>> sacred-paths` マーカーの間）に追記し、
+リポ固有の権限・マージの条件を決めるファイル（ガードのスクリプトなど）があれば `auto-merge.yml` の `SACRED`（`# >>> sacred-paths` マーカーの間）に追記し、
 `scripts/test-auto-merge-workflow.sh` の must-match リストにも代表パスを足す（片方だけだとテストが落ちる）。
 
 ディレクトリは**プレフィックスで丸ごと**聖域にしている（個別ファイル名を列挙すると、
 ci.yml の隣に新しい workflow を置くだけで素通りできてしまうため）。
+
+判定は大文字小文字を区別しない（大文字小文字を区別しないファイルシステムでは `.Claude/Settings.json` も
+`.claude/settings.json` として読まれるため、どちらも聖域として止まる）。
 
 判定は**変更後のパスと rename 元のパスの両方**に当てる。したがって次のどれも聖域として止まる:
 
@@ -209,7 +222,7 @@ ci.yml の隣に新しい workflow を置くだけで素通りできてしまう
 | `plugins/dev-workflow/skills/pr-review-gate/` | `agent-review:passed` を発行するレビューゲートの定義 |
 | `plugins/dev-workflow/templates/auto-merge/` | 各リポに展開されるマージロボットの原本 |
 
-`rules/`・`CLAUDE.md`・`.claude/`・`plugins/*/hooks/`・hook の本体のスクリプト・`tests/injection-budget.txt` などほかの聖域は、
+`.claude/settings*.json`・`.claude/hooks/`・`plugins/*/hooks/`・hook の本体のスクリプト・`tests/injection-budget.txt` などほかの聖域は、
 マージ条件そのものではないので、親の判断の印で `human-merge` を外せる。
 
 **親の判断からも外したい PR には `human-only` か `needs-approval` を付ける。** 聖域に触れる PR に
@@ -303,10 +316,12 @@ PAT なしでも判定ログだけ出せる:
 
 ## ci.yml を変えるときの注意（最も踏みやすい落とし穴）
 
-GitHub Free の private リポジトリでは branch protection が使えないため、
-CI green の判定は**チェック名の完全一致**で auto-merge が自前検証している。
+main には branch protection が入っていて、PR を通さない push と、必須チェックの要件を満たさないマージを
+GitHub 側が管理者にも拒否する。auto-merge もそれとは別に必須チェックを検証していて、条件は GitHub より厳しい。
+GitHub は結果が skipped・neutral でも満たしたものとして扱うが、auto-merge は**チェック名が完全に一致し、
+最新の結果が `success`** のときだけ通す。
 
-必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
+auto-merge が見る必須チェック名の一覧は `auto-merge.yml` 内の `REQUIRED_CHECKS`（`# >>> required-checks` マーカーの間）で、
 いまは `shellcheck` と `bats suites` の 2 つ。auto-merge が見るのはこの 2 つのチェックだけなので、
 ci.yml のジョブは次のどちらかでなければならない。
 
@@ -315,11 +330,15 @@ ci.yml のジョブは次のどちらかでなければならない。
 | 必須チェックのジョブ | `name:` が `REQUIRED_CHECKS` の名前と完全に一致する。1 つの名前を名乗るジョブはちょうど 1 つ | `lint`（`name: shellcheck`）、`test-result`（`name: bats suites`） |
 | 必須チェックが待つジョブ | ジョブ ID が、必須チェックのジョブの `needs:` に直接挙がっている | `test`（bats を 4 組に分けた matrix のジョブ。`test-result` が `needs: [test]` で待つ） |
 
-- 必須チェックのジョブの `name:` を変えるときは `REQUIRED_CHECKS` も直す。一致しないと「green にならない」
-  ＝マージされない側（fail-closed）に倒れるので危険はないが、原因不明の停滞に見える
-- ジョブを足すときは、`REQUIRED_CHECKS` に名前を入れるか、必須チェックのジョブの `needs:` に直接入れる。
-  どちらにも入れないと、そのジョブが落ちてもマージされる。別のジョブを経由した依存（足したジョブを
-  `test` が待ち、`test` を `test-result` が待つ、など）は「待っている」と見なさない
+- 必須チェックの一覧は、`REQUIRED_CHECKS` と main の branch protection（GitHub の設定。変えるには主の承認が要る）の
+  2 か所にある。必須チェックのジョブの `name:` を変えるときも、必須チェックを足すときも、両方をそろえる。
+  どちらがずれたかで、止まる箇所が違う
+  - `REQUIRED_CHECKS` のずれ: auto-merge の判定が止まる。`ci.yml` との食い違いは CI の検査も落とす
+  - branch protection に古い名前が残る: GitHub が人のマージも auto-merge のマージも拒否する。CI の検査では分からない
+  - branch protection に足し忘れる: そのチェックが落ちていても、GitHub は人のマージを止めない
+- ジョブを足すときは、必須チェックにする（上の 2 か所に名前を入れる）か、必須チェックのジョブの `needs:` に
+  直接入れる（一覧は変えない）。どちらもしないと、そのジョブが落ちてもマージされる。
+  別のジョブを経由した依存（足したジョブを `test` が待ち、`test` を `test-result` が待つ、など）は「待っている」と見なさない
 - bats のジョブは `scripts/test.sh` の `TEST_SHARD=k/N` で全スイートを分けて同時に走らせている。
   分けたジョブは必須チェックに入れず、`bats suites` のジョブが `if: always()` で必ず走って
   `needs.*.result` の全部が `success` のときだけ成功する。この判定をジョブ ID を 1 つずつ書く形に
@@ -343,7 +362,10 @@ ci.yml のジョブは次のどちらかでなければならない。
 5. 合格後に新しいコミットを push していないか（ログに「対象 HEAD: … を含むコメントが無い」と
    出る）。判定は PR コメントの「対象 HEAD: <40桁フル SHA>」と現在の HEAD の一致を要求する。
    止まっていたら pr-review-gate を最初からやり直し、新しい HEAD で宣言・証拠を出し直す
-6. CI が green か。green に見えるのに通らないなら `REQUIRED_CHECKS` とジョブ名のズレを疑う
+6. CI が green か。green に見えるのに通らないなら、必須チェックの一覧とジョブ名のズレを疑う。
+   ログが「必須チェックが green でない: <名前>」なら `REQUIRED_CHECKS` の側（最新の結果が skipped・neutral の
+   ときも同じログになる）。判定を通ったあと「マージに失敗」と出て、`gh の応答:` の行が必須チェックを理由に
+   挙げていれば、main の branch protection の側
 7. `AUTOMERGE_PAT` の期限切れ・権限剥奪。**「未設定」とは出ない**（未設定チェックは
    secret が空のときだけ効き、期限切れの PAT は「設定済み」として素通りする）。
    出るのは `PR #N のマージが認証・認可で失敗（HTTP 401）。secrets.AUTOMERGE_PAT が

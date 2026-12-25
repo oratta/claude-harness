@@ -15,6 +15,9 @@
 # 置き場所の名前は共通ファイル（git-guard-scratchpad.py の BASE_NAME）を読まずにここにも書く（共通ファイルを読めないと
 # 止められなくなるため。食い違わないことは tests/git-guard-base-write-guard.bats で確かめる）。
 #
+# エピックの子のメイン（#2263。agent_id が空・DEV_WORKFLOW_GIT_GUARD_NO_ASK の印・EPIC_DISPATCH_PARENT_EPIC が空でない・
+# マーカー付き役でない呼び出し）も子と同じく止める（親の許可がこのセッションにも効くので、自分で置く書き方を止める）。
+#
 # マーカー付き役以外は DEV_WORKFLOW_GIT_GUARD=off で全許可（git ガードと同じ逃げ道）。
 # fail-open: python3 が無い・payload が読めない・3 つのツール以外・書き先が文字列でないときは何も出さず exit 0。
 set -uo pipefail
@@ -29,8 +32,16 @@ command -v python3 >/dev/null 2>&1 || exit 0
 # 置き場所の名前（大文字小文字を問わない）・\u00（名前を \uXXXX で書いたもの）・agent_id（子の判定に要る。symlink を
 # 経た書き先はパスに名前が出ないので、子の呼び出しは名前が無くても起動する）。誤りは余計に起動する向きにしか起きない。
 payload="$(cat)" || exit 0
+# エピックの子のメイン（#2263。NO_ASK の印と EPIC_DISPATCH_PARENT_EPIC の両方がある主）も役と同じく必ず python3 で見る
+# （symlink を経た書き先はパスに名前が出ず、主の payload には agent_id も無いことがあるため）。印の読み方は Python と同じ
+epic_main=""
+no_ask_mark="$(printf '%s' "${DEV_WORKFLOW_GIT_GUARD_NO_ASK:-}" | tr -d '[:space:]')"
+parent_mark="$(printf '%s' "${EPIC_DISPATCH_PARENT_EPIC:-}" | tr -d '[:space:]')"
+if [ -n "$no_ask_mark" ] && [ "$no_ask_mark" != 0 ] && [ -n "$parent_mark" ]; then
+  epic_main=1
+fi
 shopt -s nocasematch
-if [ -z "${DEVELOP_ROLE:-}" ]; then
+if [ -z "${DEVELOP_ROLE:-}" ] && [ -z "$epic_main" ]; then
 case "$payload" in
   *dev-workflow-git-guard*) ;;
   *'\u00'*) ;;
@@ -59,8 +70,12 @@ is_child = isinstance(agent_id, str) and agent_id != ""
 is_role = not is_child and bool(os.environ.get("DEVELOP_ROLE"))
 if not is_role and os.environ.get("DEV_WORKFLOW_GIT_GUARD") == "off":
     sys.exit(0)
-if not (is_child or is_role):
-    sys.exit(0)  # 主の呼び出しは止めない
+# エピックの子のメイン（#2263）: git-destructive-guard.sh の is_epic_main と同じ判定
+is_epic_main = (not is_child and not is_role
+                and (os.environ.get("DEV_WORKFLOW_GIT_GUARD_NO_ASK") or "").strip() not in ("", "0")
+                and (os.environ.get("EPIC_DISPATCH_PARENT_EPIC") or "").strip() != "")
+if not (is_child or is_role or is_epic_main):
+    sys.exit(0)  # ほかの主の呼び出しは止めない
 inp = payload.get("tool_input")
 if not isinstance(inp, dict):
     sys.exit(0)
@@ -92,6 +107,12 @@ reason = ("[dev-workflow git-guard-base-write-guard] 子（サブエージェン
           "回数・許可を置くフォルダ）に Write / Edit / NotebookEdit で書けない。許可を書くのは親の役目。"
           "この書き込みは実行されない。打ち直さず、別の書き方（Bash など）も試さないこと。作業を止め、報告に、"
           "書きたかったファイルのパス・なぜ要るか・拒否されたコマンドがあればその全文と拒否の記録のパス、を書いて親に返す。")
+if is_epic_main:
+    reason = ("[dev-workflow git-guard-base-write-guard] エピックの子のセッションは、許可の置き場所（git ガードが拒否の記録・"
+              "許可を置くフォルダ）に Write / Edit / NotebookEdit で書けない。許可を書くのは親の役目。"
+              "この書き込みは実行されない。打ち直さず、別の書き方（Bash など）も試さないこと。書きたかったファイルのパス・"
+              "なぜ要るか・拒否されたコマンドがあればその全文と拒否の記録のパスを書いて承認を求め、最後の行に"
+              "「状態: 主の返事待ち — <理由>」を書いてターンを終えること。")
 if is_role:
     reason = ("[dev-workflow git-guard-base-write-guard] この役は許可の置き場所へ書けない。"
               "この書き込みは実行されない。打ち直さず、別の書き方も試さないこと。"

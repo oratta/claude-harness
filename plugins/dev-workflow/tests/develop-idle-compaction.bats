@@ -1,11 +1,15 @@
 #!/usr/bin/env bats
 
+load ../../../tests/lib/git-isolate
+
 setup() {
+  git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   SCRIPT="$BATS_TEST_DIRNAME/../scripts/develop-idle-compaction.py"
   FIXTURE="$(mktemp -d)"
   TEST_HOME="$FIXTURE/home"
   mkdir -p "$TEST_HOME/.claude" "$FIXTURE/repo"
   git -C "$FIXTURE/repo" init -q
+  git -C "$FIXTURE/repo" config core.excludesFile /dev/null # 実行者のグローバルの ignore を持ち込まない（#147）
   WORKTREE="$FIXTURE/repo"
   SETTINGS="$WORKTREE/.claude/settings.local.json"
 }
@@ -148,12 +152,8 @@ PY
 from pathlib import Path
 import sys
 plugin = Path(sys.argv[1]).resolve()
-repo = plugin.parent.parent
 paths = [plugin / 'references/develop-providers/claude.md',
-         plugin / 'changes/1385.md',
-         repo / 'openspec/specs/dev-workflow-develop/spec.md',
-         repo / 'openspec/changes/archive/2026-10-26-disable-develop-idle-compaction/specs/dev-workflow-develop/spec.md',
-         repo / 'openspec/changes/archive/2026-10-26-disable-develop-idle-compaction/design.md']
+         plugin / 'changes/1385.md']
 for path in paths:
     text = path.read_text()
     for term in ['起動引数', 'disk', 'live', '初回の実機検証', '機械確認', 'unmanned', '主に聞かず進む']:

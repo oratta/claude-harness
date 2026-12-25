@@ -49,6 +49,8 @@ adapter の Codex PR レビューは exit 0 / completed / error_kind=null / revi
 実待ち時間: <タイムアウト時の実測値、完了未確認 | 未実行（adapter 経路） | 未実行（Codex オフ）>
 ```
 
+Codex の adapter 経路では同じコメントに `execution.effective.model` / `execution.evidence.model` を `実効モデル: <実効値>（観測元: <観測元>）` と追記する。各欄を独立に扱い、null・観測元の `unavailable` は未観測と記録し、他欄・dispatch 値・レビュー本文で補完しない。
+
 **Task サブエージェントのモデルは明示指定する（[op:role-start](../../../references/develop-operations.md#op-role-start)の `model` パラメータ）**:
 
 - **種別は `dev-workflow:reviewer`。** 読み取りと `Bash`（差分・`git grep`・テストの再実行）だけを持つレビュアー用の種別で、編集の道具を持たない（定義は `agents/reviewer.md`）。develop 以外から回すときも、この種別で起こす。
@@ -57,14 +59,14 @@ adapter の Codex PR レビューは exit 0 / completed / error_kind=null / revi
 
 **Codex の呼び出し規約**（2026-08-07 の調査で確定。守らないと「原因不明のタイムアウト」になる）:
 
-- **前景 1 回で起動から完了まで待ち切ろうとする呼び方を禁止する**（前景で待つこと自体の禁止ではない。完了の確認は下のとおり前景ポーリングで行う）。Claude Code の Bash は 1 回 **10 分**が上限で、Codex レビューはそれを超えることがある（stages/prepare.md の手順 2-0 にある「10 分でタイムアウト」の直接原因はこれ）。`/codex:adversarial-review` は必ず **`--background`** で起動する。
+- **前景 1 回で起動から完了まで待ち切ろうとする呼び方を禁止する**（前景で待つこと自体の禁止ではない。完了の確認は下のとおり前景ポーリングで行う）。Claude Code の Bash は 1 回 **10 分**が上限で、Codex レビューはそれを超えることがある（stages/prepare.md の手順 2-0 にある「10 分でタイムアウト」の直接原因はこれ）。`/codex:adversarial-review` は **`--background`** で起動する。
 - **待ち方は読み手で変わる。** 待ち値・完了シグナル・繰り返し回数・総待ちの上限の正本は `plugins/dev-workflow/references/subagent-waiting.md` で、**ここには再掲しない**（2 か所に置くと片方だけ古くなる）:
   - **メインセッション（本体）**: 背景タスクの完了で再起動されるので、`--background` 起動 ＋ 完了通知での続行でよい。
   - **サブエージェント（G など）**: 再起動されないので、完了の確認を**同一ターン内の前景ポーリング**で行う。完了を待つ目的でターンを終えてはならない（サブエージェントは再起動されないので、ターンを終えるとオーナーが気づくまで止まったままになり、気づかれなければ何時間でも作業が進まない）。正本を開いて雛形どおりに実行する。
-- **`codex-companion.mjs status --wait` の `--timeout-ms` は必ず明示する。** 既定は **4 分**しかない。値は Bash 前景の上限（600000 ms）未満にする — 従来ここに書いていた上限超えの値は 1 回の呼び出しで完走せず、これが待ちの構造を壊す原因だった。既定値・1 回で終わらなかったときの繰り返し・総待ちの上限に達したときの分岐は正本に従う。上の表のフォールバック条件に挙げた「タイムアウト」は、その総待ちの上限に達したことを指す。
+- **`codex-companion.mjs status --wait` の `--timeout-ms` は明示する。** 既定は **4 分**しかない。値は Bash 前景の上限（600000 ms）未満にする — 従来ここに書いていた上限超えの値は 1 回の呼び出しで完走せず、これが待ちの構造を壊す原因だった。既定値・1 回で終わらなかったときの繰り返し・総待ちの上限に達したときの分岐は正本に従う。上の表のフォールバック条件に挙げた「タイムアウト」は、その総待ちの上限に達したことを指す。
 - **推論の深さを中に落とす。** `config.toml` の既定 `high` はレビューには過剰で、実行時間が 10 分を超える一因。`codex exec` 直叩きなら `-c model_reasoning_effort=medium`、`codex:codex-rescue` サブエージェント（companion の `task`）なら `--effort medium`。**`/codex:adversarial-review` に付けてはいけない** — review 系は `-c` も `--effort` も受け取らず、渡した文字列は黙って**レビューの focus text に混ざる**（`--base` / `--scope` / `--model` のみ有効）。
 - **`--effort minimal` を使わない。** 無効値で **400 エラー**になることを実測済み。companion 側のバリデーションは通ってしまい API で落ちるので、失敗が呼び出し側から見えにくい。API の有効値は `none` / `low` / `medium` / `high` / `xhigh` / `max`（companion の `--effort` が受理する集合とはずれている。実務では `medium` を使う）。
-- **`codex exec` を直叩きするときは `-c approval_policy=never` を必ず付ける。** config の「承認を求める」設定を継承すると、無人実行では誰も承認できずハングする穴がある（companion 経由なら既定で `never` なので不要）。
+- **`codex exec` を直叩きするときは `-c approval_policy=never` を付ける。** config の「承認を求める」設定を継承すると、無人実行では誰も承認できずハングする穴がある（companion 経由なら既定で `never` なので不要）。
 - **exec のレビュー指示はファイルに保存して標準入力から渡す。** 固定した HEAD・diff 範囲・受け入れ条件と `stages/reviewer-brief.md` のレビュアー向け指示ブロックを含め、起動・完了シグナル・結果の読み方は待ち方の正本に従う。
 - **Codex の出力全文を本体セッションに流し込まない。** `変更点の一覧`・`照合表`・`ハンク被覆` と構造化された指摘一覧だけをサブエージェント側で読み、本体には要約だけ返す（レビュー出力は 1 ターンでコンテキストを食い潰す量になる）。
 
@@ -106,7 +108,7 @@ G はサブエージェントなので [op:role-start](../../../references/devel
 
 **Codex を呼んだら、その Codex thread の thread_id を return に書く**（`codex exec` は出力ヘッダの `session id:` の値、companion は結果の `threadId`。取れなかったらそう書く）。本体はこれを記録先の `Codex 消費: <thread_id> -` として残し、PR トークン上限の計測に入れる（G の Claude トランスクリプトには Codex の消費が入らないため。手順の正本は `skills/develop/references/pr-token-budget.md`）。
 
-Codex の出力全文を本体に流さない。`変更点の一覧`・`照合表`・`ハンク被覆` と構造化された指摘一覧だけを G が読み、本体には要約だけ返す。
+切替: `references/review-switch-claude.md`。Codex の出力全文を本体に流さない。`変更点の一覧`・`照合表`・`ハンク被覆` と構造化された指摘一覧だけを G が読み、本体には要約だけ返す。
 
 ### Codex の起動と完了確認（待ちでターンを終えない）
 

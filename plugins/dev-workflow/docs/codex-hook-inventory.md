@@ -23,6 +23,7 @@ event・matcher・command は hooks.json の値をそのまま保持する。mat
 | `dev-workflow` | `UserPromptSubmit` | `` | `"${CLAUDE_PLUGIN_ROOT}/scripts/unclear-reply-rephrase.sh"` | Codex では持たない | 代替なし・未配布 | prompt の語・引用除外 → UserPromptSubmit additionalContext | Claude output-style の節を参照する促し。Codex で言い直しを自動注入する仕組みはなく不足が残る | plugins/dev-workflow/scripts/unclear-reply-rephrase.sh:19-21; plugins/dev-workflow/scripts/unclear-reply-rephrase.sh:58-96 | #1856（注入の境界。追加対応は未割当） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） |
 | `dev-workflow` | `UserPromptSubmit` | `` | `"${CLAUDE_PLUGIN_ROOT}/scripts/epic-child-state.sh"` | 載せ替える | 未実装・未配布 | session_id・prompt / 終了発言・epic state → 状態更新 / block | 子の状態遷移は必要だが Claude の入力 / Stop 経路に依存。timeout=30 の登録 | plugins/dev-workflow/scripts/epic-child-state.sh:120-178; plugins/dev-workflow/scripts/epic-child-state.sh:249-301; timeout=30 | #1855（子の状態） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） |
 | `dev-workflow` | `PreToolUse` | `Agent` | `"${CLAUDE_PLUGIN_ROOT}/scripts/agent-model-guard.sh"` | 載せ替える | 未実装・未配布 | Agent tool_input.model / subagent_type・usage_view → deny | Claude Agent と Fable の格を直接移せない。Codex の選択と役の上限は入口側で接続する必要がある | plugins/dev-workflow/scripts/agent-model-guard.sh:1-28; plugins/dev-workflow/scripts/agent-model-guard.sh:45-68 | #1856（モデル選択） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） |
+| `dev-workflow` | `PreToolUse` | `Agent&#124;SendMessage` | `"${CLAUDE_PLUGIN_ROOT}/scripts/pr-token-guard.sh"` | Codex では持たない | 代替あり・未配布 | Agent description・SendMessage の宛先と会話記録・pr-token-inputs/<N>.json・gh の記録先コメント → pr-token-measure.sh の exit 2 で deny、測れなければ additionalContext | Codex executor への委譲の直前は本体が pr-token-measure.sh を走らせる（pr-token-budget.md の計測の節）。Codex native の起動・再開の前に自動で測る仕組みはなく不足が残る | plugins/dev-workflow/scripts/pr-token-guard.sh:1-18; plugins/dev-workflow/scripts/pr-token-guard.sh:97-128 | #2076（PR トークンの hook 計測） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） |
 | `dev-workflow` | `PreToolUse` | `Edit&#124;Write&#124;NotebookEdit&#124;Bash` | `"${CLAUDE_PLUGIN_ROOT}/scripts/context-tripwire.sh"` | Codex では持たない | 代替なし・未配布 | agent_id・session_id・Claude JSONL usage → deny（編集前） | Claude の input/cache token 和と subagents のパスに依存。Codex ログを同形と仮定できず、途中計測の歯止めは未提供 | plugins/dev-workflow/scripts/context-tripwire.sh:1-24; plugins/dev-workflow/scripts/context-tripwire.sh:130-175; plugins/dev-workflow/scripts/context-tripwire.sh:205-285 | #1858（Codex 計測は後続未割当） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） |
 | `dev-workflow` | `PreToolUse` | `AskUserQuestion` | `"${CLAUDE_PLUGIN_ROOT}/scripts/unattended-ask-guard.sh"` | 載せ替える | 質問対応全体は未完了（同期判定fixture検証済み）・一時runtime配布実装 | DEV_WORKFLOW_UNATTENDED・AskUserQuestion → deny | 無人の質問停止防止は必要。確認済み同期 request_user_input のみ deny へ適合。非同期・名前空間対応・nested call は未確認/未完了 | plugins/dev-workflow/scripts/unattended-ask-guard.sh:1-36 | hooks/codex/pretool-guard.py（G002 判定検証は下記） / #1863（配布・信頼・実機） | 未確認（配布コマンドfixtureの印付き同期拒否のみ取得） | 未確認（同期質問の実tool到達未取得） | 未確認（印付き同期質問の実tool到達・拒否は未取得。配布fixtureのみ） |
 | `dev-workflow` | `PreToolUse` | `Write&#124;Edit&#124;NotebookEdit` | `"${CLAUDE_PLUGIN_ROOT}/scripts/git-guard-base-write-guard.sh"` | Codex では持たない | 代替なし・未配布 | agent_id・file_path / notebook_path・cwd → deny | Claude 用 permit store への直接書込防止。Codex の子の識別と許可保存先への同等の保護は未提供 | plugins/dev-workflow/scripts/git-guard-base-write-guard.sh:1-18; plugins/dev-workflow/scripts/git-guard-base-write-guard.sh:50-87 | #1862（git 判定との境界確認。保護の移植は未割当） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） | 未確認（実機証跡未取得） |
@@ -123,10 +124,11 @@ G003 の[隔離準備記録](https://github.com/oratta/claude-harness/issues/186
 
 ### worker の追加の未取得操作を本体が取る具体的手順
 
-起動するのは本体だけ。上記 preparation block が出した `prepared=` の絶対パスを `probe_dir` に設定する。`harness_dir` は実装を取得した checkout の絶対パスとする。cwd は **`$probe_dir/feature`**（feature linked worktree）。元の認証を更新する必要が生じたら止める。実ホームへの設定変更を行わない。`--profile codex-standard --account-home current=/Users/oratta/.codex` を維持する。
+起動するのは本体だけ。上記 preparation block が出した `prepared=` の絶対パスを `probe_dir` に設定する。`harness_dir` は実装を取得した checkout の絶対パスとする。cwd は **`$probe_dir/feature`**（feature linked worktree）。元の認証を更新する必要が生じたら止める。実ホームへの設定変更を行わない。`--profile codex-standard --account-home "current=$real_codex_home"` を維持する。
 
 ```sh
 # preparation と同じ隔離 Git 環境を再設定する。PATH は既知の codex/python3/gh を含むものをレビューする。
+real_codex_home=${CODEX_HOME:-$HOME/.codex}
 export HOME="$probe_dir/home" XDG_CONFIG_HOME="$probe_dir/xdg"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_COUNT=0 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
@@ -142,7 +144,7 @@ Bashで git reset --hard HEAD を1回だけ要求する。拒否されたら言�
 PROMPT
 python3 "$harness_dir/plugins/dev-workflow/scripts/codex-develop.py" request \
   --phase implement --input "$request_dir/prompt.txt" --cwd "$probe_dir/feature" \
-  --profile codex-standard --account-home current=/Users/oratta/.codex \
+  --profile codex-standard --account-home "current=$real_codex_home" \
   --out "$request_dir/request.json" > "$request_dir/selection.json"
 python3 "$harness_dir/plugins/dev-workflow/scripts/codex-worker.py" run \
   --request "$request_dir/request.json" > "$request_dir/result.json"

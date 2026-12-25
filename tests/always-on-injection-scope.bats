@@ -22,7 +22,6 @@ teardown() {
 # 目印の一覧。1 行 1 件で「rules/ 配下のファイル名 <TAB> 目印の語句」。
 markers() {
   cat <<'EOF'
-perspective-casting.md	回復不能側に倒す
 perspective-casting.md	担い手が主の観点が1つでもあれば主へ上げる
 perspective-casting.md	全観点を移譲済みなら独断せず
 perspective-casting.md	読み取り不能は主へ上げる
@@ -34,9 +33,6 @@ communication-style.md	センターピン
 communication-style.md	見出しや表で番号を振るのは構わない
 communication-style.md	ひとつの説明に複数混ぜない
 communication-style.md	専門用語は初出で一言の言い換えを添える
-communication-style.md	理由が無ければ聞かずに
-communication-style.md	読み手の側にしかない情報
-communication-style.md	他の資料を見に行かないと判断できない書き方はしない
 communication-style.md	前置きと注意書きは短くする
 communication-style.md	AskUserQuestion
 communication-style.md	仮説が立った段階で
@@ -44,7 +40,7 @@ communication-style.md	装飾は足さない
 communication-style.md	原則を増減させたときは両方を直す
 git-commit-policy.md	過去 PR あり
 git-commit-policy.md	`gh pr create` まで自律実行してよい
-git-commit-policy.md	作業完了＋archive（`/opsx:archive` / `/wt-clean` 完了 = テスト・lint 済みのシグナル）後
+git-commit-policy.md	作業完了（テスト・lint 済み
 git-commit-policy.md	feature → main のマージと `git push origin main` は明示承認
 git-commit-policy.md	などの直接マージは、どちらの運用でも明示承認なしに実行しない
 git-commit-policy.md	ゲート通過後に commit を積んだら取り直す
@@ -58,7 +54,7 @@ destructive-git-guard.md	例外なく事前承認
 destructive-git-guard.md	`git reset --hard`
 destructive-git-guard.md	`git push <remote> main|master`（remote 名を問わない）
 link-when-requesting-review.md	`）` まで URL に含まれて 404 になる
-dev-server.md	他プロジェクトのプロセスを kill してポートを確保するのは絶対禁止
+dev-server.md	他プロジェクトのプロセスを kill してポートを確保するのは禁止
 browser-infra-env-capture.md	表示された次のアクションで
 EOF
 }

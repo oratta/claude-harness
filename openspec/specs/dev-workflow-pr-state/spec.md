@@ -8,11 +8,19 @@
 
 チェック 1 件の結論は、`conclusion` が空でなければそれを、空なら `state`、それも無ければ `status` を大文字にして決める。`SUCCESS` / `NEUTRAL` / `SKIPPED` は成功、`PENDING` / `EXPECTED` / `QUEUED` / `IN_PROGRESS` / `WAITING` / `REQUESTED` と空は未確定、それ以外（知らない値を含む）は失敗とする（MUST）。
 
-`state` は、`mergeable` が `CONFLICTING` なら `conflict`、失敗したチェックが 1 件以上あれば `ci-fail`、`mergeable` が `MERGEABLE` で全チェックが成功なら `ready`、それ以外（`UNKNOWN`・未確定のチェックがある等）は `wait` とする（MUST）。`head` は `headRefOid`（無ければ空文字）。`failed` は失敗したチェックの名前（`name`、無ければ `context`、どちらも無ければ `?`。タブ・改行・カンマは空白に置き換える）の重複なし一覧、`runs` は失敗したチェックの `detailsUrl`（無ければ `targetUrl`）の `/actions/runs/<数字>` から取った run ID の重複なし一覧とする（MUST）。標準入力が JSON のオブジェクトとして読めないときは、標準出力に何も出さずに非 0 で終わらなければならない（MUST）。
+`state` は、`mergeable` が `CONFLICTING` なら `conflict`、`UNKNOWN`（GitHub がマージ可否を算出し直している間）なら失敗したチェックがあっても `wait`、失敗したチェックが 1 件以上あれば `ci-fail`、`mergeable` が `MERGEABLE` で全チェックが成功なら `ready`、それ以外（未確定のチェックがある等）は `wait` とする（MUST）。`head` は `headRefOid`（無ければ空文字）。`failed` は失敗したチェックの名前（`name`、無ければ `context`、どちらも無ければ `?`。タブ・改行・カンマは空白に置き換える）の重複なし一覧、`runs` は失敗したチェックの `detailsUrl`（無ければ `targetUrl`）の `/actions/runs/<数字>` から取った run ID の重複なし一覧とする（MUST）。標準入力が JSON のオブジェクトとして読めないときは、標準出力に何も出さずに非 0 で終わらなければならない（MUST）。
 
 #### Scenario: コンフリクトはチェックより先に conflict
 - **WHEN** `mergeable` が `CONFLICTING` で、失敗したチェックもある入力を渡す
 - **THEN** `state` は `conflict`
+
+#### Scenario: UNKNOWN は落ちたチェックがあっても wait
+- **WHEN** `mergeable` が `UNKNOWN` で、失敗したチェックもある入力を渡す
+- **THEN** `state` は `wait`、`retry` は `false`
+
+#### Scenario: UNKNOWN を挟んでも修正回数は進まない
+- **WHEN** 同じ head で落ちたチェックを残したまま、`CONFLICTING` → `UNKNOWN` → `CONFLICTING` を `observe` して順に `decide` に渡す
+- **THEN** `act` は `fix`・`none`・`none` で、`fixes` は 1
 
 #### Scenario: 実行中・URL の無い未確定のチェックがあれば wait
 - **WHEN** `status: IN_PROGRESS` のチェック、または `state: PENDING` の外部チェックと成功したチェックが並ぶ `MERGEABLE` の入力を渡す
