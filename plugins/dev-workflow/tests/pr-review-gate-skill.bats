@@ -472,6 +472,18 @@ EOF
   printf '%s\n' "$before" | grep -qF '未処理の順 6 の指摘が残っていれば'
 }
 
+@test "step A after carve-out (#1015): the resume input says what to read and which failed fields to use" {
+  res="$(grep -F -- '- **保留の解除**: オーナーの回答' "$HOLD")"
+  has_all "$res" '切り出して残りが無いとき（ほかに止める指摘も、1 周目の段 A に当たる未解決の指摘も無いとき）は `次の段: 合格処理`' \
+    '切り出したあとに 1 周目の段 A に当たる未解決の指摘が残っているときは `agent-review:failed` に付け替えて failed（`次の段: 前提確認と重さ判定`）で返す' \
+    '1 周目かは前の段の Gate Result の `周回:` で' \
+    '仕分けの PR コメントの「段 A・この PR で直す」の印で読み' \
+    '印が無ければ段 A の指摘は無いものとして扱う（判定をやり直さない）' \
+    '`stages/triage.md` の「failed のとき」を使い' \
+    '残りが段 A だけなら原因分類は「段 A だけ（昇格なし）」' \
+    '順 2〜4 も残っていれば手順 2-2 の表どおり'
+}
+
 @test "step A after carve-out (#1015): the hold return leaves the step A mark the resume reads" {
   hold_ret="$(grep -F -- '- 切り出しの確認（仕分け表の順 5。全周共通の判定で止める指摘が残り' "$HOLD")"
   has_all "$hold_ret" '1 周目の段 A に当たる指摘が混ざっていれば、仕分けの PR コメントと仕分け欄に「段 A・この PR で直す」と印を付ける'

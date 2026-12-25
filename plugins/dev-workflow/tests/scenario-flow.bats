@@ -162,3 +162,11 @@ GH
   grep -qF '仕様レビュー: <APPROVE | 省略>（' "$GATE/declarations.md"
   grep -qF '仕様レビュー: <APPROVE | 省略>（' "$REF/roles/worker/finish.md"
 }
+
+@test "scenario-flow: pass.md states the scope of the scenario pass check" {
+  t=$(section "$GATE/stages/pass.md" '^[*][*]シナリオの流れの合格判定の守備範囲[*][*]' '^$')
+  sec_has "$t" '想定する入力'
+  sec_has "$t" '拾いたい誤り'
+  sec_has "$t" '通ることを許す入力'
+  sec_has "$t" '塞ぎ切ることを完了条件にしない'
+}
