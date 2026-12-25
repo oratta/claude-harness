@@ -14,7 +14,7 @@
 - コマンド名の引用符と `\`・空白の無いリダイレクト・コマンド名より前の入力リダイレクト・まとめて書いた短いオプションで書いても止める。テスト: plugins/capability-registry/tests/secret-guard.bats「deny: other spellings of the command name, redirects and options」
 - `.example` や `.template` などの除外は、秘密らしい名前の要素ごとに見る。パスの別の場所にその語があっても、秘密のファイルは止める。テスト: plugins/capability-registry/tests/secret-guard.bats「deny: a template word elsewhere in the path does not excuse a secret file」
 - 秘密を `$( )` で変数に入れる使い方は通す。テスト: plugins/capability-registry/tests/secret-guard.bats「pass: command substitution into a variable」
-- `$( )` で取り込んだ秘密を `echo` などでそのまま表示する形は止める。パイプやファイルに渡すなら通す。テスト: plugins/capability-registry/tests/secret-guard.bats「deny: captured output that is printed right away」
+- `$( )` で取り込んだ秘密を `echo` などでそのまま表示する形は止める。パイプやファイルに渡すなら通す（引用符の中の `>` は渡す先と読まない）。テスト: plugins/capability-registry/tests/secret-guard.bats「deny: captured output that is printed right away」
 - 値を出さない確かめ方（`${VAR:+SET}`・`${#VAR}`）と、中身がダミーのテンプレート類の表示は通す。テスト: plugins/capability-registry/tests/secret-guard.bats「pass: checks that do not print the value, and template files」
 - 名前の中の `_PAT` は、うしろに英字が続かないとき（複数形の `_PATS` を除く）だけ秘密とみなす。`READY_PATTERN` と `SOME_PATH` は通し、`GITHUB_PAT_READONLY` は止める。テスト: plugins/capability-registry/tests/secret-guard.bats「variable names: PATTERN and PATH pass, PAT stays denied」
 - `printenv` は、指定した名前がすべて秘密らしくないときだけ通す。名前が無い・秘密らしい名前が混じる・名前が変数に入っているときは止める。テスト: plugins/capability-registry/tests/secret-guard.bats「printenv: only names that do not look secret pass」

@@ -207,11 +207,13 @@ EOF
 @test "deny: captured output that is printed right away" {
   assert_denied Bash 'echo "$(printenv GH_TOKEN)"'
   assert_denied Bash 'echo $(cat .env)'
+  assert_denied Bash 'echo "key -> $(printenv GH_TOKEN)"'
   each_passed <<'EOF'
 echo "$(op read op://v/i/f)" | docker login --password-stdin
 echo "$(op read op://v/i/f)" > out
 echo "$(op read op://v/i/f)" &> out
 echo "$(op read op://v/i/f)" &>> out
+echo "$(op read op://v/i/f)" > "my out"
 for v in A B; do echo "$v=$(printenv $v)"; done
 EOF
 }

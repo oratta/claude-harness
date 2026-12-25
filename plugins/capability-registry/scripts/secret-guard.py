@@ -65,6 +65,7 @@ LONG_WITH_VALUE = {
 }
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 OPERATOR = re.compile(r"\|\||&&|[;\n]|(?<!>)\||(?<![<>&])&(?![>&])")
+QUOTED = re.compile(r"\\.|\"(?:\\.|[^\"\\])*\"|'[^']*'")
 REDIRECT = re.compile(r"\d*(?:&>>?|>>|>\||>&|<<<|<<-?|<&|<>|[<>])")
 # 本文を引数で受け取る gh の投稿コマンド
 GH_POST = re.compile(r"(?:^|\s)gh\s+(?:issue|pr)\s+(?:comment|create|edit|review|close)\s")
@@ -151,18 +152,20 @@ def unquote(word: str) -> str:
 def split_words(segment: str, quoted: bool = False):
     """(語のリスト, 入力リダイレクトのパス, 標準出力がファイルに行くか)。リダイレクトは語から外す。
     quoted（引用文の途中から始まる切れ端）では、語の引用符を外さない。"""
-    words, inputs, to_file, redirect = [], [], False, ""
+    words, inputs, to_file, redirect, shown = [], [], False, "", False
+    spans = [m.span() for m in QUOTED.finditer(segment)]
     for m in re.finditer(REDIRECT.pattern + r"|[^\s<>&]+|&", segment):
         tok = m.group()
         if REDIRECT.fullmatch(tok):
             redirect = tok
+            shown = any(a <= m.start() < b for a, b in spans)   # "a -> b" の > は文字で、行き先ではない
             continue
         word = tok if quoted else unquote(tok)
         if not redirect:
             words.append(word)
         elif redirect.lstrip("0123456789") in ("<", "<>"):
             inputs.append(word)
-        elif re.match(r"1?>|&>", redirect) and not (redirect.endswith(">&") and word == "1"):
+        elif not shown and re.match(r"1?>|&>", redirect) and not (redirect.endswith(">&") and word == "1"):
             # 標準出力の行き先は最後の指定で決まる。`>&2` は画面、`>&file` と `&> file` はファイル
             to_file = not re.match(r"/dev/(stdout|stderr|tty|fd/)", word) and not (
                 redirect.endswith(">&") and re.fullmatch(r"[\d-]+", word))
