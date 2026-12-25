@@ -25,7 +25,7 @@
 #   --repo R（pr-token-measure.sh が必ず渡す）があれば、役ごとに次の順で最初に当たったものに決める（#2211）:
 #     1. description が番号のリポジトリを名指ししている → R なら数え、R でなければ数えない
 #        （名指しのリポジトリが 1 つなら、同じ description の番号だけの `#N` もそのリポジトリのもの）
-#     2. 起動の指示（トランスクリプトの最初の利用者の発言）が R の同じ番号を名指ししている → 数える
+#     2. 起動の指示（トランスクリプトの、本文が空でない最初の利用者の発言）が R の同じ番号を名指ししている → 数える
 #     3. 作業ディレクトリが消えている → unresolved（残っているが git の外なら 5 へ）
 #     4. 作業ディレクトリの GitHub の remote が R → 数える。remote が無ければ git common dir が同じなら数える
 #     5. 起動の指示に R の名前が出てくる → 決められないので unattributed / 出てこない → 別のリポジトリの同じ番号
@@ -142,7 +142,7 @@ def named_refs(text):
     return {((m.group(1) or m.group(3)).lower(), int(m.group(2) or m.group(4))) for m in NAMED.finditer(text)}
 
 def first_prompt(path):
-    # 起動の指示。トランスクリプトの最初の利用者の発言の本文（壊れた行は飛ばす。読めなければ ""）
+    # 起動の指示。トランスクリプトの、本文が空でない最初の利用者の発言（壊れた行は飛ばす。読めなければ ""）
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -152,10 +152,10 @@ def first_prompt(path):
                     continue
                 msg = d.get("message") if isinstance(d, dict) and d.get("type") == "user" else None
                 content = msg.get("content") if isinstance(msg, dict) else None
-                if isinstance(content, str):
-                    return content
                 if isinstance(content, list):
-                    return "\n".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str))
+                    content = "\n".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str))
+                if isinstance(content, str) and content.strip():
+                    return content
     except OSError:
         pass
     return ""

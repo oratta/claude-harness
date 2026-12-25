@@ -1153,7 +1153,12 @@ far_measure() {
   far_setup
   far_agent b1 'W: impl for #288' "$FAR" 'record: https://github.com/o/r/issues/288' 1000
   f="${PROJECTS}/proj/sess1/subagents/agent-b1.jsonl"
-  { echo '{"type":'; echo '[]'; cat "$f"; } > "$f.new"
+  # 壊れた行・オブジェクトでない行と、本文が空になる利用者行（空文字列・空の配列・文字列の text が無い配列）
+  { echo '{"type":'; echo '[]'
+    for c in '""' '[]' '[{"type":"text","text":null},{"type":"tool_result","content":"x"}]'; do
+      printf '{"type":"user","message":{"role":"user","content":%s}}\n' "$c"
+    done
+    cat "$f"; } > "$f.new"
   mv "$f.new" "$f"
   far_measure 0 1100 0 0
 }
