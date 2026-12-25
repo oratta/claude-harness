@@ -48,14 +48,18 @@ class Unreadable(Exception):
     pass
 
 
-def _close(text, i, end):
-    """text[i] から、対応する閉じ括弧 end（`)` か `}`）の次の位置。"""
+def _close(text, i, end, code=True):
+    """text[i] から、対応する閉じ括弧 end（`)` か `}`）の次の位置。code は、中をコマンドとして読むこと。"""
     start, depth, docs = {")": "(", "}": "{"}[end], 1, []
-    code = end == ")" and text[i - 2:i + 1] != "$(("  # ${ } と $(( )) の # や << は、コメントやヒアドキュメントではない
+    head = i  # ここが語の始まりになりうる位置（区切りの直後）
     while i < len(text):
         c = text[i]
-        if code and c == "#" and text[i - 1] in " \t\n;&|(":
+        if c in " \t\n;&|(":
+            head = i + 1
+        if code and c == "#" and i == head:
             i = _eol(text, i) - 1
+        elif code and c == "(" and _arith(text, i):
+            i = _arith(text, i) - 1
         elif code and text.startswith("<<<", i):
             i += 2
         elif code and text.startswith("<<", i):
@@ -83,6 +87,13 @@ def _close(text, i, end):
                 return i + 1
         i += 1
     raise Unreadable
+
+
+def _arith(text, i):
+    """text[i] から (( 式 )) が始まっていれば、その次の位置。式の中の # や << は、コメントやヒアドキュメントではない。"""
+    if text.startswith("((", i):
+        end = _close(text, i + 2, ")", code=False)
+        return end + 1 if text.startswith(")", end) else None
 
 
 def _eol(text, i):
@@ -113,10 +124,13 @@ def _find(text, what, i):
 def _dollar(text, i):
     """text[i] の $ か ` で始まる展開の、次の位置。"""
     if text[i] == "`":
-        return _find(text, "`", i + 1) + 1
-    if text[i + 1:i + 2] in ("(", "{"):
-        return _close(text, i + 2, {"(": ")", "{": "}"}[text[i + 1]])
-    return i + 1
+        body = re.compile(r"(?:[^`\\]|\\.)*`", re.S).match(text, i + 1)
+        if not body:
+            raise Unreadable
+        return body.end()
+    if text.startswith("(", i + 1):
+        return _arith(text, i + 1) or _close(text, i + 2, ")")
+    return _close(text, i + 2, "}", code=False) if text.startswith("{", i + 1) else i + 1
 
 
 def _dquote(text, i):
@@ -205,6 +219,8 @@ def _parse(text):
         elif c in ";&|":
             end_command(c == "|" and not text.startswith("||", i))
             i += 2 if text[i:i + 2] in ("&&", "||", ";;", "|&") else 1
+        elif c == "(" and _arith(text, i):
+            i = _arith(text, i)
         elif c in "()":
             end_command()
             level = max(0, level + (1 if c == "(" else -1))

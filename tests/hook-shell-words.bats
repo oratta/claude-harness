@@ -63,6 +63,14 @@ for place, form in places.items():
           ["a", "cat", "cat", "z"] if place == "top" else ["a", first, "z"])
 check("comment", "a $(ls # don't )\n); z", ["a", "z"])
 check("shift", "a $((x<<y)) $(echo $((1 <<\n2)) ${b#c} ${d/#e/f}) $(cat <<<x\n); z", ["a", "z"])
+# (( 式 )) のシフトと、語の途中の # は、ヒアドキュメントやコメントではない。( ( で始まる入れ子の丸括弧は、今までどおり読む
+check("arith", "a $( (( x = 1<<y ))\necho \"$x\"\n); z", ["a", "z"])
+check("arith2", "a $(for ((i=0; i < 1<<n; i++))\ndo b; done); z", ["a", "z"])
+check("arith3", "(( x = 1<<y ))\nz\nfor ((i=0; i<1<<n; i++)); do b; done\nz", ["z", "for", "b", "done", "z"])
+check("parens", "((a); b)\n$((a) | b); z", ["a", "b", "z"])
+check("hash", "a $(ls x\\ #y b#c '#'# \"d\"#e); z", ["a", "z"])
+check("comments", "a $(# don't )\nls;# it's )\nls &&  # isn't )\n ls); z", ["a", "z"])
+check("backtick", "a $(ls `b \\`c\\``) `d \\`e\\``; z", ["a", "z"])
 for b in bad: print(b)
 assert not bad
 PY
