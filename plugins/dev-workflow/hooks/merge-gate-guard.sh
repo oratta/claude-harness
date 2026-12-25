@@ -199,7 +199,7 @@ def git_sub(args):
     return rest[0] if rest else ""
 
 
-PREFIX = {"env", "timeout", "sudo", "nice", "caffeinate", "nohup", "command", "time"}
+PREFIX = {"env", "timeout", "gtimeout", "sudo", "nice", "caffeinate", "nohup", "command", "time"}
 
 
 def merges(found):

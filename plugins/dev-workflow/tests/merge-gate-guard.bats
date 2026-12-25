@@ -256,6 +256,7 @@ asked() { : >"$FAKE/calls"; passed "$2" && [ "$(wc -l <"$FAKE/calls")" -eq 1 ] &
     stopped ask "$p gh pr merge 2" "pull/2" || return 1
     asked 1 "$p gh pr merge 1" || return 1
   done
+  stopped ask "gtimeout 60 gh pr merge 2" "pull/2"
   : >"$FAKE/calls"
   for p in 'env -u GH_REPO' 'env -u GH_HOST' 'env -uGH_REPO' 'env --unset=GH_HOST' 'env -u FOO GH_REPO=o/x'; do
     stopped ask "$p gh pr merge 1" "GH_REPO か GH_HOST" || return 1
