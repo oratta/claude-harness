@@ -62,10 +62,16 @@ ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # 引数はパスの部分一致のフィルタ。実在する .bats 以外のファイルを指す引数が 1 つでもあれば
 # 何も実行せずに落とす（issue #2312）。他の引数の一致で全体が通ると、渡したファイルも
-# 確かめられたように読めるため。cwd 相対とリポジトリ相対の両方を見る。
+# 確かめられたように読めるため。相対の引数は cwd 相対とリポジトリ相対の両方を見る。
+# `/` で始まる引数は絶対パスとしてだけ見る（"$ROOT/$pat" に繋ぐと別のファイルを指し、
+# 部分一致のフィルタを拒否する）。
 for pat in "$@"; do
-  case "$pat" in *.bats) continue ;; esac
-  if [ -f "$pat" ] || [ -f "$ROOT/$pat" ]; then
+  case "$pat" in
+    *.bats) continue ;;
+    /*) target=$pat ;;
+    *) target=$pat; [ -f "$target" ] || target="$ROOT/$pat" ;;
+  esac
+  if [ -f "$target" ]; then
     echo "test.sh は .bats でないファイルを実行しません: '$pat'（テストの .bats のパスか、パスの一部を渡してください）" >&2
     exit 1
   fi

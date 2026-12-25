@@ -387,3 +387,11 @@ INNER
   [ "$status" -eq 0 ]
   [ -e "$RAN_MARKER" ]
 }
+
+@test "a filter starting with a slash is not read as a repo-relative file" {
+  write_marker_suite
+  echo doc >"$REPO/marker"
+  run run_test_sh_isolated /marker
+  [ "$status" -eq 0 ]
+  [ -e "$RAN_MARKER" ]
+}
