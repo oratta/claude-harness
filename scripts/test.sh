@@ -8,6 +8,7 @@
 #   scripts/test.sh                全スイートを実行
 #   scripts/test.sh worktree       パスに "worktree" を含むスイートだけ実行
 #   scripts/test.sh worktree loops 複数フィルタ（OR。いずれかに部分一致で実行）
+#   scripts/test.sh docs/a.md      実在する .bats 以外のファイルを渡すと、何も実行せず非 0 で終わる
 #
 #   TEST_EXCLUDE="statusline infra" scripts/test.sh
 #       空白区切りの除外フィルタ（パス部分一致・OR）。一致したスイートを SKIP する。
@@ -58,6 +59,17 @@ fi
 # $0 の所在から repo ルートを解決（cwd に依存しない）。scripts/ の親がルート。
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# 引数はパスの部分一致のフィルタ。実在する .bats 以外のファイルを指す引数が 1 つでもあれば
+# 何も実行せずに落とす（issue #2312）。他の引数の一致で全体が通ると、渡したファイルも
+# 確かめられたように読めるため。cwd 相対とリポジトリ相対の両方を見る。
+for pat in "$@"; do
+  case "$pat" in *.bats) continue ;; esac
+  if [ -f "$pat" ] || [ -f "$ROOT/$pat" ]; then
+    echo "test.sh は .bats でないファイルを実行しません: '$pat'（テストの .bats のパスか、パスの一部を渡してください）" >&2
+    exit 1
+  fi
+done
 
 TEST_EXCLUDE="${TEST_EXCLUDE:-}"
 
