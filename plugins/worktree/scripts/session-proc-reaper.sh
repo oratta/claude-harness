@@ -89,14 +89,38 @@ srp_proc_comm() { # <pid>
   fi
 }
 
-# pid ppid pgid command（環境変数を含まない argv）。今の呼び出しのシェルを探すのに使う。
+# 固定出力 $1 の各行の、先頭 $2 列のうしろに lstart.txt の開始時刻（5 列。無ければ -）を挟む
+srp_fixture_with_lstart() { # <file> <lead_columns>
+  awk -v lead="$2" '
+    FILENAME == ARGV[1] { p = $1; $1 = ""; sub(/^ +/, ""); ls[p] = $0; next }
+    {
+      p = $1; head = ""
+      for (i = 1; i <= lead; i++) { head = head $1 " "; sub(/^[ \t]*[^ \t]+[ \t]*/, "") }
+      print head ((p in ls) ? ls[p] : "- - - - -") " " $0
+    }
+  ' "$SESSION_REAPER_PS_FIXTURE_DIR/lstart.txt" "$SESSION_REAPER_PS_FIXTURE_DIR/$1" 2>/dev/null
+}
+
+# pid ppid lstart（5 列） command（argv と環境変数）。記録で子孫を特定するのに使う。開始時刻を同じ
+# 1 回の ps で取る（あとから PID ごとに読むと、間に別のプロセスへ渡った PID の開始時刻を記録する）。
+srp_ps_env_start_list() {
+  if [ -n "${SESSION_REAPER_PS_FIXTURE_DIR:-}" ]; then
+    srp_fixture_with_lstart ps-env.txt 2
+  else
+    LC_ALL=C TZ=UTC ps -U "$(id -u)" -ww -E -o pid=,ppid=,lstart=,command= 2>/dev/null
+  fi
+}
+
+# pid ppid pgid lstart（5 列） command（環境変数を含まない argv）。今の呼び出しのシェルを探すのに使う。
 # ps は argv の制御文字を \ooo（改行は \012）で、ロケールが C だと非 ASCII を M- の形で表示する。
-# 呼び出しのコマンドと比べるので、UTF-8 のロケールで読む（macOS の en_US.UTF-8）。
+# 呼び出しのコマンドと比べるので、文字だけ UTF-8 のロケールで読む（macOS の en_US.UTF-8）。lstart の
+# 書式は srp_start_token と同じ C・UTC に揃える（LC_ALL は個別の指定より強いので空にする）。
 srp_ps_args_list() {
   if [ -n "${SESSION_REAPER_PS_FIXTURE_DIR:-}" ]; then
-    cat "$SESSION_REAPER_PS_FIXTURE_DIR/ps-args.txt" 2>/dev/null
+    srp_fixture_with_lstart ps-args.txt 3
   else
-    LC_ALL=en_US.UTF-8 ps -U "$(id -u)" -ww -o pid=,ppid=,pgid=,command= 2>/dev/null
+    LC_ALL='' LC_CTYPE=en_US.UTF-8 LC_TIME=C TZ=UTC \
+      ps -U "$(id -u)" -ww -o pid=,ppid=,pgid=,lstart=,command= 2>/dev/null
   fi
 }
 
@@ -279,7 +303,7 @@ srp_ledger_file() { # <mark>
 
 # 持ち主 $1 の直接の子でグループのリーダーのシェルのうち、引数の最初の `eval '` と最後の
 # `' < /dev/null` に挟まれた部分が、ファイル $2 のコマンドを引用の形（' -> '"'"'、制御文字 -> \ooo）に
-# したものと完全に一致するものの PID を 1 行ずつ返す。空白や引用符だけが違うものも別のコマンドなので、
+# したものと完全に一致するものを「PID.開始時刻」で 1 行ずつ返す。空白や引用符だけが違うものも別のコマンドなので、
 # ゆるめた比べ直しはしない（完全一致が無ければ何も返さない）。
 #
 # 守備範囲: 入力は候補の引数とフックの入力のコマンドだけ。拾いたい誤りは別の呼び出しのシェルを
@@ -298,28 +322,30 @@ srp_find_tool_shells() { # <owner_pid> <command_file>
     $/ = "\n";
     while (my $l = <STDIN>) {
       chomp $l;
-      next unless $l =~ /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/;
-      my ($pid, $ppid, $pgid, $args) = ($1, $2, $3, $4);
+      next unless $l =~ /^\s*(\d+)\s+(\d+)\s+(\d+)\s+((?:\S+\s+){4}\S+)\s(.*)$/;
+      my ($pid, $ppid, $pgid, $tok, $args) = ($1, $2, $3, $4, $5);
+      $tok =~ s/[^A-Za-z0-9]//g;
       next unless $ppid eq $owner && $pid eq $pgid;
       my $a = index($args, "eval \x27");
       my $b = rindex($args, "\x27 < /dev/null");
       next if $a < 0 || $b < 0;
       $a += 6;
       next if $b < $a;
-      print "$pid\n" if substr($args, $a, $b - $a) eq $q;
+      print "$pid.$tok\n" if substr($args, $a, $b - $a) eq $q;
     }
   ' "$1" "$2" 2>/dev/null
 }
 
-# シェル（空白区切りの PID）の子孫のうち、環境変数が読めないものだけを経由して届く読めないものを
-# 「pid shell_pid comm」で親を先に出す。シェル自身は含めない。環境変数が読めるもの（目印の有無・値を
+# シェル（空白区切りの「PID.開始時刻」）の子孫のうち、環境変数が読めないものだけを経由して届く読めない
+# ものを「pid start_token shell_pid shell_start_token comm」で親を先に出す。開始時刻は子孫を特定した
+# 一覧のもの。シェルの PID がその一覧で別の開始時刻なら使い回しなので、配下を出さない。シェル自身は含めない。環境変数が読めるもの（目印の有無・値を
 # 問わない）に当たったら、そのプロセスも配下も出さない（目印を持つ dev サーバーは目印の側で止まる）。
-srp_select_shell_descendants() { # <shell_pids>
+srp_select_shell_descendants() { # <pid.start_token ...>
   local commf envf
   commf=$(mktemp "${TMPDIR:-/tmp}/srp-comm.XXXXXX") || return 1
   envf=$(mktemp "${TMPDIR:-/tmp}/srp-env.XXXXXX") || { rm -f "$commf"; return 1; }
   srp_ps_comm_list >"$commf"
-  srp_ps_env_list >"$envf"
+  srp_ps_env_start_list >"$envf"
   awk -v shells=" $1 " '
     FILENAME == ARGV[1] {
       p = $1
@@ -331,21 +357,24 @@ srp_select_shell_descendants() { # <shell_pids>
       if (p !~ /^[0-9]+$/ || (p in zombie)) next
       kids[pp] = kids[pp] " " p
       readable[p] = 0
-      for (i = 3; i <= NF; i++) if ($i ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { readable[p] = 1; break }
+      t = $3 $4 $5 $6 $7; gsub(/[^A-Za-z0-9]/, "", t); tok[p] = t
+      for (i = 8; i <= NF; i++) if ($i ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { readable[p] = 1; break }
     }
     END {
       ns = split(shells, sh, " ")
       for (s = 1; s <= ns; s++) {
-        if (sh[s] == "") continue
-        qh = 0; qt = 0; q[qt++] = sh[s]
+        split(sh[s], id, ".")
+        if (id[1] == "" || id[2] == "" || tok[id[1]] != id[2]) continue
+        qh = 0; qt = 0; q[qt++] = id[1]
         while (qh < qt) {
           x = q[qh++]
           m = split(kids[x], ch, " ")
           for (j = 1; j <= m; j++) {
             c = ch[j]
             if (c == "" || (c in done) || readable[c] || !(c in comm)) continue
+            if (tok[c] == "") continue
             done[c] = 1; q[qt++] = c
-            print c, sh[s], comm[c]
+            print c, tok[c], id[1], id[2], comm[c]
           }
         }
       }
@@ -371,11 +400,8 @@ srp_record() { # <mark> <owner_pid> <agent> <command_file>
   fi
   who=$agent
   [ "$n" -gt 1 ] && who=-
-  while IFS=' ' read -r pid shell comm; do
+  while IFS=' ' read -r pid tok shell stok comm; do
     [ -n "$pid" ] || continue
-    tok=$(srp_start_token "$pid")
-    stok=$(srp_start_token "$shell")
-    [ -n "$tok" ] && [ -n "$stok" ] || continue
     lines="$lines$pid $tok $shell $stok $who $comm
 "
   done <<EOF

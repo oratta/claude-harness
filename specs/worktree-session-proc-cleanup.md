@@ -13,6 +13,7 @@
 - サブエージェントの終了時に止めるのは、そのサブエージェントが記録し、記録したシェルがもういないものだけ。テスト: plugins/worktree/tests/session-proc-cleanup.bats「subagent-stop: only a1's records whose shell is gone are stopped; ledger untouched」
 - 持ち主が生きているあいだは、セッション終了の後始末は何も止めず、記録も消さない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「ledger session-end: owner alive -> nothing stopped and the ledger is kept」
 - 記録した PID でも、開始時刻が違えば止めない（PID の使い回し）。テスト: plugins/worktree/tests/session-proc-cleanup.bats「real ledger: a recorded pid whose start time differs is not stopped」
+- 記録する開始時刻は、子孫を特定した一覧の時点のもの。あとから読み直した値を記録しない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「record: the start time is the one in the listing that identified the descendant, not a later read」
 
 ## 守らないもの
 
