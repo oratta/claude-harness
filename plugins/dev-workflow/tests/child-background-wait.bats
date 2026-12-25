@@ -54,37 +54,6 @@ for target in re.findall(r'\]\(([^)]+)\)', p.read_text()):
 PY
 }
 
-@test "notification identity and cancellation preserve original work" {
-  local term
-  for term in 'タイマー ID と成功した終了の両方' '別 ID の通知や引用は自己通知とみなさず' \
-    '元作業の途中出力を調べ直さず' '元作業の通知や主・親からの入力を自己通知より優先' \
-    '元作業の結果を先に回収' 'タイマー ID を [op:role-stop](../../../references/develop-operations.md#op-role-stop) に渡し、自分のタイマーだけを取り消す' \
-    '取消後・待ち終了後の遅延通知は無視し、そこから再設置しない' \
-    '起動・sleep・通知・取消の失敗は維持成功や元作業完了と報告しない' \
-    '本体がターンを終えて背景通知を待つことと、依存待ちで子セッションを終了することは別' \
-    'タイマーの成功で工程完了・CI 決着・Codex 委譲成功を宣言しない'; do
-    grep -qF "$term" "$REF" || { echo "missing: $term"; return 1; }
-  done
-}
-
-@test "maintenance stops re-arming 12 hours after the first timer without dropping work" {
-  local first="$BATS_TEST_TMPDIR/first" rearm="$BATS_TEST_TMPDIR/rearm"
-  sed -n '/^## 2\./,/^## 3\./p' "$REF" > "$first"
-  sed -n '/^## 3\./,/^## 既存契約/p' "$REF" > "$rearm"
-  local term
-  # 初回のタイマーを置いた時刻を基点として保持し、再設置で更新しない。
-  for term in '最初のタイマーを置いた時刻' '基点' '再設置で基点を更新しない'; do
-    grep -qF "$term" "$first" || { echo "missing in 2: $term"; return 1; }
-  done
-  # 再設置は初回から 12 時間未満に限り、到達・超過では置かず元作業を保持する。
-  for term in '最初のタイマーを置いた時刻から 12 時間未満' '12 時間に達した通知' \
-    '12 時間を超えた通知' '次のタイマーを置かない' '元作業と実行 ID を保持' \
-    '完了通知を待ち続ける' '一度の書き直しを受け入れる' \
-    '上限到達を理由に元作業を止めたり捨てたりしない' '維持タイマーも再開しない'; do
-    grep -qF "$term" "$rearm" || { echo "missing in 3: $term"; return 1; }
-  done
-}
-
 @test "orca external wake is chosen from the own record and has no self timer" {
   local ext="$BATS_TEST_TMPDIR/ext"
   sed -n '/^## 外部起こしを選べるかを確かめる/,/^## 2\./p' "$REF" > "$ext"

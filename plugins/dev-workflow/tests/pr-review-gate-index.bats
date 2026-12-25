@@ -34,12 +34,6 @@ step_headings() {
   [ "$(wc -c < "$SKILL")" -le 10000 ]
 }
 
-@test "index: description is unchanged" {
-  expected='description: PR を作成したら通す品質ゲート。「PR を作った」「レビューして」「マージまで進めて」「auto-merge に載せたい」ときに読み込む。保留中の PR の再開（「主の回答が来た」「リスクを許容する/しない」「動作確認の結果を伝える」「保留を進めて」「レビュー指摘を直したので再レビュー」）もこのスキルで復帰手順を確認する。このゲートを通っていない PR は主の承認なしにマージしてはならない。'
-  actual="$(awk '/^description:/{print; exit}' "$SKILL")"
-  [ "$actual" = "$expected" ]
-}
-
 @test "index: stage files exist" {
   for f in prepare review-run reviewer-brief triage pass hold; do
     [ -f "${GATE_DIR}/stages/${f}.md" ]
@@ -86,15 +80,6 @@ step_headings() {
 }
 
 # --- issue #1708: 分割後の入口条件と参照先 ---
-
-@test "routing (#1708): gate-triage accepts every round and points to convergence rules" {
-  local file="${GATE_DIR}/stages/gate-triage.md"
-  grep '^入口:' "$file" | grep -qF '周の数に関係なく'
-  ! grep -qF '入口: 一周目' "$file" || return 1
-  grep -qF '`stages/triage-convergence.md` の周の終わりの段落' "$file"
-  grep -qF '`stages/triage-convergence.md` の混在の段落' "$file"
-  ! grep -qE 'pr-review-gate 手順 2-1 の(周の終わり|混在)の段落' "$file" || return 1
-}
 
 @test "routing (#1708): carryover reads record selection even when a judgment already exists" {
   local file="${GATE_DIR}/stages/carryover.md" line

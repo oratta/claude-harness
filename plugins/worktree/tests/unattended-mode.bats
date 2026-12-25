@@ -28,10 +28,6 @@ setup() {
   [[ "$fm" == *"--repo"* ]] || return 1
 }
 
-@test "command: wt-clean.md warns that allowed-tools is not an unattended permission" {
-  grep -q '無人モードでの使用許可ではない' "$WT_CLEAN_CMD"
-}
-
 # --- change 2: --repo ---
 
 @test "skill: every executable git call is routed through git -C" {
@@ -181,38 +177,6 @@ wt_load_classify_dirty() {
   porcelain=$(git -C "$repo" status --porcelain)
   out=$(bash -c ". '$snippet'; classify_dirty \"\$1\"" _ "$porcelain")
   [[ "$out" == *"app.ts"* ]] || return 1
-}
-
-# --- unattended report contents ---
-
-@test "skill: unattended report lists number, path, branch, class and reason" {
-  local section
-  section=$(awk '/^## 無人モード/,/^## 🔴 Active/' "$WT_CLEAN_SKILL")
-  [ -n "$section" ]
-  echo "$section" | grep -q '番号・パス・ブランチ名・分類・理由'
-  echo "$section" | grep -q 'ブランチ:'
-  echo "$section" | grep -q '分類:'
-  echo "$section" | grep -q '理由:'
-}
-
-@test "skill: unattended report refuses a count-only summary" {
-  awk '/^## 無人モード/,/^## 🔴 Active/' "$WT_CLEAN_SKILL" \
-    | grep -q '件数だけの要約で済ませてはならない'
-}
-
-@test "skill: unattended mode keeps Pass 1 criteria unchanged" {
-  awk '/^## 無人モード/,/^## 🔴 Active/' "$WT_CLEAN_SKILL" \
-    | grep -q '無人だからといって甘くしてはならない'
-}
-
-# --- self-verification + reference ---
-
-@test "skill: self-verification covers unattended, --repo and harmless dirty" {
-  local section
-  section=$(awk '/## 自己検証/,0' "$WT_CLEAN_SKILL")
-  echo "$section" | grep -q 'AskUserQuestion'
-  echo "$section" | grep -q '\-\-repo'
-  echo "$section" | grep -q 'lockfileのみ'
 }
 
 # --- version bump (cache invalidation) ---

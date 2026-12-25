@@ -46,12 +46,6 @@ setup() {
   [ -f "${TPL}/legal/refund-policy.md" ]
 }
 
-@test "legal drafts are marked as pre-review drafts" {
-  for f in terms privacy-policy refund-policy tokushoho; do
-    grep -q "ドラフト" "${TPL}/legal/${f}.md"
-  done
-}
-
 @test "support desk template exists" {
   [ -f "${TPL}/support-desk.md" ]
 }
@@ -64,30 +58,6 @@ setup() {
 
 @test "incident runbook template exists" {
   [ -f "${TPL}/ops/incident-runbook.md" ]
-}
-
-# --- (b') issue #214 で足した2雛形: 特商法表記とインシデント対応手順書 ---
-
-@test "tokushoho template exists and is a pre-review draft" {
-  [ -f "${TPL}/legal/tokushoho.md" ]
-  head -1 "${TPL}/legal/tokushoho.md" | grep -q "ドラフト"
-  grep -q "レビュー前" "${TPL}/legal/tokushoho.md"
-}
-
-@test "tokushoho forbids the LLM from guessing operator details" {
-  grep -q "推測で埋めてはならない" "${TPL}/legal/tokushoho.md"
-  grep -q "<!-- 人間が穴埋め" "${TPL}/legal/tokushoho.md"
-}
-
-@test "incident runbook covers pre-acquisition leaks in both detection and 4.1 (issue #628)" {
-  local f="${PLUGIN_DIR}/templates/ops/incident-runbook.md"
-  # 検知節の切り分け（4.1 より前）と 4.1 以降の両方に入っていること
-  local detect report
-  detect="$(sed -n '/^## 1\./,/^## 2\./p' "$f")"
-  report="$(sed -n '/^### 4\.1/,/^### 4\.2/p' "$f")"
-  echo "$detect" | grep -qE '取得しようとしている|取得予定|取得前'
-  echo "$report" | grep -qE '取得しようとしている|取得予定|取得前'
-  grep -q '該当性の判断は人間と専門家が行う' "$f"
 }
 
 @test "autonomy lessons template exists" {

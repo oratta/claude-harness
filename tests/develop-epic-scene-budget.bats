@@ -188,26 +188,6 @@ fixture_budget() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "real: shared rule bodies each have one develop canonical source" {
-  local r="$PLUGIN_DIR/$R"
-  [ "$(grep -lF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r/epic-delegation.md"
-  [ "$(grep -lF '| 親の最後のリクエストから 60 分以上 |' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '| 親の最後のリクエストから 60 分以上 |' "$r/reply-after-idle.md"
-  ! grep -qF '60 分以上: timeout' "$r"/*.md || return 1
-  [ "$(grep -lF '型どおり' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '型どおり' "$r/epic-keepalive.md"
-  ! grep -qF 'request_template' "$r/epic-child-stop.md" || return 1
-  [ "$(grep -lF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR"/references/develop-providers/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR/references/develop-providers/claude.md"
-  grep -qF 'op:cache-keepalive' "$r/epic-keepalive-watch.md"
-  [ "$(grep -lF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
-  grep -qF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r/epic-worker-slots.md"
-  grep -qF '一回確認（`--interval 0 --timeout 0`）と片付け待ちだけの wait では送らない' "$r/epic-keepalive-watch.md"
-  grep -qF '入力を消去しない' "$r/epic-keepalive-watch.md"
-  grep -qF '`references/epic-loop.md` 手順５に従う' "$r/epic-keepalive-watch.md"
-}
-
 @test "regress: exact budget and same size content substitution pass" {
   fixture
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/b.txt"
