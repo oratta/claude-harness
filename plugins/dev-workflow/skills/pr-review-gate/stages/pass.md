@@ -1,8 +1,8 @@
 # 合格処理 — pr-review-gate
 
-以下 `$R` = `<owner>/<repo>`、`$N` = PR 番号。段の一覧と手順番号の対応表は索引 `SKILL.md`（pr-review-gate の直下）にある。
+以下 `$R` = `<owner>/<repo>`、`$N` = PR 番号。段の一覧と手順番号の対応表は索引 `SKILL.md`。
 
-このファイルが番号で指す他の段の手順は次のファイルにある（パスは pr-review-gate の直下から）: `stages/prepare.md`（手順 1・2・2-0）、`stages/triage.md`（2-1 の止める判定と仕分け）、`stages/triage-escalation.md`（2-2）、`declarations.md`（手順 3・3-b）、`stages/carryover.md`（手順 3-c）、`stages/hold.md`（手順 6）。
+他の段の手順（パスは pr-review-gate の直下から）: `stages/prepare.md`（手順 1・2・2-0）、`stages/triage.md`（2-1 の止める判定と仕分け）、`stages/triage-escalation.md`（2-2）、`declarations.md`（手順 3・3-b）、`stages/carryover.md`（手順 3-c）、`stages/hold.md`（手順 6）。
 
 ## 入口
 
@@ -122,7 +122,7 @@ git grep -n -e '今日' -e 'JST'       # 既定値を説明する語
 | 宣言が未投稿 / 許容が必要なのに上記いずれの許容済み条件も満たさない | **不可**（手順6へ） |
 
 **リスク宣言の文言を後から書き換えることを禁じる。** 主が許容しても「リスクなし」に書き換えず、
-「主のリスク許容が必要」のまま残して追記だけする（形式: `主の回答: 許容 — <回答リンク>（<日時>）`、または `stages/authenticity-conversation.md` の「会話で受領」の形。どちらの形でも、次の行に `記録者: エージェント（<エージェント名>）` を足す。正本は `plugins/dev-workflow/references/approval-provenance.md`）。
+「主のリスク許容が必要」のまま残して追記だけする（形式: `主の回答: 許容 — <回答リンク>（<日時>）`、または `stages/authenticity-conversation.md` の「会話で受領」の形。引き継ぎも含め `記録者: エージェント（<名前>）` の行を続け、無ければ合格にしない）。
 「リスクなし宣言は本当にリスクが無い場合にしか出ない」という前提が崩れると、
 形骸化監査（リスクなし宣言のサンプリング再判定）が本来の抽出対象を取り逃がすため。
 
