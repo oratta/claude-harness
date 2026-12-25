@@ -11,8 +11,6 @@ import re
 
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"}
 WRAPPERS = {"sudo", "command", "env", "nohup", "exec", "builtin", "timeout"}
-# 置換 $( ) の中のヒアドキュメント。始まりの行から、終わりの語だけの行まで
-HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n(?:.*\n)*?\t*\2(?=[ \t]*(?:\n|\)|\Z))")
 
 
 class Word(str):
@@ -52,12 +50,25 @@ class Unreadable(Exception):
 
 def _close(text, i, end):
     """text[i] から、対応する閉じ括弧 end（`)` か `}`）の次の位置。"""
-    start, depth = {")": "(", "}": "{"}[end], 1
+    start, depth, docs = {")": "(", "}": "{"}[end], 1, []
+    code = end == ")" and text[i - 2:i + 1] != "$(("  # ${ } と $(( )) の # や << は、コメントやヒアドキュメントではない
     while i < len(text):
         c = text[i]
-        doc = HEREDOC.match(text, i) if c == "<" else None
-        if doc:
-            i = doc.end() - 1
+        if code and c == "#" and text[i - 1] in " \t\n;&|(":
+            i = _eol(text, i) - 1
+        elif code and text.startswith("<<<", i):
+            i += 2
+        elif code and text.startswith("<<", i):
+            strip = text.startswith("-", i + 2)
+            i = re.compile(r"[ \t]*").match(text, i + 2 + strip).end()
+            i, tag = _word(text, i)
+            docs.append((tag, strip))
+            continue
+        elif c == "\n" and docs:
+            i, docs = _bodies(text, i + 1, docs), []
+            continue
+        elif c in "$`":
+            i = _dollar(text, i) - 1
         elif c == "\\":
             i += 1
         elif c == "'":
@@ -72,6 +83,24 @@ def _close(text, i, end):
                 return i + 1
         i += 1
     raise Unreadable
+
+
+def _eol(text, i):
+    at = text.find("\n", i)
+    return len(text) if at < 0 else at
+
+
+def _bodies(text, i, docs):
+    """text[i] から始まる、ヒアドキュメント docs（終わりの語と、<<- か）の本文の、次の位置。"""
+    for tag, strip in docs:
+        while True:
+            if i >= len(text):
+                raise Unreadable
+            stop = _eol(text, i)
+            line, i = text[i:stop], stop + 1
+            if (line.lstrip("\t") if strip else line) == tag:
+                break
+    return i
 
 
 def _find(text, what, i):
@@ -108,6 +137,31 @@ def _dquote(text, i):
     raise Unreadable
 
 
+def _word(text, i):
+    """text[i] から始まる 1 語を読み、(次の位置, Word) を返す。"""
+    start, value, dyn, glob = i, "", False, False
+    while i < len(text) and text[i] not in " \t\r\n;&|<>()":
+        c = text[i]
+        if c == "\\":
+            value += "" if text.startswith("\n", i + 1) else text[i + 1:i + 2]
+            i += 2
+        elif c == "'":
+            end = _find(text, "'", i + 1)
+            value, i = value + text[i + 1:end], end + 1
+        elif c == '"':
+            i, inner, inner_dyn = _dquote(text, i + 1)
+            value, dyn = value + inner, dyn or inner_dyn
+        elif c in "$`":
+            end = _dollar(text, i)
+            value, dyn, i = value + text[i:end], True, end
+        else:
+            glob = glob or c in "*?["
+            value, i = value + c, i + 1
+    word = Word(value)
+    word.raw, word.dyn, word.glob = text[start:i], dyn, glob
+    return i, word
+
+
 def parse(text):
     try:
         return _parse(text)
@@ -138,16 +192,7 @@ def _parse(text):
             if words or not piped:  # `a |` のあとの改行では、受ける側がまだ来ていない
                 end_command()
             i += 1
-            for tag, strip in docs:
-                while True:
-                    if i >= n:
-                        raise Unreadable
-                    stop = text.find("\n", i)
-                    stop = n if stop < 0 else stop
-                    line, i = text[i:stop], stop + 1
-                    if (line.lstrip("\t") if strip else line) == tag:
-                        break
-            docs = []
+            i, docs = _bodies(text, i, docs), []
         elif c in "<>" or text.startswith("&>", i):
             op = re.compile(r"&>>?|<<<|<<-?|<>|>>|>\||[<>]&?").match(text, i).group()
             if c in "<>" and text.startswith("(", i + 1):  # プロセス置換。引数の 1 つだが中は読まない
@@ -166,26 +211,7 @@ def _parse(text):
             end_command()
             i += 1
         else:
-            start, value, dyn, glob = i, "", False, False
-            while i < n and text[i] not in " \t\r\n;&|<>()":
-                c = text[i]
-                if c == "\\":
-                    value += "" if text.startswith("\n", i + 1) else text[i + 1:i + 2]
-                    i += 2
-                elif c == "'":
-                    end = _find(text, "'", i + 1)
-                    value, i = value + text[i + 1:end], end + 1
-                elif c == '"':
-                    i, inner, inner_dyn = _dquote(text, i + 1)
-                    value, dyn = value + inner, dyn or inner_dyn
-                elif c in "$`":
-                    end = _dollar(text, i)
-                    value, dyn, i = value + text[i:end], True, end
-                else:
-                    glob = glob or c in "*?["
-                    value, i = value + c, i + 1
-            word = Word(value)
-            word.raw, word.dyn, word.glob = text[start:i], dyn, glob
+            i, word = _word(text, i)
             if target:
                 if target in ("<<", "<<-"):
                     docs.append((str(word), target == "<<-"))

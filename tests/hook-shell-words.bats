@@ -31,3 +31,41 @@ PY
   echo "$output"
   [ "$status" -eq 0 ]
 }
+
+# 本文のうち 1 行だけを変え、その行で本文が終わるかを、場合ごとに確かめる（PR #2367 のレビューの一覧）
+@test "a heredoc ends only at a line that equals the tag, at top level and inside substitutions" {
+  cd "$(dirname "$BATS_TEST_FILENAME")/../plugins/dev-workflow/hooks"
+  run python3 -I -B - "$PWD" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import shell_words as s
+places = {"top": "cat %s\n%s\n", "dollar": "git commit -m \"$(cat %s\n%s\n)\"\n", "bare": "git add $(cat %s\n%s\n)\n",
+          "process": "diff <(cat %s\n%s\n) f\n", "nested": "echo $(echo $(cat %s\n%s\n))\n"}
+tags = {"EOF": "EOF", "'EOF'": "EOF", '"EOF"': "EOF", "\\EOF": "EOF", "'E-1.x y'": "E-1.x y", "E-1.x": "E-1.x"}
+lines = ["%s", "\t%s", "\t\t%s", " %s", "%s ", "%s\t", "\t%s ", "x%s", "%sx", "%s)", "%s )"]
+bad = []
+def check(label, text, want):
+    got = [c.name for c in s.parse(text) if c.name]
+    if got != want: bad.append((label, got, want))
+for place, form in places.items():
+    first = form.split()[0]
+    for op in ("<<", "<< ", "<<-", "<<- "):
+        for written, tag in tags.items():
+            for line in lines:
+                ends = line == "%s" or ("-" in op and line in ("\t%s", "\t\t%s"))
+                like, label = line % tag, (place, op, written, line)
+                if ends:  # この行で終わる。空の本文でも、引用符や括弧のある本文でも
+                    for body in ("", "don't ) kill 1; $( \"\n"):
+                        check(label, "a; " + form % (op + written, body + like) + "z", ["a", first, "z"])
+                else:  # まだ本文。このあとの行もコマンドと読まない
+                    check(label, "a; " + form % (op + written, like + "\ndon't ) kill 1\n; kill 2\n" + tag) + "z", ["a", first, "z"])
+    check((place, "two"), "a; " + form % ("<<A; cat <<-'B'", "it's\nB\nA\nA\n) kill 1\n\tB") + "z",
+          ["a", "cat", "cat", "z"] if place == "top" else ["a", first, "z"])
+check("comment", "a $(ls # don't )\n); z", ["a", "z"])
+check("shift", "a $((x<<y)) $(echo $((1 <<\n2)) ${b#c} ${d/#e/f}) $(cat <<<x\n); z", ["a", "z"])
+for b in bad: print(b)
+assert not bad
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
