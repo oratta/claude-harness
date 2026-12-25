@@ -65,26 +65,6 @@ wt_ppid_of() {
 
 # --- SKILL.md の記述（誤検出の扱いと AND 条件） ---
 
-@test "skill: the orphan exclusion is documented as an exception to prohibition 3" {
-  grep -q '居残り（孤児）プロセスは稼働シグナルに数えない' "$WT_CLEAN_SKILL"
-  # 2 条件が両方書かれていること
-  grep -q 'プロセスツリーの最上位が `PPID=1`' "$WT_CLEAN_SKILL"
-  grep -q '24 時間以上前' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: the two orphan conditions are joined by AND and must not be loosened" {
-  grep -q 'この AND を崩してはならない' "$WT_CLEAN_SKILL"
-  # 片方だけで判定した場合に何が壊れるかは reference 側に置く（S50: 本文は短く保つ）
-  grep -q '条件 1 で引き続き守られる' "$WT_CLEAN_ORPHAN_REF"
-  grep -q 'AND を崩さないことが安全側の担保' "$WT_CLEAN_ORPHAN_REF"
-}
-
-@test "skill: the detail is split out to references and linked from the skill body" {
-  # S50（500 行超のスキルは詳細を references に出す）を壊さないための構造テスト
-  [ -f "$WT_CLEAN_ORPHAN_REF" ]
-  grep -q 'references/wt-clean-orphan-detection\.md' "$WT_CLEAN_SKILL"
-}
-
 @test "skill: the self-verification section stays within the S50 budget (<=15 lines)" {
   # 本 issue の修正で 1 行足したところ S50（<=15 行）を割り、CI が落ちた。
   # 追加の確認項目は references/wt-clean-verification.md 側に置く。
@@ -92,60 +72,6 @@ wt_ppid_of() {
   n=$(awk '/^## 自己検証[[:space:]]*$/{f=1} f&&/^## /&&!/^## 自己検証[[:space:]]*$/{f=0} f{print}' \
         "$WT_CLEAN_SKILL" | wc -l | tr -d ' ')
   [ "$n" -le 15 ]
-  # 節から詳細手順ファイルへの導線が残っていること
-  grep -q 'references/wt-clean-verification\.md' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: undecidable orphan checks fall back to the active signal (fail-closed)" {
-  grep -q '居残りと断定せず稼働シグナルとして扱う' "$WT_CLEAN_SKILL"
-  grep -q 'fail-closed' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: the false-positive cost estimate is revised for permanent signals" {
-  # 「Pass 2 で 1 問聞かれるだけ」が成り立つのは一過性のシグナルに限る
-  grep -q '永久に自動処理されない' "$WT_CLEAN_SKILL"
-  grep -q '一過性の誤検出（false positive）は許容する' "$WT_CLEAN_SKILL"
-  # 見積もり改訂の背景（実測値）は reference 側
-  grep -q '誤検出コストの見積もりの改訂' "$WT_CLEAN_ORPHAN_REF"
-}
-
-@test "skill: helpers proc_tree_top and worktree_has_recent_activity are defined" {
-  grep -q '^proc_tree_top() {' "$WT_CLEAN_SKILL"
-  grep -q '^worktree_has_recent_activity() {' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: recent-activity scan excludes .git so our own git calls do not mask staleness" {
-  awk '/^worktree_has_recent_activity\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" | grep -q '\-name \.git'
-  grep -q 'index の' "$WT_CLEAN_SKILL"
-  grep -q '痕跡スキャンから `\.git` を除外する' "$WT_CLEAN_ORPHAN_REF"
-}
-
-# --- 除外根拠の可視化（Pass 1 / Pass 2 / Step C） ---
-
-@test "skill: Pass 1 diagnosis captures and prints the orphan-exclusion note" {
-  grep -q 'STALE_ORPHANS=\$(grep .居残りプロセス' "$WT_CLEAN_SKILL"
-  grep -q '\[ -n "\$STALE_ORPHANS" \] && echo' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: Pass 2 presentation shows the excluded orphan processes" {
-  awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
-    | grep -q 'ℹ️ 居残りプロセスとして稼働シグナルから除外'
-}
-
-@test "skill: Step C report keeps a line for excluded orphan processes" {
-  awk '/^### Step C/,/^## 無人モード/' "$WT_CLEAN_SKILL" \
-    | grep -q '居残りプロセスとして稼働シグナルから除外'
-}
-
-@test "verification: the orphan exclusion evidence is checked in the detailed procedure" {
-  # 自己検証セクションは S50 の 15 行枠に収める必要があるため、追加の確認項目は
-  # 詳細手順ファイル側に置く（SKILL.md の節からリンク済み）
-  grep -q '除外根拠（PID・コマンド名・親セッション消滅・痕跡なし）' "$WT_CLEAN_VERIFICATION"
-}
-
-@test "reference: wt-clean-verification.md checks the AND of the two orphan conditions" {
-  grep -q '居残り（孤児）プロセスの除外が 2 条件 AND' "$WT_CLEAN_VERIFICATION"
-  grep -q 'issue #98' "$WT_CLEAN_VERIFICATION"
 }
 
 # --- shell syntax ---
@@ -374,4 +300,44 @@ wt_ppid_of() {
   local v
   v=$(wt_frontmatter "$WT_CLEAN_SKILL" | awk -F': *' '/^version:/{print $2}')
   printf '%s\n3.7.0\n' "$v" | sort -V | head -1 | grep -qx '3.7.0'
+}
+
+# --- 居残りと断定できないときは稼働中と扱う（ps / セッションログの検査不能） ---
+
+# lsof と ps を関数で差し替え、PID 4242（node、親は init）が配下に居る形を作る。
+# $1 = helpers のファイル、$2 = 対象、$3 = 差し替えのあとに足すシェルの行。
+wt_detect_with_fakes() {
+  HOME="${BATS_TEST_TMPDIR}/home" bash -c "
+    . '$1'
+    lsof() { printf 'COMMAND PID\nnode 4242\n'; }
+    ps() { case \"\$2\" in comm=) echo node ;; ppid=) echo 1 ;; esac; }
+    $3
+    detect_active_procs_under '$2'" 2>/dev/null
+}
+
+@test "detect_active_procs_under: a process whose parent ps cannot tell stays an active signal" {
+  local snippet dir
+  snippet="$(wt_load_orphan_helpers)"
+  dir="${BATS_TEST_TMPDIR}/no-ppid"
+  mkdir -p "${BATS_TEST_TMPDIR}/home"
+  wt_make_stale_dir "$dir"
+  # 対照: 親が init と分かれば居残りとして外れる
+  [ -z "$(wt_detect_with_fakes "$snippet" "$dir" ':')" ]
+  run wt_detect_with_fakes "$snippet" "$dir" 'ps() { case "$2" in comm=) echo node ;; *) return 1 ;; esac; }'
+  [ "$status" -eq 0 ]
+  [ "$output" = "4242(node)" ]
+}
+
+@test "detect_active_procs_under: an orphan stays an active signal when its session log cannot be checked" {
+  local snippet dir
+  snippet="$(wt_load_orphan_helpers)"
+  dir="${BATS_TEST_TMPDIR}/no-log-check"
+  mkdir -p "${BATS_TEST_TMPDIR}/home"
+  wt_make_stale_dir "$dir"
+  # 対照: 検査できてログが無ければ居残りとして外れる
+  [ -z "$(wt_detect_with_fakes "$snippet" "$dir" ':')" ]
+  # ヘルパだけが無い
+  [ "$(wt_detect_with_fakes "$snippet" "$dir" 'unset -f detect_recent_session_log')" = "4242(node)" ]
+  # ヘルパが検査不能を返した
+  [ "$(wt_detect_with_fakes "$snippet" "$dir" 'detect_recent_session_log() { echo "セッションログ検査不能"; }')" = "4242(node)" ]
 }

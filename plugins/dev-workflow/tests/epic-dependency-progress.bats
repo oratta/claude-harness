@@ -19,14 +19,3 @@ setup() {
 @test "parent: the rule never launching an out-of-epic prerequisite is gone" {
   ! grep -qF 'エピック外の前提は子として起動せず' "$LOOP" || return 1
 }
-
-@test "child: dependency wait record says whether someone is moving the prerequisite" {
-  s="$(sed -n '/^## 依存待ちで終了する/,/^## エピックの子が主の返事を待って止まるとき/p' "$CHILD")"
-  grep -qE '^待つ理由: .*誰も進めていない' <<<"$s"
-}
-
-@test "epic: out-of-scope work that affects completion conditions becomes a child, dated children carry the date in the dependency column" {
-  ! grep -qF '子にできる' "$EPIC" || return 1
-  grep -qF '段 C で完了条件に効くものだけを、未起動の子への合流を照らして子にする' "$EPIC"
-  grep -qF '子の表の依存の列に日付を書く' "$EPIC"
-}

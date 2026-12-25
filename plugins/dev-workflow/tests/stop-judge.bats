@@ -5,6 +5,7 @@
 # スタブは自分の名前と引数（printf '%q'）を共通のログ（${STUB_LOG}）に 1 行ずつ追記する。
 # 返り値は $STUB_CFG の設定ファイルで切り替える:
 #   gh    : api ... issues/<N> は {"body": body_<N> の中身, "author_association": assoc_<N> の中身（無ければ OWNER）}
+
 #           を出す（fail_body_<N> があれば exit 1。raw_issue_<N> があればその中身をそのまま出す）。
 #           api --paginate ... issues/<N>/comments は comments_<N>（JSON の配列）を出す
 #           （fail_comments_<N> があれば exit 1。無ければ []）
@@ -429,6 +430,7 @@ stop_json() {
     bg_running: false, last_input_at: \"2026-10-26T05:00:00.500Z\", marked: false} + ($extra)" > "$BATS_TEST_TMPDIR/stop.json"
   printf '%s' "$BATS_TEST_TMPDIR/stop.json"
 }
+
 # 子 11 の停止の記録を 1 件にする（<created_at>）
 one_record() {
   jq -cn --arg t "$1" '[{body: "子の停止: 主の返事待ち\n古いリスク許容の本文", author_association: "OWNER",

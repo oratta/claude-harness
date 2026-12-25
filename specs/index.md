@@ -32,6 +32,7 @@
   - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
   - [dev-workflow のリポジトリローカルの pre-push の例](dev-workflow-push-guard.md)
+  - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/

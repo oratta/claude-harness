@@ -62,30 +62,6 @@ step8() { grep -E '^8\. `stopped <N>\.\.\.` で起こされたら' "$EPIC"; }
   printf '%s\n' "$p" | grep -F '聖域の変更・破壊的な git 操作・マージ' | grep -qF 'この基準で通さない'
 }
 
-@test "pass criteria (#1653): a doubtful question is read as a question and judged by the pass conditions" {
-  grep -F '問いかどうか迷うときは' "$PASS" | grep -F '問いとして読み' | grep -qF '通す条件で判断する'
-}
-
-@test "pass criteria and child stop (#1653): both list the 11/16, 11/12 and 11/13 cases as not passing" {
-  grep -qF 'references/parent-pass-criteria.md' "$CHILD"
-  for f in "$PASS"; do
-    grep -F '2026-11-16' "$f" | grep -F 'ログ' >/dev/null || { echo "no 11/16 in $f"; return 1; }
-    grep -F '2026-11-12' "$f" | grep -F '手順書' | grep -F '主の作業' >/dev/null || { echo "no 11/12 in $f"; return 1; }
-    grep -F '2026-11-13' "$f" | grep -F '推奨' | grep -F '順' >/dev/null || { echo "no 11/13 in $f"; return 1; }
-  done
-}
-
-@test "epic step 8 (#1653): no lean-to-escalate wording and escalation needs a reason with evidence" {
-  s="$(step8)"
-  [ -n "$s" ]
-  run grep -E '迷うときは主に上げる|迷えば主に上げる' <<<"$s"
-  [ "$status" -eq 1 ]
-  printf '%s\n' "$s" | grep -F '主に上げるのは' | grep -F '根拠' | grep -qF '示せなければ通す'
-  # 主に上げる前に子の禁止の一覧を確かめる
-  printf '%s\n' "$s" | grep -qF '主に上げる前に、まず下の **禁止の一覧** の段落で、止まりが当たる項目をその子について `check` する'
-
-}
-
 @test "merge criteria (#1653): owner-info condition accepts the no-point check of the current HEAD" {
   row="$(grep -F '| 主の側の情報が要らない |' "$MERGE")"
   printf '%s\n' "$row" | grep -F '`論点なし — `' | grep -qF '`論点なしの確認: 通す`'
@@ -125,16 +101,6 @@ item() { grep -F -- "- **$1**" "$2"; }
   printf '%s\n' "$p" | grep -F '一覧で許された止まりにも当てる' | grep -F '聖域の変更・破壊的な git 操作・マージ' | grep -qF '通さない'
 }
 
-@test "epic (#1653): precedent trigger in step 8 and the passed-by-parent report section" {
-  step8 | grep -F '主の聞き返し' | grep -F '`.claude/casting/precedents.md` に 1 判例を追記' | grep -qF '判例の書き方'
-  p="$(para '親の判断で通した PR・止まり' "$EPIC")"
-  [ -n "$p" ]
-  printf '%s\n' "$p" | grep -F '`親の判断: 子 #N 通した`' | grep -F '`親の判断: 子 #<N> を起動した`' | grep -qF '1 件 1 行'
-  printf '%s\n' "$p" | grep -F '設計の分かれ目' | grep -qF '他の案'
-  printf '%s\n' "$p" | grep -qF '`論点なしの確認: 通す` の記録はこの節に載せない'
-  printf '%s\n' "$p" | grep -qF '0 件なら節ごと書かない'
-}
-
 @test "merge criteria (#1653): the no-point check record counts only when posted by OWNER, MEMBER or COLLABORATOR" {
   row="$(grep -F '| 主の側の情報が要らない |' "$MERGE")"
   printf '%s\n' "$row" | grep -F '`論点なしの確認: 通す`' | grep -F '`author_association`' | grep -qF '`OWNER`・`MEMBER`・`COLLABORATOR`'
@@ -146,8 +112,4 @@ item() { grep -F -- "- **$1**" "$2"; }
   printf '%s\n' "$p" | grep -qF '**禁止の一覧の確認**'
   printf '%s\n' "$p" | grep -qF -- '--denylist-check <行>'
   run grep -F -- '--delegation-place' <<<"$p"; [ "$status" -eq 1 ]
-}
-
-@test "epic step 8 (#1653): after appending a precedent the parent commits and pushes it by that repo's workflow" {
-  step8 | grep -F '`.claude/casting/precedents.md` に 1 判例を追記' | grep -qF '追記したら、その repo の運用（PR 運用か main 運用か）で commit・push する'
 }

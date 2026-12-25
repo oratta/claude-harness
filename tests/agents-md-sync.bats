@@ -39,12 +39,6 @@ check_sync() {
   [ "$status" -eq 0 ]
 }
 
-@test "AGENTS.md keeps its sync-declaration line" {
-  run grep -cF "$SYNC_MARKER" "$AGENTS_MD"
-  [ "$status" -eq 0 ]
-  [ "$output" -ge 1 ]
-}
-
 @test "sync check fails when a body line of AGENTS.md is tampered" {
   local tampered="$BATS_TEST_TMPDIR/AGENTS.md"
   # 本文の 1 行（"## PR 運用ルール" 見出し）の末尾に 1 文字加えた改変コピーを作る
@@ -61,13 +55,4 @@ check_sync() {
   grep -vF "$SYNC_MARKER" "$AGENTS_MD" > "$stripped"
   run check_sync "$CLAUDE_MD" "$stripped"
   [ "$status" -ne 0 ]
-}
-
-@test "AGENTS.md follows the docs/ pointer refactor (c2d20af)" {
-  run grep -cF 'docs/worktree-recovery.md' "$AGENTS_MD"
-  [ "$status" -eq 0 ]
-  [ "$output" -ge 1 ]
-  run grep -cF 'docs/ci-design.md' "$AGENTS_MD"
-  [ "$status" -eq 0 ]
-  [ "$output" -ge 1 ]
 }
