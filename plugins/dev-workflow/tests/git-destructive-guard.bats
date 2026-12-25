@@ -1967,6 +1967,7 @@ permit_self_denied() {
 
 @test "permit read: a child reading or searching the permit script is not stopped, counted or recorded" {
   local c n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  local show_grep="git show origin/main:a.md | grep $n"  # 文言テストではない: hook に渡す入力（実行しない）
   for c in "cat $s" \
            "wc -l $s" \
            "cd /x/wt && cat $n.sh" \
@@ -1985,7 +1986,7 @@ permit_self_denied() {
            "rg -n $n plugins" \
            "rg -nA3 --glob='*.sh' $n ." \
            "git show HEAD:$s | head -50" \
-           "git show origin/main:a.md | grep $n" \
+           "$show_grep" \
            "git log --oneline -S$n" \
            "git log --oneline -S $n -5 -- plugins" \
            "git log --since=2.weeks --format='%h %s' -- $s" \
