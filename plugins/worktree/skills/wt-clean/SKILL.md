@@ -106,7 +106,7 @@ zsh で実際に事故になった書き方（そのままコピーしないこ�
    そこで削除の可否は git 状態だけで決めず、**「今そこで誰かが作業しているか」を示す稼働シグナル**を併せて見る:
 
    - **配下プロセス**: 削除対象パス配下で稼働中の**非シェルプロセス**（`claude` / `node` / `next` など）。判定は `lsof +D` と `kill_devserver_under` と**同一の除外基準**で行う（Step B-共通の `detect_active_procs_under`）。「`kill_devserver_under` が停止する対象が居るなら、それは自動削除してよい worktree ではない」という対応関係を崩さない。
-   - **当日のセッションログ**: `~/.claude/projects/<worktree-path-slug>/` に 24 時間以内に更新された `.jsonl` がある。プロセスが一時的に落ちている壁打ちセッションもこれで拾える。
+   - **当日のセッションログ**: `~/.claude/projects/<worktree-path-slug>/` に 24 時間以内に更新された `.jsonl` がある。プロセスが一時的に落ちている壁打ちセッションもこれで拾える。置き場があるのに読めないときは検査不能とし、稼働シグナルに数える。
    - **worktree ロック**: `git worktree list --porcelain` が当該 worktree に `locked` を出している。ロックは「別のセッション／エージェントがこの worktree を所有している」という**最も強い所有権の表明**で、しかも git 側が既に持っている情報なので追加コストがゼロである。wt-setup の hooks が作る worktree（`--lock` 付き）や並列サブエージェントの worktree がこれに当たる。`git worktree remove --force`（`-f` 1 個）はロック済み worktree を拒否するため、ロックを無視して自動削除しようとすると Pass 1 が `fatal: cannot remove a locked working tree` で落ちる。**ロックの解除（`git worktree unlock`）は Pass 2 でユーザーが削除を選んだ場合にのみ行う**（SHALL NOT: Pass 1 での自動 unlock）。
 
    **配下プロセスの例外 — 居残り（孤児）プロセスは稼働シグナルに数えない**（issue #98）。次の **2 条件を両方**満たすプロセスだけを稼働シグナルから外す:
@@ -750,7 +750,7 @@ detect_active_procs_under() {
 #      ことがある（macOS の /var → /private/var、Dropbox 配下の symlink 等）。
 #      物理パスだけで探すと、そこに実在するログを取りこぼす。
 detect_recent_session_log() {
-  local target="$1" abs logical slug dir hit
+  local target="$1" abs logical slug dir hit hits parent
   if ! abs=$(abs_path "$target"); then
     echo "セッションログ検査不能: パスを解決できない（安全のため稼働扱い）"
     return 0
@@ -777,12 +777,29 @@ $slug_c
 "
   done
 
+  # 置き場の親を辿れないと、下の `[ -d "$dir" ]` が偽になり「置き場が無い」と見分けられない
+  for parent in "$HOME/.claude" "$HOME/.claude/projects"; do
+    # リンク先を辿れないと `-d` が偽になるので、リンクそのもの（`-L`）も見る
+    if { [ -d "$parent" ] || [ -L "$parent" ]; } && [ ! -x "$parent" ]; then
+      echo "セッションログ検査不能: $parent を読めない（安全のため稼働扱い）"
+      return 0
+    fi
+  done
+
   # 重複を除いて順に探す
   for slug in $(printf '%s' "$slugs" | awk 'NF && !seen[$0]++'); do
     dir="$HOME/.claude/projects/$slug"
     [ -d "$dir" ] || continue
     # -mtime -1 = 24時間以内（BSD/GNU find 共通）
-    hit=$(find "$dir" -maxdepth 1 -name '*.jsonl' -mtime -1 2>/dev/null | head -1)
+    # find の終了コードを取るため、head へのパイプは使わない
+    if [ -r "$dir" ] && [ -x "$dir" ] &&
+       hits=$(find "$dir" -maxdepth 1 -name '*.jsonl' -mtime -1 2>/dev/null); then
+      hit=$(printf '%s\n' "$hits" | head -1)
+    else
+      # 置き場はあるのに検査できない。「最近のログなし」に数えない
+      echo "セッションログ検査不能: $dir を読めない（安全のため稼働扱い）"
+      return 0
+    fi
     if [ -n "$hit" ]; then
       echo "$hit ($(date -r "$hit" '+%Y-%m-%d %H:%M' 2>/dev/null))"
       return 0
