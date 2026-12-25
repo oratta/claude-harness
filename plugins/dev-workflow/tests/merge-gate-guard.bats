@@ -203,6 +203,63 @@ gh api -X PUT \"repos/\$R/pulls/\${N}/merge\""
   stopped ask "export N=2; gh pr merge \"\$N\"" "pull/2"
 }
 
+# asked <指し方> <コマンド> — 照会した PR が 1 つで、それが <指し方> であること
+asked() { : >"$FAKE/calls"; passed "$2" && [ "$(wc -l <"$FAKE/calls")" -eq 1 ] && grep -q -- "-- $1$" "$FAKE/calls"; }
+
+@test "target: a process substitution is one argument, so the PR after it is the one judged" {
+  stopped ask "gh pr merge --squash --body-file <(echo test) 2" "pull/2"
+  stopped ask "gh pr merge -F <(echo 'a ) b') 2 && cat < <(echo x)" "pull/2"
+  stopped ask "gh pr merge <(echo 1)" "決められない"
+  asked 1 "gh pr merge --squash --body-file <(echo test) 1"
+  asked 1 "gh pr merge 1 --body-file=<(echo test)"
+  asked 1 "gh pr merge --body 'a <( b' 1 --subject 'c ) d'"
+}
+
+@test "target: a variable changed by an arithmetic for is not decided by an earlier assignment" {
+  stopped ask 'N=1; for ((N=1;N<=2;N++)); do gh pr merge "$N" --squash; done' "決められない"
+  stopped ask $'N=1\nfor (( i=0; i<$((3)); i++, N++ ))\ndo gh pr merge $N\ndone' "決められない"
+  asked 1 'N=1; for ((i=0;i<3;i++)); do gh pr merge "$N" --squash && break; done'
+  asked 1 'N=1; gh pr merge "$N" --squash'
+}
+
+@test "target: cd to a variable assigned in the same command is followed" {
+  asked 1 'D=sub; cd "$D" && gh pr merge 1'
+  grep -q "^$T/repo/sub|" "$FAKE/calls"
+  asked 1 "D=$T; cd \"\${D}/repo/sub\" && gh pr merge 1"
+  grep -q "^$T/repo/sub|" "$FAKE/calls"
+  asked 1 'cd sub && gh pr merge 1'
+  : >"$FAKE/calls"
+  stopped ask 'D=sub; D=other; cd "$D" && gh pr merge 1' "どのディレクトリ"
+  stopped ask 'D=$(pwd); cd "$D" && gh pr merge 1' "どのディレクトリ"
+  stopped ask 'D=nowhere; cd "$D" && gh pr merge 1' "どのディレクトリ"
+  [ ! -s "$FAKE/calls" ]
+}
+
+@test "target: GH_HOST and GH_REPO in the text of a merge are not environment settings" {
+  asked 1 "gh pr merge 1 --squash --body 'GH_HOST=github.com'"
+  asked 1 "gh pr merge 1 --subject 'GH_REPO=xxx' -b GH_REPO"
+  local c
+  for c in 'GH_HOST=h gh pr merge 1' 'env GH_REPO=o/x gh pr merge 1' 'export GH_REPO=o/x; gh pr merge 1' 'unset GH_REPO; gh pr merge 1'; do
+    stopped ask "$c" "GH_REPO か GH_HOST" || return 1
+  done
+}
+
+@test "graphql: only the operation in the query counts, not strings, comments or variables" {
+  untouched "gh api graphql -f query='mutation(\$body:String!){addComment(input:{subjectId:\"x\",body:\$body}){clientMutationId}}' -f body='gh pr merge 2 or mergePullRequest'"
+  untouched "gh api graphql -f query='mutation{addComment(input:{subjectId:\"x\",body:\"a \\\" \`mergePullRequest\` b\"}){clientMutationId}}'"
+  untouched "gh api graphql -f query='# mergePullRequest
+    mutation{addComment(input:{body:\"\"\"a \" mergePullRequest
+    \"\"\"}){clientMutationId}}'"
+  local c
+  for c in "-f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'" \
+    "-F id=x -f query='# \"
+      mutation(\$id:ID!){a:enablePullRequestAutoMerge(input:{pullRequestId:\$id}){clientMutationId}}'" \
+    '-f query="mutation{mergePullRequest(input:{pullRequestId:\"$ID\"}){clientMutationId}}"' \
+    '-f query="$(printf "mutation{mergePullRequest(input:{})}")"'; do
+    stopped ask "gh api graphql $c" "graphql のマージ" || return 1
+  done
+}
+
 @test "stop: a PR that cannot be read from the command, without asking GitHub" {
   local c
   for c in 'for n in 1 2; do gh pr merge $n; done' 'echo 1 | xargs gh pr merge --squash' 'gh pr merge $(cat n)' 'gh pr merge $N' \

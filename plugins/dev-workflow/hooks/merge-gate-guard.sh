@@ -65,7 +65,27 @@ API_LONG = {"cache", "field", "header", "hostname", "input", "jq", "method", "pr
 API_SHORT = {"F": "field", "H": "header", "q": "jq", "X": "method", "p": "preview", "f": "raw-field", "t": "template"}
 GRAPHQL = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge)\b")
 UNREAD = re.compile(r"[$`\s]")  # 置き換えたあとにこれが残る語は、値を読み取れていない
+# GraphQL の文字列とコメント。その外の $( と ` から後ろ（シェルが埋める部分）は、読み分けずに残す
+GRAPHQL_TEXT = re.compile(r'''(\$\(.*|`.*)|"""(?:\\"""|.)*?"""|"(?:\\.|[^"\\\n])*"|#[^\r\n]*''', re.S)
 values = {}  # 同じコマンドの中で代入された変数。None は、値を 1 つに決められないもの
+
+
+def parse(text):
+    """sh.parse と同じ。プロセス置換（sh.parse は語に残さない）は、値を読み取れない 1 語 $(:) として残す。"""
+    spans, close = [], sh._close
+
+    def spy(source, i, end, code=True):
+        after = close(source, i, end, code)
+        if source[i - 2:i] in ("<(", ">("):
+            spans.append((i - 2, after))
+        return after
+
+    sh._close = spy
+    sh.parse(text)
+    sh._close = close
+    for start, after in reversed(spans):
+        text = text[:start] + "$(:)" + text[after:]
+    return sh.parse(text)
 
 
 def subst(word):
@@ -75,10 +95,20 @@ def subst(word):
     return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: values.get(m.group(1) or m.group(2)) or m.group(0), str(word))
 
 
+def resolved(word):
+    """subst した Word。変数が残らなければ、値を読み取れた語にする。"""
+    out = sh.Word(subst(word))
+    out.raw, out.glob, out.dyn = word.raw, word.glob, word.dyn and bool(re.search(r"[$`]", out))
+    return out
+
+
 def note(c):
     """c が変数に入れる値を覚える。"""
     if c.name in ("for", "read", "unset", "mapfile", "readarray"):
         values.update({str(a): None for a in (c.args[:1] if c.name == "for" else c.args)})
+    if c.name == "for":  # for (( 式 )) の式は語に残らないので、元の文字から、式に出る変数を拾う
+        for m in re.finditer(r"\bfor\s*\(\((.*?)(?:\bdo\b|$)", command, re.S):
+            values.update(dict.fromkeys(re.findall(r"[A-Za-z_]\w*", m.group(1))))
     if c.name and c.name not in ("export", "declare", "local", "readonly", "typeset"):
         return
     for w in c.words:
@@ -132,8 +162,10 @@ def merge_of(args):
     if found[:1] != ["api"] or len(found) < 2 or on(opts, "help"):
         return None
     if found[1].strip("/") == "graphql":
-        fields = opts.get("field", []) + opts.get("raw-field", [])
-        return {"why": "graphql のマージは、PR の番号を文字で持たない"} if any(map(GRAPHQL.search, fields)) else None
+        queries = [f for f in opts.get("field", []) + opts.get("raw-field", []) if f.startswith("query=")]
+        if any(GRAPHQL.search(GRAPHQL_TEXT.sub(lambda m: m.group(1) or " ", q)) for q in queries):
+            return {"why": "graphql のマージは、PR の番号を文字で持たない"}
+        return None
     path = re.sub(r"^https://api\.github\.com", "", found[1]).split("?")[0].strip("/")
     if not re.search(r"(^|/)pulls/.+/merge$", path, re.S):
         return None
@@ -158,8 +190,11 @@ def git_sub(args):
 
 def merges(found):
     pushed = switched = elsewhere = False
-    for c, where in sh.with_cwd(sh.parse(command), cwd):
-        sets_env = any(re.match(r"GH_(REPO|HOST)(=|$)", w) for w in c.words)
+    for c, where in sh.with_cwd(parse(command), cwd):
+        before = c.words[:len(c.words) - len(c.args)] if c.name == "gh" else c.words  # gh の引数は環境を変えない
+        sets_env = any(re.match(r"GH_(REPO|HOST)(=|$)", w) for w in before)
+        if c.name in ("cd", "pushd"):  # with_cwd は、次のコマンドへ進むときにこの引数を読む
+            c.args = [resolved(a) for a in c.args]
         args, piped = c.args, c.name == "xargs"
         if piped:
             names = [os.path.basename(a) for a in args]
