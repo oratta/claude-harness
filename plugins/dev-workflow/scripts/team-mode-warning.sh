@@ -11,7 +11,7 @@ set -uo pipefail
 
 NO_PYTHON=""
 command -v python3 >/dev/null 2>&1 \
-  || NO_PYTHON="[dev-workflow team-mode-warning] 効いていない: dev-workflow プラグインの、python3 を使うすべての hook（python3 が見つからない）"
+  || NO_PYTHON="[dev-workflow team-mode-warning] 効いていない: dev-workflow プラグインの、Python で判定するすべての hook（コマンド「python3」が見つからない）"
 
 VALUE="${CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS:-}"
 LOWER="$(printf '%s' "$VALUE" | tr '[:upper:]' '[:lower:]')"

@@ -77,6 +77,24 @@ explode() {
   cat "$1.new" >"$1"
 }
 
+# 判定の本体を python3 で動かす dev-workflow の hook と、本体まで進む入力（INPUT に置く）
+BODY_HOOKS="agent-model-guard pr-token-guard git-guard-base-write-guard develop-compact-reread prompt-tripwires-refresh unclear-reply-rephrase model-switch-recache-notice"
+
+input_for() {
+  case "$1" in
+    git-guard-base-write-guard) INPUT='{"agent_id":"a1","tool_name":"Write","tool_input":{"file_path":"/x/y.txt"}}' ;;
+    develop-compact-reread) INPUT='{"source":"compact"}' ;;
+    prompt-tripwires-refresh)
+      INPUT='{"session_id":"s1"}'
+      mkdir -p "$TRIPWIRE_STATE_DIR"
+      echo /old/root >"${TRIPWIRE_STATE_DIR}/s1"
+      ;;
+    unclear-reply-rephrase) INPUT='{"prompt":"説明して"}' ;;
+    model-switch-recache-notice) INPUT='{"hook_event_name":"PreModelSwitch","context_tokens":10}' ;;
+    *) INPUT="$AGENT" ;;
+  esac
+}
+
 AGENT='{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","model":"sonnet","prompt":"x"}}'
 
 # ===== 代表の hook =====
@@ -134,8 +152,12 @@ AGENT='{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","mod
   [[ "$(field hookSpecificOutput.additionalContext)" == *CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS* ]] || show "team mode"
   hook '{}' env PATH="$NOPY" CLAUDE_PLUGIN_ROOT="$DW" "${DW}/scripts/session-tripwires.sh"
   silent
-  hook "$AGENT" env PATH="$NOPY" "${DW}/scripts/agent-model-guard.sh"
-  silent
+  local h
+  for h in $BODY_HOOKS; do
+    input_for "$h"
+    hook "$INPUT" env PATH="$NOPY" CLAUDE_PLUGIN_ROOT="$DW" "${DW}/scripts/${h}.sh"
+    silent || { echo "$h"; return 1; }
+  done
 }
 
 # ===== 想定外の例外 =====
@@ -143,9 +165,66 @@ AGENT='{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","mod
 @test "unexpected exception: the first stderr line names the hook and the cause, and the action is not blocked" {
   copy_dw
   local h
-  for h in agent-model-guard session-tripwires; do
+  for h in session-tripwires $BODY_HOOKS; do
     explode "${COPY}/scripts/${h}.sh"
-    hook "$AGENT" env CLAUDE_PLUGIN_ROOT="$COPY" "${COPY}/scripts/${h}.sh"
+    input_for "$h"
+    hook "$INPUT" env CLAUDE_PLUGIN_ROOT="$COPY" "${COPY}/scripts/${h}.sh"
     told dev-workflow "$h" "RuntimeError: boom"
+    # 差し替えた session-tripwires.sh を、次の hook（prompt-tripwires-refresh）が呼ばないように戻す
+    cp "${DW}/scripts/${h}.sh" "${COPY}/scripts/${h}.sh"
   done
+}
+
+# ===== 入力から判定に使う値を読めない（自分の bats で確かめていない hook） =====
+
+@test "pr-token-guard: unreadable input is told, and out-of-scope input stays silent" {
+  local p
+  for p in 'not json' '' '[]' '{"tool_name":"Agent","tool_input":"x"}' '{"tool_name":"Agent","tool_input":null}' \
+    '{"tool_name":"SendMessage","tool_input":[]}'; do
+    hook "$p" "${DW}/scripts/pr-token-guard.sh"
+    told dev-workflow pr-token-guard || { echo "input=$p"; return 1; }
+  done
+  for p in '{"tool_name":"Bash","tool_input":"x"}' '{"tool_input":"x"}' '{"tool_name":"Agent"}'; do
+    hook "$p" "${DW}/scripts/pr-token-guard.sh"
+    silent || { echo "input=$p"; return 1; }
+  done
+}
+
+@test "pr-token-guard: when it cannot measure, the same reason is in additionalContext and systemMessage" {
+  hook "{\"tool_name\":\"Agent\",\"cwd\":\"${WORK}\",\"tool_input\":{\"description\":\"W #5\"}}" "${DW}/scripts/pr-token-guard.sh"
+  [ "$RC" -eq 0 ] || show "unmeasured"
+  [[ "$(field hookSpecificOutput.additionalContext)" == *"git リポジトリでない"* ]] || show "unmeasured"
+  [[ "$(field systemMessage)" == "[dev-workflow pr-token-guard] 効いていない: "*"git リポジトリでない"* ]] || show "unmeasured"
+}
+
+@test "git-guard-base-write-guard: a child's unreadable target is told, and input that never starts python3 stays silent" {
+  local p
+  for p in '{"agent_id":"a1", broken' '{"agent_id":"a1","tool_name":"Write","tool_input":"x"}' \
+    '{"agent_id":"a1","tool_name":"Write","tool_input":{"file_path":3}}'; do
+    hook "$p" "${DW}/scripts/git-guard-base-write-guard.sh"
+    told dev-workflow git-guard-base-write-guard || { echo "input=$p"; return 1; }
+  done
+  for p in 'not json' '{"tool_name":"Write","tool_input":{"file_path":3}}' \
+    '{"agent_id":"a1","tool_name":"Read","tool_input":3}' '{"agent_id":"a1","tool_name":"Write","tool_input":{"file_path":"/x/y.txt"}}'; do
+    hook "$p" "${DW}/scripts/git-guard-base-write-guard.sh"
+    silent || { echo "input=$p"; return 1; }
+  done
+}
+
+@test "prompt-tripwires-refresh: a failing session-tripwires.sh, an unwritable state directory and a broken part are told" {
+  copy_dw
+  local id='{"session_id":"s1"}'
+  mkdir -p "$TRIPWIRE_STATE_DIR"
+  echo /old/root >"${TRIPWIRE_STATE_DIR}/s1"
+  rm "${COPY}/scripts/usage_view.py"
+  hook "$id" env CLAUDE_PLUGIN_ROOT="$COPY" "${COPY}/scripts/prompt-tripwires-refresh.sh"
+  [ "$RC" -eq 0 ] && [[ "$(field systemMessage)" == *効いていない*残量モード* ]] || show "part"
+  [[ "$(field hookSpecificOutput.additionalContext)" == *昇格トリップワイヤー* ]] || show "part"
+  echo /old/root >"${TRIPWIRE_STATE_DIR}/s1"
+  rm "${COPY}/templates/escalation-tripwires.md"
+  hook "$id" env CLAUDE_PLUGIN_ROOT="$COPY" "${COPY}/scripts/prompt-tripwires-refresh.sh"
+  told dev-workflow prompt-tripwires-refresh escalation-tripwires.md
+  : >"${WORK}/file"
+  hook "$id" env CLAUDE_PLUGIN_ROOT="$COPY" TRIPWIRE_STATE_DIR="${WORK}/file/state" "${COPY}/scripts/prompt-tripwires-refresh.sh"
+  told dev-workflow prompt-tripwires-refresh
 }
