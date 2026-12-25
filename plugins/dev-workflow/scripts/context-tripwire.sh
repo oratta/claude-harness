@@ -7,6 +7,9 @@
 #   経過時間 最初の起動から 10 分の区切りごとに一度 → PostToolUse で additionalContext を出す（#2078）
 #   全解除   DEV_WORKFLOW_CONTEXT_TRIPWIRE=off
 #
+# 強制停止で拒否したら印を残す。subagent-stop-guard.sh が印を見て、報告の 1 行目が
+# `工程中断: <理由>` でなければ差し戻す（#2334）。
+#
 # 理由: 本体が SendMessage で再開する直前にしか測られないので、1 起動の中で膨らむぶんは
 # 誰も止めない。規範の正本は、閾値と本体の扱いが
 # skills/develop/references/decision-criteria.md「コンテキスト上限」、通知・強制停止を受けた
@@ -199,6 +202,47 @@ def parse_start(value):
         return None
 
 
+def own_state_dir():
+    """記録の置き場を用意してパスを返す。使えなければ None。"""
+    # TMPDIR が指定されていれば（空文字も含めて）そこだけを使い、別の一時領域に逃げない。
+    # 既定の一時領域を選ぶのは未設定のときだけ（#2078 F6）
+    if "TMPDIR" in os.environ:
+        base = os.environ["TMPDIR"]
+        if not base:
+            return None
+    else:
+        base = tempfile.gettempdir()
+    if not os.path.isdir(base):
+        return None
+    state_dir = os.path.join(base, "dev-workflow-context-tripwire")
+    try:
+        try:
+            os.mkdir(state_dir, 0o700)
+        except FileExistsError:
+            pass
+        # 共有の一時領域なので、自分の持ち物の本物のディレクトリだけを使う（symlink・他人の物は見送る）
+        st = os.lstat(state_dir)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            return None
+    except Exception:
+        return None
+    return state_dir
+
+
+def mark_hard_stop(key):
+    """強制停止の印（差し戻しの回数 0）を残す。既にあれば回数を戻さない。書けなくても拒否は変えない。"""
+    try:
+        state_dir = own_state_dir()
+        if state_dir is None:
+            return
+        fd = os.open(os.path.join(state_dir, "hard-stop-%s-%s.count" % (session_id, key)),
+                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("0")
+    except Exception:
+        pass
+
+
 def elapsed_notice(path, key):
     """最初の起動（対象トランスクリプトの先頭のレコードの timestamp）から 10 分の区切りをまたいで
     まだ見せていなければ、通知の文を返して区切りを記録する。開始時刻が読めない・10 分未満・
@@ -217,27 +261,11 @@ def elapsed_notice(path, key):
         return None
     slot = int(sec // ELAPSED_SLOT_SEC)
     text = ELAPSED.format(start=t0.strftime("%Y-%m-%d %H:%M"), minutes=int(sec // 60))
-    # TMPDIR が指定されていれば（空文字も含めて）そこだけを使い、別の一時領域に逃げない。
-    # 既定の一時領域を選ぶのは未設定のときだけ（#2078 F6）
-    if "TMPDIR" in os.environ:
-        base = os.environ["TMPDIR"]
-        if not base:
-            return None
-    else:
-        base = tempfile.gettempdir()
-    if not os.path.isdir(base):
+    state_dir = own_state_dir()
+    if state_dir is None:
         return None
-    state_dir = os.path.join(base, "dev-workflow-context-tripwire")
     state = os.path.join(state_dir, "elapsed-%s-%s.json" % (session_id, key))
     try:
-        try:
-            os.mkdir(state_dir, 0o700)
-        except FileExistsError:
-            pass
-        # 共有の一時領域なので、自分の持ち物の本物のディレクトリだけを使う（symlink・他人の物は見送る）
-        st = os.lstat(state_dir)
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-            return None
         lock = os.open(state + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     except Exception:
         return None
@@ -320,7 +348,8 @@ if not target:
 
 # 経過時間は使用量・閾値と独立に決める（PostToolUse だけ）。使用量や閾値が得られずに
 # 判定を見送るときも、経過時間の通知だけは出す（#2078）。
-elapsed = elapsed_notice(target, agent_id if is_child else "role") if event == "PostToolUse" else None
+state_key = agent_id if is_child else "role"
+elapsed = elapsed_notice(target, state_key) if event == "PostToolUse" else None
 
 
 def done():
@@ -416,6 +445,7 @@ if hard > cap and ctx > hard and tool in ("Edit", "Write", "NotebookEdit", "Bash
     if notice:
         out["additionalContext"] = notice
     emit({"hookSpecificOutput": out})
+    mark_hard_stop(state_key)
 elif notice:
     emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": notice}})
 sys.exit(0)
