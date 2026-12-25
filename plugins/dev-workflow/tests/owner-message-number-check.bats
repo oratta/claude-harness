@@ -2,9 +2,10 @@
 #
 # Stop hook: 主に判断・確認・操作を求める発言の区切りより上に issue・PR の番号が残っているか、
 # 番号を書いたのに issue・PR の URL が無いとき、1 ターンに 1 回だけ差し戻す（issue #1215）。
+# 2 行目がアクションの行の依頼に「論点:」も「禁止事項:」も無いときも差し戻す（issue #2333）。
 # どの入力でもセッションを止め続けない（判定できなければ無出力・exit 0）。
 #
-# spec: dev-workflow-owner-message-number-check
+# 仕様書: specs/dev-workflow-owner-message-check.md
 #
 # テスト名は ASCII のみ（bats はマルチバイトのテスト名を扱えない）。
 # 否定検査と単独の [[ ]] は書かず、has / lacks / silent の関数で検査する
@@ -25,6 +26,7 @@ setup() {
 }
 
 NO_URL='issue・PR の URL が 1 本も無い'
+NO_REASON='「論点:」の行も「禁止事項:」の行も無い'
 
 # msg_of <本文> [stop_hook_active (0|1)] [agent (0|1)] — Stop の payload を書く（本文は標準入力で渡す）
 msg_of() {
@@ -363,6 +365,15 @@ PY
   reason_of >/dev/null
 }
 
+@test "target: line 2 starting with action (asterisks ignored, also between the label and the colon) is a target" {
+  local l
+  for l in '**アクション**: このタブで『OK』と書く' '**アクション**：このタブで『OK』と書く' '*アクション*: このタブで『OK』と書く'; do
+    msg_of "$(nl '#1712 を入れてほしい' "$l" '論点: どこまで許せるか')"
+    run_hook
+    has "$(reason_of)" '行 1: #1712' || { echo "line=$l" >&2; return 1; }
+  done
+}
+
 @test "target: the word action in the middle of line 2 is not a target" {
   msg_of "$(nl '#1712 を直した。' '次のアクション: なし')"
   run_hook
@@ -379,6 +390,62 @@ PY
   msg_of "$(nl '主がすること: なし' 'アクション: #1712 をマージした')"
   run_hook
   silent
+}
+
+# ---------- 聞く理由の行（論点・禁止事項） ----------
+
+@test "ask reason: an action line without a ronten or kinshi line is sent back even without numbers" {
+  msg_of "$(nl '手順書をマージしてほしい' 'アクション: よければ『OK』と打つ' '推奨: マージする')"
+  run_hook
+  local r
+  r="$(reason_of)"
+  has "$r" "$NO_REASON"
+  lacks "$r" "$NO_URL"
+  lacks "$r" '行 1'
+  msg_of "$(nl '手順書をマージしてほしい' 'アクション: よければ『OK』と打つ' '推奨: マージする')" 1
+  run_hook
+  silent
+}
+
+@test "ask reason: a payload with escaped Japanese is judged the same" {
+  raw "$(python3 -I -c 'import json; print(json.dumps({"hook_event_name": "Stop", "last_assistant_message": "手順書をマージしてほしい\nアクション: OK と打つ"}))')"
+  run_hook
+  has "$(reason_of)" "$NO_REASON"
+}
+
+@test "ask reason: a ronten line or a kinshi line lets the request through" {
+  local l
+  for l in '論点: どこまで許せるか' '禁止事項: grant' '**論点**: どこまで許せるか' '**禁止事項：** grant' '- 論点：どこまで許せるか' '+ 論点: どこまで許せるか'; do
+    msg_of "$(nl '手順書をマージしてほしい' 'アクション: よければ『OK』と打つ' "$l")"
+    run_hook
+    silent || { echo "line=$l" >&2; return 1; }
+  done
+}
+
+@test "ask reason: the words in the middle of a line or in a fence do not count as the line" {
+  msg_of "$(nl '手順書をマージしてほしい' 'アクション: よければ『OK』と打つ' '今回の論点: は無い。禁止事項には当たらない' '```' '論点: 例' '```')"
+  run_hook
+  local r
+  r="$(reason_of)"
+  has "$r" "$NO_REASON"
+}
+
+@test "ask reason: an answer to the owner and a no-action report are not sent back" {
+  msg_of "$(nl 'テストは 3 分で終わる。' '全件を回すと 12 分かかる。' 'アクション: の行は 2 行目にだけ置く。')"
+  run_hook
+  silent
+  msg_of "$(nl '主がすること: なし' 'アクション: 手順書をマージした')"
+  run_hook
+  silent
+}
+
+@test "ask reason: a request with a number and no reason line gets both facts in one send-back" {
+  msg_of "$(nl '#1712 をマージしてほしい' 'アクション: よければ『OK』と打つ')"
+  run_hook
+  local r
+  r="$(reason_of)"
+  has "$r" "$NO_REASON"
+  has "$r" '行 1: #1712'
 }
 
 # ---------- 止める条件 ----------
