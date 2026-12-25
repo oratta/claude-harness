@@ -1063,7 +1063,7 @@ record_real() { # <agent>
 wait_gone() { # <pid>
   local i=0
   while alive "$1" && [ "$i" -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
-  ! alive "$1"
+  ! alive "$1" || return 1
 }
 
 @test "real ledger: tail under a background tool shell is recorded (shell itself is not)" {
