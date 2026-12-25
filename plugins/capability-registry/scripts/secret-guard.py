@@ -11,7 +11,7 @@
     OK: GH_TOKEN="$(<値を返すコマンド>)" gh api ...  （コマンド置換で変数に入れる）
     OK: echo "${GH_TOKEN:+SET}"                      （存在確認だけで値は出ない）
 
-  壊れたときは素通りさせる（fail-open）。ガードのバグで全作業が止まるほうが害が大きい。
+  壊れたときは例外で落ち、secret-guard.sh がそれを知らせて素通りさせる（fail-open）。ガードのバグで全作業が止まるほうが害が大きい。
 
 無効化: hook プロセスの環境変数 CAPABILITY_REGISTRY_SECRET_GUARD=off（判定は secret-guard.sh）。
 壊してはいけない決まりと守備範囲の正本: specs/capability-registry-secret-guard.md。
@@ -333,24 +333,18 @@ def check_read(path: str) -> None:
 
 
 def main() -> None:
-    try:
-        data = json.load(sys.stdin)
-    except Exception:
-        sys.exit(0)  # 入力が読めないなら素通り
-
-    tool = data.get("tool_name", "")
-    ti = data.get("tool_input", {}) or {}
-    try:
-        if tool == "Bash":
-            check_bash(ti.get("command", "") or "")
-        elif tool in ("Read", "NotebookRead"):
-            check_read(ti.get("file_path", "") or "")
-    except SystemExit:
-        raise
-    except Exception as e:  # ガードのバグで作業を止めない
-        print(f"[secret-guard] 検査に失敗（素通りします）: {e}", file=sys.stderr)
-
-    sys.exit(0)
+    data = json.load(sys.stdin)
+    if not isinstance(data, dict):
+        raise ValueError("入力が JSON のオブジェクトでない")
+    tool, ti = data.get("tool_name"), data.get("tool_input")
+    if tool not in ("Bash", "Read", "NotebookRead"):
+        return
+    key = "command" if tool == "Bash" else "file_path"
+    value = ti.get(key) if isinstance(ti, dict) else None
+    if isinstance(value, str):
+        check_bash(value) if tool == "Bash" else check_read(value)
+    elif tool != "NotebookRead":
+        raise ValueError(f"{tool} の {key} が文字列でない")
 
 
 if __name__ == "__main__":

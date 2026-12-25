@@ -30,7 +30,7 @@ Python からは `scripts` ディレクトリを import パスに置き、`from 
 
 `DEV_WORKFLOW_CONTEXT_CAP` / `DEV_WORKFLOW_CONTEXT_HARD_CAP` / `DEV_WORKFLOW_PR_TOKEN_CAP` は対応する指標だけでモデル既定値より優先する。空文字・空白だけは未設定、前後空白を除いた ASCII 非負整数を受け付け、0 も通す。負数・小数・非数値は不正。指標間の大小関係や権限は判定しない。正数の条件は呼出元が持つ（hook は文脈の両閾値に正数を求め、満たさなければ判定しない。CLI は 0 を通す）。呼出元の `--cap` はこの部品の外で引き続き最優先である。この CLI には `--cap` は無い。
 
-不正 env は API で名前と理由付きの `ValueError`（`invalid_override`）、CLI では stdout に `{"error":{"code":"invalid_override","message":"…"}}` と stderr に理由、exit 1。利用可能な `thresholds` は返さない。表の欠損・不正 JSON・schema 不一致・必須指標や根拠の欠落も同じエラー契約で code は `invalid_table`。隠れた第二の定数表へは倒さない。追加フィールドは許容する。呼出元は共通処理の失敗を拒否に結び付けない。hook は理由を stderr に出して fail-open、CLI（`subagent-context.sh`・`pr-token-budget.sh`）は `error` の JSON と exit 1 で返す。
+不正 env は API で名前と理由付きの `ValueError`（`invalid_override`）、CLI では stdout に `{"error":{"code":"invalid_override","message":"…"}}` と stderr に理由、exit 1。利用可能な `thresholds` は返さない。表の欠損・不正 JSON・schema 不一致・必須指標や根拠の欠落も同じエラー契約で code は `invalid_table`。隠れた第二の定数表へは倒さない。追加フィールドは許容する。呼出元は共通処理の失敗を拒否に結び付けない。hook は操作を通し、単独なら終了コード 1 と理由を書いた stderr の 1 行、経過時間の通知と重なれば終了コード 0 の JSON の `systemMessage` で知らせる。CLI（`subagent-context.sh`・`pr-token-budget.sh`）は `error` の JSON と exit 1 で返す。
 
 ## 同じ集計を再実行する段取り
 
