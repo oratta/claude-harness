@@ -10,11 +10,11 @@ Workflow ツールのスクリプトで `agent(prompt, opts)` に渡す `opts.mo
 
 `opts.model` は **agent 定義 frontmatter の `model:` 指定より優先される**。渡す値は**エイリアス**（`'haiku'` / `'sonnet'` / `'opus'`）で、フル ID（`claude-…-2026…`）を直書きしない。エイリアスは世代交代に追従するため、この表の値は通常変更不要。
 
-| ティア | 用途の目安（ロール） | `opts.model` に渡す値 |
+| ティア | 用途の目安（ロール） | モデル（`opts.model` に渡す値。`fable` は渡さない） |
 |--------|---------------------|----------------------|
 | `haiku`   | 定型的な検証・要約・ファイル探索など、結果がモデルの賢さでほぼ変わらない仕事 | `'haiku'` |
 | `sonnet`  | リサーチ・ブラウザ操作・中規模実装。**builder の出発点** | `'sonnet'` |
-| `fable`   | 判断が一点に集中する場所——checkpoint の再ランク・verify の最終判定・Build Contract レビュー・アーキテクチャ判断 | （**渡さない**。`agentType: 'dev-workflow:decider'` にする。モデルは定義が持つ） |
+| `fable`   | 判断が一点に集中する場所——checkpoint の再ランク・verify の最終判定・Build Contract レビュー・アーキテクチャ判断。**`model` は書かず、`agentType: 'dev-workflow:decider'` にする**（モデルは定義が持つ。書くと hook が拒否する） | `'fable'` |
 | `inherit` | 分類に迷うタスクの保守的デフォルト | （**渡さない**。下記） |
 
 ## develop role の provider-neutral profile
