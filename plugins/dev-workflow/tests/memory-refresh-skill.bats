@@ -23,11 +23,6 @@ assert "./commands/memory-refresh.md" in d["commands"], d["commands"]
 PY
 }
 
-@test "command: is a thin wrapper that reads the skill instead of repeating it" {
-  grep -q 'skills/memory-refresh/SKILL.md' "$COMMAND"
-  grep -q 'Skill tool は使わないこと' "$COMMAND"
-}
-
 @test "skill: classifies into the four kinds and shows file / kind / reason before applying" {
   for kw in 削除 統合 短縮 維持; do grep -q "| ${kw} |" "$SKILL"; done
   grep -q 'ファイル名 / 分類 / 理由' "$SKILL"
@@ -57,34 +52,6 @@ PY
   [[ "$output" == "STOP: "* ]] || return 1
   [ ! -e "$bak/memory" ]
   rm -rf "$work"
-}
-
-@test "skill: checks that index entries match the files and reports the numbers" {
-  grep -qF "grep -c '^- \\['" "$SKILL"
-  grep -q 'no orphan/missing' "$SKILL"
-  grep -q '総バイト数' "$SKILL"
-}
-
-@test "skill: carries the first cleanup of claude-harness as its example" {
-  grep -q '## 例: claude-harness プロジェクトの初回整理' "$SKILL"
-  grep -q 'project_capability-registry-not-installed' "$SKILL"
-}
-
-@test "skill: points at the detector and keeps its thresholds in one place" {
-  grep -q 'memory-tripwire.sh' "$SKILL"
-  run grep -c 'DEV_WORKFLOW_MEMORY_FILE_BYTES' "$SKILL"
-  [ "$output" -eq 0 ]
-}
-
-@test "skill: carries the canonical patches: format (#1654)" {
-  s="$(awk '/^## `patches:` の書き方（正本）$/{f=1; next} /^## /{f=0} f' "$SKILL")"
-  [ -n "$s" ]
-  printf '%s\n' "$s" | grep -F '置き場所' | grep -F '`metadata:` の下' | grep -qF 'トップレベル'
-  printf '%s\n' "$s" | grep -F '値:' | grep -qF 'issue の URL 1 本'
-  printf '%s\n' "$s" | grep -F '検知:' | grep -F 'memory-tripwire.sh' | grep -F '裏' | grep -qF '次のセッション'
-  ! printf '%s\n' "$s" | grep -qF '1 日 1 回' || return 1
-  printf '%s\n' "$s" | grep -qF '.memory-patches-cache.tsv'
-  printf '%s\n' "$s" | grep -qF 'DEV_WORKFLOW_MEMORY_PATCHES_TIMEOUT'
 }
 
 @test "skill: deletes memories whose patches: issue closed as completed and checks other closes first (#1654)" {

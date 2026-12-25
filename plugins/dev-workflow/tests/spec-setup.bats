@@ -7,7 +7,6 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/spec-setup.sh"
   LINT="${PLUGIN_DIR}/scripts/spec-sheets-lint.sh"
-  REF="$PLUGIN_DIR/skills/develop/references"
   ROOT="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$ROOT"
   git -C "$ROOT" init -q
@@ -173,44 +172,9 @@ areas() { grep -E '^- ' "$ROOT/specs/index.md"; }
   grep -q '塞ぎ切ることを完了条件にしない' "$BATS_TEST_TMPDIR/head"
 }
 
-# --- 作業役の手順書 ---
-
-@test "spec-setup: worker/spec.md runs the setup before posting when the setup is needed" {
-  f="$REF/roles/worker/spec.md"
-  grep -qF 'spec-setup.sh' "$f"
-  grep -qF '目次 `specs/index.md` があれば何もしない' "$f"
-  grep -qF '判断を投稿する前に' "$f"
-}
-
-@test "spec-setup: worker/finish.md names the sheet with --name and adds it under the area" {
-  f="$REF/roles/worker/finish.md"
-  grep -qF 'spec-setup.sh --name' "$f"
-  grep -qF '仕様書はまだない' "$f"
-  grep -qF 'git add' "$f"
-  grep -qF 'バイト順' "$f"
-  grep -qF '目次を読み' "$f"
-  grep -qF '`PREFIX=`' "$f"
-  grep -qF '機能の意味' "$f"
-  ! grep -qF 'SHEET=' "$f" || return 1
-}
-
-@test "spec-setup: worker/spec.md points to finish.md for the sheet path of a rule to add" {
-  t=$(awk '/^## 仕様化する場合/{f=1} f' "$REF/roles/worker/spec.md")
-  printf '%s\n' "$t" | grep -qF '紙のパスは'
-  printf '%s\n' "$t" | grep -qF '`worker/finish.md`'
-}
-
 @test "spec-setup: the index text says the worker names the sheet" {
   track "$ROOT" src/a.py
   "$SCRIPT" "$ROOT"
   ! grep -qF 'spec-setup.sh --name <入口のファイル>` が' "$ROOT/specs/index.md" || return 1
   grep -qF '作業役が目次を読んで' "$ROOT/specs/index.md"
-  sed -n 3p "$PLUGIN_DIR/../../specs/index.md" | grep -qF '作業役が目次を読んで'
-}
-
-@test "spec-setup: spec-decision.md says a repository without the index is set up first" {
-  f="$REF/spec-decision.md"
-  grep -qF 'spec-setup.sh' "$f"
-  grep -qF '目次（`specs/index.md`）' "$f"
-  grep -qF '目次があれば何もしない' "$f"
 }

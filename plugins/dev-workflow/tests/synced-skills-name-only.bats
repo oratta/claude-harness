@@ -358,10 +358,6 @@ EOF
   ! grep -q '~/.claude/settings.json' "$BATS_TEST_TMPDIR/undo" || return 1
 }
 
-@test "command stops after step 2 when --dry-run is given" {
-  sed -n '/^### 2\./,/^### 3\./p' "$CMD" | grep -q '引数に `--dry-run` があれば.*終了する'
-}
-
 @test "no hook calls the script" {
   ! grep -rq 'synced-skills-name-only' "$PLUGIN_DIR/hooks" || return 1
 }

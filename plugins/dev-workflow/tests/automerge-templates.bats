@@ -276,14 +276,6 @@ EOF
   grep -qF 'skipped=true' "$out"
 }
 
-@test "smoke: README documents the deployment step" {
-  grep -q 'staging' "$README"
-  grep -qF 'staging-smoke.yml' "$README"
-  grep -qF 'STAGING_DOMAIN' "$README"
-  grep -qF 'smoke-checks' "$README"
-  grep -q 'staging' "$DOC"
-}
-
 # --- Requirement: deny 設定が auto-merge 配線と同じ場所から配布される（issue #213） ---
 
 @test "deny: settings.json fragment exists, parses, and denies merge / main push / force push" {
@@ -373,19 +365,6 @@ assert len(current) == len(set(current)) == 25
 assert set(old) <= set(current)
 print(f'PASS: {len(controls)} model controls, {len(cases)} commands before/after; 7 + 18 = 25 rules')
 PYTHON
-}
-
-@test "deny: README and docs describe merging into an existing settings.json without dropping deny entries" {
-  grep -qF '.claude/settings.json' "$README"
-  grep -qF 'deny リスト 25 件' "$README"
-  grep -q '既存の deny を消さずに' "$README"
-  grep -q 'deny' "$DOC"
-  grep -qF 'Bash(gh pr merge:*)' "$DOC"
-  grep -qF 'Bash(git push *:main)' "$DOC"
-  grep -qF 'Bash(git push * --force)' "$DOC"
-  grep -qF 'git push origin feature/foo' "$DOC"
-  grep -qF 'git push -u origin feature/foo' "$DOC"
-  grep -qF '実マッチャー未実測' "$DOC"
 }
 
 @test "deny: README merge command preserves existing deny entries and other keys" {

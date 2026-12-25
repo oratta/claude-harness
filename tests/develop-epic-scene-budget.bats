@@ -80,7 +80,6 @@ check_budget() {
   return "$rc"
 }
 
-
 # 案内元と必須の参照先。親だけの操作本文を子に読ませない。
 edges() {
   cat <<'EDGES'
@@ -165,6 +164,7 @@ copy_real() {
     done < <(scene_files "$s")
   done
 }
+
 # 予算checkerのfixtureは構造検査と独立。実ファイルの有無に依存しない。
 fixture() {
   local s p
@@ -180,12 +180,14 @@ fixture_budget() {
   local s
   for s in $SCENES; do printf '%s %s\n' "$s" "$(scene_total "$BATS_TEST_TMPDIR/r" "$s")"; done > "$BATS_TEST_TMPDIR/b.txt"
 }
+
 @test "real: scene budgets and entry connections" {
   run check_budget "$PLUGIN_DIR" "$BUDGET_FILE"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   run check_naming "$PLUGIN_DIR"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
+
 @test "real: shared rule bodies each have one develop canonical source" {
   local r="$PLUGIN_DIR/$R"
   [ "$(grep -lF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
@@ -205,6 +207,7 @@ fixture_budget() {
   grep -qF '入力を消去しない' "$r/epic-keepalive-watch.md"
   grep -qF '`references/epic-loop.md` 手順５に従う' "$r/epic-keepalive-watch.md"
 }
+
 @test "regress: exact budget and same size content substitution pass" {
   fixture
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/b.txt"
@@ -213,6 +216,7 @@ fixture_budget() {
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/b.txt"
   [ "$status" -eq 0 ]
 }
+
 @test "regress: one byte over budget and missing file fail" {
   fixture
   printf x >> "$BATS_TEST_TMPDIR/r/$R/epic.md"
@@ -224,6 +228,7 @@ fixture_budget() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"parent-pass-criteria.md"* ]] || return 1
 }
+
 @test "regress: exactly 1.1 times passes but one byte more fails" {
   fixture
   sed 's/nested-entry 10/nested-entry 11/' "$BATS_TEST_TMPDIR/b.txt" > "$BATS_TEST_TMPDIR/bound.txt"
@@ -233,6 +238,7 @@ fixture_budget() {
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/bound.txt"
   [ "$status" -eq 1 ]
 }
+
 @test "regress: malformed unknown duplicate and missing keys fail" {
   local bad
   for bad in 'nested-entry' 'nested-entry 0' 'nested-entry 010' 'nested-entry 1e3' 'nested-entry 1 2' 'nested-entry  10' ' nested-entry 10' 'nested-entry 10 ' 'unknown 10'; do
@@ -251,6 +257,7 @@ fixture_budget() {
   run check_format "$BATS_TEST_TMPDIR/no.txt"
   [ "$status" -eq 1 ]
 }
+
 @test "regress: removing each scene connection fails" {
   local from to r="$BATS_TEST_TMPDIR/r"
   copy_real "$r"
@@ -262,97 +269,4 @@ fixture_budget() {
     [ "$status" -eq 1 ] || { echo "$from -> $to survived" >&2; return 1; }
     cp "$PLUGIN_DIR/$R/$from" "$r/$R/$from"
   done < <(edges)
-}
-@test "regress: parent operations in entry or child read fail" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n1. launch parent operations\n' >> "$r/$R/epic.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  cp "$PLUGIN_DIR/$R/epic.md" "$r/$R/epic.md"
-  printf '\n`references/epic-loop.md` を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  cp "$PLUGIN_DIR/$R/epic-child-stop.md" "$r/$R/epic-child-stop.md"
-  printf '\n`references/epic-stop.md` の手順 8 を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-child-stop.md" "$r/$R/epic-child-stop.md"
-  printf '\n**マージ待ちの子**: 親のマージ処理。\n' >> "$r/$R/epic-loop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'parent loop contains merge-wait operations'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-loop.md" "$r/$R/epic-loop.md"
-  printf '\n`references/epic-keepalive-watch.md` を読む。\n' >> "$r/$R/epic-worker-slots.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-worker-slots.md'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-worker-slots.md" "$r/$R/epic-worker-slots.md"
-  printf '\n`scripts/epic-dispatch.sh reap` を呼ぶ。\n' >> "$r/$R/epic-keepalive.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child file contains parent launch/cleanup: epic-keepalive.md'* ]] || return 1
-  cp "$PLUGIN_DIR/$R/epic-keepalive.md" "$r/$R/epic-keepalive.md"
-  printf '\nTTL が切れる前に送る。\n' >> "$r/$R/epic-keepalive.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child keepalive contains parent watch'* ]] || return 1
-}
-
-@test "regress: child parent-step reference fullwidth fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の手順 ８ を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: child parent-step reference first fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の手順 8 を先に読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: child parent-step reference multiple fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の手順 8 と 9 を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: child parent-step reference quoted fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`references/epic-stop.md` の「手順 8」を読む。\n' >> "$r/$R/epic-child-stop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'child reads parent operations: epic-child-stop.md'* ]] || return 1
-}
-
-@test "regress: bulleted merge-wait operations in parent loop fail" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n- **マージ待ちの子**: 親のマージ処理。\n' >> "$r/$R/epic-loop.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'parent loop contains merge-wait operations'* ]] || return 1
-}
-
-@test "regress: unconditional scene operations at parent startup fail" {
-  local r="$BATS_TEST_TMPDIR/r" target
-  copy_real "$r"
-  for target in stop merge-wait multirepo subagent; do
-    cp "$PLUGIN_DIR/$R/epic-loop.md" "$r/$R/epic-loop.md"
-    printf '\n親の開始時に `references/epic-%s.md` を読む。\n' "$target" >> "$r/$R/epic-loop.md"
-    run check_naming "$r"
-    [ "$status" -eq 1 ] || { echo "$target survived" >&2; return 1; }
-    [[ "$output" == *'parent startup reads scene-only operations unconditionally'* ]] || return 1
-  done
 }

@@ -14,15 +14,16 @@
 - 上限はまとめるのを止めるときだけ効き、1 つの体験だけで上限を超える子は分けない。テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_epic_2476_fixture」 テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_different_experiences_stay_apart」
 - 出力の子は `device_check_after`・`merged_from`・`shared_files` を必ず持つ。テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_historical_fixtures」 テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_split_by_capacity_fixture」
 - `boundaries` の末尾は `device_check_wait`。テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_exit_code_and_output_contract」
-- 基準の表に「段」と「まとめ」の行があり、上限は分ける理由にならないと書く。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「unit criteria: one table, four documents point to it」
-- 子の本文に `体験:`・`実装の見積もり:`・段の確認待ちがあるときだけ `実機の確認待ち:` の行を書く。途中の合流は `体験:` に並べた体験のどれかと同じなら同じ体験で、見積もりの合計が同じ上限以下なら足す。行が無い子は今までどおり読む。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「stages, combining and child body lines have explicit instructions」 テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「merge fixtures: exactly six cases with fixed destinations」
-- 見込みの差分が 600 行を超える依頼は、独立にマージできる単位（単独で取り消せて残りが壊れないユーザー体験の変更）があるかを分割判定で確かめて記録し、体験が 1 つなら大きさを理由に子に分けない。テスト: plugins/dev-workflow/tests/spec-decision-and-review.bats「split (#1700): step C checks for independently mergeable units over 600 estimated lines」 テスト: plugins/dev-workflow/tests/spec-decision-and-review.bats「split (#1700): one experience is not split by size and falls back to PR cuts」
+- 途中の合流は、`体験:` に並べた体験のどれかと同じなら同じ体験とみなし、見積もりの合計が同じ上限以下なら足す。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「merge fixtures: exactly six cases with fixed destinations」
+- `approval_wait: true` の項目の子には、起票するとき（既存の issue を子に足すとき）に `needs-approval` を付け、親が主の承認を受けたときに外す。外すまで起動しない。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「approval_wait children get needs-approval at creation, removed by the parent after the owner's approval」
+- 区切った PR が開いているあいだは、残りの項目へ再開しない。テスト: plugins/dev-workflow/tests/develop-skill.bats「pr split gate (#1958): W is not resumed while the split PR is open」
 
 ## 守らないもの
 
 - `device_check_after` の 2 項目が実際に実機の確認待ちの関係にあるか、実際に同じファイルを触るか（申告のまま通す。段の関係を付け忘れた入力は同じファイルを触ればまとまる）
 - 上限の値が実測と合っているか、出典の URL の中身が正しいか（決め直しは #1964）
 - 見積もりが外れて、まとめた子が走っている途中で上限を超えること（動いている時の PR の区切りが受ける）
+- 手順書の文だけが定める動き: 基準の表に「段」と「まとめ」の行を置き上限を分ける理由にしないこと、子の本文に書く `体験:`・`実装の見積もり:`・`実機の確認待ち:` の行、見込みの差分が 600 行を超える依頼で独立にマージできる単位を確かめ、体験が 1 つなら大きさで子に分けないこと（テストを持たず、PR のレビューが見る）
 
 ## 入口
 
