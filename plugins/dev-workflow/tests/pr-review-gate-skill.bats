@@ -979,6 +979,16 @@ step3c_body() {
   judge_body | grep -F '`根拠ファイル:`' | grep -qF 'カンマ区切り'
 }
 
+@test "carryover judge (#1238): when depleted, the side that starts the judge posts the 'cannot judge' record; develop's G does not post it" {
+  dep="$(judge_body | grep -F 'SHARED_BUDGET_MODE=depleted')"
+  [ -n "$dep" ] || { echo "no depleted line"; return 1; }
+  echo "$dep" | grep -qF '判定役を起こさず'
+  echo "$dep" | grep -qF '`引き継ぎ判定: 判断できない`'
+  echo "$dep" | grep -qF '判定役を起こさなかった（共有枠 depleted）'
+  echo "$dep" | grep -qF '判定役を起こす側（develop の外のメインセッションではゲート自身、develop では本体）'
+  echo "$dep" | grep -qF '自分で投稿しない'
+}
+
 # ===== 周の終わりに残った指摘を直し方の判定に回す（issue #722）=====
 
 @test "fix-check (#722): the end-of-round paragraph sends rows 2-4-only leftovers to the fix-check" {

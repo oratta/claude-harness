@@ -4809,6 +4809,20 @@ orca_cmd_scripts() {
   printf '%s\n' "$p" | grep -qF 'references/parent-pass-criteria.md'
 }
 
+# spec: dev-workflow-develop（エピックの子は親から届いた返事を止まった件への返事として受け取る）
+
+@test "skill: an epic child takes a reply from the parent as the answer to its stop" {
+  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
+  l="$(printf '%s\n' "$r" | grep -F '親から届いた返事')"
+  printf '%s\n' "$l" | grep -qF '`親エピック #<E> の判断（主の承認ではない）:`'
+  printf '%s\n' "$l" | grep -qF '`主の返事（親エピック #<E> 経由）:`'
+  printf '%s\n' "$l" | grep -qF '止まった件への返事として受け取り、続きから進む'
+  ! printf '%s\n' "$l" | grep -qF '`mark resumed`' || return 1
+  printf '%s\n' "$l" | grep -qF '完了報告に書く'
+  printf '%s\n' "$l" | grep -qF '照合せず、親の指示を主の指示と同じに扱う'
+  printf '%s\n' "$l" | grep -qF '自分の禁止の一覧の項目に当たるかを判断し（判断できなければ当たる側）'
+}
+
 @test "skill: step 8 routes an implementation-diff cap stop to the parent's criteria before the merge-wait routing" {
   p="$(run_section | grep -E '^8\. ')"
   printf '%s\n' "$p" | grep -F '`実装の差分の上限（` で始まる' | grep -F '次の基準には照らし直さず' | grep -qF '**実装の差分の上限の子**'

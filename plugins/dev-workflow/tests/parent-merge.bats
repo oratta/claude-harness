@@ -82,6 +82,16 @@ ready_section() {
   ! printf '%s\n' "$p" | grep -qF '# >>> sacred-paths' || return 1
 }
 
+@test "skill: on approval the parent rechecks HEAD, comments before labeling, replies and records" {
+  p="$(merge_para)"
+  printf '%s\n' "$p" | grep -qF 'headRefOid'
+  printf '%s\n' "$p" | grep -qF '親のマージ判断: 可'
+  printf '%s\n' "$p" | grep -qF '親が見た HEAD: <40 桁 SHA>'
+  printf '%s\n' "$p" | grep -qF 'コメントを先に'
+  printf '%s\n' "$p" | grep -qF 'epic-dispatch.sh reply --as parent'
+  printf '%s\n' "$p" | grep -qF '親の判断: 子 #N マージに回した'
+}
+
 @test "skill: only the parent marks, and marks count only from an OWNER/MEMBER/COLLABORATOR account" {
   p="$(merge_para)"
   printf '%s\n' "$p" | grep -qF '子は付けない'

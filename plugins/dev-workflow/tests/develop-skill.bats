@@ -413,6 +413,14 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
   ! printf '%s\n' "$p" | grep -qF '2 行目の `停止の記録:` がそのコメントの URL' || return 1
 }
 
+@test "skill (cross-repo): the child side and ci-watch accept the reply heads with (<owner>/<repo>)" {
+  c="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
+  printf '%s\n' "$c" | grep -qF '親エピック #<E>（<owner>/<repo>）の判断（主の承認ではない）: '
+  printf '%s\n' "$c" | grep -qF '主の返事（親エピック #<E>（<owner>/<repo>）経由）: '
+  w="$(grep -F '親エピック #<E> の判断（主の承認ではない）:' "$PLUGIN_DIR/references/ci-watch.md")"
+  printf '%s\n' "$w" | grep -qF '親エピック #<E>（<owner>/<repo>）の判断（主の承認ではない）:'
+}
+
 @test "skill: a denial report from W is handled by writing a permit and resuming, or escalating to the owner (#1135)" {
   # spec: dev-workflow-develop「破壊的 git 操作の拒否の報告を受けたら、条件を満たすときだけ許可を書いて再開し、それ以外はオーナーに上げる」
   p="$(develop_procedures | grep -F 'returned no output')"
@@ -459,6 +467,32 @@ budget_doc() { cat "${SKILL_DIR}/references/pr-token-budget.md"; }
   p="$(epic_step 3)"
   printf '%s\n' "$p" | grep -qF '`epic-launch-tmux.sh remove <path>`'
   printf '%s\n' "$p" | grep -qF '（`--force` なし）で消し'
+}
+
+@test "idle compaction (#1385): common entrance checks applies and verifies without per-worktree approval" {
+  s="$(section '開始時の idle compaction 設定')"
+  [ -n "$s" ]
+  printf '%s\n' "$s" | grep -qF 'references/reply-after-idle.md'
+  printf '%s\n' "$s" | grep -qF 'Read'
+  printf '%s\n' "$s" | grep -qF '従う'
+  for word in '親・子・単発' '新セッション' 'compact 後'; do
+    printf '%s\n' "$s" | grep -qF "$word" || return 1
+  done
+  for word in '--check' '--apply' '/config'; do
+    if printf '%s\n' "$s" | grep -qF -- "$word"; then
+      echo "startup details belong in reply-after-idle.md: $word"
+      return 1
+    fi
+  done
+  s="$(section '開始時の設定' "$SKILL_DIR/references/reply-after-idle.md")"
+  grep -qF 'op:idle-config' <<<"$s"
+  s="$(section 'op:idle-config' "${PLUGIN_DIR}/references/develop-providers/claude.md")"
+  for word in '--check'  '--apply' '<worktree>' 'exit 0' 'exit 1' 'exit 2' '親・子・単発' 'interactive / unmanned' '新セッション' 'compact 後' '一度の承認' '承認確認・追加質問はしない' '他キー・別ファイル・symlink 先' '従来の聖域承認' '自動復元しない' '/config' '再起動' '開始を止め' '通常の自動 compact' 'Codex worker'; do
+    printf '%s\n' "$s" | grep -qF -- "$word" || return 1
+  done
+  start="$(grep -n '^## 開始時の idle compaction 設定' "$SKILL" | cut -d: -f1)"
+  roles="$(grep -n '^## Role profile' "$SKILL" | cut -d: -f1)"
+  [ "$start" -lt "$roles" ]
 }
 
 @test "parent resume (#1385): time classification precedes events and preserves all pending input" {

@@ -4,6 +4,7 @@
 #
 #   skills/develop/references/channel.md        channel の聞き方・読み替えの規則（#1221 で移設）
 #   skills/develop/references/handover.md       保留で止まるときの引き継ぎ
+#   commands/develop.md                         モードの決め方・引数の分岐 ②⑤ と issueify フォールバックの聞き方
 #
 # 文面の確かめ。節ごとに切り出してから grep し、他の節の既存の文で偽合格しないようにする。
 #
@@ -29,6 +30,7 @@ setup() {
   HANDOVER="${PLUGIN_DIR}/skills/develop/references/handover.md"
   # channel だけで使う 3 小節（聞き方・リスク許容・主への発言）は SKILL.md から references/ へ移した（#1221）
   CHANNEL="${PLUGIN_DIR}/skills/develop/references/channel.md"
+  CMD="${PLUGIN_DIR}/skills/develop/references/entry.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   gate_test_docs
 }
@@ -56,6 +58,17 @@ refute() {
 # --- 実行モードの表と決め方 ---
 
 # --- 聞き方と読み替え ---
+
+@test "channel asking: reply tool to the chat_id, end the turn, URL of the recorded question" {
+  local s; s="$(section 'channel の聞き方' "$CHANNEL")"
+  [ -n "$s" ]
+  printf '%s\n' "$s" | grep -qF 'chat_id'
+  printf '%s\n' "$s" | grep -qF 'ターンを終える'
+  printf '%s\n' "$s" | grep -qF 'needs-approval'
+  printf '%s\n' "$s" | grep -qF 'フル URL'
+  printf '%s\n' "$s" | grep -F '記録に残す問い' | grep -qF '仕様レビューの条件の問い'
+  printf '%s\n' "$s" | grep -qF 'channel ではこの聞き方に読む'
+}
 
 @test "reading rule: every file mentioning AskUserQuestion is listed by its plugin-relative path" {
   local s; s="$(section 'channel の聞き方' "$CHANNEL")"
@@ -105,4 +118,14 @@ refute() {
   printf '%s\n' "$s" | grep -qF '0 件か 2 件以上なら、記録先の番号を添えて返すようチャンネルで聞き直す'
   # interactive の案内は残る
   printf '%s\n' "$s" | grep -qF '返事は新しいセッションで `/develop <記録先>` と一緒に渡す'
+}
+
+# --- commands/develop.md ---
+
+@test "command: mode follows SKILL.md, channel asks branches 2 and 5 and issueify approval in the channel" {
+  grep -qF 'モードは SKILL.md「実行モード」で一度決める' "$CMD"
+  local m
+  for m in '**② 数字のみだが issue が存在しない**' '**⑤ 引数なし**' '**承認ゲート（両経路共通）**'; do
+    grep -F -- "$m" "$CMD" | grep -qF 'channel ではチャンネルに送ってターンを終え'
+  done
 }

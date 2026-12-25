@@ -41,9 +41,22 @@ worker_all() { cat "$WORKER" "$W_COMMON" "$W_SPEC" "$W_IMPL" "$W_FINISH" "$PRE";
 load lib/develop-docs
 section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "$1"; }
 
+@test "worker: records the spec decision with the exact first-line regex via gh, and does not proceed before" {
+  grep -qF '^仕様化判断: (する|しない)$' "$W_SPEC"
+  grep -qE 'gh (issue|pr) comment' "$W_SPEC"
+  grep -qE '記録(する|して)(前|まで)|記録せずに.*進(ま|んでは)' "$W_SPEC"
+}
+
 @test "worker: PR body carries acceptance criteria and no Closes/Fixes/Refs when the PR is the record target" {
   grep -qE '受け入れ条件.*PR 本文|PR 本文.*受け入れ条件' "$W_SPEC"
   grep -qE '(Closes|Fixes|Refs).*(書かない|書いてはならない)' "$W_SPEC"
+}
+
+@test "worker: openspec CLI degraded path returns to main for the same spec review" {
+  s="$(section "$W_SPEC" '仕様化する場合（(1) の終わり）')"
+  grep -qF '1 行目が `仕様シナリオ`' <<<"$s"
+  grep -F '投稿したら本体に return し' <<<"$s" | grep -q '仕様レビュー'
+  if grep -qF 'openspec CLI' "$W_SPEC"; then echo "worker/spec.md still has the openspec CLI path"; return 1; fi
 }
 
 @test "reviewer: default two rounds, fix-check continuation, needs-approval / AskUserQuestion / unmanned cycle end" {
@@ -53,6 +66,12 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -q 'needs-approval' "$REVIEWER"
   grep -qF 'op:owner-ask' "$REVIEWER"
   grep -qE 'unmanned.*(サイクル|終了)' "$REVIEWER"
+}
+
+@test "reviewer: result comment format and posting steps" {
+  grep -qF '^仕様レビュー: (APPROVE|REQUEST_CHANGES)$' "$REVIEWER"
+  grep -qE 'gh (issue|pr) comment' "$REVIEWER"
+  grep -qE '周回|周目' "$REVIEWER"
 }
 
 @test "reviewer: decision-record contract (latest one wins, Closes/Fixes/Refs, PR comments fallback)" {

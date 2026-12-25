@@ -181,6 +181,13 @@ check_table() {
   echo "$s" | grep -qF '2 回目の `needs-reviewer` を返さない'
 }
 
+@test "long comment (#1249): matching after the restore stays on the existing paths" {
+  s="$(section)"
+  echo "$s" | grep -qF 'review-hit-set.py'
+  echo "$s" | grep -qF '場合分けの軸はスクリプトへ渡さず'
+  echo "$s" | grep -qF '全域との集合一致'
+}
+
 @test "long comment (#1249): a table within the character limit but over in bytes is split and restores exactly" {
   make_repo
   write_body
