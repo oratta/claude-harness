@@ -3426,6 +3426,102 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -
   granted_pass "${GRANT[@]}" -- 'if true; then git reset --hard; fi' "$APP"
 }
 
+# --- 許可の経路で一緒に打てるコマンドを一覧に限る（#2330。規則 B） ---
+
+# grant_list_setup — grant_setup に加えて、APP への symlink（JOB/link）と、置き場の外のリポジトリ OUT を作る
+grant_list_setup() {
+  grant_setup
+  ln -s "$APP" "$JOB/link"
+  OUT="$(mk_repo "${BATS_TEST_TMPDIR}/outside/repo")"
+}
+
+@test "grant list: an unlisted command before the last destructive operation is denied" {
+  grant_list_setup
+  local c
+  # 前提: symlink 経由も、張り替えが無ければ通る（下の deny が symlink そのものや -C のせいでないこと）
+  granted_pass "${GRANT[@]}" -- 'git -C link reset --hard' "$JOB"
+  granted_pass "${GRANT[@]}" -- 'git -C app reset --hard; git -C link reset --hard' "$JOB"
+  # 同じ行で symlink・ディレクトリ・.git を変えてから打つ形（渡していないリポジトリが壊れることを再現した入力）
+  for c in "ln -sfn $OUT link; git -C link reset --hard" \
+           "mv app old && mv $OUT app && git -C app reset --hard" \
+           "python3 -c 'import os'; git -C link reset --hard" \
+           'sh swap.sh; git -C link reset --hard' \
+           "git -C app reset --hard; ln -sfn $OUT link; git -C link reset --hard"; do
+    granted_deny "${GRANT[@]}" -- "$c" "$JOB"
+  done
+  for c in 'cp ../other.cfg .git/config; git push origin main' \
+           'sed -i.bak s/a/b/ .git/config && git push origin main' \
+           'rm -rf .git; git reset --hard' \
+           'echo x | tee .git/commondir; git reset --hard' \
+           'make && git reset --hard' \
+           'npm ci && git reset --hard' \
+           'npm --prefix x test && git reset --hard' \
+           './git x; git reset --hard' \
+           '/bin/ls; git reset --hard' \
+           'PATH=/x npm test && git reset --hard' \
+           '..; git reset --hard' \
+           '.. && git reset --hard' \
+           '/x/repo; git reset --hard' \
+           '../x; git reset --hard' \
+           '~; git reset --hard' \
+           '-; git reset --hard'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
+  # NO_ASK の無い主の呼び出しでは確認画面に進む
+  gcall "${GRANT[@]}" -- "ln -sfn $OUT link; git -C link reset --hard" "$JOB"
+  [ "$(decision)" = ask ]
+}
+
+@test "grant list: listed commands anywhere, and any command after the last operation of an ordered line, pass" {
+  grant_list_setup
+  local c
+  for c in 'npm test && git reset --hard' \
+           'npm run test && git reset --hard' \
+           'printf x; git reset --hard' \
+           'if true; then echo ok; fi; git reset --hard' \
+           'ls | head -1; pwd; git reset --hard 2>&1 | tail -3' \
+           'git add -A && git commit -m x && git reset --hard' \
+           'git reset --hard && npm ci && make' \
+           'git reset --hard || make' \
+           'git reset --hard 2>&1 && make' \
+           'ls; git reset --hard; make' \
+           $'git reset --hard\nmake' \
+           'git reset --hard; ls | head' \
+           'git status & git reset --hard'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant list: an unlisted command anywhere in a line that may not run in written order is denied" {
+  grant_list_setup
+  local c
+  # 2 つの & のあいだにリダイレクトだけを置いて && に見せる形も、背景実行として読む
+  for c in "git -C link reset --hard & ln -sfn $OUT link" \
+           "git -C link reset --hard &2>&1& ln -sfn $OUT link" \
+           "git -C link reset --hard | ln -sfn $OUT link" \
+           "until test -L x; do true; git -C link reset --hard; ln -sfn $OUT link; done"; do
+    granted_deny "${GRANT[@]}" -- "$c" "$JOB"
+  done
+  for c in 'ls | head; git reset --hard && make' \
+           'git reset --hard 2>&1 | tail -3 && npm ci' \
+           'git reset --hard && make | tail' \
+           'git reset --hard; make & ls' \
+           'if true; then echo ok; fi; git reset --hard; make' \
+           'git reset --hard; { make; }' \
+           "git commit -m 'a | b' && git reset --hard && make"; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
+@test "grant list: the existing stop conditions still apply after the destructive operation" {
+  grant_setup
+  local c
+  for c in 'git reset --hard && cd /x' 'git reset --hard; X=1' 'git reset --hard; eval ls' \
+           'git reset --hard && make > log' 'git reset --hard; git config a b'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP"
+  done
+}
+
 # --- 渡したリポジトリでも既定のブランチへの force push は止める（#2056） ---
 # シナリオの正本は issue #2056 の最新の「仕様シナリオ」のコメント。grant_setup の clone は refs/remotes/origin/HEAD が
 # origin/main を指す。force の付く refspec は、--force 系の旗があればすべて、無ければ + の付いたものだけ。

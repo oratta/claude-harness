@@ -74,7 +74,10 @@
 #   local / unset か代入だけの単純コマンドがある・hook の環境に行き先を変えうる GIT_* がある（GIT_EDITOR /
 #   GIT_SEQUENCE_EDITOR / GIT_PAGER / GIT_TERMINAL_PROMPT は除く）・出力のリダイレクトがある（行き先が数字か - だけの
 #   複製と /dev/null への捨ては除く）・予約語（{ if then do ! など）や関数定義のあとに上の止める語がある・trap がある・-C の値か push の行き先に $・先頭の ~・* ? [ {・バッククォートがある・
-#   読み切れない）は通さず、今までの判定に進む。判定はマーカー付き役の
+#   読み切れない）は通さず、今までの判定に進む。
+#   同じ行のほかのコマンドは、判定のあとで symlink・.git・作業ディレクトリを変えうるので、一覧（GRANT_QUIET・git・
+#   npm / pnpm / yarn の test と run）に無いコマンドが最後の破壊的操作より前にあれば通さない（#2330）。書いた順に走るとは
+#   限らない行（パイプ・&・予約語・関数定義がある行）では、後ろにあっても通さない。判定はマーカー付き役の
 #   deny のあと、子の分岐（許可の使用・回数・記録）と NO_ASK・UNATTENDED・FORCE の前に置く。git は GIT_* を外して呼ぶ。
 #   2 つが揃わなければ git を起動せず、振る舞いは今までと変わらない。
 #   force の付く push（#2056）はさらに、force の付く refspec（--force / -f / --force-with-lease があればすべて、
@@ -1132,7 +1135,14 @@ GRANT_REDIRECT_OK = re.compile(r"[0-9]*>&(?:[0-9]+|-)(?=$|[\s;&|)])|[0-9]*>>?\s*
 GRANT_RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until", "case", "esac",
                   "for", "select", "in",
                   # zsh の予約語と前置きの修飾子
-                  "repeat", "always", "foreach", "end", "coproc", "noglob", "nocorrect", "-"}
+                  "repeat", "always", "foreach", "end", "coproc", "noglob", "nocorrect"}
+# 許可の経路で、破壊的操作の前に置いてよいコマンド（#2330）。同じ行のほかのコマンドは、hook が判定したあとで symlink・
+# .git・作業ディレクトリを変えうる（ln -sfn /x link; git -C link …）。変えるものを数え上げずに、変えないものだけを並べる。
+# パス付きの語・代入が前に付いたコマンド・この一覧と git のほかは「一覧に無いコマンド」
+GRANT_QUIET = {"true", "false", ":", "echo", "printf", "print", "pwd", "test", "sleep", "date", "ls", "cat", "head",
+               "tail", "wc", "grep", "egrep", "fgrep", "cut"}
+# 2 語目が test か run のときだけ一覧に入るもの（スクリプトの中身がする書き換えは守らない）
+GRANT_RUNNERS = {"npm", "pnpm", "yarn"}
 # 予約語のうち、続く語を変数に代入するもの（for HOME in /x・coproc HOME { … }）。読み飛ばさずに止める
 GRANT_LOOP_WORDS = {"for", "select", "foreach", "coproc"}
 # 許可の経路だけの代入の判定。+= も代入にする（HOME+=/x）。判定本体の ASSIGN は変えない
@@ -1188,6 +1198,9 @@ class GrantOps:
         # 読んだ単純コマンドごとの git のサブコマンド（git 以外のコマンドとサブコマンドの無い git は None）。
         # force の付く push は、行の単純コマンドがすべて git push のときだけ通す（#2056）
         self.subs = []
+        self.reserved = False  # 予約語か関数定義があったか（繰り返しでは、後ろのコマンドが先に走りうる）
+        self.unlisted = False  # 一覧に無いコマンドがあったか
+        self.unlisted_before_op = False  # 最後の破壊的操作までに、一覧に無いコマンドがあったか
 
     def append(self, cmd):
         # cd 系・eval・trap は単純コマンドのどこにあっても止める（zsh の構文では先頭以外に来る）。
@@ -1202,12 +1215,15 @@ class GrantOps:
             if i > 0:
                 raise Undecided()  # 代入だけの単純コマンド（GIT_DIR=/x; git …）
             return
+        assigned = i
         while i < len(cmd) and (cmd[i] in GRANT_RESERVED or cmd[i].endswith("()")):
             if cmd[i] in GRANT_LOOP_WORDS:
                 raise Undecided()  # ループの変数・coproc の名前への代入（for HOME in /x）
             i += 1
         if i < len(cmd) and cmd[i] == "()":
             i += 1
+        if i > assigned:
+            self.reserved = True
         if i >= len(cmd):
             return
         if all(GRANT_ASSIGN.match(w) for w in cmd[i:]):
@@ -1224,6 +1240,9 @@ class GrantOps:
                 or (base in GRANT_PRINT_CMDS and any(w.startswith("-") and not w.startswith("--") and "v" in w
                                                      for w in cmd[i + 1:]))):
             raise Undecided()
+        if assigned or not (head == "git" or head in GRANT_QUIET
+                            or (head in GRANT_RUNNERS and cmd[i + 1:i + 2] in (["test"], ["run"]))):
+            self.unlisted = True
         if base != "git":
             self.subs.append(None)
             return
@@ -1251,6 +1270,7 @@ class GrantOps:
             return
         if not k <= GRANT_KINDS:
             raise Undecided()
+        self.unlisted_before_op = self.unlisted
         self.ops.append((k, dirs, sub, args[j + 1:]))
 
 
@@ -1408,6 +1428,13 @@ def grant_safe_chars(s):
     return True
 
 
+def grant_unordered(command):
+    """パイプか背景実行の字面があるか。&& と || と、記述子の複製の & は除く（引用の中の | と & も当たる）。
+    取り除いた跡は空白にする（詰めると、& 2>&1 & の 2 つの & が && に見える）。"""
+    rest = GRANT_REDIRECT_OK.sub(" ", command).replace("&&", " ").replace("||", " ")
+    return "|" in rest or "&" in rest
+
+
 def granted():
     raw_repos = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS") or ""
     raw_wd = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR") or ""
@@ -1430,6 +1457,9 @@ def granted():
     try:
         collector = GrantOps()
         run(lex(command, cmds=collector))
+        # 一覧に無いコマンドは、書いた順に走る行の最後の破壊的操作より後ろにだけ置ける
+        if collector.unlisted_before_op or (collector.unlisted and (collector.reserved or grant_unordered(command))):
+            return False
         found = set()
         for k, _, _, _ in collector.ops:
             found |= k
