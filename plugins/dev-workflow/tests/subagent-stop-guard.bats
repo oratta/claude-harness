@@ -736,7 +736,7 @@ marker() { echo "${TMPDIR}/dev-workflow-context-tripwire/hard-stop-${SESS}-${1:-
 
 @test "report: after a hard stop a wrong first line is sent back with what to write and the count" {
   new_transcript
-  for msg in '工程完了: 実装＋verify' '編集したファイルは 3 つ' '工程中断:' '工程中断:   ' '**工程中断: 上限**' '' $'まとめ\n工程中断: 上限'; do
+  for msg in '工程完了: 実装＋verify' '編集したファイルは 3 つ' '工程中断:' '工程中断:   ' $'工程中断: \xc2\xa0' '工程中断: 　' '**工程中断: 上限**' '' $'まとめ\n工程中断: 上限'; do
     rm -f "$(marker)"
     hard_stop
     report "$msg"
@@ -847,6 +847,13 @@ marker() { echo "${TMPDIR}/dev-workflow-context-tripwire/hard-stop-${SESS}-${1:-
   chmod 400 "$(marker)"
   report '工程完了: 実装'
   assert_silent
+  [ -n "$stderr" ]
+  hard_stop
+  chmod 600 "$(dirname "$(marker)")"          # 印があるかも確かめられない
+  report '工程完了: 実装'
+  chmod 700 "$(dirname "$(marker)")"
+  assert_silent
+  [ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" -eq 1 ]
   [ -n "$stderr" ]
   hard_stop
   run_hook "$(NO_MSG=1 payload "$(bt_running)")"

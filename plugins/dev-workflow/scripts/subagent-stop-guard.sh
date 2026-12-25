@@ -258,7 +258,8 @@ def task_check():
 
 def hard_stop_mark():
     """context-tripwire.sh が残した強制停止の印のパス。置き場の決め方は同スクリプトの own_state_dir と揃える。
-    置き場が無い・自分の持ち物でない・印が無いなら None（強制停止を受けていないとみなす）。"""
+    置き場が無い・自分の持ち物でない・印が無いなら None（強制停止を受けていないとみなす）。
+    あるかを確かめられないときも None だが、stderr に残す。"""
     base = os.environ["TMPDIR"] if "TMPDIR" in os.environ else tempfile.gettempdir()
     if not base:
         return None
@@ -266,9 +267,13 @@ def hard_stop_mark():
     mark = os.path.join(state_dir, "hard-stop-%s-%s.count" % (session_id, agent_id if is_child else "role"))
     try:
         st = os.lstat(state_dir)
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or not os.path.lexists(mark):
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
             return None
-    except OSError:
+        os.lstat(mark)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        note("強制停止の印 %s を確かめられないので、報告の 1 行目を見ずに通す（%s）" % (mark, type(error).__name__))
         return None
     return mark
 
@@ -284,7 +289,8 @@ def report_check():
         forget(mark)
         return None
     first = next((line for line in message.splitlines() if line.strip()), "")
-    if re.match(r"工程中断: +[^ \t　]", first):
+    head = "工程中断: "
+    if first.startswith(head) and first[len(head):].strip():     # strip は Unicode の空白も落とす
         forget(mark)
         return None
     try:
