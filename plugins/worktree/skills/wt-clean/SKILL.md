@@ -789,11 +789,13 @@ $slug_c
   # 重複を除いて順に探す
   for slug in $(printf '%s' "$slugs" | awk 'NF && !seen[$0]++'); do
     dir="$HOME/.claude/projects/$slug"
-    [ -d "$dir" ] || continue
+    # 置き場がリンクでリンク先を辿れないと `-d` が偽になるので、`-L` も見て下の「検査不能」に落とす
+    { [ -d "$dir" ] || [ -L "$dir" ]; } || continue
+    # -H は起点がリンクならリンク先を探す（無いと置き場がリンクのとき何も見つからない）
     # -mtime -1 = 24時間以内（BSD/GNU find 共通）
     # find の終了コードを取るため、head へのパイプは使わない
     if [ -r "$dir" ] && [ -x "$dir" ] &&
-       hits=$(find "$dir" -maxdepth 1 -name '*.jsonl' -mtime -1 2>/dev/null); then
+       hits=$(find -H "$dir" -maxdepth 1 -name '*.jsonl' -mtime -1 2>/dev/null); then
       hit=$(printf '%s\n' "$hits" | head -1)
     else
       # 置き場はあるのに検査できない。「最近のログなし」に数えない
