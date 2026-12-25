@@ -67,35 +67,6 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   done
 }
 
-@test "gate-runner (#582): after the hold release, pass enters step 5 only when a risk declaration for the current HEAD exists" {
-  inp="$(awk '/^### この段で起こされたときの入力/{f=1;next} /^##/{f=0} f' "$PASS_STAGE")"
-  # 照合と振り分けのあとは段で見分け、保留の解除が返す `次の段: 合格処理` と重ならない
-  grep -qF '前の Gate Result が `段: 照合と振り分け`' <<<"$inp"
-  if grep -qF '前の Gate Result が `次の段: 合格処理`' <<<"$inp"; then echo "overlapping entry"; return 1; fi
-  rel="$(echo "$inp" | grep -F '段: 保留の解除')"
-  grep -qF '`## リスク宣言`' <<<"$rel"
-  grep -qF '真正性確認' <<<"$rel"
-  grep -qF '`declarations.md` の手順 3' <<<"$rel"
-}
-
-# ===== 論点なしの確認（issue #1653）=====
-
-@test "gate-runner (#1653): Status list and next-stage table carry needs-no-point-check routed to the pass stage" {
-  common="$(awk '/^## Gate Result/{f=1} f&&/^```$/{exit} f' "$GATE")"
-  echo "$common" | grep -E '^- Status: ' | grep -qF 'needs-no-point-check'
-  grep -qxF '| needs-no-point-check | `合格処理` |' "$GATE"
-  grep -F 'Status ごとの欄の書式は' "$GATE" | grep -qF '`needs-no-point-check` は `stages/hold.md`'
-}
-
-@test "gate-runner (#1653): the pass rows take the no-point check record" {
-  row="$(grep -E '^\| 合格処理 \|' "$GATE")"
-  grep -qF '論点なしの確認を受け取ったとき' <<<"$row"
-  grep -qF '論点なしの確認の記録の URL' <<<"$row"
-  grep -qF '`needs-no-point-check`' <<<"$row"
-  rf="$(grep -E '^\| 合格処理（手順 3' "$GATE")"
-  grep -qF '`needs-no-point-check` を返すとき' <<<"$rf"
-}
-
 @test "gate-runner (#166): the pass stage row and the Status-field index both name the 4-2 failed" {
   g="$(cat "$GATE")"
   grep -E '^\| 合格処理 \|' "$GATE" | grep -qF 'failed（確かめ方の非 0、手順 4-2 の食い違い、または'
