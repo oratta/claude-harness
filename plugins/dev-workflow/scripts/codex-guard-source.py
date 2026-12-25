@@ -11,7 +11,7 @@ import subprocess
 # bytes to the guard pair so a guard-only commit cannot change its dependencies.
 LOCAL_GUARD_SHA256 = {
     'secret-guard.sh': 'c3701c9036811c08217a40804bffc4b72857a718544aa517a625581525a54f3c',
-    'secret-guard.py': 'de7d64e181cf472fdf1013c062895fcc319dc7e231fd497ac41c3bfa78aa4d09',
+    'secret-guard.py': 'd07ff59402479c015d45b27ac3320f544ea954191b8f4f95a73e66cb5dd75ecc',
 }
 
 

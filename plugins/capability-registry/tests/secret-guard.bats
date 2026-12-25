@@ -2,12 +2,11 @@
 #
 # capability-registry-secret-guard: シークレットが transcript に出る形を止める PreToolUse hook
 #
-# spec: capability-registry-secret-guard
+# spec: specs/capability-registry-secret-guard.md
 #
-# 守備範囲の正本は spec の要件「検査の守備範囲」。ここで固定するのは、止める形・止めない形・
-# 守備範囲の外の形・既知の止めすぎ・壊れたときの素通り・無効化・固有記述の不在で、判定の改善はしない。
-# spec の次の 2 シナリオは実機の確認が要るので、ここでは固定しない。「settings.json に配線が無い環境で止まる」は
-# PR の検証ログの claude -p の確認、「手で配線した hook と同時に走っても壊れない」は PR の動作確認ポイントで見る。
+# ここで固定するのは、止める形・止めない形・守備範囲の外の形・既知の止めすぎ・壊れたときの素通り・無効化・
+# 固有記述の不在。プラグインを入れるだけで効くことと、手で配線した hook と同時に走っても壊れないことは、
+# 実機の確認が要るのでここでは固定しない。
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -56,6 +55,16 @@ assert_passed() {
   [ "$status" -eq 0 ] || { echo "status=$status: $2"; return 1; }
   [ -z "$output" ] || { echo "何か出力した: $2 / 出力: $output"; return 1; }
   [ ! -s "${WORK}/stderr" ] || { echo "検査が落ちて素通りした: $2"; cat "${WORK}/stderr"; return 1; }
+}
+
+# each_denied / each_passed — stdin の 1 行を 1 つの Bash コマンドとして確かめる
+each_denied() {
+  local c
+  while IFS= read -r c; do assert_denied Bash "$c" || return 1; done
+}
+each_passed() {
+  local c
+  while IFS= read -r c; do assert_passed Bash "$c" || return 1; done
 }
 
 # deny_reason <ツール名> <コマンドかパス> — 拒否の理由の本文を output に入れる
@@ -126,6 +135,111 @@ security find-generic-password -s x -w
 security find-generic-password -s x -g
 security find-internet-password -s x -w
 EOF
+}
+
+@test "deny: listing the environment in other spellings" {
+  each_denied <<'EOF'
+env 2>&1
+env 2>/dev/null
+env >&2
+FOO=1 env
+(env)
+{ env; }
+command printenv
+exec printenv
+nohup printenv
+time printenv
+sudo printenv
+if true; then printenv; fi
+for i in 1; do printenv; done
+! printenv
+EOF
+  assert_passed Bash 'env > /tmp/out'
+}
+
+@test "deny: commands behind wrappers and shell keywords" {
+  each_denied <<'EOF'
+sudo -u me cat .env
+timeout 5 cat .env
+nice -n 5 cat .env
+env FOO=1 cat .env
+command echo "$GH_TOKEN"
+if true; then op read op://v/i/f; fi
+op --account x read op://v/i/f
+EOF
+  each_passed <<'EOF'
+command -v printenv
+sudo ls
+timeout 5 ls
+env -u FOO ls
+EOF
+}
+
+@test "deny: other spellings of the command name, redirects and options" {
+  each_denied <<'EOF'
+"cat" .env
+\cat .env
+cat<.env
+cat 2>&1 .env
+security find-generic-password -ws x
+X=$(op read op://v/i/f); op read op://v/i/f
+EOF
+}
+
+@test "deny: a template word elsewhere in the path does not excuse a secret file" {
+  assert_denied Bash 'cat /x/foo.template/.env'
+  assert_denied Bash 'cat /x/.env.example/../.env'
+  assert_passed Bash 'cat /x/.env.example/README'
+}
+
+@test "deny: captured output that is printed right away" {
+  assert_denied Bash 'echo "$(printenv GH_TOKEN)"'
+  assert_denied Bash 'echo $(cat .env)'
+  each_passed <<'EOF'
+echo "$(op read op://v/i/f)" | docker login --password-stdin
+echo "$(op read op://v/i/f)" > out
+for v in A B; do echo "$v=$(printenv $v)"; done
+EOF
+}
+
+@test "variable names: PATTERN and PATH pass, PAT stays denied" {
+  assert_passed Bash 'echo "$READY_PATTERN"'
+  assert_passed Bash 'echo "$SOME_PATH"'
+  assert_denied Bash 'echo "$GITHUB_PAT"'
+  assert_denied Bash 'echo "$GITHUB_PAT_READONLY"'
+}
+
+@test "printenv: only names that do not look secret pass" {
+  each_passed <<'EOF'
+printenv CODEX_THREAD_ID
+printenv CODEX_HOME CODEX_THREAD_ID
+printenv CLAUDE_CODE_SESSION_ID
+EOF
+  each_denied <<'EOF'
+printenv GITHUB_TOKEN
+printenv OPENAI_API_KEY
+printenv CODEX_HOME GH_TOKEN
+printenv $NAME
+EOF
+}
+
+@test "gh post: words in the quoted body are not commands" {
+  assert_passed Bash "gh issue comment 1 --body '拒否の記録; printenv の拒否'"
+  assert_passed Bash "gh issue comment 1 --body '... printenv の拒否 ...'"
+  assert_passed Bash "gh pr comment 1 --body 'env を打たない'"
+  assert_passed Bash "gh issue comment 1 --body '記録
+printenv の拒否
+cat .env の拒否'"
+  assert_passed Bash 'gh pr comment 1 --body "記録
+printenv の拒否; cat .env の拒否"'
+}
+
+@test "gh post: commands outside the body or run inside it stay denied" {
+  assert_denied Bash "gh issue comment 1 --body 'x'; printenv"
+  assert_denied Bash 'gh pr comment 1 --body "$(cd a; printenv GH_TOKEN)"'
+  assert_denied Bash "bash -c \"gh pr comment 1 --body 'x'; cat .env\""
+  assert_denied Bash "gh pr comment 1 --body 'x
+printenv"
 }
 
 @test "deny: Read of a secret file" {
