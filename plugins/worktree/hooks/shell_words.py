@@ -58,8 +58,8 @@ def _close(text, i, end, code=True):
             head = i + 1
         if code and c == "#" and i == head:
             i = _eol(text, i) - 1
-        elif code and c == "(" and _arith(text, i):
-            i = _arith(text, i) - 1
+        elif code and c == "(" and (after := _arith(text, i)):
+            i = after - 1
         elif code and text.startswith("<<<", i):
             i += 2
         elif code and text.startswith("<<", i):
@@ -69,12 +69,15 @@ def _close(text, i, end, code=True):
             docs.append((tag, strip))
             continue
         elif c == "\n" and docs:
-            i, docs = _bodies(text, i + 1, docs), []
+            head = i = _bodies(text, i + 1, docs)
+            docs = []
             continue
         elif c in "$`":
             i = _dollar(text, i) - 1
         elif c == "\\":
             i += 1
+            if text.startswith("\n", i) and head == i - 1:  # 行の継続は、語の始まりを変えない
+                head = i + 1
         elif c == "'":
             i = _find(text, "'", i + 1)
         elif c == '"':
@@ -92,8 +95,12 @@ def _close(text, i, end, code=True):
 def _arith(text, i):
     """text[i] から (( 式 )) が始まっていれば、その次の位置。式の中の # や << は、コメントやヒアドキュメントではない。"""
     if text.startswith("((", i):
-        end = _close(text, i + 2, ")", code=False)
+        try:
+            end = _close(text, i + 2, ")", code=False)
+        except Unreadable:  # 式ではなく、入れ子の丸括弧
+            return None
         return end + 1 if text.startswith(")", end) else None
+    return None
 
 
 def _eol(text, i):
@@ -219,8 +226,8 @@ def _parse(text):
         elif c in ";&|":
             end_command(c == "|" and not text.startswith("||", i))
             i += 2 if text[i:i + 2] in ("&&", "||", ";;", "|&") else 1
-        elif c == "(" and _arith(text, i):
-            i = _arith(text, i)
+        elif c == "(" and (after := _arith(text, i)):
+            i = after
         elif c in "()":
             end_command()
             level = max(0, level + (1 if c == "(" else -1))

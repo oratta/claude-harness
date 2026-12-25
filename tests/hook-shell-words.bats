@@ -70,6 +70,8 @@ check("arith3", "(( x = 1<<y ))\nz\nfor ((i=0; i<1<<n; i++)); do b; done\nz", ["
 check("parens", "((a); b)\n$((a) | b); z", ["a", "b", "z"])
 check("hash", "a $(ls x\\ #y b#c '#'# \"d\"#e); z", ["a", "z"])
 check("comments", "a $(# don't )\nls;# it's )\nls &&  # isn't )\n ls); z", ["a", "z"])
+check("after body", "a $(cat <<E\nx\nE\n# don't )\nls \\\n # it's )\n); z", ["a", "z"])
+check("parens comment", "((a) # don't\n b); z", ["a", "b", "z"])
 check("backtick", "a $(ls `b \\`c\\``) `d \\`e\\``; z", ["a", "z"])
 for b in bad: print(b)
 assert not bad
