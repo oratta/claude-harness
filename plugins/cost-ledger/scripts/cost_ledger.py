@@ -46,12 +46,13 @@ SCAN_STATS = {"unreadable_lines": 0}
 # 第 2 の鍵になる issue 番号を拾うコマンド。`gh issue` の 6 つのサブコマンドと、コマンドの位置の
 # `gh api` の issues endpoint を拾う（決まりは specs/cost-ledger-issue-attribution-key.md）。
 # 走査する場所は実行された Bash の command だけに限る（ツール入力全体を見ると、
-# 実行していない文字列にも反応する）。
+# 実行していない文字列にも反応する）。`gh api` は前置きの代入（env）と endpoint の owner・repo も
+# 取り出し、作業ディレクトリのリポジトリを指すものだけを拾う（_api_in_repo）。
 ISSUE_RE = re.compile(
     r"(?:gh issue (?:view|comment|edit|close|reopen|develop)\s+"
-    r"|(?:(?<!\\\n)^|(?<!\\)[;&|(])\s*(?:\w+=\S*\s+)*"
+    r"|(?:(?<!\\\n)^|(?<!\\)[;&|(])\s*(?P<env>(?:\w+=\S*\s+)*)"
     r"gh api[^\S\r\n]+(?:(?:-X|--method)[^\S\r\n]+\S+[^\S\r\n]+)?"
-    r"repos/[^/\s]+/[^/\s]+/issues/(?=\d+(?!\w)))(\d+)",
+    r"repos/(?P<owner>[^/\s]+)/(?P<repo>[^/\s]+)/issues/(?=\d+(?!\w)))(?P<number>\d+)",
     re.M,
 )
 
@@ -191,6 +192,7 @@ class RepoResolver:
     def __init__(self):
         self._ids: dict[str, str] = {}
         self._labels: dict[str, str] = {}
+        self._origins: dict = {}           # origin() の結果（読めなかった None も覚える）
         self._inferred: set[str] = set()   # 削除済みで、パスからの推定で決めた cwd
         self._places: dict[str, str] = {}  # 置き場ごとの判定結果
 
@@ -341,6 +343,12 @@ class RepoResolver:
         """
         if repo_id == UNKNOWN_REPO:
             return None
+        if repo_id not in self._origins:
+            self._origins[repo_id] = self._read_origin(repo_id)
+        return self._origins[repo_id]
+
+    @staticmethod
+    def _read_origin(repo_id: str):
         root = os.path.dirname(repo_id) if os.path.basename(repo_id) == ".git" else repo_id
         url = _git(root, "remote", "get-url", "origin") or ""
         matched = (
@@ -636,7 +644,25 @@ def drift_budget() -> float:
     return value
 
 
-def scan_tool_calls(message: dict):
+def _api_in_repo(found, resolver: RepoResolver, cwd: str) -> bool:
+    """``gh api`` の endpoint が、作業ディレクトリのリポジトリを指しているか。
+
+    issue 番号は作業ディレクトリのリポジトリの番号として記録するので、別のリポジトリの
+    endpoint を拾うと、コストが無関係な同じ番号の issue に付く。作業ディレクトリ側の名前が
+    分からないときも偽にする。``{owner}``・``{repo}`` は gh が作業ディレクトリのリポジトリに
+    置き換えるので同じとみなす。ただし前置きの ``GH_REPO=`` は置き換えの元を変えるので偽にする。
+    GitHub の名前は大文字と小文字を区別しない。
+    """
+    origin = resolver.origin(resolver.repo_id(cwd))
+    if origin is None:
+        return False
+    pairs = list(zip((found["owner"], found["repo"]), ("{owner}", "{repo}"), origin[1].split("/")))
+    if any(part == mark for part, mark, _ in pairs) and re.search(r"\bGH_REPO=", found["env"]):
+        return False
+    return all(part == mark or part.lower() == own.lower() for part, mark, own in pairs)
+
+
+def scan_tool_calls(message: dict, resolver: RepoResolver, cwd: str):
     """その行が**実行した** Bash コマンドから、触った issue 番号の列と投稿の印を拾う。
 
     見るのは ``Bash`` ツールの ``command`` フィールドだけ。ツール入力全体を文字列に
@@ -657,7 +683,10 @@ def scan_tool_calls(message: dict):
         command = payload.get("command")
         if not isinstance(command, str):
             continue
-        for number in ISSUE_RE.findall(command):
+        for found in ISSUE_RE.finditer(command):
+            number = found["number"]
+            if found["owner"] is not None and not _api_in_repo(found, resolver, cwd):
+                continue
             if number not in issues:
                 issues.append(number)
         if marker is None:
@@ -677,8 +706,8 @@ def build_fact(record: dict, resolver: RepoResolver, path: str) -> dict:
     if not (write_5m or write_1h):
         # 内訳を持たない古い形の行。キャッシュ書込 5m として読む。
         write_5m = usage.get("cache_creation_input_tokens") or 0
-    issues, marker = scan_tool_calls(message)
     cwd = record.get("cwd") or ""
+    issues, marker = scan_tool_calls(message, resolver, cwd)
     fact = {
         "request_id": record.get("requestId") or record.get("uuid") or "",
         # 先頭の行の uuid。複製された会話ログの先頭の行と、真の後続行を区別する鍵
@@ -881,7 +910,7 @@ def facts_from_lines(lines, path: str, resolver: RepoResolver, seen, branch: str
                 # 出力の差分だけを別の鍵の補足の事実にする。
                 issues, marker = [], None
             else:
-                issues, marker = scan_tool_calls(message)
+                issues, marker = scan_tool_calls(message, resolver, record.get("cwd") or "")
             final = final_output(message)
             delta = max(0, final - _counted_output(seen, request_id)) if final is not None else 0
             if not issues and marker is None and not delta:
@@ -1658,6 +1687,9 @@ class _NoRepo:
 
     def inferred(self, cwd: str) -> bool:
         return False
+
+    def origin(self, repo_id: str):
+        return None
 
 
 def _drift_lines(handle, mentions, expired):
