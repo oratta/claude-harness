@@ -480,11 +480,11 @@ pj_mark() {
   local nl="${3:-\\n}"
   printf '{"author_association":"%s","html_url":"https://example.test/o/r/pull/7#issuecomment-1","body":"親のマージ判断: 可%s親が見た HEAD: %s%s理由: テスト"}' "$1" "$nl" "$2" "$nl"
 }
-pj_passed() { # 合格の照合に要る 2 件（リスク宣言と動作確認の証拠）
-  local h
-  for h in リスク宣言 動作確認; do
-    [ "$h" = 動作確認 ] && printf ','
-    printf '{"author_association":"OWNER","html_url":"https://example.test/o/r/pull/7#issuecomment-0","body":"## %s\\n対象 HEAD: %s\\n中身"}' "$h" "$PJ_HEAD"
+pj_passed() { # 合格の照合に要る 4 件（リスク宣言・仕様宣言・動作確認の証拠・文書の整合）
+  local h sep=""
+  for h in リスク宣言 仕様宣言 動作確認 ドキュメント文字列の整合確認; do
+    printf '%s{"author_association":"OWNER","html_url":"https://example.test/o/r/pull/7#issuecomment-0","body":"## %s\\n対象 HEAD: %s\\nリスクなし — 中身"}' "$sep" "$h" "$PJ_HEAD"
+    sep=","
   done
 }
 
@@ -911,13 +911,45 @@ assert_caught() {
 
 @test "mutation: disabling a binding, diff or hold condition is caught by the bundled checks" {
   command -v jq >/dev/null || skip "jq not installed"
-  assert_caught "宣言だけ" 'index("## リスク宣言") != null' "| (index(\"## リスク宣言\") != null)' <<<\"\$COMMENTS_JSON\")"
-  assert_caught "証拠だけ" 'index("## リスク宣言") != null' "| (index(\"## 動作確認\") != null)' <<<\"\$COMMENTS_JSON\")"
+  # 4 つの記録: 見出しを 1 つ外す
+  assert_caught "リスク宣言だけ無い" '"## リスク宣言",' ''
+  assert_caught "仕様宣言だけ無い" '"## 仕様宣言",' ''
+  assert_caught "動作確認の証拠だけ無い" '"## 動作確認",' ''
+  assert_caught "文書の整合の記録だけ無い" '"## ドキュメント文字列の整合確認"' '"## 動作確認"'
+  assert_caught "仕様宣言が古い HEAD" 'select(.l[1] == "対象 HEAD: " + $head)] as $bound' '] as $bound'
   assert_caught "投稿者が関係者でない" 'select(.author_association == "OWNER" or' ''
   assert_caught "compare の files が 300 件" '(.files | length) < 300' "jq -e '(.files | type) == \"array\"' <<<\"\$rd_json\" >/dev/null 2>&1 || return 0"
   assert_caught "pulls の一覧にだけある" 'if rd_json=$(gh api' 'if rd_json=$(gh api "repos/$REPO/pulls/7/files" --jq "{files: .}"); then break; fi'
   assert_caught "人が付け直した human-merge" '| select(.actor.login == "github-actions[bot]") | .created_at' "| .created_at' <<<\"\$uh_events\")"
   assert_caught "同じ文面を人が書いただけ" '.user.login == "github-actions[bot]" and' '.created_at >= $at'
+}
+
+@test "mutation: disabling a risk acceptance condition is caught by the bundled checks" {
+  command -v jq >/dev/null || skip "jq not installed"
+  # 宣言の選び方
+  assert_caught "読める宣言のあとに読めない宣言が続く" 'as $unreadable' '| false as $unreadable'
+  assert_caught "許容の無い宣言のあとに「リスクなし」" 'select(needs_ok)] | last) as $need' '| ($latest | if . != null and needs_ok then . else null end) as $need'
+  assert_caught "前の 1 つにだけ許容がある" 'select(needs_ok)] | last) as $need' '| ([$decls[] | select(needs_ok)] | first) as $need'
+  assert_caught "句点の無い" 'def needs_ok:' 'def needs_ok: (.l[2] // "") | startswith("主のリスク許容が必要。");'
+  # 最後の回答と、その後ろの真正性確認
+  assert_caught "許容のあとに不許容が続く" 'as $at' '| ([$lines | to_entries[] | select(.value | startswith("主の回答:")) | .key] | first) as $at'
+  assert_caught "issue で承認済みの 4 行があっても最後の回答が不許容" 'as $refused' '| false as $refused'
+  assert_caught "新しい真正性確認が無い" 'as $verified' '| ($lines | has("^真正性確認: 済")) as $verified'
+  # 許容の形ごとの行
+  assert_caught "主から直接の許容に真正性確認が無い" 'and $verified) as $direct' ') as $direct'
+  assert_caught "禁止の一覧の許容が書きかけ" '(?!\\s*禁止の一覧（)' '| (($answer | test("^主の回答: 許容 — \\s*\\S"))'
+  assert_caught "引き継ぎ元の行が無い" 'has("^引き継ぎ元: ' ''
+  assert_caught "引き継ぎの根拠の行が無い" 'has("^引き継ぎの根拠: ' ''
+  assert_caught "引き継ぎの真正性確認の行が無い" 'and $verified) as $carried' ') as $carried'
+  assert_caught "子の番号が無い" 'as $listed' '| ($answer | test("禁止の一覧（.*https://[^）]+#issuecomment-[0-9]+）")) as $listed'
+  assert_caught "コメントの URL が無い" 'as $listed' '| ($answer | test("禁止の一覧（pr-risk が子 #[0-9]+ の一覧に無い。")) as $listed'
+  assert_caught "issue で承認済みの見出しの行が無い" 'has("^issue で承認済み — ' '| (true'
+  assert_caught "issue で承認済みの証拠の行が無い" 'has("^承認の証拠: ' ''
+  assert_caught "issue で承認済みの真正性確認の行が無い" 'and ($lines | has("^真正性確認: 済"))' ''
+  assert_caught "issue で承認済みの確かめ直しの行が無い" 'has("^確かめ直し: 済")' ''
+  assert_caught "論点なしの行が無い宣言に確認だけがある" 'has("^論点なし — ")' '| (true'
+  assert_caught "最新の論点なしの確認が論点あり" '$check == "論点なしの確認: 通す"' ''
+  assert_caught "論点なしの確認が別の宣言の URL" 'select(.l[2] == "宣言: " + $need.url)' ''
 }
 
 @test "mutation: a PR failure that is swallowed is caught by the bundled checks" {
