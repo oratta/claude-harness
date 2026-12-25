@@ -31,7 +31,8 @@
 #   子が同じ session_id・agent_id・cwd・コマンドで打ち直したときだけ allow を返す（回数は数えない）。allow の前に
 #   使う時点の一時領域の判定（行き先がそのセッションの scratchpad の中か）をかけ直し、満たさなければ deny。
 #   許可を書いた・使った・捨てたは <base>/permit-log.jsonl に残る。子が git-guard-permit.sh を自分で呼んだら deny。
-#   ただし読むか表示するだけのコマンド（READ_ONLY）だけでできたコマンドの中の名前では止めない。
+#   ただし読むか表示するだけのコマンド（reads_only。READ_ONLY と、引数を表 READ_ARGS で読み分けた git・rg・sed）だけで
+#   できたコマンドの中の名前では止めない。
 #   key の計算・一時領域の判定・記録の追記は共通ファイル git-guard-scratchpad.py にあり、子の破壊的操作を
 #   見つけたときだけ読む。読めなければ許可を探さず、記録も書かずに deny だけを返す。
 #   子のコマンドに許可の置き場所の 2 つの名前（STORE_NAMES）が両方あれば permit-store で deny し、記録を書かず許可も使わない。
@@ -73,7 +74,11 @@
 #   local / unset か代入だけの単純コマンドがある・hook の環境に行き先を変えうる GIT_* がある（GIT_EDITOR /
 #   GIT_SEQUENCE_EDITOR / GIT_PAGER / GIT_TERMINAL_PROMPT は除く）・出力のリダイレクトがある（行き先が数字か - だけの
 #   複製と /dev/null への捨ては除く）・予約語（{ if then do ! など）や関数定義のあとに上の止める語がある・trap がある・-C の値か push の行き先に $・先頭の ~・* ? [ {・バッククォートがある・
-#   読み切れない）は通さず、今までの判定に進む。判定はマーカー付き役の
+#   読み切れない）は通さず、今までの判定に進む。
+#   同じ行のほかのコマンドは、判定のあとで symlink・.git・作業ディレクトリを変えうるので、一覧（GRANT_QUIET・git・
+#   npm / pnpm / yarn の test と run <タスク名>）に無いコマンドが最後の破壊的操作より前にあれば通さない（#2330）。
+#   run env と、-- より前にオプションがある npm 等は一覧に入れない（grant_runner_ok）。書いた順に走るとは
+#   限らない行（パイプ・&・予約語・関数定義がある行）では、後ろにあっても通さない。判定はマーカー付き役の
 #   deny のあと、子の分岐（許可の使用・回数・記録）と NO_ASK・UNATTENDED・FORCE の前に置く。git は GIT_* を外して呼ぶ。
 #   2 つが揃わなければ git を起動せず、振る舞いは今までと変わらない。
 #   force の付く push（#2056）はさらに、force の付く refspec（--force / -f / --force-with-lease があればすべて、
@@ -153,13 +158,56 @@ ENV_SHORT_ARG = set("uCPa")
 ENV_LONG_ARG = {"--unset", "--chdir", "--argv0"}
 SHELLS = {"bash", "sh", "zsh"}
 # 許可を書くスクリプトの名前。子の呼び出しのコマンド文字列のどこかにあれば permit-self とする。例外は、コマンドの
-# すべての単純コマンドの先頭の語が READ_ONLY のどれかのときだけ（名前は引数・本文・リダイレクトの行き先にしか無い）。
+# すべての単純コマンドが読むか表示するだけのとき（reads_only。先頭の語が READ_ONLY のどれか、または引数を表と形で
+# 読み分けた git・rg・sed -n）だけで、名前は引数・本文・リダイレクトの行き先にしか無い。
 # 実行される書き方を数え上げて止めるのではなく、通す側を小さく数え上げる（シェルの書き方を 1 つずつ読み分けると、
 # 塞ぐたびに別の書き方が出る。通す側に入らない書き方は、どんな新しい書き方でも止まる側に落ちる）
 PERMIT_NAME = "git-guard-permit"
 # 読むか表示するだけのコマンド。引数・オプション・設定からほかのプログラムを起動せず、シェルの変数も設定しないもの
-# だけを入れる（sed・awk・rg・find・xargs・git・less・printf は入れない）。字句読みのあとの語とちょうど一致するときだけ当たる
-READ_ONLY = {"grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "echo"}
+# だけを入れる（awk・find・xargs・less・printf は入れない。sed・git・rg は引数しだいなので、下の表で読み分ける）。
+# 字句読みのあとの語とちょうど一致するときだけ当たる
+READ_ONLY = {"grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "echo", "cut", "cd", "pwd", "true"}
+
+
+def words(text):
+    return frozenset(text.split())
+
+
+# git と rg の、読むだけだと分かっている引数の表（#2330）。表に無いオプションは止める側に倒す（git grep -O<プログラム>・
+# git diff --ext-diff・git log --output=<ファイル>・rg --pre のように、起動や書き込みをするものがあるため）。
+# 並びは (値の無い短いオプション, 値を取る短いオプション, 短いオプションをまとめて書けるか, 値の無い長いオプション,
+# = で値を付ける長いオプション)。log / show の -L は入れない（git は -L -- --output=<ファイル> の --output を
+# オプションとして読む）
+HISTORY_SHORT = words("p s u w b z")
+HISTORY_LONG = words("""--oneline --stat --shortstat --numstat --name-only --name-status --summary --patch --no-patch
+    --no-color --no-ext-diff --no-textconv --no-renames --ignore-all-space --pickaxe-all --pickaxe-regex""")
+HISTORY_VALUE = words("--format --pretty --date --color --diff-filter --unified --stat --word-diff --abbrev")
+LOG_LONG = HISTORY_LONG | words("""--graph --decorate --no-decorate --all --branches --tags --remotes --reverse
+    --merges --no-merges --first-parent --follow --abbrev-commit --full-history""")
+LOG_VALUE = HISTORY_VALUE | words("--since --until --after --before --author --grep --max-count --skip")
+READ_ARGS = {
+    "git grep": (words("n i I w v l L c h H o q E G P F a r p W z"), words("e f A B C m"), True,
+                 words("""--line-number --ignore-case --word-regexp --invert-match --files-with-matches
+                     --files-without-match --name-only --count --only-matching --extended-regexp --basic-regexp
+                     --perl-regexp --fixed-strings --cached --untracked --no-index --heading --break --and --or --not
+                     --all-match --color --no-color"""),
+                 words("--color --max-count --max-depth --context --after-context --before-context")),
+    "git diff": (HISTORY_SHORT, words("S G"), False, HISTORY_LONG | words("--cached --staged --merge-base"),
+                 HISTORY_VALUE),
+    "git log": (HISTORY_SHORT | words("i E F"), words("S G n"), False, LOG_LONG, LOG_VALUE),
+    "git show": (HISTORY_SHORT, words("S G n"), False, LOG_LONG, LOG_VALUE),
+    "rg": (words("n N i s S w x v l c o F H I u U P q a L 0"), words("e f g t T m A B C"), True,
+           words("""--line-number --no-line-number --ignore-case --case-sensitive --smart-case --word-regexp
+               --invert-match --files --files-with-matches --files-without-match --count --only-matching
+               --fixed-strings --multiline --hidden --no-ignore --heading --no-heading --with-filename --no-filename
+               --no-config --json"""),
+           words("""--regexp --glob --iglob --type --type-not --max-count --max-depth --context --after-context
+               --before-context --color --sort""")),
+}
+# シェルが別の語に広げうる語（置換・変数・波括弧）。字句読みのあとでは引用の有無が分からないので、引用の中でも当たる
+READ_EXPANDS = re.compile(r"`|\$[A-Za-z0-9_({@*#?!$-]|^\{|^-.*\{", re.S)
+# sed -n の、行を表示するだけのスクリプト（1,80p と 1p;3p と 10,$p の形）
+SED_PRINT = re.compile(r"(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p(?:;(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p)*")
 # 許可の置き場所（<base> の名前と、その下の許可のディレクトリ名）。子のコマンド文字列に両方があれば、書き方を読み分けずに
 # permit-store とする（部分文字列・大文字小文字を区別する）。<base> の名前だけでは止めない（拒否の記録を読む用事がある）
 STORE_NAMES = ("dev-workflow-git-guard", "permits")
@@ -830,20 +878,76 @@ parent_epic = (os.environ.get("EPIC_DISPATCH_PARENT_EPIC") or "").strip()
 is_epic_main = not is_child and not is_role and _no_ask_env not in ("", "0") and parent_epic != ""
 # 拒否の記録・許可・key に使う agent_id。エピックの子のメインは空文字（payload に agent_id が無い・null でも空にそろえる）
 rec_agent_id = agent_id if is_child else ""
+def reads_only(cmd):
+    """単純コマンドが読むか表示するだけか。sed・git・rg は、読むだけだと分かっている引数だけのときに限る。"""
+    head, args = cmd[0], cmd[1:]
+    if head in READ_ONLY:
+        return True
+    if head == "sed":
+        return (len(args) >= 2 and args[0] == "-n" and SED_PRINT.fullmatch(args[1]) is not None
+                and not any(a.startswith("-") or READ_EXPANDS.search(a) for a in args[2:]))
+    if head == "git":
+        i = 0
+        while i < len(args) and args[i] in ("-C", "--no-pager", "-P"):
+            if args[i] == "-C":
+                i += 1
+                if i >= len(args) or READ_EXPANDS.search(args[i]):
+                    return False
+            i += 1
+        if i >= len(args):
+            return False
+        head, args = "git " + args[i], args[i + 1:]
+    return head in READ_ARGS and known_args(args, *READ_ARGS[head])
+
+
+def known_args(args, flags, valued, cluster, longs, long_valued):
+    """args のオプションがすべて表にあるか。-- の後ろは調べない（パスか検索語。中の置換は字句読みが別に渡す）。"""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if READ_EXPANDS.search(a):
+            return False
+        if a == "--":
+            return True
+        if not a.startswith("-") or a == "-":
+            continue
+        if a.startswith("--"):
+            name, eq, _ = a.partition("=")
+            if name not in (long_valued if eq else longs):
+                return False
+            continue
+        body = a[1:]
+        if re.fullmatch("[0-9]+", body) or body in flags:
+            continue
+        j = 0
+        while cluster and j < len(body) and body[j] in flags:
+            j += 1
+        if j == len(body):
+            continue
+        if body[j] not in valued:
+            return False
+        if j == len(body) - 1:  # 値は次の語。- で始まっていてもオプションではない（git grep -e -O…）
+            if i >= len(args) or READ_EXPANDS.search(args[i]):
+                return False
+            i += 1
+    return True
+
+
 class Heads:
-    """字句読みが読み終えた単純コマンドの先頭の語が、すべて READ_ONLY に入るかだけを持つ。"""
+    """字句読みが読み終えた単純コマンドが、すべて読むか表示するだけ（reads_only）かだけを持つ。"""
 
     def __init__(self):
         self.ok = True
 
     def append(self, cmd):
-        if cmd[0] not in READ_ONLY:
+        if not reads_only(cmd):
             self.ok = False
 
 
 def read_only(s, depth=0):
     """s のすべての単純コマンド（$(...) の中・ヒアドキュメントの引用されていない本文の中の $(...) を含む。
-    バッククォートの中身は読み直す）の先頭の語が READ_ONLY に入るか。読み切れない（引用符が閉じていない・
+    バッククォートの中身は読み直す）が読むか表示するだけ（reads_only）か。読み切れない（引用符が閉じていない・
     入れ子が深すぎる）なら偽。仕事量は judge と共有し、上限を超えたら TooMuch が上がる。"""
     if depth > 8:
         return False
@@ -1033,7 +1137,14 @@ GRANT_REDIRECT_OK = re.compile(r"[0-9]*>&(?:[0-9]+|-)(?=$|[\s;&|)])|[0-9]*>>?\s*
 GRANT_RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until", "case", "esac",
                   "for", "select", "in",
                   # zsh の予約語と前置きの修飾子
-                  "repeat", "always", "foreach", "end", "coproc", "noglob", "nocorrect", "-"}
+                  "repeat", "always", "foreach", "end", "coproc", "noglob", "nocorrect"}
+# 許可の経路で、破壊的操作の前に置いてよいコマンド（#2330）。同じ行のほかのコマンドは、hook が判定したあとで symlink・
+# .git・作業ディレクトリを変えうる（ln -sfn /x link; git -C link …）。変えるものを数え上げずに、変えないものだけを並べる。
+# パス付きの語・代入が前に付いたコマンド・この一覧と git のほかは「一覧に無いコマンド」
+GRANT_QUIET = {"true", "false", ":", "echo", "printf", "print", "pwd", "test", "sleep", "date", "ls", "cat", "head",
+               "tail", "wc", "grep", "egrep", "fgrep", "cut"}
+# grant_runner_ok が真のときだけ一覧に入るもの（package.json のスクリプトの中身がする書き換えは守らない）
+GRANT_RUNNERS = {"npm", "pnpm", "yarn"}
 # 予約語のうち、続く語を変数に代入するもの（for HOME in /x・coproc HOME { … }）。読み飛ばさずに止める
 GRANT_LOOP_WORDS = {"for", "select", "foreach", "coproc"}
 # 許可の経路だけの代入の判定。+= も代入にする（HOME+=/x）。判定本体の ASSIGN は変えない
@@ -1081,6 +1192,20 @@ def grant_git(d, *args):
     return p.returncode, [line for line in p.stdout.splitlines() if line]
 
 
+def grant_runner_ok(args):
+    """npm・pnpm・yarn の引数が、タスク名の決まる test [語…] か run <タスク名> [語…] か。run env は package.json に無い
+    コマンドを走らせ、npm はオプションをどこに書いても読む（--script-shell=<パス>）ので、-- より前のオプションも外す。"""
+    if args[:1] == ["run"]:
+        args = args[1:]
+        if not args or args[0] == "env":
+            return False
+    elif args[:1] != ["test"]:
+        return False
+    # args の先頭はタスク名。-- はタスク名の後ろでだけ区切りと読む（run -- env はタスク名が - で始まる形）
+    end = args.index("--", 1) if "--" in args[1:] else len(args)
+    return not any(w.startswith("-") or READ_EXPANDS.search(w) for w in args[:end])
+
+
 class GrantOps:
     """字句読みが読み終えた単純コマンドから、破壊的 git 操作を (種類, -C の並び, サブコマンド, 残りの引数) で集める。"""
 
@@ -1089,6 +1214,9 @@ class GrantOps:
         # 読んだ単純コマンドごとの git のサブコマンド（git 以外のコマンドとサブコマンドの無い git は None）。
         # force の付く push は、行の単純コマンドがすべて git push のときだけ通す（#2056）
         self.subs = []
+        self.reserved = False  # 予約語か関数定義があったか（繰り返しでは、後ろのコマンドが先に走りうる）
+        self.unlisted = False  # 一覧に無いコマンドがあったか
+        self.unlisted_before_op = False  # 最後の破壊的操作までに、一覧に無いコマンドがあったか
 
     def append(self, cmd):
         # cd 系・eval・trap は単純コマンドのどこにあっても止める（zsh の構文では先頭以外に来る）。
@@ -1103,12 +1231,15 @@ class GrantOps:
             if i > 0:
                 raise Undecided()  # 代入だけの単純コマンド（GIT_DIR=/x; git …）
             return
+        assigned = i
         while i < len(cmd) and (cmd[i] in GRANT_RESERVED or cmd[i].endswith("()")):
             if cmd[i] in GRANT_LOOP_WORDS:
                 raise Undecided()  # ループの変数・coproc の名前への代入（for HOME in /x）
             i += 1
         if i < len(cmd) and cmd[i] == "()":
             i += 1
+        if i > assigned:
+            self.reserved = True
         if i >= len(cmd):
             return
         if all(GRANT_ASSIGN.match(w) for w in cmd[i:]):
@@ -1125,6 +1256,9 @@ class GrantOps:
                 or (base in GRANT_PRINT_CMDS and any(w.startswith("-") and not w.startswith("--") and "v" in w
                                                      for w in cmd[i + 1:]))):
             raise Undecided()
+        if assigned or not (head == "git" or head in GRANT_QUIET
+                            or (head in GRANT_RUNNERS and grant_runner_ok(cmd[i + 1:]))):
+            self.unlisted = True
         if base != "git":
             self.subs.append(None)
             return
@@ -1152,6 +1286,7 @@ class GrantOps:
             return
         if not k <= GRANT_KINDS:
             raise Undecided()
+        self.unlisted_before_op = self.unlisted
         self.ops.append((k, dirs, sub, args[j + 1:]))
 
 
@@ -1309,6 +1444,13 @@ def grant_safe_chars(s):
     return True
 
 
+def grant_unordered(command):
+    """パイプか背景実行の字面があるか。&& と || と、記述子の複製の & は除く（引用の中の | と & も当たる）。
+    取り除いた跡は空白にする（詰めると、& 2>&1 & の 2 つの & が && に見える）。"""
+    rest = GRANT_REDIRECT_OK.sub(" ", command).replace("&&", " ").replace("||", " ")
+    return "|" in rest or "&" in rest
+
+
 def granted():
     raw_repos = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_REPOS") or ""
     raw_wd = os.environ.get("DEV_WORKFLOW_GIT_GUARD_GRANTED_WORKDIR") or ""
@@ -1331,6 +1473,9 @@ def granted():
     try:
         collector = GrantOps()
         run(lex(command, cmds=collector))
+        # 一覧に無いコマンドは、書いた順に走る行の最後の破壊的操作より後ろにだけ置ける
+        if collector.unlisted_before_op or (collector.unlisted and (collector.reserved or grant_unordered(command))):
+            return False
         found = set()
         for k, _, _, _ in collector.ops:
             found |= k
