@@ -152,8 +152,8 @@ time printenv
 sudo printenv
 if true; then printenv; fi
 for i in 1; do printenv; done
-! printenv
 EOF
+  assert_denied Bash '! printenv'
   assert_passed Bash 'env > /tmp/out'
 }
 
