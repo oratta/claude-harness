@@ -156,7 +156,7 @@ dup_setup() {
 
 @test "a wildcard path to a duplicated name is selected" {
   dup_setup
-  echo 'for f in plugins/*/skills/*/SKILL.md; do :; done' > t/glob.bats
+  echo 'for f in plugins/*/skills/*/SKI''LL.md; do :; done' > t/glob.bats
   git add -A
   run --separate-stderr sh "$SCRIPT" plugins/p/skills/a/SKILL.md
   [ "$output" = "$(printf 'plugins/p/tests/rel.bats\nt/full.bats\nt/glob.bats')" ]
@@ -173,7 +173,7 @@ dup_setup() {
   echo 'echo y > README.txt; cat rules/README.md' > t/other-readme.bats
   echo 'nothing' > t/name-only.bats
   git add -A
-  echo 'ls plugins/*/README.md' > t/glob-readme.bats
+  echo 'ls plugins/*/READ''ME.md' > t/glob-readme.bats
   git add -A
   run --separate-stderr sh "$SCRIPT" README.md
   [ "$output" = "t/root-readme.bats" ]
