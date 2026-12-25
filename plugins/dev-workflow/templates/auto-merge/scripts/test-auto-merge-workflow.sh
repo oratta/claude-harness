@@ -549,10 +549,20 @@ sc_comment() {
   esac
   printf '{"user":{"login":"%s"},%s"html_url":"https://example.test/c","created_at":"%s","body":"%s"}' "$1" "$assoc" "$2" "$3"
 }
-sc_declared() { sc_comment owner "$T1" "## リスク宣言\\n対象 HEAD: $1\\n中身" "${2:-}"; } # $1=HEAD $2=author_association
+# 合格の 4 つの記録。$1=HEAD $2=author_association
+sc_declared() { sc_comment owner "$T1" "## リスク宣言\\n対象 HEAD: $1\\nリスクなし — 中身" "${2:-}"; }
+sc_spec() { sc_comment owner "$T1" "## 仕様宣言\\n対象 HEAD: $1\\n中身" "${2:-}"; }
 sc_evidence() { sc_comment owner "$T1" "## 動作確認\\n対象 HEAD: $1\\n中身" "${2:-}"; }
+sc_docs() { sc_comment owner "$T1" "## ドキュメント文字列の整合確認\\n対象 HEAD: $1\\n中身" "${2:-}"; }
+sc_rest() { printf '%s,%s,%s' "$(sc_spec "$1")" "$(sc_evidence "$1")" "$(sc_docs "$1")"; } # リスク宣言のほかの 3 つ
+sc_passed() { printf '%s,%s' "$(sc_declared "$1")" "$(sc_rest "$1")"; }
 sc_mark() { sc_comment owner "$T1" "親のマージ判断: 可\\n親が見た HEAD: $1\\n理由: 検査"; }
-sc_comments() { printf '[%s]' "$2" > "$SC/$1.json"; }
+# 渡した順が作成順。n 件目の URL は $C_URL<n> で、created_at も n 秒ずつ後ろにずらす
+C_URL='https://example.test/c#issuecomment-'
+sc_comments() {
+  printf '[%s]' "$2" | jq -c --arg url "$C_URL" 'to_entries | map((.key + 1) as $n | .value
+    | .html_url = $url + ($n | tostring) | .created_at |= (fromdate + $n | todate))' > "$SC/$1.json"
+}
 sc_files() { # $1=ファイル名 $2=パス（空白区切り）。compare の形
   j=""; for p in $2; do j="$j${j:+,}{\"filename\":\"$p\"}"; done
   printf '{"files":[%s]}' "$j" > "$SC/$1.json"
@@ -566,7 +576,7 @@ sc_pr() {
   h=$(sc_head "$1")
   printf '{"number":%s,"draft":false,"merged":false,"head":{"sha":"%s"},"base":{"ref":"main"}}' "$1" "$h" > "$SC/pr-$1.json"
   sc_labels "labels-$1" "${2:-agent-review:passed}"
-  sc_comments "comments-$1" "$(sc_declared "$h"),$(sc_evidence "$h")"
+  sc_comments "comments-$1" "$(sc_passed "$h")"
   printf '[]' > "$SC/events-$1.json"
   sc_files "compare-$h" "src/app.js"
   printf '[{"filename":"src/app.js"}]' > "$SC/files-$1.json"
@@ -607,6 +617,12 @@ want_unmerged() {
   done
 }
 want_out() { grep -qF -- "$1" "$SC/out" || SC_MISS="$SC_MISS ログに「$1」が無い;"; }
+want_no_writes() { [ ! -e "$SC/writes" ] || SC_MISS="$SC_MISS 書き込みがある: $(tr '\n' ',' < "$SC/writes");"; }
+# 合格の記録で止まった理由が 1 つだけで、それが $1 で始まる
+want_only_reason() {
+  [ "$(grep -c '^合格の記録が通らない: ' "$SC/out")" -eq 1 ] || SC_MISS="$SC_MISS 止めた理由が 1 つでない;"
+  want_out "合格の記録が通らない: $1"
+}
 want_write() { grep -qxF -- "$1" "$SC/writes" 2>/dev/null || SC_MISS="$SC_MISS 書き込み「$1」が無い;"; }
 want_no_write() { if grep -qF -- "$1" "$SC/writes" 2>/dev/null; then SC_MISS="$SC_MISS 書き込み「$1」がある;"; fi; }
 want_rc0() { [ "$SC_RC" -eq 0 ] || SC_MISS="$SC_MISS 終了コードが ${SC_RC}（0 のはず）;"; }
@@ -717,45 +733,151 @@ else
     sc_end; }
 
   # --- 合格の照合 ---
-  # $1=名前 $2=コメントの中身
-  binding_blocks() {
+  # 判定の部分で止まり、理由が $3 の 1 つだけで、PR に何も書かないこと。$1=名前 $2=コメントの中身
+  records_block() {
     sc "照合: $1 ではマージしない" && {
       sc_pr 7; sc_comments comments-7 "$2"
-      sc_go; want_unmerged 7; want_out "対象 HEAD"; want_rc0; sc_end; }
+      sc_go; want_unmerged 7; want_only_reason "$3"; want_no_writes; want_rc0; sc_end; }
   }
-  binding_blocks "宣言だけ" "$(sc_declared "$H7")"
-  binding_blocks "証拠だけ" "$(sc_evidence "$H7")"
-  binding_blocks "宣言が古い HEAD" "$(sc_declared "$OLD"),$(sc_evidence "$H7")"
-  binding_blocks "証拠が古い HEAD" "$(sc_declared "$H7"),$(sc_evidence "$OLD")"
-  binding_blocks "1 つのコメントに両方の見出し" "$(sc_comment owner "$T1" "## リスク宣言\\n対象 HEAD: $H7\\n## 動作確認\\n対象 HEAD: $H7")"
-  binding_blocks "動作確認を主に依頼したコメント" "$(sc_declared "$H7"),$(sc_comment owner "$T1" "## 動作確認: 主に依頼\\n対象 HEAD: $H7")"
-  binding_blocks "HEAD が 2 行目に無い宣言" "$(sc_comment owner "$T1" "## リスク宣言\\n\\n対象 HEAD: $H7"),$(sc_evidence "$H7")"
+  records_pass() {
+    sc "照合: $1 はマージする" && {
+      sc_pr 7; sc_comments comments-7 "$2"; sc_go; want_merged 7; want_rc0; sc_end; }
+  }
+  # $3=足りない見出し
+  binding_blocks() { records_block "$1" "$2" "足りない記録: 「${3}」。"; }
+  D7=$(sc_declared "$H7"); S7=$(sc_spec "$H7"); E7=$(sc_evidence "$H7"); G7=$(sc_docs "$H7"); R7=$(sc_rest "$H7")
+  H_RISK='## リスク宣言'; H_SPEC='## 仕様宣言'; H_EVID='## 動作確認'; H_DOCS='## ドキュメント文字列の整合確認'
 
-  # 関係者（OWNER・MEMBER・COLLABORATOR）でない投稿者の分は、書式と HEAD が正しくても数えない
-  for assoc_out in CONTRIBUTOR NONE missing; do
-    binding_blocks "宣言だけ投稿者が関係者でない（${assoc_out}）PR" "$(sc_declared "$H7" "$assoc_out"),$(sc_evidence "$H7")"
-    binding_blocks "証拠だけ投稿者が関係者でない（${assoc_out}）PR" "$(sc_declared "$H7"),$(sc_evidence "$H7" "$assoc_out")"
-    binding_blocks "宣言も証拠も投稿者が関係者でない（${assoc_out}）PR" "$(sc_declared "$H7" "$assoc_out"),$(sc_evidence "$H7" "$assoc_out")"
-  done
+  # 4 つのうち 1 つだけを、無い・古い HEAD・HEAD が 2 行目に無い・関係者でない投稿者、に置き換える
+  # $1=呼び名 $2=見出し $3=その記録を作る関数 $4・$5=前と後ろに並べるほかの記録（コンマ付き）
+  one_missing() {
+    m="$4${5#,}"
+    binding_blocks "${1}だけ無い PR" "${m%,}" "$2"
+    binding_blocks "${1}が古い HEAD の PR" "$4$("$3" "$OLD")$5" "$2"
+    binding_blocks "HEAD が 2 行目に無い${1}の PR" "$4$(sc_comment owner "$T1" "$2\\n\\n対象 HEAD: $H7\\nリスクなし — 中身")$5" "$2"
+    # 関係者（OWNER・MEMBER・COLLABORATOR）でない投稿者の分は、書式と HEAD が正しくても数えない
+    for assoc_out in CONTRIBUTOR NONE missing; do
+      binding_blocks "${1}だけ投稿者が関係者でない（${assoc_out}）PR" "$4$("$3" "$H7" "$assoc_out")$5" "$2"
+    done
+  }
+  one_missing "リスク宣言" "$H_RISK" sc_declared "" ",$S7,$E7,$G7"
+  one_missing "仕様宣言" "$H_SPEC" sc_spec "$D7," ",$E7,$G7"
+  one_missing "動作確認の証拠" "$H_EVID" sc_evidence "$D7,$S7," ",$G7"
+  one_missing "文書の整合の記録" "$H_DOCS" sc_docs "$D7,$S7,$E7," ""
+  binding_blocks "1 つのコメントに両方の見出しがある PR" "$(sc_comment owner "$T1" "$H_RISK\\n対象 HEAD: $H7\\nリスクなし — 中身\\n$H_EVID\\n対象 HEAD: $H7"),$S7,$G7" "$H_EVID"
+  binding_blocks "動作確認を主に依頼したコメントしか無い PR" "$D7,$S7,$(sc_comment owner "$T1" "$H_EVID: 主に依頼\\n対象 HEAD: $H7"),$G7" "$H_EVID"
+  binding_blocks "宣言も証拠も投稿者が関係者でない PR" "$(sc_declared "$H7" NONE),$S7,$(sc_evidence "$H7" NONE),$G7" "${H_RISK}」「${H_EVID}"
 
   for assoc_in in OWNER MEMBER COLLABORATOR; do
-    sc "照合: 投稿者が ${assoc_in} の宣言と証拠は数える" && {
-      sc_pr 7; sc_comments comments-7 "$(sc_declared "$H7" "$assoc_in"),$(sc_evidence "$H7" "$assoc_in")"
-      sc_go; want_merged 7; want_rc0; sc_end; }
+    records_pass "投稿者が ${assoc_in} の 4 つの記録がそろった PR" "$(sc_declared "$H7" "$assoc_in"),$(sc_spec "$H7" "$assoc_in"),$(sc_evidence "$H7" "$assoc_in"),$(sc_docs "$H7" "$assoc_in")"
   done
+  records_pass "関係者でない投稿者の同じ書式のコメントが混じっても、関係者の記録がそろった PR" "$(sc_declared "$H7" NONE),$D7,$R7,$(sc_evidence "$H7" CONTRIBUTOR)"
 
-  sc "照合: 関係者の宣言と証拠がそろっていれば、関係者でない投稿者の同じ書式のコメントが混じってもマージする" && {
-    sc_pr 7
-    sc_comments comments-7 "$(sc_declared "$H7" NONE),$(sc_declared "$H7"),$(sc_evidence "$H7"),$(sc_evidence "$H7" CONTRIBUTOR)"
-    sc_go; want_merged 7; want_rc0; sc_end; }
+  # --- リスク宣言の種類と、許容の記録 ---
+  # 今の HEAD のリスク宣言を作る。引数は 3 行目からの行
+  risk() { b="$H_RISK\\n対象 HEAD: $H7"; for l in "$@"; do b="$b\\n$l"; done; sc_comment owner "$T1" "$b" "${RISK_ASSOC:-}"; }
+  # 論点なしの確認。$1=結果 $2=宣言が何件目のコメントか $3=HEAD $4=author_association
+  no_point() { sc_comment owner "$T1" "論点なしの確認: $1\\n対象 HEAD: ${3:-$H7}\\n宣言: $C_URL${2:-1}" "${4:-}"; }
+  # $1=名前 $2=リスク宣言から始まるコメントの列 $3=止める宣言が何件目か（省略時は 1）
+  allow_blocks() { records_block "$1" "$2,$R7" "主のリスク許容が要る宣言に、成立する許容の記録が無い: $C_URL${3:-1} "; }
+  refused_blocks() { records_block "$1" "$2,$R7" "主の最後の回答が許容でない: ${C_URL}1 "; }
+  allow_passes() { records_pass "$1" "$2,$R7"; }
+  NEED='主のリスク許容が必要。'
+  NORISK='リスクなし — 中身'
+  ALLOW='主の回答: 許容 — https://example.test/reply'
+  REFUSE='主の回答: 許容しない — https://example.test/no'
+  AUTH='真正性確認: 済 — 確認者 G / 2026-01-01'
+  CARRY='主の回答: 許容（引き継ぎ） — https://example.test/reply'
+  CARRY_FROM='引き継ぎ元: 前の HEAD の宣言'
+  CARRY_WHY='引き継ぎの根拠: 根拠ファイルの差分なし'
+  LIST_URL='https://example.test/o/r/issues/1#issuecomment-9'
+  DENY="主の回答: 許容 — 禁止の一覧（pr-risk が子 #12 の一覧に無い。${LIST_URL}）"
+  ISSUE_OK='issue で承認済み — issue #1 の目的'
+  ISSUE_PROOF='承認の証拠: https://example.test/start'
+  ISSUE_AGAIN='確かめ直し: 済 — 確認者 G / 2026-01-01'
+  NOPOINT='論点なし — 新たに生じるリスクは無い'
+
+  # 種類を読めない宣言
+  for bad in '中身' '' '主のリスク許容は不要' 'リスクなし'; do
+    records_block "リスク宣言の 3 行目が「${bad}」の PR" "$(risk "$bad"),$R7" "リスク宣言の種類を読めない: ${C_URL}1 "
+  done
+  records_block "読める宣言のあとに読めない宣言が続く PR" "$D7,$(risk 不明),$R7" "リスク宣言の種類を読めない: ${C_URL}2 "
+  sc "照合: 種類を読めない宣言で止めたログに、3 行目に書く 2 つの形を出す" && {
+    sc_pr 7; sc_comments comments-7 "$(risk 不明),$R7"
+    sc_go; want_unmerged 7; want_out "「リスクなし — …」"; want_out "「主のリスク許容が必要。」"; sc_end; }
+  allow_passes "読めない宣言のあとに「リスクなし」を投稿し直した PR" "$(risk 不明),$D7"
+  allow_passes "読めない宣言のあとに許容のある宣言を投稿し直した PR" "$(risk 不明),$(risk "$NEED" "$ALLOW" "$AUTH")"
+  allow_passes "許容のある宣言・読めない宣言・「リスクなし」の順の PR" "$(risk "$NEED" "$ALLOW" "$AUTH"),$(risk 不明),$D7"
+  allow_blocks "読めない宣言のあとに許容の無い宣言が続く PR" "$(risk 不明),$(risk "$NEED")" 2
+  allow_blocks "許容の無い宣言・読めない宣言・「リスクなし」の順の PR" "$(risk "$NEED"),$(risk 不明),$D7"
+
+  # 成立する形
+  allow_passes "主から直接の許容と真正性確認がある PR" "$(risk "$NEED" "" "論点あり — 中身" "$ALLOW" "$AUTH")"
+  allow_passes "主から直接の許容が会話で受領で、行が箇条書きの PR" "$(risk "$NEED" "- 主の回答: 許容 — 会話で受領" "- $AUTH")"
+  allow_passes "許容の記録が CRLF の PR" "$(risk "$NEED\\r" "$ALLOW\\r" "$AUTH\\r")"
+  allow_passes "前の HEAD から引き継いだ許容の 4 行がある PR" "$(risk "$NEED" "$CARRY" "$CARRY_FROM" "$CARRY_WHY" "$AUTH")"
+  allow_passes "禁止の一覧の許容がある PR" "$(risk "$NEED" "$DENY")"
+  allow_passes "禁止の一覧の許容で、番号と URL の間に説明の文がある PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（pr-risk が子 #12 の一覧に無い。説明の文。 ${LIST_URL}）")"
+  allow_passes "issue で承認済みの 4 行がある PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH" "$ISSUE_AGAIN")"
+  allow_passes "論点なしの確認が通すの PR" "$(risk "$NEED" "" "$NOPOINT"),$(no_point 通す)"
+
+  # 成立する形が無い
+  allow_blocks "許容が要るのに許容の記録が無い PR" "$(risk "$NEED" "" "論点あり — 中身")"
+  sc "照合: 許容の記録が無くて止めたログに、することを出す" && {
+    sc_pr 7; sc_comments comments-7 "$(risk "$NEED"),$R7"
+    sc_go; want_unmerged 7; want_out "主の許容を得て宣言に記録する"; want_out "agent-review:passed を外して保留にする"; sc_end; }
+  allow_blocks "前の HEAD の宣言にだけ許容がある PR" "$(risk "$NEED"),$(risk "$NEED" "$ALLOW" "$AUTH" | sed "s/$H7/$OLD/")"
+  allow_blocks "許容の行を持つ宣言の投稿者が関係者でない PR" "$(risk "$NEED"),$(RISK_ASSOC=NONE; risk "$NEED" "$ALLOW" "$AUTH")"
+  allow_blocks "主から直接の許容に真正性確認が無い PR" "$(risk "$NEED" "$ALLOW")"
+  allow_blocks "主から直接の許容の真正性確認が回答より前にしか無い PR" "$(risk "$NEED" "$AUTH" "$ALLOW")"
+  allow_blocks "引き継ぎ元の行が無い PR" "$(risk "$NEED" "$CARRY" "引き継ぎ元: " "$CARRY_WHY" "$AUTH")"
+  allow_blocks "引き継ぎの根拠の行が無い PR" "$(risk "$NEED" "$CARRY" "$CARRY_FROM" "$AUTH")"
+  allow_blocks "引き継ぎの真正性確認の行が無い PR" "$(risk "$NEED" "$CARRY" "$CARRY_FROM" "$CARRY_WHY")"
+  allow_blocks "禁止の一覧の許容が書きかけの PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（" "$AUTH")"
+  allow_blocks "禁止の一覧の許容に子の番号が無い PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（pr-risk が子の一覧に無い。${LIST_URL}）" "$AUTH")"
+  allow_blocks "禁止の一覧の許容にコメントの URL が無い PR" "$(risk "$NEED" "主の回答: 許容 — 禁止の一覧（pr-risk が子 #12 の一覧に無い。https://example.test/o/r/issues/1）" "$AUTH")"
+  allow_blocks "issue で承認済みの見出しの行が無い PR" "$(risk "$NEED" "$ISSUE_PROOF" "$AUTH" "$ISSUE_AGAIN")"
+  allow_blocks "issue で承認済みの証拠の行が無い PR" "$(risk "$NEED" "$ISSUE_OK" "承認の証拠: " "$AUTH" "$ISSUE_AGAIN")"
+  allow_blocks "issue で承認済みの真正性確認の行が無い PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$ISSUE_AGAIN")"
+  allow_blocks "issue で承認済みの確かめ直しの行が無い PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH")"
+  allow_blocks "論点なしの行が無い宣言に確認だけがある PR" "$(risk "$NEED"),$(no_point 通す)"
+  allow_blocks "論点なしの確認が無い PR" "$(risk "$NEED" "$NOPOINT")"
+  allow_blocks "論点なしの確認が別の宣言の URL の PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す 9)"
+  allow_blocks "論点なしの確認が古い HEAD の PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す 1 "$OLD")"
+  allow_blocks "論点なしの確認の投稿者が関係者でない PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す 1 "" NONE)"
+  allow_blocks "最新の論点なしの確認が論点ありの PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり)"
+  allow_blocks "最新の論点なしの確認が判断できないの PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 判断できない)"
+
+  # 書きかけや関係ない確認が残っていても、成立する形がある
+  allow_passes "issue で承認済みが書きかけで、主から直接の許容がある PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH" "$ALLOW" "$AUTH")"
+  allow_passes "論点なしの確認が論点ありで、主から直接の許容がある PR" "$(risk "$NEED" "$NOPOINT" "$ALLOW" "$AUTH"),$(no_point 論点あり)"
+  allow_passes "論点なしの確認の通すのあとに、別の宣言への論点ありがある PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり 9)"
+  allow_passes "論点なしの確認の通すのあとに、古い HEAD の論点ありがある PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり 1 "$OLD")"
+  allow_passes "論点なしの確認の通すのあとに、関係者でない投稿者の論点ありがある PR" "$(risk "$NEED" "$NOPOINT"),$(no_point 通す),$(no_point 論点あり 1 "" NONE)"
+
+  # 不許容
+  refused_blocks "許容のあとに不許容が続く PR" "$(risk "$NEED" "$ALLOW" "$AUTH" "$REFUSE")"
+  refused_blocks "不許容のあとに真正性確認だけがある PR" "$(risk "$NEED" "$REFUSE" "$AUTH")"
+  refused_blocks "最後の回答に中身が無い PR" "$(risk "$NEED" "主の回答: 許容 — " "$AUTH")"
+  refused_blocks "issue で承認済みの 4 行があっても最後の回答が不許容の PR" "$(risk "$NEED" "$ISSUE_OK" "$ISSUE_PROOF" "$AUTH" "$ISSUE_AGAIN" "$REFUSE")"
+  refused_blocks "論点なしの確認が通すでも最後の回答が不許容の PR" "$(risk "$NEED" "$NOPOINT" "$REFUSE"),$(no_point 通す)"
+  allow_blocks "不許容のあとの許容に新しい真正性確認が無い PR" "$(risk "$NEED" "$ALLOW" "$AUTH" "$REFUSE" "$ALLOW")"
+  allow_passes "不許容のあとの許容に新しい真正性確認がある PR" "$(risk "$NEED" "$ALLOW" "$AUTH" "$REFUSE" "$ALLOW" "$AUTH")"
+
+  # 宣言が 2 つ以上
+  allow_blocks "許容の無い宣言のあとに「リスクなし」を投稿した PR" "$(risk "$NEED"),$D7"
+  allow_blocks "句点の無い「許容が必要」のあとに「リスクなし」を投稿した PR" "$(risk "${NEED%。}"),$D7"
+  allow_passes "許容が要る宣言が 2 つあり、最後の 1 つに許容がある PR" "$(risk "$NEED"),$(risk "$NEED" "$ALLOW" "$AUTH")"
+  allow_blocks "許容が要る宣言が 2 つあり、前の 1 つにだけ許容がある PR" "$(risk "$NEED" "$ALLOW" "$AUTH"),$(risk "$NEED")" 2
+  allow_passes "関係者でない投稿者が「許容が必要」の宣言を足した PR" "$D7,$(RISK_ASSOC=NONE; risk "$NEED")"
 
   sc "照合: A で合格したあと B を push したらマージしない" && {
     sc_pr 7
     sed "s/$H7/$H8/" "$SC/pr-7.json" > "$SC/pr-7.new" && mv "$SC/pr-7.new" "$SC/pr-7.json"
     for k in runs suites compare; do cp "$SC/$k-$H7.json" "$SC/$k-$H8.json"; done
     sc_go; want_unmerged 7; want_out "対象 HEAD"; want_rc0
-    # 対照: B に宣言と証拠を出し直せばマージする
-    sc_comments comments-7 "$(sc_declared "$H8"),$(sc_evidence "$H8")"
+    # 対照: B に記録を出し直せばマージする
+    sc_comments comments-7 "$(sc_passed "$H8")"
     sc_go; want_merged 7; sc_end; }
 
   sc "照合: コメントの取得に失敗したらマージしない" && {
@@ -764,7 +886,7 @@ else
   sc "照合: 一致するコメントのうしろに 64KB を超えるコメントが続いてもマージする" && {
     sc_pr 7
     big=$(awk 'BEGIN { for (i = 0; i < 1500; i++) printf "%s", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n" }')
-    sc_comments comments-7 "$(sc_declared "$H7"),$(sc_evidence "$H7"),$(sc_comment owner "$T2" "$big"),$(sc_comment owner "$T2" "$big")"
+    sc_comments comments-7 "$(sc_passed "$H7"),$(sc_comment owner "$T2" "$big"),$(sc_comment owner "$T2" "$big")"
     [ "$(wc -c < "$SC/comments-7.json")" -gt 131072 ] || SC_MISS=" 例が 64KB を超えていない;"
     sc_go; want_merged 7; want_rc0; sc_end; }
 
@@ -836,7 +958,7 @@ else
   robot_hold() { # 実差分を取れずにロボットが付けた human-merge が残っている PR 7
     sc_labels labels-7 "agent-review:passed human-merge"; sc_labels labels-7.v2 "agent-review:passed"
     printf '[%s]' "$(hm_event 'github-actions[bot]' "$T2")" > "$SC/events-7.json"
-    sc_comments comments-7 "$(sc_declared "$H7"),$(sc_evidence "$H7"),$(sc_comment 'github-actions[bot]' "$T2" "$UNKNOWN_DIFF")"
+    sc_comments comments-7 "$(sc_passed "$H7"),$(sc_comment 'github-actions[bot]' "$T2" "$UNKNOWN_DIFF")"
   }
   hm_event() { printf '{"event":"labeled","label":{"name":"human-merge"},"actor":{"login":"%s"},"created_at":"%s"}' "$1" "$2"; }
   UNKNOWN_LINE='🔒 **auto-merge 対象外（差分を確かめられない）**'
@@ -873,7 +995,7 @@ else
   held_later() { sc_labels labels-7.v2 "agent-review:passed needs-approval"; }
   marked() { # $1=足すラベル $2=変更ファイル
     sc_labels labels-7 "agent-review:passed human-merge parent-merge-approved $1"; sc_files "compare-$H7" "$2"
-    sc_comments comments-7 "$(sc_declared "$H7"),$(sc_evidence "$H7"),$(sc_mark "$H7")"
+    sc_comments comments-7 "$(sc_passed "$H7"),$(sc_mark "$H7")"
   }
   marked_held() { marked needs-approval ".claude/settings.json"; }
   marked_condition() { marked "" ".claude/settings.json .github/workflows/ci.yml"; }
@@ -909,7 +1031,7 @@ else
     sc_go; want_unmerged 7; want_write "label 7  labels[]=human-merge"; sc_end; }
 
   PARENT_LABELS="agent-review:passed human-merge parent-merge-approved"
-  with_mark() { sc_comments comments-7 "$(sc_declared "$H7"),$(sc_evidence "$H7"),$(sc_mark "$H7")"; }
+  with_mark() { sc_comments comments-7 "$(sc_passed "$H7"),$(sc_mark "$H7")"; }
   sc "実差分: 通常の聖域だけなら、有効な親の印でマージする" && {
     sc_pr 7 "$PARENT_LABELS"; with_mark; touch_sacred; sc_go; want_merged 7; want_rc0; sc_end; }
 
@@ -966,7 +1088,7 @@ else
   hold_stays() {
     sc "取り外し: ${1}は外さず見送る" && {
       sc_pr 7; robot_hold; printf '[%s]' "$2" > "$SC/events-7.json"
-      sc_comments comments-7 "$(sc_declared "$H7"),$(sc_evidence "$H7")${3:+,$3}"
+      sc_comments comments-7 "$(sc_passed "$H7")${3:+,$3}"
       sc_go; want_no_write "unlabel"; want_unmerged 7; want_out "human-merge"; want_rc0; sc_end; }
   }
   BOT='github-actions[bot]'

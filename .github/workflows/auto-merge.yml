@@ -7,8 +7,9 @@
 # **決定論的に判定できる条件だけ**をこのロボットが機械判定してマージする:
 #
 #   1. PR に `agent-review:passed` ラベル（レビューループ通過）
-#   2. その合格が現在の HEAD に束縛されている（リスク宣言と動作確認の証拠の両方のコメントが
-#      `対象 HEAD: <HEAD SHA>` 付きで実在し、投稿者が OWNER・MEMBER・COLLABORATOR である）
+#   2. その合格が現在の HEAD に束縛されている（リスク宣言・仕様宣言・動作確認・文書の整合の 4 つの
+#      コメントが `対象 HEAD: <HEAD SHA>` 付きで実在し、投稿者が OWNER・MEMBER・COLLABORATOR である）。
+#      リスク宣言が「主のリスク許容が必要」なら、その宣言に許容の記録がある
 #   3. HEAD の check-run に未完了が無く（自分のジョブを除く）、ci.yml の必須チェックが green
 #      （下の REQUIRED_CHECKS で名前指定）
 #   4. マージ先の先端との実差分が、聖域パスに一切触れていない（パスベース判定。意味判定に委ねない）
@@ -60,9 +61,11 @@
 # - **合格ラベルは HEAD に束縛して判定する**。`agent-review:passed` は PR 番号にしか
 #   紐づかないため、SHA ピンだけでは「ラベル付与から次の run が始まるまでの間」に push
 #   された未レビューコミットが合格扱いのまま残る（stale passed）。pr-review-gate スキル
-#   （dev-workflow プラグイン）が定める 2 種類のコメント（1 行目が `## リスク宣言` のものと
-#   `## 動作確認` のもの。どちらも 2 行目が「対象 HEAD: <40桁フル SHA>」）を判定時の HEAD SHA と
-#   突き合わせ、両方が実在しない限りマージしない（fail-closed。取得の失敗も同じ側に倒れる）。
+#   （dev-workflow プラグイン）が定める 4 種類のコメント（1 行目が `## リスク宣言`・`## 仕様宣言`・
+#   `## 動作確認`・`## ドキュメント文字列の整合確認`。どれも 2 行目が「対象 HEAD: <40桁フル SHA>」）を
+#   判定時の HEAD SHA と突き合わせ、全部が実在しない限りマージしない（fail-closed。取得の失敗も同じ側に
+#   倒れる）。リスク宣言が「主のリスク許容が必要」なら、許容の記録の行と順番も見る（許容の文意が
+#   正しいか、本当に主の返事かは機械では見ない）。
 #   この照合は `対象 HEAD:` という文言規約に依存する — スキル側の規約を変えると機械
 #   マージが全停止するため、変更は必ずスキルとこのファイルを同時に直す。数えるのは
 #   投稿者が OWNER・MEMBER・COLLABORATOR のコメントだけで、第三者が同じ書式で書いても合格の
@@ -464,22 +467,85 @@ jobs:
 
             # ── 合格ラベルの HEAD 束縛（stale passed の機械的な無効化）──
             # ラベルは PR 番号にしか紐づかない。合格後に push された未レビューコミットを
-            # マージしないよう、pr-review-gate 規約の宣言コメントと証拠コメント（1 行目が見出し、2 行目が
-            # 「対象 HEAD: <40桁フル SHA>」）の**両方**が、判定時の HEAD_SHA と一致して実在することを
-            # 合格条件に加える。1 件のコメントに両方を書いたものと、投稿者が関係者（OWNER・MEMBER・
-            # COLLABORATOR。親の判断の印と同じ）でないものは数えない。取得の失敗は打ち切り。
+            # マージしないよう、pr-review-gate 規約の 4 つの記録（1 行目が見出し、2 行目が
+            # 「対象 HEAD: <40桁フル SHA>」の別々のコメント）が、判定時の HEAD_SHA と一致して実在することを
+            # 合格条件に加える。投稿者が関係者（OWNER・MEMBER・COLLABORATOR。親の判断の印と同じ）で
+            # ないものは数えない。取得の失敗は打ち切り。
+            # 今の HEAD に「主のリスク許容が必要」の宣言があれば、その最新のもの（$need）に許容の記録が
+            # あるときだけ通す。あとから「リスクなし」を足しても外れない。許容の形は 5 つで、書式の正本は
+            # pr-review-gate の stages/（pass.md・carryover.md・issue-approved.md・no-point-check.md）。
+            # 最後の「主の回答:」が許容でなければ、ほかの形があっても止める。回答の真正性確認は、
+            # その回答より後ろの行だけを数える。
+            # コメントの本文は外部からの入力なので、jq の入力としてだけ扱い、ログにも出さない。
             # マージは同じ HEAD_SHA にピンされるため、照合対象とマージ対象の一致は
             # 変数の同一性で保証される（追加のロック不要）。
             # jq が入力を最後まで読むので、コメントが多くても SIGPIPE で照合が失敗しない。
             # >>> passed-head-binding
             COMMENTS_JSON=$(gh api "repos/$REPO/issues/$N/comments?per_page=100" --paginate --slurp)
             BOUND=$(jq -r --arg head "$HEAD_SHA" '
+              def needs_ok: (.l[2] // "") | startswith("主のリスク許容が必要");
+              def no_risk: (.l[2] // "") | startswith("リスクなし — ");
+              def has($re): any(.[]; test($re));
               [add[]?
                | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
-               | (.body // "") | gsub("\r"; "") | split("\n") | select(.[1] == "対象 HEAD: " + $head) | .[0]]
-              | (index("## リスク宣言") != null) and (index("## 動作確認") != null)' <<<"$COMMENTS_JSON")
-            if [ "$BOUND" != "true" ]; then
-              echo "agent-review:passed はあるが、リポジトリの関係者が投稿した「対象 HEAD: ${HEAD_SHA}」を持つ「## リスク宣言」と「## 動作確認」のコメントがそろっていない（合格後の push で stale の疑い。pr-review-gate をやり直すこと）: スキップ"
+               | {url: .html_url, l: ((.body // "") | gsub("\r"; "") | split("\n"))}
+               | select(.l[1] == "対象 HEAD: " + $head)] as $bound
+              | ([
+                  "## リスク宣言",
+                  "## 仕様宣言",
+                  "## 動作確認",
+                  "## ドキュメント文字列の整合確認"
+                 ] - [$bound[].l[0]]) as $missing
+              | [$bound[] | select(.l[0] == "## リスク宣言")] as $decls
+              | ($decls | last) as $latest
+              | ($latest != null and ($latest | (needs_ok or no_risk) | not)) as $unreadable
+              | ([$decls[] | select(needs_ok)] | last) as $need
+              | [($need.l // [])[] | ltrimstr("- ")] as $lines
+              | ([$lines | to_entries[] | select(.value | startswith("主の回答:")) | .key] | last) as $at
+              | (if $at == null then "" else $lines[$at] end) as $answer
+              | (if $at == null then [] else $lines[$at + 1:] end) as $after
+              | ($at != null and ($answer | test("^主の回答: 許容(（引き継ぎ）)? — \\s*\\S") | not)) as $refused
+              | ($after | has("^真正性確認: 済")) as $verified
+              | (($answer | test("^主の回答: 許容 — (?!\\s*禁止の一覧（)\\s*\\S"))
+                 and $verified) as $direct
+              | (($answer | startswith("主の回答: 許容（引き継ぎ） — "))
+                 and ($after | has("^引き継ぎ元: \\s*\\S"))
+                 and ($after | has("^引き継ぎの根拠: \\s*\\S"))
+                 and $verified) as $carried
+              | ($answer | test("^主の回答: 許容 — 禁止の一覧（pr-risk が子 #[0-9]+ の一覧に無い。.*https://[^\\s）]+#issuecomment-[0-9]+）")) as $listed
+              | (($lines | has("^issue で承認済み — \\s*\\S"))
+                 and ($lines | has("^承認の証拠: \\s*\\S"))
+                 and ($lines | has("^真正性確認: 済"))
+                 and ($lines | has("^確かめ直し: 済"))
+                ) as $approved
+              | ([$bound[]
+                  | select(.l[0] | startswith("論点なしの確認:"))
+                  | select(.l[2] == "宣言: " + $need.url)
+                 ] | last | .l[0]) as $check
+              | (($lines | has("^論点なし — "))
+                 and $check == "論点なしの確認: 通す"
+                ) as $no_point
+              | [
+                  (if ($missing | length) > 0 then
+                     "足りない記録: 「\($missing | join("」「"))」。1 行目が見出し、2 行目が「対象 HEAD: \($head)」のコメントを、リポジトリの関係者のアカウントで投稿し直してから判定をやり直すこと（合格後の push で中身を変えたなら pr-review-gate をやり直す）"
+                   else empty end),
+                  (if $unreadable then
+                     "リスク宣言の種類を読めない: \($latest.url) 。3 行目を「リスクなし — …」か「主のリスク許容が必要。」で始めて投稿し直すこと"
+                   else empty end),
+                  (if $need == null then empty
+                   elif $refused then
+                     "主の最後の回答が許容でない: \($need.url) 。主の許容を得て宣言に記録すること。得るまでは agent-review:passed を外して保留にする"
+                   elif $direct or $carried or $listed or $approved or $no_point then empty
+                   else
+                     "主のリスク許容が要る宣言に、成立する許容の記録が無い: \($need.url) 。主の許容を得て宣言に記録すること。得るまでは agent-review:passed を外して保留にする"
+                   end)
+                ]
+              | if length == 0 then "ok" else .[] end' <<<"$COMMENTS_JSON")
+            if [ "$BOUND" != "ok" ]; then
+              while IFS= read -r REASON; do
+                echo "合格の記録が通らない: $REASON"
+              done <<<"$BOUND"
+              echo "agent-review:passed はあるが、今の HEAD の合格の記録がそろっていない: スキップ"
               return 0
             fi
             # <<< passed-head-binding
