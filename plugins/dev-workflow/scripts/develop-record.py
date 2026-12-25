@@ -340,7 +340,7 @@ def measure(repo, record):
         return v if isinstance(v, int) and not isinstance(v, bool) else MISSING
     sub = num(d.get("claude_tokens"))
     codex = num(d.get("codex_tokens"))
-    if not (isinstance(d.get("unresolved"), int) and d["unresolved"] == 0):
+    if not (isinstance(d.get("unresolved"), int) and d["unresolved"] == 0) or d.get("unattributed", 0) != 0:
         sub = MISSING
     if not (isinstance(d.get("codex_unresolved"), int) and d["codex_unresolved"] == 0):
         codex = MISSING

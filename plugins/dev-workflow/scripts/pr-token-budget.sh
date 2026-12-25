@@ -26,7 +26,7 @@
 #     1. description が番号のリポジトリを名指ししている → R なら数え、R でなければ数えない
 #        （名指しのリポジトリが 1 つなら、同じ description の番号だけの `#N` もそのリポジトリのもの）
 #     2. 起動の指示（トランスクリプトの最初の利用者の発言）が R の同じ番号を名指ししている → 数える
-#     3. 作業ディレクトリの識別子が求まらない → unresolved
+#     3. 作業ディレクトリが消えている → unresolved（残っているが git の外なら 5 へ）
 #     4. 作業ディレクトリの GitHub の remote が R → 数える。remote が無ければ git common dir が同じなら数える
 #     5. 起動の指示に R の名前が出てくる → 決められないので unattributed / 出てこない → 別のリポジトリの同じ番号
 #   1 リクエスト = input + cache_creation + cache_read + output。requestId → message.id → uuid で重複排除。
@@ -116,8 +116,11 @@ def repo_of(path):
         repo_cache[path] = rid
     return repo_cache[path]
 
-# リポジトリ（git common dir）→ GitHub の remote の owner/name（小文字）。ローカルパスなどの remote は入れない
-REMOTE = re.compile(r"(?:[a-z+]+://)?(?:[^@/]+@)?[^/:]*github[^/:]*(?::\d+)?[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII | re.I)
+# リポジトリ（git common dir）→ GitHub の remote の owner/name（小文字）。別のホストやローカルパスの remote は入れない。
+# ssh は github.com のほか、~/.ssh/config の別名（`github.com-<名前>`、または github を含みドットの無い名前）も GitHub とみなす
+SSH_HOST = r"(?:(?:ssh\.)?github\.com|github\.com-[\w.-]+|[\w-]*github[\w-]*)"
+REMOTE = re.compile(rf"(?:(?:https?|git)://(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+)?/|ssh://(?:[^@/]+@)?{SSH_HOST}(?::\d+)?/"
+                    rf"|(?:[^@/:]+@)?{SSH_HOST}:/?)([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII | re.I)
 slug_cache = {}
 def slugs_of(rid):
     if rid not in slug_cache:
@@ -139,18 +142,21 @@ def named_refs(text):
     return {((m.group(1) or m.group(3)).lower(), int(m.group(2) or m.group(4))) for m in NAMED.finditer(text)}
 
 def first_prompt(path):
-    # 起動の指示。トランスクリプトの最初の利用者の発言の本文（読めなければ ""）
+    # 起動の指示。トランスクリプトの最初の利用者の発言の本文（壊れた行は飛ばす。読めなければ ""）
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
-                d = json.loads(line)
-                if d.get("type") != "user":
+                try:
+                    d = json.loads(line)
+                except Exception:
                     continue
-                content = d["message"]["content"]
+                msg = d.get("message") if isinstance(d, dict) and d.get("type") == "user" else None
+                content = msg.get("content") if isinstance(msg, dict) else None
                 if isinstance(content, str):
                     return content
-                return "\n".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str))
-    except Exception:
+                if isinstance(content, list):
+                    return "\n".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str))
+    except OSError:
         pass
     return ""
 
@@ -162,7 +168,7 @@ def attribute(desc, transcript, workdir):
         named = named_refs(desc)
         if any((repo_slug, x) in named for x in wanted):
             return "count"
-        bare = wanted.intersection(int(m) for m in num_re.findall(NAMED.sub(" ", desc)))
+        bare = wanted.intersection(int(m) for m in num_re.findall(NAMED.sub(" ", desc))) - {x for _, x in named}
         repos = {r for r, _ in named}
         if len(repos) == 1:
             return "count" if bare and repos == {repo_slug} else "other"
@@ -175,11 +181,13 @@ def attribute(desc, transcript, workdir):
             return "count"
     workdir = workdir or first_cwd(transcript)
     rid = repo_of(workdir) if isinstance(workdir, str) else None
-    if rid is None:
+    if rid is None and not (repo_slug and isinstance(workdir, str) and os.path.isdir(workdir)):
         return "unresolved"
-    if is_target(rid):
+    if rid is not None and is_target(rid):
         return "count"
-    if repo_slug and re.search(rf"(?<![\w.-]){re.escape(repo_slug)}(?![\w-])", prompt, re.ASCII | re.I):
+    # リポジトリ名の途中（`<repo>-2`・`<repo>.extra`）には一致させない。clone の URL の `.git` は名前の外とみなす
+    tail = r"(?![\w-]|\.(?!git(?![\w-]))[\w-])"
+    if repo_slug and re.search(rf"(?<![\w.-]){re.escape(repo_slug)}{tail}", prompt, re.ASCII | re.I):
         return "unattributed"
     return "other"
 

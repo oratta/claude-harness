@@ -145,7 +145,7 @@ def usable(cand):
 
 inputs = None
 d = os.path.join(common, "dev-workflow", "pr-token-inputs") if common else ""
-for n in nums:
+for n in nums if d else []:
     # description の番号の名前のファイルだけを読み、中の record がその番号と一致するものだけを使う
     try:
         with open(os.path.join(d, f"{n}.json"), encoding="utf-8") as f:
@@ -164,7 +164,7 @@ if inputs is None:
     # 2 段目: ファイル名と record が一致し、numbers に description の番号がある入力ファイルを探す（PR 番号から記録先を引く）
     found = {}
     try:
-        names = os.listdir(d)
+        names = os.listdir(d) if d else []
     except Exception:
         names = []
     for name in sorted(names):

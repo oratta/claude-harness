@@ -488,3 +488,10 @@ PY
   [ "$(val owner_messages)" = 1 ]
   [ "$(val tokens_main)" = 10 ]
 }
+
+@test "write: an over-cap measurement with unattributed agents makes tokens_sub missing" {
+  MEASURE_EXIT=2 MEASURE_OUT='{"claude_tokens":150,"codex_tokens":700,"unresolved":0,"unattributed":1,"codex_unresolved":0}' \
+    run python3 "$SCRIPT" write --repo o/r --record 7 --pr https://github.com/o/r/pull/201
+  [ "$(val tokens_sub)" = '"欠測"' ]
+  [ "$(val tokens_codex)" = 700 ]
+}
