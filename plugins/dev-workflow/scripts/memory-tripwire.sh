@@ -184,7 +184,7 @@ if [ -n "$patch_pairs" ]; then
     # 目印が取れたときだけ裏の確認を起こす（同時に 2 つ走らせない）。打ち切りより 60 秒以上古い目印は、
     # 途中で止まった確認の残りとみなして取り直す。控えの置き場所が無ければ目印も取れず、確かめない
     # パスをそのまま名前にすると長さの上限に当たるので SHA-1 にする。取れない回は確かめない
-    key="$(printf '%s' "$dir" | shasum 2>/dev/null | cut -d' ' -f1)"
+    key="$(printf '%s' "$dir" | { shasum 2>/dev/null || sha1sum 2>/dev/null; } | cut -d' ' -f1)"
     lock="${key:+${PATCHES_CACHE}.${key}.lock}"
     if [ -n "$lock" ] && ! mkdir "$lock" 2>/dev/null; then
       # 取り直しは <目印>.takeover を取った 1 つだけが、取ったあとで古さを読み直してから行う。

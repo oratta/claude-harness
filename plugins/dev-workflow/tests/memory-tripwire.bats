@@ -556,6 +556,23 @@ PY
   rmdir "$(lock_of)"
 }
 
+@test "patches: without shasum the lock is keyed with sha1sum and the lookup still runs (#1662)" {
+  add_mem a.md "name: a\nmetadata:\n  patches: ${I1}"
+  respond "$I1" "OPEN"
+  mkdir -p "${WORK}/nosha"
+  for c in bash env awk sed cut sort cat date mktemp wc stat grep paste rm rmdir mkdir mv sleep dirname; do
+    ln -s "$(command -v "$c")" "${WORK}/nosha/$c"
+  done
+  cp "${WORK}/bin/gh" "${WORK}/nosha/gh"
+  printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v shasum)" > "${WORK}/nosha/sha1sum"
+  chmod +x "${WORK}/nosha/sha1sum"
+  run env PATH="${WORK}/nosha" DEV_WORKFLOW_MEMORY_PATCHES_CACHE="$CACHE" DEV_WORKFLOW_MEMORY_DIR="$MEM" "$SCRIPT"
+  [ "$status" -eq 0 ]
+  wait_bg
+  [ "$(gh_calls)" -eq 1 ]
+  [ -s "$CACHE" ]
+}
+
 @test "patches: a failed lookup does not hide the threshold or another closed issue" {
   for i in $(seq 1 25); do printf -- '- [m%s](m%s.md) — x\n' "$i" "$i"; done >> "${MEM}/MEMORY.md"
   add_mem bad.md "name: b\nmetadata:\n  patches: ${I1}"
