@@ -22,7 +22,7 @@ import types
 
 TERMINAL = {'completed', 'failed', 'interrupted'}
 # Verify the cached runtime before it checks the rest of the installed plugin.
-HOOK_RUNTIME_SHA256 = '2982cfd5a0db8fd3a665a4e60b3a5cfb6601e348a85bbad646252254eef50d2a'
+HOOK_RUNTIME_SHA256 = '8ad1de36dd1406051b33bf233c5e35bf1d74f08da4ce75aaca3b35442b407042'
 # How long a running turn tolerates an unreadable auth.json: a token refresh may be caught
 # mid-write, while a file that stays unreadable is treated like a switched account.
 AUTH_UNREADABLE_GRACE = 5.0
