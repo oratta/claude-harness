@@ -13,7 +13,7 @@ gh api repos/$R/issues/comments/<comment_id> --jq '.user.login'   # 主のアカ
 
 これだけでは①を満たさない。`plugins/dev-workflow/references/approval-provenance.md` の「GitHub コメントの確かめ方」も通す。
 
-Discord 等の外部サービスのリンクは目視確認でよい（確認記録は同じ形式で残す）。
+Discord 等の外部サービスのリンクは目視確認でよい。
 主本人の発言と確認できない場合は合格処理をしない（手順6に戻して主に再確認する）。
 
 
