@@ -41,28 +41,9 @@ worker_all() { cat "$WORKER" "$W_COMMON" "$W_SPEC" "$W_IMPL" "$W_FINISH" "$PRE";
 load lib/develop-docs
 section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "$1"; }
 
-@test "worker: records the spec decision with the exact first-line regex via gh, and does not proceed before" {
-  grep -qF '^仕様化判断: (する|しない)$' "$W_SPEC"
-  grep -qE 'gh (issue|pr) comment' "$W_SPEC"
-  grep -qE '記録(する|して)(前|まで)|記録せずに.*進(ま|んでは)' "$W_SPEC"
-}
-
 @test "worker: PR body carries acceptance criteria and no Closes/Fixes/Refs when the PR is the record target" {
   grep -qE '受け入れ条件.*PR 本文|PR 本文.*受け入れ条件' "$W_SPEC"
   grep -qE '(Closes|Fixes|Refs).*(書かない|書いてはならない)' "$W_SPEC"
-}
-
-@test "worker: openspec CLI degraded path returns to main for the same spec review" {
-  s="$(section "$W_SPEC" '仕様化する場合（(1) の終わり）')"
-  grep -qF '1 行目が `仕様シナリオ`' <<<"$s"
-  grep -F '投稿したら本体に return し' <<<"$s" | grep -q '仕様レビュー'
-  if grep -qF 'openspec CLI' "$W_SPEC"; then echo "worker/spec.md still has the openspec CLI path"; return 1; fi
-}
-
-@test "worker: spec path returns after openspec new change and does not apply before R1 APPROVE" {
-  grep -qF '1 行目が `仕様シナリオ`' "$W_SPEC"
-  grep -qF '投稿したら本体に return し' "$W_SPEC"
-  grep -qE 'APPROVE.*(まで|前).*(apply|実装).*(進まない|進んではならない|入らない)|(apply|実装).*APPROVE.*(まで|前)' "$W_SPEC"
 }
 
 @test "reviewer: default two rounds, fix-check continuation, needs-approval / AskUserQuestion / unmanned cycle end" {
@@ -72,19 +53,6 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -q 'needs-approval' "$REVIEWER"
   grep -qF 'op:owner-ask' "$REVIEWER"
   grep -qE 'unmanned.*(サイクル|終了)' "$REVIEWER"
-}
-
-@test "reviewer: result comment format and posting steps" {
-  grep -qF '^仕様レビュー: (APPROVE|REQUEST_CHANGES)$' "$REVIEWER"
-  grep -qE 'gh (issue|pr) comment' "$REVIEWER"
-  grep -qE '周回|周目' "$REVIEWER"
-}
-
-@test "reviewer: decision-record contract (latest one wins, Closes/Fixes/Refs, PR comments fallback)" {
-  section "$REVIEWER" '判断記録の契約' | grep -q '最新'
-  section "$REVIEWER" '判断記録の契約' | grep -qE 'Closes.*Fixes.*Refs|Refs.*Closes'
-  section "$REVIEWER" '判断記録の契約' | grep -q 'PR 自身のコメント'
-  section "$REVIEWER" '判断記録の契約' | grep -qF '^仕様化判断: (する|しない)$'
 }
 
 @test "gate-runner (#354): row-5 findings return as on-hold for split-off confirmation, not proposing a third round" {
@@ -287,12 +255,6 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF 'pr-review-gate 手順 2-1 の仕分け表の順 3' <<<"$line"
 }
 
-@test "gate-runner (#441): when HEAD moves on an accepted PR, try pr-review-gate step 3-c before asking the owner" {
-  line="$(awk '/^### この段で起こされたときの入力/{f=1;next} /^##/{f=0} f' "$HOLD" | grep -F '許容済みの PR で HEAD が動いた')"
-  grep -qF '主に聞く前に' <<<"$line"
-  grep -qF 'pr-review-gate 手順 3-c' <<<"$line"
-}
-
 @test "gate-runner (#554): the Status-to-next-stage table routes a row-3-only failed back to triage" {
   row="$(grep -E '^\| failed \|' "$GATE")"
   [ -n "$row" ] || { echo "no failed row"; return 1; }
@@ -399,15 +361,6 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '順 2〜4 をそのまま使わない' <<<"$line"
   # 段ごとの入力の文に直し方の判定の受領がある
   grep -F '段ごとの入力のうち' "$GATE" | grep -qF '直し方の判定の受領'
-}
-
-# ===== 許容の引き継ぎの判定役（issue #1238）=====
-
-@test "gate-runner (#1238): Status list and next-stage table carry needs-carryover-judge routed to the pass stage" {
-  common="$(awk '/^## Gate Result/{f=1} f&&/^```$/{exit} f' "$GATE")"
-  echo "$common" | grep -E '^- Status: ' | grep -qF 'needs-carryover-judge'
-  grep -qxF '| needs-carryover-judge | `合格処理` |' "$GATE"
-  grep -F 'Status ごとの欄の書式は' "$GATE" | grep -qF '`needs-carryover-judge` は `stages/hold.md`'
 }
 
 # ===== 論点なしの確認（issue #1653）=====

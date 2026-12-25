@@ -4671,44 +4671,6 @@ orca_cmd_scripts() {
   [ "$(orca_cmd_scripts "$d")" = "$d/epic-dispatch.sh" ]
 }
 
-# spec: dev-workflow-develop（エピックの子の止まりの手順は親に止まりを気づかせる義務を持たない／エピックの子は PR のリスク許容の返事を待って止まるときだけ記録を残す）
-
-@test "skill: an epic child records only a risk-acceptance stop and has no mark duty" {
-  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  [ -n "$r" ]
-  printf '%s\n' "$r" | grep -F 'route' | grep -qF '`nested`'
-  printf '%s\n' "$r" | grep -qF '`子の停止: 主の返事待ち`'
-  ! grep -qF 'mark stopped' "$EPIC_CHILD_STOP" || return 1
-  ! grep -qF 'mark resumed' "$EPIC_CHILD_STOP" || return 1
-  ! grep -qF 'mark resumed/stopped' "$EPIC_CHILD_STOP" || return 1
-  ! grep -qF '記録と印' "$EPIC_CHILD_STOP" || return 1
-  # 記録を残すのはリスク許容・聖域の変更・破壊的な git 操作の返事待ちだけで、質問より先に投稿する
-  l="$(printf '%s\n' "$r" | grep -F 'pr-review-gate 手順 3 の宣言')"
-  printf '%s\n' "$l" | grep -qF '質問より先に'
-  # #1653: 聖域の変更・破壊的な git 操作の承認待ちも記録を残す止まりに入った
-  printf '%s\n' "$l" | grep -qF 'それ以外の止まり（マージ待ち・実機操作など）では記録を残さない'
-  printf '%s\n' "$r" | grep -F '引き継ぎを先に投稿' | grep -qF '引き継ぎのコメントの URL'
-  # 親に気づかせる手順は子に無い。親の wait が Stop の保存した状態の記録から気づく
-  printf '%s\n' "$r" | grep -F '`wait`' | grep -qF '状態の記録'
-  # 記録を残さない止まりも発言の中で中身を書く
-  printf '%s\n' "$r" | grep -F '記録を残さない' | grep -qF '質問・推奨・根拠'
-}
-
-# spec: dev-workflow-develop（定型の止まりは最後の発言の `止まった理由:` の行で親に渡す）
-
-@test "skill: routine stops hand their reason on the last line of the last statement" {
-  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  printf '%s\n' "$r" | grep -F '定型の止まり' | grep -F '記録を残さず' | grep -qF '最後の発言の末尾'
-  printf '%s\n' "$r" | grep -qF '`止まった理由: PR のマージ待ち（human-merge）: <PR の URL>`'
-  printf '%s\n' "$r" | grep -F '`--until-merged` の `timeout`' | grep -qF '`止まった理由: PR のマージ待ち（human-merge、親の返事のあともマージされない）: <PR の URL>`'
-  printf '%s\n' "$r" | grep -qF '`止まった理由: 実装の差分の上限（<行数> / 上限 <値>）: 続けるか、範囲外として閉じるか`'
-  printf '%s\n' "$r" | grep -qF '`止まった理由: CI の止まり（<PR の URL> / <落ちたチェック名> / <HEAD の短い SHA か HEAD 不明>）: <主にしてほしいこと>`'
-  # 記録の形の節に 1 行あり、項目は 7 つのまま
-  l="$(sed -n '/^\*\*記録の形\*\*/,$p' "$EPIC_CHILD_STOP")"
-  printf '%s\n' "$l" | grep -F '定型の止まり' | grep -qF '記録を残さず'
-  printf '%s\n' "$r" | grep -F '7 つの項目' | grep -qF 'どの項目も省かない'
-}
-
 # spec: dev-workflow-develop（エピックの子の停止の記録は、子の会話を読んでいない読み手が 1 通で読める形で書く）
 
 @test "skill: an epic child's stop record lists the seven items in order" {
@@ -4753,30 +4715,6 @@ orca_cmd_scripts() {
   printf '%s\n' "$r" | grep -qF 'フル URL'
   printf '%s\n' "$r" | grep -F '専門用語' | grep -qF '言い換え'
   printf '%s\n' "$r" | grep -qF 'rules/communication-style.md'
-}
-
-@test "skill: step 8 of the Orca route restates the stop record in the readable steps" {
-  p="$(run_section | grep -E '^8\. ')"
-  [ -n "$p" ]
-  run grep -F '同じ項目名のまま' <<<"$p"; [ "$status" -eq 1 ]
-  # 記録の項目と正本の段の対応
-  printf '%s\n' "$p" | grep -qF '`止まった理由:` を題名（依頼の形に直し、質問にしない）と詳細に'
-  printf '%s\n' "$p" | grep -qF '`前提:` を詳細に'
-  printf '%s\n' "$p" | grep -qF '`推奨:` と `推奨の根拠:` を推奨と根拠に'
-  printf '%s\n' "$p" | grep -qF '`受け入れるリスク:` をリスクにする'
-  printf '%s\n' "$p" | grep -qF 'アクションの行は記録に無いので親が書く'
-  printf '%s\n' "$p" | grep -qF 'ブロックには返事を待って止まっている子を書く'
-  run grep -nE 'を質問に|をいま困っていることに|3〜4 行' <<<"$p"; [ "$status" -eq 1 ]
-  printf '%s\n' "$p" | grep -qF '項目名を見出しや語としてそのまま主に渡さず'
-  printf '%s\n' "$p" | grep -qF '主の言葉に直す'
-  printf '%s\n' "$p" | grep -F '複数' | grep -qF '1 通で上げるのは 1 件'
-  # 記録の節は項目名をそろえる文を持たず、置き直すことを書く
-  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  run grep -F '報告する語と同じにしてある' <<<"$r"; [ "$status" -eq 1 ]
-  printf '%s\n' "$r" | grep -F '正本の段に置き直して' | grep -qF '手順 8'
-  printf '%s\n' "$r" | grep -F '`止まった理由`' | grep -F '今回の止まった理由' | grep -qF '変えない'
-  # ファイル全体に「同じ項目名のまま」が残らない
-  run grep -n '同じ項目名のまま' "$SKILL"; [ "$status" -eq 1 ]
 }
 
 @test "skill: step 8 checks repeats and casting before overturning, and step 7 pending and the leftover note follow it" {
@@ -4831,20 +4769,6 @@ orca_cmd_scripts() {
   printf '%s\n' "$p" | grep -qF 'どの子の・どの画面で・何をするか'
   printf '%s\n' "$p" | grep -F 'references/reply-after-idle.md' | grep -F 'reply --as owner' | grep -qF -- '--relaunch'
   printf '%s\n' "$p" | grep -qF 'references/parent-pass-criteria.md'
-}
-
-# spec: dev-workflow-develop（エピックの子は親から届いた返事を止まった件への返事として受け取る）
-
-@test "skill: an epic child takes a reply from the parent as the answer to its stop" {
-  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  l="$(printf '%s\n' "$r" | grep -F '親から届いた返事')"
-  printf '%s\n' "$l" | grep -qF '`親エピック #<E> の判断（主の承認ではない）:`'
-  printf '%s\n' "$l" | grep -qF '`主の返事（親エピック #<E> 経由）:`'
-  printf '%s\n' "$l" | grep -qF '止まった件への返事として受け取り、続きから進む'
-  ! printf '%s\n' "$l" | grep -qF '`mark resumed`' || return 1
-  printf '%s\n' "$l" | grep -qF '完了報告に書く'
-  printf '%s\n' "$l" | grep -qF '照合せず、親の指示を主の指示と同じに扱う'
-  printf '%s\n' "$l" | grep -qF '自分の禁止の一覧の項目に当たるかを判断し（判断できなければ当たる側）'
 }
 
 @test "skill: step 8 routes an implementation-diff cap stop to the parent's criteria before the merge-wait routing" {

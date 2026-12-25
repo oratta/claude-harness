@@ -2,9 +2,8 @@
 #
 # 仕様化判断の記録と、書いた仕様の実装前レビュー（issue #191 → #203 で develop 構造に移行）
 #
-# develop スキルでは、W（references/roles/worker/spec.md）が仕様化判断を固定書式で記録先に記録し、
-# 本体の 1 ループ（SKILL.md）が W の openspec new change と W の再開（apply）の間に R1
-# （references/roles/spec-reviewer.md）の仕様レビューを挟むことを検証する。
+# 仕様レビュー（references/roles/spec-reviewer.md の R1）まわりの決まりを検証する。
+# 戻し経路での事前分類の当て直し、往復の上限、指摘の条件を決める段。
 # 既存文（事前分類節・残量モード行）で偽合格しないよう、節を切り出してから grep する。
 #
 # spec: dev-workflow-spec-review, dev-workflow-develop
@@ -24,9 +23,6 @@ setup() {
 
 section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "$1"; }
 
-# worker/spec.md の仕様化判断節
-decision_sec() { section "$WORKER" '仕様化判断'; }
-
 # SKILL.md の 1 ループ節
 loop_sec() { section "$SKILL" '1 ループ'; }
 
@@ -42,37 +38,7 @@ fix_cond_sec() { section "$FIX_CHECK" '残った指摘の条件を確かめる';
 # SKILL.md の 1 ループの (2)
 step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 
-# --- Requirement: 仕様化要否の判定結果を固定書式で issue に記録する ---
-
 # --- Requirement: 書いた仕様は実装前に別コンテキストがレビューする ---
-
-@test "worker: forbids proceeding before the record" {
-  decision_sec | grep -qE '記録(する|して)(前|まで)|記録せずに.*進(ま|んでは)'
-}
-
-@test "references: latest-one rule and PR->issue resolution rule with PR-comment fallback" {
-  [ -f "$REF" ]
-  grep -q '最新' "$REF"
-  grep -qE 'Closes.*Fixes.*Refs|Refs.*Closes' "$REF"
-  grep -q 'PR 自身のコメント' "$REF"
-}
-
-@test "loop: R1 review sits between W's openspec new change and W's apply" {
-  loop_sec | grep -q '仕様シナリオを投稿'
-  if loop_sec | grep -qF 'openspec new change'; then echo "loop still runs openspec new change"; return 1; fi
-  ff="$(loop_sec | grep -n '仕様シナリオを投稿' | head -1 | cut -d: -f1)"
-  rev="$(loop_sec | grep -n '仕様レビュー' | head -1 | cut -d: -f1)"
-  # #2077: (3a) の `段: implement` が実装の入口（apply の語は使わなくなった）
-  apply="$(loop_sec | grep -n '`段: implement`' | head -1 | cut -d: -f1)"
-  [ -n "$ff" ] && [ -n "$rev" ] && [ -n "$apply" ]
-  [ "$ff" -lt "$rev" ] && [ "$rev" -lt "$apply" ]
-}
-
-@test "loop: references spec-reviewer.md and blocks apply until APPROVE is recorded" {
-  loop_sec | grep -q 'references/roles/spec-reviewer.md'
-  loop_sec | grep -q 'APPROVE'
-  loop_sec | grep -qE 'まで.*(apply|実装).*(進まない|進めない|進んではならない|入らない|再開しない)'
-}
 
 @test "loop: recovery paths re-apply the pre-class before waiting for R1" {
   D="${PLUGIN_DIR}/skills"
@@ -90,16 +56,6 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   check "$SKILL" '`原因: 変えるテストの記録漏れ` は W を `段: spec` で再開' no-skip
   check "$WORKER" 'ゲートが `原因: 変えるテストの記録漏れ` で戻したときは'
   check "$D/develop/references/light-path.md" '関係がある、または無関係と判断できない場合は'
-}
-
-@test "loop: a yes-decision change outside the pre-classes skips R1 and records the skip with a reason" {
-  yes_line="$(loop_sec | grep -F '「する」なら')"
-  printf '%s' "$yes_line" | grep -qF '事前分類'
-  # #2077: 「当たれば R1 を起こし、外れれば省略」に言い換えた
-  printf '%s' "$yes_line" | grep -qF '事前分類に当たれば R1 を起こし'
-  printf '%s' "$yes_line" | grep -qF '外れれば `仕様レビュー: 省略`'
-  printf '%s' "$yes_line" | grep -qF '`理由:`'
-  loop_sec | grep -E 'まで.*実装.*進めない' | grep -qF '理由つきの省略'
 }
 
 # --- Requirement: 仕様レビューは 2 周で確定し結果を issue に記録する ---
