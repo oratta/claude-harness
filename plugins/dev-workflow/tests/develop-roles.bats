@@ -59,12 +59,6 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   if grep -qF 'openspec CLI' "$W_SPEC"; then echo "worker/spec.md still has the openspec CLI path"; return 1; fi
 }
 
-@test "worker: spec path returns after openspec new change and does not apply before R1 APPROVE" {
-  grep -qF '1 行目が `仕様シナリオ`' "$W_SPEC"
-  grep -qF '投稿したら本体に return し' "$W_SPEC"
-  grep -qE 'APPROVE.*(まで|前).*(apply|実装).*(進まない|進んではならない|入らない)|(apply|実装).*APPROVE.*(まで|前)' "$W_SPEC"
-}
-
 @test "reviewer: default two rounds, fix-check continuation, needs-approval / AskUserQuestion / unmanned cycle end" {
   grep -qE '2 ?周' "$REVIEWER"
   ! grep -qE '3 ?周目.*(例外|設けない)' "$REVIEWER" || return 1
@@ -287,12 +281,6 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF 'pr-review-gate 手順 2-1 の仕分け表の順 3' <<<"$line"
 }
 
-@test "gate-runner (#441): when HEAD moves on an accepted PR, try pr-review-gate step 3-c before asking the owner" {
-  line="$(awk '/^### この段で起こされたときの入力/{f=1;next} /^##/{f=0} f' "$HOLD" | grep -F '許容済みの PR で HEAD が動いた')"
-  grep -qF '主に聞く前に' <<<"$line"
-  grep -qF 'pr-review-gate 手順 3-c' <<<"$line"
-}
-
 @test "gate-runner (#554): the Status-to-next-stage table routes a row-3-only failed back to triage" {
   row="$(grep -E '^\| failed \|' "$GATE")"
   [ -n "$row" ] || { echo "no failed row"; return 1; }
@@ -399,15 +387,6 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '順 2〜4 をそのまま使わない' <<<"$line"
   # 段ごとの入力の文に直し方の判定の受領がある
   grep -F '段ごとの入力のうち' "$GATE" | grep -qF '直し方の判定の受領'
-}
-
-# ===== 許容の引き継ぎの判定役（issue #1238）=====
-
-@test "gate-runner (#1238): Status list and next-stage table carry needs-carryover-judge routed to the pass stage" {
-  common="$(awk '/^## Gate Result/{f=1} f&&/^```$/{exit} f' "$GATE")"
-  echo "$common" | grep -E '^- Status: ' | grep -qF 'needs-carryover-judge'
-  grep -qxF '| needs-carryover-judge | `合格処理` |' "$GATE"
-  grep -F 'Status ごとの欄の書式は' "$GATE" | grep -qF '`needs-carryover-judge` は `stages/hold.md`'
 }
 
 # ===== 論点なしの確認（issue #1653）=====

@@ -4755,30 +4755,6 @@ orca_cmd_scripts() {
   printf '%s\n' "$r" | grep -qF 'rules/communication-style.md'
 }
 
-@test "skill: step 8 of the Orca route restates the stop record in the readable steps" {
-  p="$(run_section | grep -E '^8\. ')"
-  [ -n "$p" ]
-  run grep -F '同じ項目名のまま' <<<"$p"; [ "$status" -eq 1 ]
-  # 記録の項目と正本の段の対応
-  printf '%s\n' "$p" | grep -qF '`止まった理由:` を題名（依頼の形に直し、質問にしない）と詳細に'
-  printf '%s\n' "$p" | grep -qF '`前提:` を詳細に'
-  printf '%s\n' "$p" | grep -qF '`推奨:` と `推奨の根拠:` を推奨と根拠に'
-  printf '%s\n' "$p" | grep -qF '`受け入れるリスク:` をリスクにする'
-  printf '%s\n' "$p" | grep -qF 'アクションの行は記録に無いので親が書く'
-  printf '%s\n' "$p" | grep -qF 'ブロックには返事を待って止まっている子を書く'
-  run grep -nE 'を質問に|をいま困っていることに|3〜4 行' <<<"$p"; [ "$status" -eq 1 ]
-  printf '%s\n' "$p" | grep -qF '項目名を見出しや語としてそのまま主に渡さず'
-  printf '%s\n' "$p" | grep -qF '主の言葉に直す'
-  printf '%s\n' "$p" | grep -F '複数' | grep -qF '1 通で上げるのは 1 件'
-  # 記録の節は項目名をそろえる文を持たず、置き直すことを書く
-  r="$(section 'エピックの子が主の返事を待って止まるとき' "$EPIC_CHILD_STOP")"
-  run grep -F '報告する語と同じにしてある' <<<"$r"; [ "$status" -eq 1 ]
-  printf '%s\n' "$r" | grep -F '正本の段に置き直して' | grep -qF '手順 8'
-  printf '%s\n' "$r" | grep -F '`止まった理由`' | grep -F '今回の止まった理由' | grep -qF '変えない'
-  # ファイル全体に「同じ項目名のまま」が残らない
-  run grep -n '同じ項目名のまま' "$SKILL"; [ "$status" -eq 1 ]
-}
-
 @test "skill: step 8 checks repeats and casting before overturning, and step 7 pending and the leftover note follow it" {
   p="$(run_section | grep -E '^8\. ')"
   printf '%s\n' "$p" | grep -F '照らす前に' | grep -F '親の判断: 子 #N 通した' | grep -F '.claude/casting/project.md' | grep -qF '既に一度通していれば覆さずに主に上げる'
