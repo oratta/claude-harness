@@ -27,12 +27,12 @@
   - [dev-workflow の安定版（stable ブランチとタグ）](dev-workflow-stable-release.md)
   - [dev-workflow の途中計測（上限超の通知と経過時間の通知）](dev-workflow-context-tripwire.md)
   - [dev-workflow の develop の本文の大きさ](dev-workflow-develop-skill.md)
+  - [hook が中で失敗したときの知らせ方](dev-workflow-hook-failure.md)
   - [dev-workflow の PR トークン上限の判断](dev-workflow-pr-token-cap.md)
   - [dev-workflow の PR の CI の見張り](dev-workflow-ci-watch.md)
   - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
   - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
-  - [hook が中で失敗したときの知らせ方](dev-workflow-hook-failure.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
