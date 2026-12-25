@@ -87,28 +87,34 @@ def deny(reason: str) -> None:
     sys.exit(0)
 
 
-def mask_gh_text(cmd: str) -> str:
-    """gh の投稿コマンドの引用符の中にある区切り文字を空白にする（本文の語をコマンドと読まないため）。
-    "" の中の $( ) と ` ` は実行されるので残す。引用符を追えない形（$'…'・ヒアドキュメント以降・閉じ忘れ）は元のまま返す。"""
+def mask_gh_text(cmd: str):
+    """(gh の投稿コマンドの本文の引用符の中にある区切り文字を空白にしたコマンド, 投稿に埋め込まれる $( ) と ` ` の中身)。
+    本文の語をコマンドと読まないため。"" の中の $( ) と ` ` は実行されるので残す。
+    引用符を追えない形（$'…'・ヒアドキュメント以降・閉じ忘れ）は元のまま返す。"""
     if "$'" in cmd:
-        return cmd
-    out, stack, start, i = list(cmd), [], 0, 0   # stack: (開いている記号, gh の本文か, 外側のコマンドの始まり)
+        return cmd, []
+    # stack: (開いている記号, gh の本文か, 外側のコマンドの始まり, gh の投稿に埋め込まれるか)
+    out, stack, start, i, posted = list(cmd), [], 0, 0, []
     while i < len(cmd):
         c = cmd[i]
-        top, text, _ = stack[-1] if stack else ("", False, 0)
+        top, text, _, post = stack[-1] if stack else ("", False, 0, False)
         if c == "\\" and top != "'":
             i += 1
         elif top and c == {"(": ")"}.get(top, top):
+            if post and top in "(`":
+                posted.append(cmd[start:i])
             start = stack.pop()[2]
         elif top != "'" and (c == "`" or cmd.startswith("$(", i) or (c == "(" and top != '"')):
-            stack.append(("`" if c == "`" else "(", False, start))
+            post = c != "(" and (post if top == '"' else bool(GH_POST.search(cmd[start:i])))
+            stack.append(("`" if c == "`" else "(", False, start, post))
             i += c == "$"
             start = i + 1
         elif top in ("'", '"'):
             if text and c in ";|&\n":
                 out[i] = " "
         elif c in "'\"":
-            stack.append((c, bool(GH_POST.search(cmd[start:i])), start))
+            post = bool(GH_POST.search(cmd[start:i]))
+            stack.append((c, post, start, post))
         elif c in ";|&\n":
             start = i + 1
         elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;|&("):
@@ -119,7 +125,7 @@ def mask_gh_text(cmd: str) -> str:
                 break
             i += 2
         i += 1
-    return cmd if any(s[0] in "'\"" for s in stack) else "".join(out)
+    return cmd if any(s[0] in "'\"" for s in stack) else "".join(out), posted
 
 
 def split_segments(cmd: str):
@@ -143,20 +149,25 @@ def unquote(word: str) -> str:
 
 
 def split_words(segment: str, quoted: bool = False):
-    """(語のリスト, 標準出力がファイルに行くか)。リダイレクトは語から外し、`< file` の file だけ残す。
+    """(語のリスト, 入力リダイレクトのパス, 標準出力がファイルに行くか)。リダイレクトは語から外す。
     quoted（引用文の途中から始まる切れ端）では、語の引用符を外さない。"""
-    words, to_file, redirect = [], False, ""
+    words, inputs, to_file, redirect = [], [], False, ""
     for m in re.finditer(REDIRECT.pattern + r"|[^\s<>&]+|&", segment):
         tok = m.group()
         if REDIRECT.fullmatch(tok):
             redirect = tok
             continue
-        if redirect.lstrip("0123456789") in ("<", "<>") or not redirect:
-            words.append(tok if quoted else unquote(tok))
-        elif re.match(r"1?>(?!&)", redirect):
-            to_file = not re.match(r"/dev/(stdout|stderr|tty|fd/)", unquote(tok))
+        word = tok if quoted else unquote(tok)
+        if not redirect:
+            words.append(word)
+        elif redirect.lstrip("0123456789") in ("<", "<>"):
+            inputs.append(word)
+        elif re.match(r"1?>|&>", redirect) and not (redirect.endswith(">&") and word == "1"):
+            # 標準出力の行き先は最後の指定で決まる。`>&2` は画面、`>&file` と `&> file` はファイル
+            to_file = not re.match(r"/dev/(stdout|stderr|tty|fd/)", word) and not (
+                redirect.endswith(">&") and re.fullmatch(r"[\d-]+", word))
         redirect = ""
-    return words, to_file
+    return words, inputs, to_file
 
 
 def skip_options(words, i: int, with_value: str) -> int:
@@ -173,9 +184,9 @@ def skip_options(words, i: int, with_value: str) -> int:
 
 
 def resolve(segment: str, quoted: bool = False):
-    """(実行コマンド名, 引数, 標準出力がファイルに行くか)。VAR=value の前置き・$( の残骸・シェルのキーワード・
+    """(実行コマンド名, 引数, 入力リダイレクトのパス, 標準出力がファイルに行くか)。VAR=value の前置き・$( の残骸・シェルのキーワード・
     ラッパーは読み飛ばす。env は後ろにコマンドが無いときだけ env と返す。"""
-    words, to_file = split_words(segment, quoted)
+    words, inputs, to_file = split_words(segment, quoted)
     i = 0
     while i < len(words):
         word = words[i].lstrip("$({`")
@@ -184,18 +195,18 @@ def resolve(segment: str, quoted: bool = False):
             continue
         name = word.rsplit("/", 1)[-1]
         if name not in WRAPPERS:
-            return name, words[i:], to_file
+            return name, words[i:], inputs, to_file
         j = skip_options(words, i, WRAPPERS[name])
         if name == "command" and any(re.match(r"-[pvV]*[vV]", w) for w in words[i:j]):
-            return name, words[j:], to_file   # command -v は名前を調べるだけ
+            return name, words[j:], inputs, to_file   # command -v は名前を調べるだけ
         if name == "timeout":
             j += 1
         while name == "env" and j < len(words) and "=" in words[j]:
             j += 1
         if j >= len(words):
-            return name, [], to_file
+            return name, [], inputs, to_file
         i = j
-    return "", [], to_file
+    return "", [], inputs, to_file
 
 
 def is_secret_path(path: str) -> bool:
@@ -240,7 +251,7 @@ def inside_substitution(cmd: str, pos: int) -> bool:
 def check_segment(seg: str, captured: bool, quoted: bool = False) -> None:
     """1 つのコマンドを検査する。captured は出力が $( ) に取り込まれて画面に出ないか、
     quoted は引用文の途中から始まる切れ端か（検索式の `|env)|` を (env) の終わりと読まないため）。"""
-    name, args, to_file = resolve(seg if captured or quoted else seg.rstrip(")` \t"), quoted)
+    name, args, inputs, to_file = resolve(seg if captured or quoted else seg.rstrip(")` \t"), quoted)
 
     # 1) 値を出すコマンドにシークレット変数を渡している
     if name in DUMPERS:
@@ -258,9 +269,14 @@ def check_segment(seg: str, captured: bool, quoted: bool = False) -> None:
 
     # 3) 機密ファイルの表示。リダイレクト先（`> file`）は書き込みなので対象外
     if name in FILE_READERS:
-        for arg in args:
+        for arg in args + inputs:
             if is_secret_path(arg):
                 deny(f"機密ファイルの中身を画面に出そうとしています: {arg}")
+
+    # 4) Keychain から値を取り出す（コマンド名を引用符で囲んだ形など。そのままの形は check_bash の正規表現で見る）
+    if name == "security" and re.match(r"find-(generic|internet)-password$", (args or [""])[0]):
+        if any(re.match(r"-[A-Za-z]*[wg]", a) for a in args[1:]):
+            deny("security の -w / -g は Keychain の値を画面に出します。")
 
     # 5) 1Password の値取得が、コマンド置換の外にある（$( ) の中なら出力は変数に入るので安全）
     #    実行コマンド名で判定する（`ls .../op` を実行と誤読しないため）。
@@ -273,19 +289,26 @@ def check_segment(seg: str, captured: bool, quoted: bool = False) -> None:
             deny("op item get --fields / --reveal の出力がそのまま画面に出ます。")
 
 
+def check_captured(inner: str) -> None:
+    """取り込んだ出力がそのまま出る $( ) の中身を検査する。変数に入れた名前の printenv は秘密か分からないので通す。"""
+    for _, seg, _ in split_segments(inner):
+        if not re.match(r"printenv\s+\W*\$", seg):
+            check_segment(seg, False)
+
+
 def check_bash(cmd: str) -> None:
-    cmd = mask_gh_text(cmd.replace("\\\n", "  "))
+    cmd, posted = mask_gh_text(cmd.replace("\\\n", "  "))
+    for inner in posted:   # gh の投稿に埋め込んだ出力は GitHub に載る
+        check_captured(inner)
     for pos, seg, sep in split_segments(cmd):
         captured = inside_substitution(cmd, pos)
         quoted = bool(cmd.count('"', 0, pos) % 2 or cmd.count("'", 0, pos) % 2)
         check_segment(seg, captured, quoted)
         # echo "$(cat .env)" のように、取り込んだ出力をそのまま表示する形。パイプやファイルに渡すなら画面に出ない
-        name, _, to_file = resolve(seg)
+        name, _, _, to_file = resolve(seg)
         if name in ECHOERS and not captured and not to_file and sep != "|":
             for m in re.finditer(r"\$\(([^()]*)\)|`([^`]*)`", seg):
-                inner = m.group(1) or m.group(2) or ""
-                if not re.match(r"\s*printenv\s+\W*\$", inner):   # 変数に入れた名前は秘密か分からないので通す
-                    check_segment(inner, False)
+                check_captured(m.group(1) or m.group(2) or "")
 
     # 4) Keychain から値を取り出す
     if re.search(r"security\s+find-(generic|internet)-password[^|;&]*\s-[wg]", cmd):
