@@ -368,3 +368,91 @@ cost_env() {  # 台帳と書き込み先一覧を置き、台帳のプラグイ�
   rm "${CL}/cost_ledger.py"
   once cost-ledger ledger-hook cost_ledger.py "${CL}/ledger-hook.sh"
 }
+
+# ===== worktree・statusline =====
+
+worktree_env() {  # 開発元のリポジトリ（REPO）と worktree（TREE・TREE2）、プラグインのスクリプトの写し（WT）を作る
+  REPO="${WORK}/repo" TREE="${WORK}/tree" TREE2="${WORK}/tree2" WT="${WORK}/wt"
+  mkdir -p "$WT" "${REPO}/.claude-plugin"
+  cp "${ROOT}"/plugins/worktree/scripts/*.sh "$WT/"
+  echo '{"name":"oratta-claude-harness"}' >"${REPO}/.claude-plugin/marketplace.json"
+  git -C "$REPO" init -q
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qm init
+  git -C "$REPO" worktree add -q "$TREE"
+  git -C "$REPO" worktree add -q "$TREE2"
+  export SESSION_REAPER_LOG_DIR="${WORK}/reaper" SESSION_REAPER_SWEEP_INTERVAL_SECS=600
+  unset CLAUDE_ENV_FILE || true
+}
+
+@test "wt-setup-guard: a missing python3 or wt-setup.sh is told once per worktree, and an exception is told" {
+  worktree_env
+  no_python
+  cd "$TREE"
+  hook '{}' env PATH="$NOPY" "${WT}/wt-setup-guard.sh"
+  told worktree wt-setup-guard python3
+  hook '{}' env PATH="$NOPY" "${WT}/wt-setup-guard.sh"
+  silent
+  cd "$TREE2"
+  mv "${WT}/wt-setup.sh" "${WORK}/off"
+  hook '{}' "${WT}/wt-setup-guard.sh"
+  told worktree wt-setup-guard wt-setup.sh
+  hook '{}' "${WT}/wt-setup-guard.sh"
+  silent
+  cd "$REPO"  # 本体のリポジトリは対象外
+  hook '{}' "${WT}/wt-setup-guard.sh"
+  silent
+  mv "${WORK}/off" "${WT}/wt-setup.sh"
+  explode "${WT}/wt-setup-guard.sh"
+  git worktree add -q "${WORK}/tree3"
+  cd "${WORK}/tree3"
+  hook '{}' "${WT}/wt-setup-guard.sh"
+  told worktree wt-setup-guard "RuntimeError: boom"
+}
+
+@test "dev-dir-env-check: a missing python3 is told only where the check applies, and an exception is told" {
+  worktree_env
+  no_python
+  cd "$REPO"
+  hook '{}' env PATH="$NOPY" "${WT}/dev-dir-env-check.sh"
+  told worktree dev-dir-env-check python3
+  hook '{}' env PATH="$NOPY" CLAUDE_HARNESS_DEV_DIR=/x "${WT}/dev-dir-env-check.sh"
+  silent
+  explode "${WT}/dev-dir-env-check.sh"
+  hook '{}' "${WT}/dev-dir-env-check.sh"
+  told worktree dev-dir-env-check "RuntimeError: boom"
+  git init -q "${WORK}/other"
+  cd "${WORK}/other"
+  hook '{}' env PATH="$NOPY" "${WT}/dev-dir-env-check.sh"
+  silent
+}
+
+@test "session-proc-mark: a missing or broken session-proc-reaper.sh is told" {
+  worktree_env
+  rm "${WT}/session-proc-reaper.sh"
+  hook '{}' "${WT}/session-proc-mark.sh"
+  told worktree session-proc-mark session-proc-reaper.sh
+  echo 'if (' >"${WT}/session-proc-reaper.sh"
+  hook '{}' "${WT}/session-proc-mark.sh"
+  told worktree session-proc-mark session-proc-reaper.sh
+}
+
+@test "statusline-update-hook: a missing jq or hash command is told only when a copy is installed" {
+  no_python
+  local conf="${WORK}/conf" root="${WORK}/conf/plugins/cache/statusline" missing
+  mkdir -p "${root}"
+  cp -R "${ROOT}/plugins/statusline/scripts" "$root/"
+  echo "{\"plugins\":{\"statusline@x\":[{\"installPath\":\"${root}\"}]}}" >"${conf}/plugins/installed_plugins.json"
+  for missing in jq hash; do
+    rm -f "${conf}/statusline.sh"
+    case "$missing" in
+      jq) rm "${NOPY}/jq" ;;
+      hash) ln -s "$(command -v jq)" "${NOPY}/jq"; rm -f "${NOPY}/shasum" "${NOPY}/sha256sum" ;;
+    esac
+    hook '{}' env PATH="$NOPY" CLAUDE_CONFIG_DIR="$conf" CLAUDE_PLUGIN_ROOT="$root" "${root}/scripts/statusline-update-hook.sh"
+    silent || { echo "no copy, $missing"; return 1; }
+    cp "${root}/scripts/statusline.sh" "${conf}/statusline.sh"
+    hook '{}' env PATH="$NOPY" CLAUDE_CONFIG_DIR="$conf" CLAUDE_PLUGIN_ROOT="$root" "${root}/scripts/statusline-update-hook.sh"
+    told statusline statusline-update-hook "$([ "$missing" = jq ] && echo jq || echo shasum)"
+  done
+}
