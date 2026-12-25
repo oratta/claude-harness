@@ -240,6 +240,7 @@ printenv の拒否; cat .env の拒否"'
   assert_denied Bash "bash -c \"gh pr comment 1 --body 'x'; cat .env\""
   assert_denied Bash "gh pr comment 1 --body 'x
 printenv"
+  assert_denied Bash "gh pr comment 1 --body \$'it\\'s'; printenv; echo \\'"
 }
 
 @test "deny: Read of a secret file" {
