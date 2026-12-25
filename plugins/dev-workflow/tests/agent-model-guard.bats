@@ -365,6 +365,39 @@ copy_plugin() {  # $1 = destination; copies scripts and references, the table th
   [[ "$output" == *tier_caps* ]] || return 1
 }
 
+@test "role cap: a table missing part of the claude column or a role's cap is told, and the caps it still has are applied" {
+  copy_plugin "${WORK}/copy"
+  local table="${WORK}/copy/references/model-tier-map.json" change
+  spawn() {
+    run env USAGE_SNAPSHOT="${WORK}/none.json" "${WORK}/copy/scripts/agent-model-guard.sh" \
+      <<<"{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"dev-workflow:worker\",\"model\":\"$1\",\"prompt\":\"x\"}}"
+  }
+  edit_table() {
+    python3 - "${PLUGIN_DIR}/references/model-tier-map.json" "$table" "$1" <<'PY'
+import json, sys
+table = json.load(open(sys.argv[1], encoding='utf-8'))
+claude, caps = table['executors']['claude'], table['role_caps']
+exec(sys.argv[3])
+json.dump(table, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)
+PY
+  }
+  for change in 'claude.clear()' 'del claude["上位"]' 'claude["上位"] = " "' 'claude["上位"] = 3' \
+    'del caps["spec-write"]' 'caps["implement"] = "無い格"' 'caps.clear()'; do
+    edit_table "$change"
+    spawn opus
+    told || { echo "change=$change"; return 1; }
+    [[ "$output" == *上限*model-tier-map.json* ]] || { echo "change=$change"; return 1; }
+    spawn fable
+    denied || { echo "change=$change"; return 1; }
+    [[ "$(system_message)" == *model-tier-map.json* ]] || { echo "change=$change"; return 1; }
+  done
+  # 片方の役の上限が欠けても、残った上限を超える起動は止める
+  edit_table 'del caps["spec-write"]; caps["implement"] = "中位"'
+  spawn opus
+  denied
+  [[ "$(system_message)" == *spec-write* ]] || return 1
+}
+
 @test "role cap: lowering the cap in one table changes both the guard and codex-develop.py request" {
   copy_plugin "${WORK}/copy"
   python3 - "${WORK}/copy/references/model-tier-map.json" <<'PY'

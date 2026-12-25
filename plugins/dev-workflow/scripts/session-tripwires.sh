@@ -158,8 +158,12 @@ if os.environ["FORMAT"] == "json":
             src = fh.read()
         part = {"__name__": "git_guard_scratchpad"}
         exec(compile(src, path, "exec"), part)
-        if not (callable(part.get("check")) and callable(part.get("check_rm"))):
-            raise RuntimeError("git-guard-scratchpad.py に判定の関数が無い")
+        # 2 つの hook の load_common() が要求する関数の和集合。1 つでも欠けると、その hook は部品を使わない
+        lacking = [name for name in ("key_of", "check", "check_rm", "is_rm_command", "append_log", "check_base",
+                                     "write_json_atomic", "write_text_atomic", "read_json_nofollow", "read_int_nofollow")
+                   if not callable(part.get(name))]
+        if lacking:
+            raise RuntimeError("git-guard-scratchpad.py に関数が無い: " + "、".join(lacking))
     except Exception as e:
         failed("サブエージェントの操作の許可の判定（git-destructive-guard・rm-permission-guard）", e)
 

@@ -10,7 +10,7 @@ import subprocess
 # The unversioned Codex install contains this resolver. Bind its installed
 # bytes to the guard pair so a guard-only commit cannot change its dependencies.
 LOCAL_GUARD_SHA256 = {
-    'secret-guard.sh': 'be148f40563603293f178577e42b5130caccf71fe65d75e17a97da6672002c59',
+    'secret-guard.sh': 'fbd5f96de4aa6a3ab71ee4d00f35d333ab18fe525cf6ce0e2f25fe8306b95821',
     'secret-guard.py': 'de7d64e181cf472fdf1013c062895fcc319dc7e231fd497ac41c3bfa78aa4d09',
 }
 

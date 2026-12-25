@@ -24,8 +24,11 @@ if [ -n "$NO_PYTHON" ] && [[ "$INPUT" =~ \"agent_id\"[[:space:]]*:[[:space:]]*\"
 
 # session_id か控えが無いと 1 回だけに絞れないので、案内は出さずに知らせる
 [ -n "$SESSION_ID" ] || tell "${NO_PYTHON:-入力から session_id を読めない}"
-[ -e "$MARKER" ] && exit 0
-{ : >"$MARKER"; } 2>/dev/null || tell "${NO_PYTHON:-控え $MARKER を作れない}"
+# 有無を見てから作ると、同時に動いた呼び出しが 2 本とも出す。排他的に作り、作れた 1 本だけが先へ進む
+if ! (set -C; : >"$MARKER") 2>/dev/null; then
+  [ -e "$MARKER" ] && exit 0
+  tell "${NO_PYTHON:-控え $MARKER を作れない}"
+fi
 [ -z "$NO_PYTHON" ] || tell "$NO_PYTHON"
 
 python3 -I <<'PY' || exit 1  # 2 を返すとツールの呼び出しが止まる

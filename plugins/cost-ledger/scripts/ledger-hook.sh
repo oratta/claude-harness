@@ -27,8 +27,8 @@ tell() {
   case "$sid" in ''|*[!A-Za-z0-9._-]*) ;;
     *)
       mark="${TMPDIR:-/tmp}/cost-ledger-ledger-hook-failed-$sid"
-      [ -e "$mark" ] && exit 0
-      (: >"$mark") 2>/dev/null ;;
+      # 有無を見てから作ると、同時に動いた呼び出しが 2 本とも知らせる。排他的に作り、作れた 1 本だけが知らせる
+      (set -C; : >"$mark") 2>/dev/null || { [ -e "$mark" ] && exit 0; } ;;
   esac
   echo "[cost-ledger ledger-hook] 効いていない: 会話ログのコストの台帳への追記（${1:-原因は不明}）" >&2
   exit 1

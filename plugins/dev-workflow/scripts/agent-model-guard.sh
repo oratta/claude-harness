@@ -137,13 +137,17 @@ if model and stype in TYPE_ROLES:
         table = None  # 表を読めなければ上限の判定を飛ばし、下の Fable 判定に任せる
     if table is not None:
         roles = TYPE_ROLES[stype]
-        caps = [table["role_caps"].get(r) for r in roles]
-        caps = [c for c in caps if c in tier_caps.TIERS]
-        if not caps:
-            failed("役ごとのモデルの上限の判定", "references/model-tier-map.json の role_caps に役が無い")
-        else:
+        models, role_caps = table["executors"]["claude"], table["role_caps"]
+        # 表の一部が欠けても、残りで分かる上限は下で当てる（照合できない分だけを知らせる）
+        lacking = [f"executors.claude の {t}" for t in tier_caps.TIERS
+                   if not (isinstance(models.get(t), str) and models[t].strip())]
+        lacking += [f"role_caps の {r}" for r in roles if role_caps.get(r) not in tier_caps.TIERS]
+        if lacking:
+            failed("役ごとのモデルの上限の判定", "references/model-tier-map.json に正しい値が無い: " + "、".join(lacking))
+        caps = [role_caps[r] for r in roles if role_caps.get(r) in tier_caps.TIERS]
+        if caps:
             cap = min(caps, key=tier_caps.TIERS.index)
-            tier = tier_caps.model_tier(table["executors"]["claude"], model)
+            tier = tier_caps.model_tier(models, model)
             if tier_caps.exceeds(tier, cap):
                 deny(tier_caps.refusal("/".join(roles), tier, cap, note=f"担当種別: {stype}")
                      + f"model: {model} は使えない。実行役は model: sonnet / opus を使い、"

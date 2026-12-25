@@ -19,7 +19,10 @@ REAPER="$SCRIPT_DIR/session-proc-reaper.sh"
 cat >/dev/null 2>&1 || true
 
 # shellcheck source=session-proc-reaper.sh
-if ! . "$REAPER" >/dev/null 2>&1; then
+if ! . "$REAPER" >/dev/null 2>&1 ||
+  # 空や書きかけのファイルでも読み込みは成功するので、下で使う関数と定数があるかまで見る
+  ! declare -F srp_find_owner srp_mark_for srp_log srp_log_dir srp_detach >/dev/null ||
+  [ -z "${SRP_MARK_VAR:-}" ] || [ -z "${SRP_STAMP_NAME:-}" ]; then
   echo "[worktree session-proc-mark] 効いていない: セッションが残したプロセスの掃除（session-proc-reaper.sh を読めない）" >&2
   exit 1
 fi

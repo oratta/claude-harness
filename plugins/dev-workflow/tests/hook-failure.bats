@@ -67,7 +67,7 @@ no_python() {  # python3 の無い PATH を作り、NOPY に置く
            mktemp dirname basename uname id ps sleep nohup git jq shasum sha256sum md5 md5sum cksum; do
     p="$(command -v "$c" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "${NOPY}/$c"
   done
-  ! PATH="$NOPY" command -v python3 >/dev/null 2>&1
+  ! PATH="$NOPY" command -v python3 >/dev/null 2>&1 || return 1
 }
 
 # explode <hook の .sh の写し> — 判定の本体の、落ちたときの知らせを仕掛けた直後に、想定外の例外を差し込む
@@ -128,6 +128,33 @@ AGENT='{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","mod
     [ "$RC" -eq 0 ] || show "$how"
     [[ "$(field hookSpecificOutput.additionalContext)" == *昇格トリップワイヤー* ]] || show "$how"
     [[ "$(field systemMessage)" == *git-destructive-guard*rm-permission-guard* ]] || show "$how"
+  done
+}
+
+@test "session-tripwires: every function the child permission hooks require of git-guard-scratchpad.py is checked at session start" {
+  copy_dw
+  local part="${COPY}/scripts/git-guard-scratchpad.py" name names
+  # 要求する関数の名前は、部品を使う 2 つの hook の load_common() から読む（写しを持つと、片方に足したときに古くなる）
+  names="$(python3 - "${DW}/scripts/git-destructive-guard.sh" "${DW}/scripts/rm-permission-guard.sh" <<'PY'
+import re, sys
+found = set()
+for path in sys.argv[1:]:
+    body = open(path, encoding="utf-8").read().split("def load_common():", 1)[1]
+    listed = re.findall(r'"(\w+)"', re.search(r"for name in \((.*?)\):", body, re.S).group(1))
+    assert listed, path
+    found.update(listed)
+print(" ".join(sorted(found)))
+PY
+)"
+  [[ " $names " == *" is_rm_command "* && " $names " == *" key_of "* ]] || { echo "names=$names"; return 1; }
+  hook '{}' env CLAUDE_PLUGIN_ROOT="$COPY" "${COPY}/scripts/session-tripwires.sh"
+  [ "$RC" -eq 0 ] && [ -z "$(field systemMessage)" ] || show "healthy"
+  for name in $names; do
+    cp "${DW}/scripts/git-guard-scratchpad.py" "$part"
+    echo "del ${name}" >>"$part"
+    hook '{}' env CLAUDE_PLUGIN_ROOT="$COPY" "${COPY}/scripts/session-tripwires.sh"
+    [ "$RC" -eq 0 ] || show "$name"
+    [[ "$(field systemMessage)" == *git-destructive-guard*rm-permission-guard*"$name"* ]] || show "$name"
   done
 }
 
@@ -278,6 +305,37 @@ once() {
   told capability-registry browser-guard "RuntimeError: boom"
 }
 
+# at_once <プラグイン> <hook> <コマンド...> — 同じセッションの呼び出しを同時に 8 本起こしても、知らせるのは 1 本だけ。
+# 控えの有無を見てから作る書き方だと重なったときだけ 2 本出るので、起動の合図を待たせてそろえ、セッションを替えて繰り返す
+at_once() {
+  local plugin="$1" name="$2" round i pids pid
+  shift 2
+  for round in $(seq 1 25); do
+    rm -f "${WORK}/go" "${WORK}/burst"
+    pids=""
+    for i in 1 2 3 4 5 6 7 8; do
+      (
+        until [ -e "${WORK}/go" ]; do :; done
+        printf '{"session_id":"burst%s","tool_name":"Bash","tool_input":{"command":"ls"}}' "$round" | "$@" >>"${WORK}/burst" 2>&1
+      ) 3>&- &
+      pids="$pids $!"
+    done
+    : >"${WORK}/go"
+    for pid in $pids; do wait "$pid" || true; done
+    [ "$(wc -l <"${WORK}/burst" | tr -d ' ')" = 1 ] && [[ "$(cat "${WORK}/burst")" == "[$plugin $name] 効いていない: "* ]] \
+      || { echo "$name round $round:"; cat "${WORK}/burst"; return 1; }
+  done
+}
+
+@test "secret-guard, browser-guard and ledger-hook: calls running at the same time tell the same failure once" {
+  cost_env
+  no_python
+  local cr="${ROOT}/plugins/capability-registry/scripts"
+  at_once capability-registry secret-guard env PATH="$NOPY" "${cr}/secret-guard.sh"
+  at_once capability-registry browser-guard env PATH="$NOPY" "${cr}/browser-guard.sh"
+  at_once cost-ledger ledger-hook env PATH="$NOPY" "${CL}/ledger-hook.sh"
+}
+
 # ===== cost-ledger =====
 
 cost_env() {  # 台帳と書き込み先一覧を置き、台帳のプラグインの写しを CL に作る
@@ -410,6 +468,24 @@ worktree_env() {  # 開発元のリポジトリ（REPO）と worktree（TREE・T
   told worktree wt-setup-guard "RuntimeError: boom"
 }
 
+@test "wt-setup-guard: a failing wt-setup.sh is told once per worktree, and its output still reaches Claude" {
+  worktree_env
+  no_python
+  printf 'echo half done\nexit 7\n' >"${WT}/wt-setup.sh"
+  cd "$TREE"
+  : >.worktreeinclude  # ほかに残る作業が無くても「残タスクなし」と渡さない
+  hook '{}' "${WT}/wt-setup-guard.sh"
+  [ "$RC" -eq 0 ] && [ -z "$ERR" ] || show "failing"
+  [[ "$(field systemMessage)" == "[worktree wt-setup-guard] 効いていない: "*wt-setup.sh*7* ]] || show "failing"
+  [[ "$(field hookSpecificOutput.additionalContext)" == *"half done"* ]] || show "failing"
+  [[ "$(field hookSpecificOutput.additionalContext)" != *残タスクなし* ]] || show "failing"
+  hook '{}' "${WT}/wt-setup-guard.sh"
+  silent
+  cd "$TREE2"
+  hook '{}' env PATH="$NOPY" "${WT}/wt-setup-guard.sh"
+  told worktree wt-setup-guard "終了コード 7"
+}
+
 @test "dev-dir-env-check: a missing python3 is told only where the check applies, and an exception is told" {
   worktree_env
   no_python
@@ -432,7 +508,14 @@ worktree_env() {  # 開発元のリポジトリ（REPO）と worktree（TREE・T
   rm "${WT}/session-proc-reaper.sh"
   hook '{}' "${WT}/session-proc-mark.sh"
   told worktree session-proc-mark session-proc-reaper.sh
-  echo 'if (' >"${WT}/session-proc-reaper.sh"
+  local body
+  for body in 'if (' '' 'SRP_MARK_VAR=x SRP_STAMP_NAME=y'; do  # 構文の壊れ・空のファイル・関数の欠け
+    printf '%s' "$body" >"${WT}/session-proc-reaper.sh"
+    hook '{}' "${WT}/session-proc-mark.sh"
+    told worktree session-proc-mark session-proc-reaper.sh || { echo "body=$body"; return 1; }
+  done
+  # 定数だけの欠け
+  grep -v '^SRP_STAMP_NAME=' "${ROOT}/plugins/worktree/scripts/session-proc-reaper.sh" >"${WT}/session-proc-reaper.sh"
   hook '{}' "${WT}/session-proc-mark.sh"
   told worktree session-proc-mark session-proc-reaper.sh
 }

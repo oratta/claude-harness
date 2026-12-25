@@ -20,8 +20,8 @@ tell() {
   [[ "$input" =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9._-]+)\" ]] && sid="${BASH_REMATCH[1]}"
   if [ -n "$sid" ] && ! [[ "$input" =~ \"agent_id\"[[:space:]]*:[[:space:]]*\"[^\"] ]]; then
     mark="${TMPDIR:-/tmp}/capability-registry-secret-guard-failed-${sid}"
-    [ -e "$mark" ] && exit 0
-    { : >"$mark"; } 2>/dev/null
+    # 有無を見てから作ると、同時に動いた呼び出しが 2 本とも知らせる。排他的に作り、作れた 1 本だけが知らせる
+    (set -C; : >"$mark") 2>/dev/null || { [ -e "$mark" ] && exit 0; }
   fi
   echo "[capability-registry secret-guard] 効いていない: シークレットを画面に出すコマンドを止める検査（$1）" >&2
   exit 1
