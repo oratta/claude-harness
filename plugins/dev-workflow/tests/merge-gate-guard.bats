@@ -275,7 +275,7 @@ gh api -X PUT \"repos/\$R/pulls/\${N}/merge\""
   local p how
   broken_check() { # <理由に含む文>
     stopped ask "gh pr merge 1" "確かめられない" "$1" || return 1
-    [[ "$(jq -r .systemMessage <<<"$output")" == "[dev-workflow merge-gate-guard] 効いていない: "*"$1"* ]]
+    [[ "$(jq -r .systemMessage <<<"$output")" == "[dev-workflow merge-gate-guard] 効いていない: "*"$1"* ]] || return 1
   }
   mkdir "$T/nojq"
   for p in bash cat python3; do ln -s "$(command -v $p)" "$T/nojq/$p"; done
