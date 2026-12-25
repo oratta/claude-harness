@@ -202,6 +202,8 @@ for line in sys.stdin:
   # 前のコマンドで移動・設定したときも、置き換えの元が分からないので拾わない。書かれた名前なら拾う
   run issues_of "cd ../b && gh api repos/{owner}/{repo}/issues/42"
   [ "$output" = "" ]
+  run issues_of "cd; gh api repos/{owner}/{repo}/issues/42"
+  [ "$output" = "" ]
   run issues_of "export GH_REPO=acme/repo-b; gh api repos/{owner}/{repo}/issues/42"
   [ "$output" = "" ]
   run issues_of "cd ../b && gh api repos/acme/repo-a/issues/42"

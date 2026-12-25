@@ -645,7 +645,7 @@ def drift_budget() -> float:
 
 
 # これより後ろの `gh api` では、`{owner}`・`{repo}` が作業ディレクトリのリポジトリとは限らない
-_REPO_MAY_MOVE_RE = re.compile(r"\bGH_REPO=|(?:^|[;&|(\s])(?:cd|pushd)\s")
+_REPO_MAY_MOVE_RE = re.compile(r"\bGH_REPO=|(?:^|[;&|(\s])(?:cd|pushd)(?=[\s;&|)])")
 
 
 def _api_in_repo(found, resolver: RepoResolver, cwd: str) -> bool:
