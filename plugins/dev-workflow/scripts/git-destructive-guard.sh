@@ -31,7 +31,8 @@
 #   子が同じ session_id・agent_id・cwd・コマンドで打ち直したときだけ allow を返す（回数は数えない）。allow の前に
 #   使う時点の一時領域の判定（行き先がそのセッションの scratchpad の中か）をかけ直し、満たさなければ deny。
 #   許可を書いた・使った・捨てたは <base>/permit-log.jsonl に残る。子が git-guard-permit.sh を自分で呼んだら deny。
-#   ただし読むか表示するだけのコマンド（READ_ONLY）だけでできたコマンドの中の名前では止めない。
+#   ただし読むか表示するだけのコマンド（reads_only。READ_ONLY と、引数を表 READ_ARGS で読み分けた git・rg・sed）だけで
+#   できたコマンドの中の名前では止めない。
 #   key の計算・一時領域の判定・記録の追記は共通ファイル git-guard-scratchpad.py にあり、子の破壊的操作を
 #   見つけたときだけ読む。読めなければ許可を探さず、記録も書かずに deny だけを返す。
 #   子のコマンドに許可の置き場所の 2 つの名前（STORE_NAMES）が両方あれば permit-store で deny し、記録を書かず許可も使わない。
@@ -158,8 +159,50 @@ SHELLS = {"bash", "sh", "zsh"}
 # 塞ぐたびに別の書き方が出る。通す側に入らない書き方は、どんな新しい書き方でも止まる側に落ちる）
 PERMIT_NAME = "git-guard-permit"
 # 読むか表示するだけのコマンド。引数・オプション・設定からほかのプログラムを起動せず、シェルの変数も設定しないもの
-# だけを入れる（sed・awk・rg・find・xargs・git・less・printf は入れない）。字句読みのあとの語とちょうど一致するときだけ当たる
-READ_ONLY = {"grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "echo"}
+# だけを入れる（awk・find・xargs・less・printf は入れない。sed・git・rg は引数しだいなので、下の表で読み分ける）。
+# 字句読みのあとの語とちょうど一致するときだけ当たる
+READ_ONLY = {"grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "echo", "cut", "cd", "pwd", "true"}
+
+
+def words(text):
+    return frozenset(text.split())
+
+
+# git と rg の、読むだけだと分かっている引数の表（#2330）。表に無いオプションは止める側に倒す（git grep -O<プログラム>・
+# git diff --ext-diff・git log --output=<ファイル>・rg --pre のように、起動や書き込みをするものがあるため）。
+# 並びは (値の無い短いオプション, 値を取る短いオプション, 短いオプションをまとめて書けるか, 値の無い長いオプション,
+# = で値を付ける長いオプション)。log / show の -L は入れない（git は -L -- --output=<ファイル> の --output を
+# オプションとして読む）
+HISTORY_SHORT = words("p s u w b z")
+HISTORY_LONG = words("""--oneline --stat --shortstat --numstat --name-only --name-status --summary --patch --no-patch
+    --no-color --no-ext-diff --no-textconv --no-renames --ignore-all-space --pickaxe-all --pickaxe-regex""")
+HISTORY_VALUE = words("--format --pretty --date --color --diff-filter --unified --stat --word-diff --abbrev")
+LOG_LONG = HISTORY_LONG | words("""--graph --decorate --no-decorate --all --branches --tags --remotes --reverse
+    --merges --no-merges --first-parent --follow --abbrev-commit --full-history""")
+LOG_VALUE = HISTORY_VALUE | words("--since --until --after --before --author --grep --max-count --skip")
+READ_ARGS = {
+    "git grep": (words("n i I w v l L c h H o q E G P F a r p W z"), words("e f A B C m"), True,
+                 words("""--line-number --ignore-case --word-regexp --invert-match --files-with-matches
+                     --files-without-match --name-only --count --only-matching --extended-regexp --basic-regexp
+                     --perl-regexp --fixed-strings --cached --untracked --no-index --heading --break --and --or --not
+                     --all-match --color --no-color"""),
+                 words("--color --max-count --max-depth --context --after-context --before-context")),
+    "git diff": (HISTORY_SHORT, words("S G"), False, HISTORY_LONG | words("--cached --staged --merge-base"),
+                 HISTORY_VALUE),
+    "git log": (HISTORY_SHORT | words("i E F"), words("S G n"), False, LOG_LONG, LOG_VALUE),
+    "git show": (HISTORY_SHORT, words("S G n"), False, LOG_LONG, LOG_VALUE),
+    "rg": (words("n N i s S w x v l c o F H I u U P q a L 0"), words("e f g t T m A B C"), True,
+           words("""--line-number --no-line-number --ignore-case --case-sensitive --smart-case --word-regexp
+               --invert-match --files --files-with-matches --files-without-match --count --only-matching
+               --fixed-strings --multiline --hidden --no-ignore --heading --no-heading --with-filename --no-filename
+               --no-config --json"""),
+           words("""--regexp --glob --iglob --type --type-not --max-count --max-depth --context --after-context
+               --before-context --color --sort""")),
+}
+# シェルが別の語に広げうる語（置換・変数・波括弧）。字句読みのあとでは引用の有無が分からないので、引用の中でも当たる
+READ_EXPANDS = re.compile(r"`|\$[A-Za-z0-9_({@*#?!$-]|^\{|^-.*\{", re.S)
+# sed -n の、行を表示するだけのスクリプト（1,80p・1p;3p・10,$p）
+SED_PRINT = re.compile(r"(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p(?:;(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p)*")
 # 許可の置き場所（<base> の名前と、その下の許可のディレクトリ名）。子のコマンド文字列に両方があれば、書き方を読み分けずに
 # permit-store とする（部分文字列・大文字小文字を区別する）。<base> の名前だけでは止めない（拒否の記録を読む用事がある）
 STORE_NAMES = ("dev-workflow-git-guard", "permits")
@@ -830,20 +873,76 @@ parent_epic = (os.environ.get("EPIC_DISPATCH_PARENT_EPIC") or "").strip()
 is_epic_main = not is_child and not is_role and _no_ask_env not in ("", "0") and parent_epic != ""
 # 拒否の記録・許可・key に使う agent_id。エピックの子のメインは空文字（payload に agent_id が無い・null でも空にそろえる）
 rec_agent_id = agent_id if is_child else ""
+def reads_only(cmd):
+    """単純コマンドが読むか表示するだけか。sed・git・rg は、読むだけだと分かっている引数だけのときに限る。"""
+    head, args = cmd[0], cmd[1:]
+    if head in READ_ONLY:
+        return True
+    if head == "sed":
+        return (len(args) >= 2 and args[0] == "-n" and SED_PRINT.fullmatch(args[1]) is not None
+                and not any(a.startswith("-") or READ_EXPANDS.search(a) for a in args[2:]))
+    if head == "git":
+        i = 0
+        while i < len(args) and args[i] in ("-C", "--no-pager", "-P"):
+            if args[i] == "-C":
+                i += 1
+                if i >= len(args) or READ_EXPANDS.search(args[i]):
+                    return False
+            i += 1
+        if i >= len(args):
+            return False
+        head, args = "git " + args[i], args[i + 1:]
+    return head in READ_ARGS and known_args(args, *READ_ARGS[head])
+
+
+def known_args(args, flags, valued, cluster, longs, long_valued):
+    """args のオプションがすべて表にあるか。-- の後ろは調べない（パスか検索語。中の置換は字句読みが別に渡す）。"""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if READ_EXPANDS.search(a):
+            return False
+        if a == "--":
+            return True
+        if not a.startswith("-") or a == "-":
+            continue
+        if a.startswith("--"):
+            name, eq, _ = a.partition("=")
+            if name not in (long_valued if eq else longs):
+                return False
+            continue
+        body = a[1:]
+        if re.fullmatch("[0-9]+", body) or body in flags:
+            continue
+        j = 0
+        while cluster and j < len(body) and body[j] in flags:
+            j += 1
+        if j == len(body):
+            continue
+        if body[j] not in valued:
+            return False
+        if j == len(body) - 1:  # 値は次の語。- で始まっていてもオプションではない（git grep -e -O…）
+            if i >= len(args) or READ_EXPANDS.search(args[i]):
+                return False
+            i += 1
+    return True
+
+
 class Heads:
-    """字句読みが読み終えた単純コマンドの先頭の語が、すべて READ_ONLY に入るかだけを持つ。"""
+    """字句読みが読み終えた単純コマンドが、すべて読むか表示するだけ（reads_only）かだけを持つ。"""
 
     def __init__(self):
         self.ok = True
 
     def append(self, cmd):
-        if cmd[0] not in READ_ONLY:
+        if not reads_only(cmd):
             self.ok = False
 
 
 def read_only(s, depth=0):
     """s のすべての単純コマンド（$(...) の中・ヒアドキュメントの引用されていない本文の中の $(...) を含む。
-    バッククォートの中身は読み直す）の先頭の語が READ_ONLY に入るか。読み切れない（引用符が閉じていない・
+    バッククォートの中身は読み直す）が読むか表示するだけ（reads_only）か。読み切れない（引用符が閉じていない・
     入れ子が深すぎる）なら偽。仕事量は judge と共有し、上限を超えたら TooMuch が上がる。"""
     if depth > 8:
         return False

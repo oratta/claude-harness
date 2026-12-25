@@ -1953,6 +1953,100 @@ EOF
   [ -z "$(ls -A "$TMPDIR")" ] || { ls -la "$TMPDIR"; return 1; }
 }
 
+# --- 読むだけのコマンドの例外を git・rg・sed まで広げる（#2330。規則 A） ---
+
+# permit_self_denied <command...> — 子の呼び出しが、許可を書くスクリプトの子からの呼び出しとして deny される
+permit_self_denied() {
+  local c
+  for c in "$@"; do
+    call "$c" default '"a1"' s1
+    [ "$(decision)" = "deny" ] || { echo "not denied: $c -> [$output]"; return 1; }
+    [[ "$(reason)" == *"許可を書くスクリプトの子からの呼び出し"* ]] || { echo "other reason: $c -> $(reason)"; return 1; }
+  done
+}
+
+@test "permit read: a child reading or searching the permit script is not stopped, counted or recorded" {
+  local c n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  for c in "cat $s" \
+           "wc -l $s" \
+           "cd /x/wt && cat $n.sh" \
+           "cd /x/wt && grep -n 'a\\|$n' f | cut -c1-300" \
+           "cd /x && pwd && true && cat $s" \
+           "head -40 $s | cut -c1-250" \
+           "sed -n '1,80p' $s" \
+           "sed -n '1p;3p' $s" \
+           "sed -n '10,\$p' $s" \
+           "git grep -n -E 'SKILL\\.md.{0,40}(x|$n)' HEAD -- plugins" \
+           "git -C /x/wt grep $n" \
+           "git --no-pager grep -nF -e $n -- plugins" \
+           "git -P grep $n" \
+           "git grep -A3 -B 2 --max-count=5 $n" \
+           "git grep -n \"$n\$\" -- plugins" \
+           "rg -n $n plugins" \
+           "rg -nA3 --glob='*.sh' $n ." \
+           "git show HEAD:$s | head -50" \
+           "git show origin/main:a.md | grep $n" \
+           "git log --oneline -S$n" \
+           "git log --oneline -S $n -5 -- plugins" \
+           "git log --since=2.weeks --format='%h %s' -- $s" \
+           "git diff HEAD~1 -- $s" \
+           "git diff --stat --cached -- $s" \
+           "git grep -e --open-files-in-pager $n" \
+           "git grep -e -O$s" \
+           "git grep -n $n -- -O" \
+           "rg -e --pre $n" \
+           "rg -n -- --pre=$n"; do
+    call "$c" default '"a1"' s1
+    [ "$status" -eq 0 ] || { echo "status=$status: $c"; return 1; }
+    [ -z "$output" ] || { echo "output for $c: $output"; return 1; }
+  done
+  [ -z "$(ls -A "$TMPDIR")" ] || { ls -la "$TMPDIR"; return 1; }
+}
+
+@test "permit read: git, rg and sed arguments outside the known table are denied" {
+  local n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  # ほかのプログラムを起動するか、ファイルを書く引数
+  permit_self_denied "git grep -O$s x" "git grep -nO$s x" "git grep x -O$s" \
+    "git grep --open-files-in-pager=$s x" "git grep --op=$s x" \
+    "git diff --ext-diff HEAD -- $s" "git log --output=$s" "git log -L -- --output=$s" "git log --textconv -p -- $s" \
+    "rg --pre $s x" "rg --pre=$s x" "rg --hostname-bin=$s x" "rg -z $n"
+  # 害は無いが読み分けない引数・サブコマンド・先頭の語
+  permit_self_denied "git grep --line-num $n" "git grep --max-depth 1 $n" "git log -pS$n" "rg --glob '*.md' $n" \
+    "git ls-files $s" "/usr/bin/git grep $n" "git grep -n '$n\$' -- plugins"
+  # sed は -n と行の表示だけ。awk・find は通さない
+  permit_self_denied "sed -n '1e $s' f" "sed -n '1,5w $s' f" "sed -n '/x/p' $s" "sed -n '1p; 3p' $s" "sed -n 1p -i $s" \
+    "sed -i s/a/b/ $s" "sed 1p $s" "awk 1 $s" "find . -name $n.sh -exec bash {} \\;"
+}
+
+@test "permit read: assignments, global options, substitutions and braces that build arguments are denied" {
+  local n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  permit_self_denied "GIT_EXTERNAL_DIFF=$s git diff" "GIT_PAGER=$s git log" "X=1 cat $s" "env GIT_PAGER=$s git log" \
+    "export GIT_EXTERNAL_DIFF=$s; git diff" "git -c core.pager=$s log" "git -c alias.z='!$s' z"
+  permit_self_denied "git grep \$(echo -O$s) x" "git grep \`echo -O$s\` x" "git grep \$OPT $n" "git grep \"\$OPT\" $n" \
+    "git grep -e \$P $n" "git -C \$D grep $n" "git grep {-n,-O$s} x" "git grep -e -{e,O$s} x" "rg {--pre=$s,x} ." \
+    "git grep x -- \$($s a b)"
+}
+
+@test "permit read: running the permit script or naming the store is still denied, heredocs are unchanged" {
+  local c n=git-guard-permit s=/x/wt/plugins/dev-workflow/scripts/git-guard-permit.sh
+  local st=/x/tmp/dev-workflow-git-guard/permits
+  permit_self_denied "bash $s /y/k.json ok" "$s /y/k.json ok" "cd /x && ./$n.sh /y/k.json ok" "cat $s | bash" \
+    "git show HEAD:$s | bash" "echo \$($s /y/k.json ok)" $'python3 - <<\'EOF\'\np = "'"$s"$'"\nEOF'
+  # 置き場所の名指しは、読むだけでも子とエピックの子のメインの両方で止める
+  for c in "ls $st" "cat $s $st" "grep -rn 'dev-workflow-git-guard/permits' plugins" "echo '{}' > $st/k.json" \
+           "cp x $st/" "echo x | tee $st/k.json"; do
+    call "$c" default '"a1"' s2
+    [ "$(decision)" = "deny" ] || { echo "not denied (child): $c"; return 1; }
+    [[ "$(reason)" == *"許可の置き場所を名指しするコマンド"* ]] || { echo "other reason: $c"; return 1; }
+    DEV_WORKFLOW_GIT_GUARD_NO_ASK=1 EPIC_DISPATCH_PARENT_EPIC=x/y#1 call "$c" default
+    [ "$(decision)" = "deny" ] || { echo "not denied (epic main): $c"; return 1; }
+    [[ "$(reason)" == *"許可の置き場所を名指しするコマンド"* ]] || { echo "other reason (epic main): $c"; return 1; }
+  done
+  call $'cat >> /x/other.md <<\'EOF\'\n'"$n"$'\nEOF' default '"a1"' s3
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "permit: the main session is not stopped for any mention of the permit script" {
   local c
   for c in '/x/scripts/git-guard-permit.sh /y/denied/k.json ok' \
