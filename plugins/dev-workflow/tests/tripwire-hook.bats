@@ -84,6 +84,42 @@ PY
 # 旧方針（Fable を事前分類の fable 行 / verify・checkpoint で使う）が残っていると、
 # ガード（scripts/agent-model-guard.sh）が deny する指示を全セッションに配り続けることになる。
 # spec: dev-workflow-model-escalation-policy
+@test "script: a missing or broken token_thresholds.py or its table is told at session start, unless the tripwire is off" {
+  local copy="${TMPDIR_EMPTY}/copy" how
+  start() { env "$@" CLAUDE_PLUGIN_ROOT="$copy" "${copy}/scripts/session-tripwires.sh"; }
+  # $1=出力の JSON → systemMessage（無ければ空）。文脈が出ていることも確かめる
+  told_at_start() { python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+assert "昇格トリップワイヤー" in d["hookSpecificOutput"]["additionalContext"], d
+print(d.get("systemMessage", ""))' "$1"; }
+  for how in intact part-missing part-broken part-empty table-missing table-broken; do
+    rm -rf "$copy"; mkdir -p "$copy"
+    cp -R "${PLUGIN_DIR}/scripts" "${PLUGIN_DIR}/references" "${PLUGIN_DIR}/templates" "$copy/"
+    find "$copy" -name __pycache__ -prune -exec rm -rf {} +
+    case "$how" in
+      part-missing) rm "${copy}/scripts/token_thresholds.py" ;;
+      part-broken) printf 'raise RuntimeError("broken")\n' > "${copy}/scripts/token_thresholds.py" ;;
+      part-empty) : > "${copy}/scripts/token_thresholds.py" ;;
+      table-missing) rm "${copy}/references/token-thresholds.json" ;;
+      table-broken) printf '{' > "${copy}/references/token-thresholds.json" ;;
+    esac
+    run start
+    [ "$status" -eq 0 ]
+    if [ "$how" = intact ]; then
+      [ -z "$(told_at_start "$output")" ]
+      # 環境変数の不正は部品の故障ではないので、開始時には知らせない
+      run start DEV_WORKFLOW_CONTEXT_CAP=bad
+      [ -z "$(told_at_start "$output")" ]
+      continue
+    fi
+    [[ "$(told_at_start "$output")" == "[dev-workflow session-tripwires] 効いていない: "*コンテキストの上限の判定*（*） ]] || { echo "$how: $output"; return 1; }
+    run start DEV_WORKFLOW_CONTEXT_TRIPWIRE=off
+    [ "$status" -eq 0 ]
+    [ -z "$(told_at_start "$output")" ] || { echo "off $how"; return 1; }
+  done
+}
+
 @test "injection: budget-mode effects route Fable through the decider type, not the retired fable row" {
   ctx_of() {  # $1=FABLE_BUDGET_MODE
     run env CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" FABLE_BUDGET_MODE="$1" \

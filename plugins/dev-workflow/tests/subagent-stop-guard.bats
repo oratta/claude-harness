@@ -883,19 +883,30 @@ marker() { echo "${TMPDIR}/dev-workflow-context-tripwire/hard-stop-${SESS}-${1:-
   [[ "$(reason)" == *"報告の差し戻し 1/3"* ]] || return 1
 }
 
-@test "report: a mark that cannot be written leaves the denial as is" {
+# 強制停止の拒否は $1 と同じで、印を書けなかったことが systemMessage に増えている
+same_denial_with_notice() {
+  HOOK_OUT="$output" python3 - "$1" <<'PY'
+import json, os, sys
+d = json.loads(os.environ["HOOK_OUT"])
+message = d.pop("systemMessage")
+assert message.startswith("[dev-workflow context-tripwire] 効いていない: ") and "強制停止" in message, message
+assert d == json.loads(sys.argv[1]), d
+PY
+}
+
+@test "report: a mark that cannot be written is told in the denial, which stays as is" {
   new_transcript
   hard_stop; expected="$output"
   rm -rf "${TMPDIR}/dev-workflow-context-tripwire"
   mkdir "${WORK}/elsewhere"
   ln -s "${WORK}/elsewhere" "${TMPDIR}/dev-workflow-context-tripwire"
   hard_stop
-  [ "$output" = "$expected" ]
+  same_denial_with_notice "$expected"
   [ -z "$(ls -A "${WORK}/elsewhere")" ]
   report '工程完了: 実装'
   assert_silent
   TMPDIR="${WORK}/missing" hard_stop
-  [ "$output" = "$expected" ]
+  same_denial_with_notice "$expected"
 }
 
 @test "report: an unreadable or unwritable count, or a payload without the message, tells and passes" {

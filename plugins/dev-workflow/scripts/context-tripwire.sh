@@ -25,8 +25,10 @@
 #   対象トランスクリプトの最後の assistant レコードの
 #   input_tokens + cache_creation_input_tokens + cache_read_input_tokens
 #
-# fail-open: 判定できないときは何も出力せず exit 0（PostToolUse で経過時間の通知があればそれだけを出す）。この hook は install 先の全セッションで
-# 発火するので、判定を失敗させて全ユーザーのツール実行を止めてはならない。
+# fail-open: 判定できないときは、終了コード 1 と stderr の 1 行で知らせて通す（references/hook-failure.md。経過時間の通知や
+# 拒否も出すときは、同じ JSON の systemMessage）。この hook は install 先の全セッションで発火するので、判定の失敗で
+# 全ユーザーのツール実行を止めてはならない。usage がまだ無い・開始時刻が無い・表に無いモデルは正常な場面で起きるので、
+# 失敗に数えない。python3 が無いことは team-mode-warning.sh が知らせる。
 set -uo pipefail
 
 [ "${DEV_WORKFLOW_CONTEXT_TRIPWIRE:-on}" = "off" ] && exit 0
@@ -119,8 +121,37 @@ REVALIDATE = (
 )
 
 
-def emit(obj):
-    print(json.dumps(obj, ensure_ascii=False))
+failures = []     # 効いていないもの。最後に 1 行にまとめて知らせる
+diagnostics = []  # 失敗ではない stderr の診断。知らせを 1 行目にするため最後に出す
+
+
+def failed(what, cause):
+    if isinstance(cause, BaseException):
+        cause = f"{type(cause).__name__}: {cause}"
+    failures.append(f"{what}（{' '.join(str(cause).split())}）")
+
+
+def finish(event=None, **fields):
+    """結果を出して終わる。fields（hookSpecificOutput の中身）があれば JSON、無ければ操作を黙って通す。"""
+    notice = "[dev-workflow context-tripwire] 効いていない: " + "／".join(failures) if failures else ""
+    if fields:
+        out = {"hookSpecificOutput": {"hookEventName": event, **fields}}
+        if notice:
+            out["systemMessage"] = notice
+        print(json.dumps(out, ensure_ascii=False))
+    elif notice:
+        print(notice, file=sys.stderr)
+    for line in diagnostics:
+        print(line, file=sys.stderr)
+    sys.exit(1 if notice and not fields else 0)
+
+
+def crashed(kind, error, tb):
+    failed("コンテキストの途中計測が途中で落ちた", error)
+    finish()
+
+
+sys.excepthook = crashed
 
 
 def find_transcript(root, fname):
@@ -154,16 +185,13 @@ def find_transcript(root, fname):
 
 
 def measure(path):
-    """末尾 TAIL バイトに現れる最後の assistant usage を合算する。読めなければ None。"""
-    try:
-        size = os.path.getsize(path)
-        with open(path, "rb") as f:
-            if size > TAIL:
-                f.seek(size - TAIL)
-                f.readline()          # 途中で切れた 1 行目は捨てる
-            data = f.read()
-    except OSError:
-        return None
+    """末尾 TAIL バイトに現れる最後の assistant usage を合算する。usage がまだ無ければ None。"""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        if size > TAIL:
+            f.seek(size - TAIL)
+            f.readline()              # 途中で切れた 1 行目は捨てる
+        data = f.read()
     for line in reversed(data.splitlines()):
         if b'"assistant"' not in line:      # 全行を JSON パースしないための前段フィルタ
             continue
@@ -203,56 +231,51 @@ def parse_start(value):
 
 
 def own_state_dir():
-    """記録の置き場を用意してパスを返す。使えなければ None。"""
+    """記録の置き場を用意してパスを返す。使えなければ OSError。"""
     # TMPDIR が指定されていれば（空文字も含めて）そこだけを使い、別の一時領域に逃げない。
     # 既定の一時領域を選ぶのは未設定のときだけ（#2078 F6）
     if "TMPDIR" in os.environ:
         base = os.environ["TMPDIR"]
-        if not base:
-            return None
     else:
         base = tempfile.gettempdir()
-    if not os.path.isdir(base):
-        return None
+    if not os.path.isdir(base):             # 空文字もここで落ちる
+        raise OSError(f"一時領域 {base!r} がディレクトリでない")
     state_dir = os.path.join(base, "dev-workflow-context-tripwire")
     try:
-        try:
-            os.mkdir(state_dir, 0o700)
-        except FileExistsError:
-            pass
-        # 共有の一時領域なので、自分の持ち物の本物のディレクトリだけを使う（symlink・他人の物は見送る）
-        st = os.lstat(state_dir)
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-            return None
-    except Exception:
-        return None
+        os.mkdir(state_dir, 0o700)
+    except FileExistsError:
+        pass
+    # 共有の一時領域なので、自分の持ち物の本物のディレクトリだけを使う（symlink・他人の物は見送る）
+    st = os.lstat(state_dir)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise OSError(f"{state_dir} が自分の持ち物のディレクトリでない")
     return state_dir
 
 
 def mark_hard_stop(key):
     """強制停止の印（差し戻しの回数 0）を残す。既にあれば回数を戻さない。書けなくても拒否は変えない。"""
     try:
-        state_dir = own_state_dir()
-        if state_dir is None:
-            return
-        fd = os.open(os.path.join(state_dir, "hard-stop-%s-%s.count" % (session_id, key)),
+        fd = os.open(os.path.join(own_state_dir(), "hard-stop-%s-%s.count" % (session_id, key)),
                      os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write("0")
-    except Exception:
+    except FileExistsError:
         pass
+    except Exception as error:
+        failed("強制停止のあとの報告の検査。印を書けない", error)
 
 
 def elapsed_notice(path, key):
     """最初の起動（対象トランスクリプトの先頭のレコードの timestamp）から 10 分の区切りをまたいで
     まだ見せていなければ、通知の文を返して区切りを記録する。開始時刻が読めない・10 分未満・
-    同じ区切りを見せ済み・区切りの記録を読めない／書けないときは None（fail-open。他の判定は変えない）。"""
+    同じ区切りを見せ済みのときは None。区切りの記録を読めない／書けないときも None だが、失敗として知らせる。
+    どちらでも他の判定は変えない。"""
     try:
         with open(path, "rb") as f:
             head = f.readline()             # 先頭のレコードは長さで切らない（#2078 F5）
         start = json.loads(head).get("timestamp")
     except Exception:
-        return None
+        return None                         # 会話記録を開けないことは measure の側で知らせる
     t0 = parse_start(start)                 # UTC にできない時刻はここで落とす（#2078 F4）
     if t0 is None:
         return None
@@ -261,62 +284,53 @@ def elapsed_notice(path, key):
         return None
     slot = int(sec // ELAPSED_SLOT_SEC)
     text = ELAPSED.format(start=t0.strftime("%Y-%m-%d %H:%M"), minutes=int(sec // 60))
-    state_dir = own_state_dir()
-    if state_dir is None:
-        return None
-    state = os.path.join(state_dir, "elapsed-%s-%s.json" % (session_id, key))
+    lock = None
     try:
+        state = os.path.join(own_state_dir(), "elapsed-%s-%s.json" % (session_id, key))
         lock = os.open(state + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    except Exception:
-        return None
-    try:
         # 確認から記録までをセッションと agent ごとに排他にする（#2078 F2）。待たない:
-        # 取れなければ経過時間の通知だけを見送る（hook の fail-open を保つ）
+        # 並んだ呼び出しが持っていれば（正常な動き）、経過時間の通知だけを見送る
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except BlockingIOError:
             return None
         shown = 0
-        missing = False
         try:
             with open(state, encoding="utf-8") as f:
                 rec = json.load(f)
         except FileNotFoundError:
-            missing = True                  # 記録が無い = このセッションと agent で初めて
-        except Exception:
-            return None                     # あるのに読めない・解釈できない。上書きもしない
-        if not missing:
-            # 読めた値は null も含めて必ず確かめる。初回扱いはファイルが無いときだけ（#2078 F3）
-            if not isinstance(rec, dict):
-                return None
-            rec_slot = rec.get("slot")
-            if parse_start(rec.get("start")) is None or isinstance(rec_slot, bool) \
-                    or not isinstance(rec_slot, int) or rec_slot <= 0:
-                return None
+            pass                            # 記録が無い = このセッションと agent で初めて
+        else:
+            # 読めた値は null も含めて必ず確かめる。初回扱いはファイルが無いときだけ（#2078 F3）。上書きもしない
+            rec_slot = rec.get("slot") if isinstance(rec, dict) else None
+            if isinstance(rec_slot, bool) or not isinstance(rec_slot, int) or rec_slot <= 0 \
+                    or parse_start(rec.get("start")) is None:
+                raise ValueError(f"{state} の中身が区切りの記録でない")
             if rec.get("start") == start:
                 shown = rec_slot
         if slot <= shown:
             return None
-        try:
-            tmp = "%s.%d.tmp" % (state, os.getpid())
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"start": start, "slot": slot}, f)
-            os.replace(tmp, state)
-        except Exception:
-            return None                     # 書けなければ毎回出し続けないよう見せない
+        tmp = "%s.%d.tmp" % (state, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"start": start, "slot": slot}, f)
+        os.replace(tmp, state)
         return text
-    except Exception:
+    except Exception as error:              # 書けないときも、毎回出し続けないよう見せない
+        failed("経過時間の通知。区切りの記録を読み書きできない", error)
         return None
     finally:
-        os.close(lock)                      # 閉じればロックも外れる
+        if lock is not None:
+            os.close(lock)                  # 閉じればロックも外れる
 
 
 try:
     payload = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
+except Exception as error:
+    failed("コンテキストの途中計測。入力を読めない", error)
+    finish()
 if not isinstance(payload, dict):
-    sys.exit(0)
+    failed("コンテキストの途中計測。入力を読めない", "JSON のオブジェクトでない")
+    finish()
 
 agent_id = payload.get("agent_id")
 session_id = payload.get("session_id")
@@ -326,13 +340,13 @@ is_child = isinstance(agent_id, str) and bool(agent_id)
 is_role = not is_child and bool(os.environ.get("DEVELOP_ROLE"))
 if not (is_child or is_role):
     sys.exit(0)
-if not all(isinstance(v, str) and v for v in (session_id, transcript_path)):
-    sys.exit(0)
-# 導出先がディレクトリの外に出る値は測らない
-if (is_child and (os.sep in agent_id or agent_id in (".", ".."))) or os.sep in session_id or session_id in (".", ".."):
-    sys.exit(0)
 if event not in ("PostToolUse", "PreToolUse"):
     sys.exit(0)
+# 導出先がディレクトリの外に出る値は測らない
+bad = lambda v: not isinstance(v, str) or not v or os.sep in v or v in (".", "..")
+if (is_child and bad(agent_id)) or bad(session_id) or not isinstance(transcript_path, str) or not transcript_path:
+    failed("コンテキストの途中計測", "agent_id / session_id / transcript_path が読めない")
+    finish()
 
 if is_role:
     # Independent sessions own transcript_path; never borrow another session's usage.
@@ -343,8 +357,9 @@ else:
     target = os.path.join(root, fname)
     if not os.path.isfile(target):
         target = find_transcript(root, fname)
-if not target:
-    sys.exit(0)
+if not target or not os.path.isfile(target):
+    failed("コンテキストの途中計測", "会話記録が見つからない")
+    finish()
 
 # 経過時間は使用量・閾値と独立に決める（PostToolUse だけ）。使用量や閾値が得られずに
 # 判定を見送るときも、経過時間の通知だけは出す（#2078）。
@@ -355,11 +370,15 @@ elapsed = elapsed_notice(target, state_key) if event == "PostToolUse" else None
 def done():
     """上限超・強制停止の判定を見送って終える。経過時間の通知があればそれだけを出す。"""
     if elapsed:
-        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": elapsed}})
-    sys.exit(0)
+        finish(event, additionalContext=elapsed)
+    finish()
 
 
-measurement = measure(target)
+try:
+    measurement = measure(target)
+except OSError as error:
+    failed("コンテキストの途中計測。会話記録を開けない", error)
+    done()
 if measurement is None:
     done()
 
@@ -367,7 +386,7 @@ ctx, model = measurement
 
 
 def resolver_unavailable(error):
-    print(f"context-tripwire: resolver_unavailable: {type(error).__name__}: {error}", file=sys.stderr)
+    failed("コンテキストの上限の判定", f"resolver_unavailable: {type(error).__name__}: {error}")
     done()
 
 
@@ -388,7 +407,7 @@ env = {key: os.environ[key] for key in ("DEV_WORKFLOW_CONTEXT_CAP", "DEV_WORKFLO
 try:
     resolved = resolve(model, env)
 except ValueError as error:
-    print(f"context-tripwire: {error}", file=sys.stderr)
+    failed("コンテキストの上限の判定", str(error))
     done()
 except Exception as error:
     resolver_unavailable(error)
@@ -399,22 +418,21 @@ try:
         if isinstance(value, bool) or not isinstance(value, int):
             raise TypeError("threshold value is not an integer")
     guide = plugin / "skills/develop/references/token-thresholds.md"
-    stderr_lines = []
+    lines = []
     revalidations = []
     for diagnostic in resolved["diagnostics"]:
         if diagnostic["code"] == "unknown_model":
-            stderr_lines.append(f"context-tripwire: {diagnostic['message']}")
+            lines.append(f"context-tripwire: {diagnostic['message']}")
         elif diagnostic.get("metric") in ("context_cap", "context_hard_cap"):
-            stderr_lines.append(f"context-tripwire: revalidation_required: {model or '不明'}; "
-                                f"根拠モデル={diagnostic['decided_models']}; 対象={diagnostic['metric']}; 手順={guide}")
+            lines.append(f"context-tripwire: revalidation_required: {model or '不明'}; "
+                         f"根拠モデル={diagnostic['decided_models']}; 対象={diagnostic['metric']}; 手順={guide}")
             revalidations.append(f"- 要求モデル={model or '不明'}; 根拠モデル={diagnostic['decided_models']}; "
                                  f"対象指標={diagnostic['metric']}")
 except Exception as error:
     resolver_unavailable(error)
-for line in stderr_lines:
-    print(line, file=sys.stderr)
+diagnostics += lines
 if cap <= 0 or hard <= 0:
-    print(f"context-tripwire: invalid_hook_threshold: cap={cap}, hard={hard}; 両方に正数が必要", file=sys.stderr)
+    failed("コンテキストの上限の判定", f"invalid_hook_threshold: cap={cap}, hard={hard}; 両方に正数が必要")
     done()
 
 # 本人に届く再検証通知（exit 0 の stderr は Claude に届かないので additionalContext にも入れる）。
@@ -428,8 +446,8 @@ if event == "PostToolUse":
     parts = [NOTIFY.format(ctx=ctx, cap=cap, hard_line=hard_line(ctx, cap, hard))] if ctx > cap else []
     parts += [x for x in (elapsed, notice) if x]
     if parts:
-        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n\n".join(parts)}})
-    sys.exit(0)
+        finish(event, additionalContext="\n\n".join(parts))
+    finish()
 
 # --- PreToolUse（強制停止）---
 tool = payload.get("tool_name")
@@ -439,16 +457,15 @@ if hard > cap and ctx > hard and tool in ("Edit", "Write", "NotebookEdit", "Bash
     # 一致を保証できず、受理する経路が1つでもあれば迂回が再発するため、内容は一切見ない。
     cwd = payload.get("cwd")
     cwd = cwd if isinstance(cwd, str) and cwd else "(cwd 不明)"
-    out = {"hookEventName": "PreToolUse",
-           "permissionDecision": "deny",
+    out = {"permissionDecision": "deny",
            "permissionDecisionReason": STOP.format(ctx=ctx, hard=hard, cwd=cwd)}
     if notice:
         out["additionalContext"] = notice
-    emit({"hookSpecificOutput": out})
-    mark_hard_stop(state_key)
-elif notice:
-    emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": notice}})
-sys.exit(0)
+    mark_hard_stop(state_key)               # 書けなかったことも同じ JSON で知らせるので、出力より先に書く
+    finish(event, **out)
+if notice:
+    finish(event, additionalContext=notice)
+finish()
 PY
 if [ -z "$PY_SRC" ]; then
   # 本体を読めなかった（ヒアドキュメントの一時ファイルを作れない等）。空の本体を python3 に渡すと
@@ -456,4 +473,5 @@ if [ -z "$PY_SRC" ]; then
   echo "context-tripwire: 判定の本体を読めなかったため、判定していない" >&2
   exit 1
 fi
-printf '%s' "$payload" | python3 -I -c "$PY_SRC" "${BASH_SOURCE[0]}"
+# 終了コード 2 は操作を止めるので、失敗はどれも 1 にする
+printf '%s' "$payload" | python3 -I -c "$PY_SRC" "${BASH_SOURCE[0]}" || exit 1

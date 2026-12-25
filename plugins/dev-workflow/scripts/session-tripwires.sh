@@ -4,7 +4,8 @@
 # 本文の single source of truth は templates/escalation-tripwires.md（複製を持たない）。
 # 中で失敗したとき（references/hook-failure.md）: テンプレートの欠損・節の抽出の失敗は、終了コード 1 と stderr の 1 行
 # （セッション開始は止まらない）。文脈を出せるときの失敗（usage_view.py を読めない等）は同じ JSON の systemMessage。
-# 画面に知らせを出せないサブエージェントの中だけで働く hook の部品（git-guard-scratchpad.py）も、ここで確かめて知らせる。
+# 画面に知らせを出せないサブエージェントの中だけで働く hook の部品（git-guard-scratchpad.py・
+# token_thresholds.py とその表）も、ここで確かめて知らせる。
 # python3 が無いことは team-mode-warning.sh が知らせるので、ここでは黙って抜ける。
 #
 # TRIPWIRES_SCOPE=subagent-budget（subagent-start-context.sh が使う）のときは、残量モードの
@@ -166,6 +167,16 @@ if os.environ["FORMAT"] == "json":
             raise RuntimeError("git-guard-scratchpad.py に関数が無い: " + "、".join(lacking))
     except Exception as e:
         failed("サブエージェントの操作の許可の判定（git-destructive-guard・rm-permission-guard）", e)
+    if os.environ.get("DEV_WORKFLOW_CONTEXT_TRIPWIRE") != "off":
+        try:
+            if not os.environ["USAGE_VIEW_DIR"]:
+                raise RuntimeError("no script dir")
+            import token_thresholds
+            # 確かめるのは部品だけ。しきい値の環境変数の不正は context-tripwire.sh が動いたときに知らせる
+            limits = token_thresholds.resolve_thresholds(None, {})["thresholds"]
+            limits["context_cap"]["value"], limits["context_hard_cap"]["value"]
+        except Exception as e:
+            failed("サブエージェントのコンテキストの上限の判定（context-tripwire）", e)
 
 pct = slot.get("fable_weekly_pct")
 all_pct = slot.get("weekly_all_pct")
