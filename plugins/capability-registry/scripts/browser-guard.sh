@@ -1,30 +1,39 @@
 #!/usr/bin/env bash
 # PreToolUse hook: ブラウザ系 MCP ツール呼び出しのセッション初回に、
 # CLI 代替の検討を促す注意喚起を additionalContext で注入する。
-# deny はしない（permissionDecision: allow）。全経路 fail-soft（exit 0）で
-# ツール実行を絶対にブロックしない。
+# deny はしない（permissionDecision: allow）。案内を出せないときも操作は通し、効いていないことを
+# 終了コード 1 と stderr の 1 行で知らせる（決まり: plugins/dev-workflow/references/hook-failure.md）。
 set -uo pipefail
 
+tell() {
+  echo "[capability-registry browser-guard] 効いていない: ブラウザを使う前に CLI を確かめる案内（$1）" >&2
+  exit 1
+}
+
 INPUT="$(cat 2>/dev/null || true)"
-
-SESSION_ID="$(printf '%s' "$INPUT" | python3 -I -c '
-import json, sys
-try:
-    print(json.load(sys.stdin).get("session_id") or "")
-except Exception:
-    pass' 2>/dev/null || true)"
+SESSION_ID=""
+[[ "$INPUT" =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([^\"\\]+)\" ]] && SESSION_ID="${BASH_REMATCH[1]}"
 # マーカーファイル名に使うため英数と - _ . 以外を落とす
-SESSION_ID="$(printf '%s' "$SESSION_ID" | tr -cd 'A-Za-z0-9._-')"
-
-# session_id が取れなければ重複抑止できないため注入しない
-[ -n "$SESSION_ID" ] || exit 0
-
+SESSION_ID="${SESSION_ID//[^A-Za-z0-9._-]/}"
 MARKER="${TMPDIR:-/tmp}/capability-registry-warned-${SESSION_ID}"
-[ -e "$MARKER" ] && exit 0
-touch "$MARKER" 2>/dev/null || exit 0
 
-python3 -I <<'PY'
-import json
+NO_PYTHON=""
+command -v python3 >/dev/null 2>&1 || NO_PYTHON="python3 が無い"
+# サブエージェントの呼び出しは知らせが画面に出ないので、控えを見ず、作らず、毎回知らせる
+if [ -n "$NO_PYTHON" ] && [[ "$INPUT" =~ \"agent_id\"[[:space:]]*:[[:space:]]*\"[^\"] ]]; then tell "$NO_PYTHON"; fi
+
+# session_id か控えが無いと 1 回だけに絞れないので、案内は出さずに知らせる
+[ -n "$SESSION_ID" ] || tell "${NO_PYTHON:-入力から session_id を読めない}"
+[ -e "$MARKER" ] && exit 0
+{ : >"$MARKER"; } 2>/dev/null || tell "${NO_PYTHON:-控え $MARKER を作れない}"
+[ -z "$NO_PYTHON" ] || tell "$NO_PYTHON"
+
+python3 -I <<'PY' || exit 1  # 2 を返すとツールの呼び出しが止まる
+import json, sys
+def unexpected(kind, error, tb):
+    cause = " ".join(f"{kind.__name__}: {error}".split())
+    print(f"[capability-registry browser-guard] 効いていない: ブラウザを使う前に CLI を確かめる案内（{cause}）", file=sys.stderr)
+sys.excepthook = unexpected
 ctx = (
     "ブラウザツールを使おうとしています。実行前に capability-registry スキルの索引で確認してください: "
     "(1) この操作に CLI 代替は無いか（索引に無いサービスならネガティブエントリも見る）、"

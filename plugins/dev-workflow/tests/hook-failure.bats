@@ -228,3 +228,52 @@ AGENT='{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","mod
   hook "$id" env CLAUDE_PLUGIN_ROOT="$COPY" TRIPWIRE_STATE_DIR="${WORK}/file/state" "${COPY}/scripts/prompt-tripwires-refresh.sh"
   told dev-workflow prompt-tripwires-refresh
 }
+
+# ===== 1 セッションに 1 回（ツールの呼び出しごと・応答ごとに動く hook） =====
+
+# once <プラグイン> <hook> <原因に含む語> <コマンド...> — 失敗し続ける hook が、主の画面には 1 セッションに 1 回だけ知らせる
+once() {
+  local plugin="$1" name="$2" cause="$3" i
+  shift 3
+  local rest='"tool_name":"Bash","tool_input":{"command":"ls"}}'
+  for i in 1 2; do  # 子の呼び出しは毎回知らせ、控えを作らない
+    hook "{\"session_id\":\"s1\",\"agent_id\":\"a1\",${rest}" "$@"
+    told "$plugin" "$name" "$cause" || { echo "child $i"; return 1; }
+  done
+  hook "{\"session_id\":\"s1\",${rest}" "$@"
+  told "$plugin" "$name" "$cause" || { echo "first"; return 1; }
+  hook "{\"session_id\": \"s1\",${rest}" "$@"
+  silent || { echo "second"; return 1; }
+  hook "{\"session_id\":\"s1\",\"agent_id\":\"a1\",${rest}" "$@"
+  told "$plugin" "$name" "$cause" || { echo "child after main"; return 1; }
+  hook "{\"session_id\":\"s2\",${rest}" "$@"
+  told "$plugin" "$name" "$cause" || { echo "another session"; return 1; }
+  for i in 1 2; do  # 控えを置けないときは毎回
+    hook "{${rest}" "$@"
+    told "$plugin" "$name" "$cause" || { echo "no session_id $i"; return 1; }
+    hook "{\"session_id\":\"s3\",${rest}" env TMPDIR="${WORK}/none" "$@"
+    told "$plugin" "$name" "$cause" || { echo "no state dir $i"; return 1; }
+  done
+}
+
+@test "secret-guard: a missing python3 or body is told once per session, and off stays silent" {
+  local cr="${ROOT}/plugins/capability-registry/scripts"
+  no_python
+  once capability-registry secret-guard python3 env PATH="$NOPY" "${cr}/secret-guard.sh"
+  mkdir -p "${WORK}/cr" "${WORK}/tmp2"
+  cp "${cr}/secret-guard.sh" "${WORK}/cr/"
+  TMPDIR="${WORK}/tmp2"
+  once capability-registry secret-guard secret-guard.py "${WORK}/cr/secret-guard.sh"
+  hook '{}' env PATH="$NOPY" CAPABILITY_REGISTRY_SECRET_GUARD=off "${cr}/secret-guard.sh"
+  silent
+}
+
+@test "browser-guard: a missing python3 is told once per session, and an exception is told" {
+  local cr="${ROOT}/plugins/capability-registry/scripts"
+  no_python
+  once capability-registry browser-guard python3 env PATH="$NOPY" "${cr}/browser-guard.sh"
+  cp "${cr}/browser-guard.sh" "${WORK}/browser-guard.sh"
+  explode "${WORK}/browser-guard.sh"
+  hook '{"session_id":"s9"}' "${WORK}/browser-guard.sh"
+  told capability-registry browser-guard "RuntimeError: boom"
+}
