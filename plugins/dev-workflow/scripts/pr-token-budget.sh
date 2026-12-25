@@ -12,7 +12,7 @@
 #    "tokens":…,"requests":…}],"codex":[{"thread_id":…,"tokens":…,"source":"record|rollout"}]}
 #   --repo を渡したときは "unattributed"（対象の役かを決められず合計に入れていない役の数）も出す
 # exit code: 0 = 上限以内 / 2 = 上限超過（over_cap）/ 1 = 引数エラー・python3 が無い・
-#            カレントディレクトリがリポジトリでない・上限を解決できない（表・上書きの不正、
+#            --repo を渡さずカレントディレクトリがリポジトリでない・上限を解決できない（表・上書きの不正、
 #            共通処理 token_thresholds.py を読めない。stdout は {"error": …}）。session_errors・unattributed が
 #            あって上限の内側のときも 1（stdout は通常の JSON、理由は stderr）
 #
@@ -68,7 +68,7 @@ while [ $# -gt 0 ]; do
     --codex-home)
       if [ -z "${2-}" ]; then echo '{"error":"--codex-home needs a directory"}'; exit 1; fi
       codex_homes+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *)
       if [[ "$1" =~ ^[0-9]+$ ]]; then records+=("$1"); shift
       else echo "unknown arg: $1" >&2; echo "$usage" >&2; exit 1; fi ;;

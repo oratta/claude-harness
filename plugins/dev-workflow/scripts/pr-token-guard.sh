@@ -2,7 +2,7 @@
 # PreToolUse hook（matcher: Agent|SendMessage）: サブエージェントを起こす・再開する前に、記録先の PR トークンを測る（#2076）。
 #
 # 本体が毎回手順書を読み直して pr-token-measure.sh を叩く代わりに、この hook が測る。
-#   - description（SendMessage は会話記録の、宛先と同じ name の最後の Agent 呼び出しの description）に `#N` が無い → 通す
+#   - description（SendMessage は会話記録の、宛先と同じ name の最後の Agent 呼び出しの description）に `#N` も issue / PR の URL も無い → 通す
 #   - description が `<owner>/<repo>#N` か GitHub の issue / PR の URL で名指ししていれば、作業ディレクトリによらず（git の外でも）
 #     そのリポジトリを測り、番号だけの `#N` もそのリポジトリのものとして扱う。入力ファイルは repo が同じものだけを使う。
 #     2 つ以上のリポジトリの名指しは測れない扱い（#2211）
