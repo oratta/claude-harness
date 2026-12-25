@@ -181,7 +181,7 @@ unmanned（`--unmanned`）と channel は `route` を呼ばずサブエージェ
 
 **同時に動く子の上限**: `EPIC_DISPATCH_MAX_PARALLEL` は 1 以上の整数（空・0・数字以外なら `launch` は使い方を出して exit 1）。未設定時は物理メモリ GiB ÷ 4 の切り捨て（最小 1、読めなければ 2）。Linux の `MemTotal` は少なめで、4 の倍数ちょうどの機は 1 段下がる（16 GiB で 3）。実値は `scripts/epic-dispatch.sh max-parallel`。同時に重いビルドを走らせるなら下げる。
 
-今の親 worktree の `launch` が作った子のうち `done`・closed・主の返事待ちで止まった子を除いて数える（state 不明は数える）。主の返事待ちで全体を止めないため、動かない子に枠を使わない。上限で `deferred`。別セッションの子は親が止められず、戻ると一時超過する。W の再開は親が空き枠を見て行う。
+今の親 worktree の `launch` が作った子のうち `done`・closed・主の返事待ち・死んだ子を除いて数える（state と生死の不明は数える）。動かない子に枠を使わず全体を止めない。上限で `deferred`。別セッションの子は親が止められず、戻ると一時超過する。W の再開は親が空き枠を見て行う。
 
 子の起動時には [op:child-session](../../../references/develop-operations.md#op-child-session) の CLI 別の権限設定を使う。確認画面は手順 5。本体は子の PR を `gh pr merge` や merge API で直接マージしない。マージは子セッション内の人の承認か自動マージ（`.github/workflows/auto-merge.yml`）。`human-merge` 付きの自動マージは、親が `epic-merge-wait.md`「マージ待ちの子」で判断の印を付けたときだけ。
 

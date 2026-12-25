@@ -82,6 +82,10 @@
 #   `gh api <記録の repo の issues/<N>> --jq .state` が closed でないものを「枠を使っている子」と数える（gh の失敗・
 #   open / closed 以外は数え、stderr にその子を出す。ほかの読めない記録も 1 枠に数える。記録の無い Orca の子は
 #   数えない）。stderr に `max parallel <上限> (<出どころ>); in use <数>: #<N>...`（並びは置き場のディレクトリの順）。
+#   死んだ子（#2167）: running で止まった印の無い記録の子が、worktree を cwd に持つプロセスも tmux のペインも閾値内の会話ログの
+#   活動も無く、全部の確認ができたときは、`stop: stopped` と `dead` を書いて枠から外す。重なりの相手には open の PR か
+#   commit 済みの差分があるときだけ残し、触るファイルの欄ではなく commit 済みの差分と open の PR の変更ファイルで比べる。
+#   確かめられないときは書き換えず数える。in-use は書き換えず `#<N>(dead)` と出す
 #   空き枠 = max(0, 上限 − 使用中)。子ごとに skipped の判定のあと、空き枠が 0 なら create も注意書きも
 #   行わずに `deferred <N>`（exit code に影響しない）。create に進んだ子は結果によらず空き枠を 1 減らす。
 #   触るファイルの重なり: 空き枠の判定の前に、子 issue の本文（`gh api <issue> --jq .body`）の「触るファイル」「触る範囲」の
@@ -198,6 +202,8 @@
 #   --cli <claude|codex>（--relaunch と一緒にだけ。#2117）は止まっている子をその CLI で起動し直し、成功したときだけ記録の
 #   child_cli を変えて前の CLI 専用の欄を外す（Codex へは launch --cli codex と同じくアカウントを選び直す）。止まっていない
 #   子には今の端末へも送らず `skipped <child> not-stopped` で exit 0。記録と同じ CLI なら --cli なしと同じ
+#   死亡印の子（#2167）が生きているか決めきれないときは、--relaunch でも端末を閉じず今の端末へ送る（--cli は
+#   `skipped <child> not-stopped`）。生きていて送れたら `dead` と止まった印を外す（決めきれないときは残す）
 # notify-closed: 子 issue の state が closed でなければ `skipped <child> not-closed`、state_reason が completed で
 #   なければ `skipped <child> not-completed`（gh の失敗は `failed <child> issue`）。今のワークツリーを parent_worktree に
 #   持つ <child> の記録が 0 件なら `skipped <child> no-worktree`、2 件以上は `failed <child> ambiguous-worktree`、
@@ -366,6 +372,7 @@ reply [--relaunch [--cli <claude|codex>]] --as <parent|owner> <epic> <child> <te
   子の端末に返事を届ける。1 行。exit 0、failed なら 1。
   --cli は --relaunch と一緒にだけ使い、止まっている子をその CLI に切り替えて起動し直す。起動し直せたときだけ記録の
   child_cli を変え、前の CLI 専用の欄（codex_ で始まる欄）を外す。止まっていない子は切り替えず skipped <N> not-stopped
+  死亡と記録した子が生きているか決めきれないときは、--relaunch でも閉じず今の端末へ送る（--cli は skipped <N> not-stopped）
   sent <N>          子のセッションへ送った
   relaunched <N>    明示 --relaunch・reply の自動判定・端末なしで起動し直した
   skipped <N> busy  止まっていない子に送ろうとして送る段が失敗した（ターンが終われば届く）
