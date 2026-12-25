@@ -86,6 +86,7 @@ X"
   passed "orca worktree rm --environment office --worktree path:$A"
   passed "ls # git worktree remove $A"
   passed "ls -d ../w/* | xargs -n1 echo git worktree remove"
+  passed "find ../w -exec echo git worktree remove {} \\;"
   passed "out=\$(git worktree remove '$B' 2>&1); out=\`git worktree remove '$B'\`"
   passed "git commit -m \"\$(cat <<'EOF'
 \`git worktree remove $A\` と \$(git worktree remove $A) を止める
@@ -180,6 +181,8 @@ git -C \"\$MAIN_REPO\" worktree remove \"\$WT\" --force" "$A"
     'git worktree remove ../w/issue-{1,2}' 'WT=../w/issue-*; git worktree remove $WT' \
     'read -r WT; [ -n "$WT" ] || WT=/none; git worktree remove "$WT"' \
     'find ../w -exec echo {} \; -exec git worktree remove {} \;' \
+    'find ../w -name echo -exec git -C .. worktree remove --force {} \;' 'find ../w -name printf -execdir git worktree remove {} +' \
+    'find ../w -exec git -C {} status \; -exec git worktree remove {} \;' \
     'orca worktree rm --worktree name:unknown' 'cd "$UNSET_VAR"; git worktree remove issue-1'; do
     WT="$T/scratch/x" denied "$c" "絶対パスを文字で"
     [ -z "$(number)" ]

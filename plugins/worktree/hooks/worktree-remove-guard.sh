@@ -236,6 +236,32 @@ def substitutions(raw):
         i = end
 
 
+def handed(name, args):
+    """xargs・find・parallel が起こす git と orca の (名前, 対象が入る印, 引数) を順に返す。表示するだけのものは除く。"""
+    runs, slot, echo = [], "{}", ("echo", "printf")
+    if name == "find":  # -exec から ; か + までが 1 つのコマンド。外の語（-name echo など）は検索の条件
+        inside = False
+        for a in args:
+            if inside and a not in (";", "+"):
+                runs[-1].append(a)
+            elif inside:
+                inside = False
+            elif a in ("-exec", "-execdir", "-ok", "-okdir"):
+                inside = True
+                runs.append([])
+        runs = [r for r in runs if r and os.path.basename(r[0]) not in echo]
+    else:
+        runs = [args]
+    for run_args in runs:
+        at = next((i for i, a in enumerate(run_args) if os.path.basename(a) in ("git", "orca")), None)
+        if at is None or name != "find" and any(a in echo for a in run_args[:at]):
+            continue
+        for i, a in enumerate(run_args[:at]):
+            if name != "find" and a.startswith("-I"):
+                slot = a[2:] or str(run_args[i + 1])
+        yield os.path.basename(run_args[at]), slot, run_args[at + 1:]
+
+
 def removals(command, cwd, names=None):
     """(Removal, 前置きの確認番号) を順に返す。"""
     names = dict(names or {})
@@ -247,37 +273,22 @@ def removals(command, cwd, names=None):
         wide = [expand(a, names, here) for a in c.args]
         # with_cwd は、この後で cd の行き先を c.args から読む
         c.args = [v[0] if len(v) == 1 else word(os.path.commonprefix(v), dyn=True) for v in wide]
-        name, start, slot = c.name, 0, None
+        name, jobs = c.name, []
         if name in ("xargs", "find", "parallel"):  # 後ろに書かれたコマンドに、読めない対象が渡る
-            start, shown = None, False
-            for i, a in enumerate(c.args):
-                if a in (";", "+"):  # find の -exec の終わり
-                    shown = False
-                elif a in ("echo", "printf"):  # 後ろは表示するだけの文字
-                    shown = True
-                elif not shown and os.path.basename(a) in ("git", "orca"):
-                    start = i
-                    break
-            if start is None:
-                continue
-            name, slot = os.path.basename(c.args[start]), "{}"
-            for i, a in enumerate(c.args[:start]):
-                if a.startswith("-I"):
-                    slot = a[2:] or str(c.args[i + 1])
-            start += 1
-        if name not in ("git", "orca"):
-            continue
+            jobs = handed(name, c.args)
         confirm = next((str(w)[len("WORKTREE_REMOVE_CONFIRM="):] for w in c.words if w.raw.startswith("WORKTREE_REMOVE_CONFIRM=")), None)
-        reader = read_git if name == "git" else read_orca
-        if slot:
-            args = [word(a.split(slot)[0], dyn=True) if slot in a else a for a in c.args[start:] if a not in (";", "+")]
+        for tool, slot, rest in jobs:
+            reader = read_git if tool == "git" else read_orca
+            args = [word(a.split(slot)[0], dyn=True) if slot in a else a for a in rest]
             found = [r for r in reader(args, here) if r.target.dyn]
-            probe = args + [word("", dyn=True)] if name == "git" else args + [word("--worktree"), word("", dyn=True)]
+            probe = args + [word("", dyn=True)] if tool == "git" else args + [word("--worktree"), word("", dyn=True)]
             for r in found or reader(probe, here):
                 yield r, confirm
+        if name not in ("git", "orca"):
             continue
+        reader = read_git if name == "git" else read_orca
         seen = set()
-        for args in itertools.islice(itertools.product(*wide[start:]), 200):
+        for args in itertools.islice(itertools.product(*wide), 200):
             for r in reader(list(args), here):
                 key = (str(r.target), r.target.dyn, r.base)
                 if key not in seen:
