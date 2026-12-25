@@ -7,7 +7,7 @@
 - casting — plugins/casting/
   - 仕様書はまだない
 - cost-ledger — plugins/cost-ledger/
-  - 仕様書はまだない
+  - [cost-ledger の issue の帰属の鍵](cost-ledger-issue-attribution-key.md)
 - dev-workflow — plugins/dev-workflow/
   - [dev-workflow の Codex の hook が使う配布元の照合](dev-workflow-codex-hook-source.md)
   - [dev-workflow の役の投げ先](dev-workflow-role-selection.md)
