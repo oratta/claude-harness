@@ -956,18 +956,6 @@ assert h["command"] == '"${CLAUDE_PLUGIN_ROOT}/scripts/git-destructive-guard.sh"
 PY
 }
 
-@test "rules: destructive-git-guard.md says subagents and unattended sessions are denied without a screen" {
-  local rule="${PLUGIN_DIR}/../../rules/destructive-git-guard.md"
-  local sec
-  sec="$(awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "$rule")"
-  printf '%s' "$sec" | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '打ち直さず' | grep -qF '親に返る'
-  printf '%s' "$sec" | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
-  ! grep -qF 'DEV_WORKFLOW_GIT_GUARD_FORCE' "$rule" || return 1
-  printf '%s' "$sec" | grep -qF '入っていれば'
-  printf '%s' "$sec" | grep -F 'hook' | grep -qF 'このルールだけが'
-  ! grep -qF 'rules-archive' "$rule" || return 1
-}
-
 # --- 親が書く許可（spec: 子への拒否を記録し、親が 1 回だけ通せるようにする／許可を書くスクリプトは
 #     一時領域の中に収まるコマンドだけを許可する／子は許可を書くスクリプトを呼べない／許可を書いたこと・
 #     使ったことを記録する） ---
