@@ -110,7 +110,7 @@ locks_left() { ls -d "${1:-$CACHE}".*lock >/dev/null 2>&1; }
 wait_bg() {
   local i=0
   while locks_left "${1:-$CACHE}" && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
-  ! locks_left "${1:-$CACHE}"
+  ! locks_left "${1:-$CACHE}" || return 1
 }
 # 1 回目で裏の確認を走らせ、終わるのを待ってから 2 回目を run する（2 回目の結果が $output に残る）
 run_twice() { run_check "$@"; wait_bg; run_check "$@"; }
