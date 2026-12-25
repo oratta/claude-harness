@@ -73,7 +73,7 @@ fi
 
 # --- JSON で additionalContext を返す ---
 command -v python3 >/dev/null 2>&1 || tell "セットアップは実行したが、python3 が無いので結果と残りの作業を Claude に渡せない"
-CONTEXT="$CONTEXT" python3 -c '
+CONTEXT="$CONTEXT" python3 -I -c '
 import json, os, sys
 def unexpected(kind, error, tb):
     cause = " ".join(f"{kind.__name__}: {error}".split())
