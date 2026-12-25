@@ -9,7 +9,7 @@
 - 裏に回っていない Bash の呼び出しでは、記録も出力もせず exit 0 で終わる。テスト: plugins/worktree/tests/session-proc-cleanup.bats「mark.sh PostToolUse: foreground call writes nothing, outputs nothing, exit 0」
 - 記録するのは、その呼び出しのシェルの子孫のうち環境変数が読めないものだけ。シェル自身、目印を持つ dev サーバー、目印を空にしたものとその配下は記録しない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「record: the shell itself, empty-mark child and its subtree, marked node and its /bin/sh are not recorded」
 - コマンドに `CLAUDE_SESSION_PROC_MARK` を書いた呼び出しは、呼び出しごと記録しない（OS 付属のコマンドは、目印を外したことをプロセスの側から見分けられない）。テスト: plugins/worktree/tests/session-proc-cleanup.bats「record: a command that clears the mark itself is not recorded (its OS-bundled child is unreadable)」
-- 今の呼び出しのシェルは、取り出したコマンドの一致で決める。一方が他方を含むだけでは一致としない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「record: 'make' does not match a shell running 'make test' or 'maketest' (exact and normalized paths)」
+- 今の呼び出しのシェルは、取り出したコマンドの一致で決める。一方が他方を含むだけのもの、空白や引用符だけが違うものは一致とせず、一致するシェルが無ければ記録しない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「record: 'make' does not match a shell running 'make test' or 'maketest'」 テスト: plugins/worktree/tests/session-proc-cleanup.bats「record: a shell whose command differs only in whitespace or quotes is another command -> record-miss」
 - サブエージェントの終了時に止めるのは、そのサブエージェントが記録し、記録したシェルがもういないものだけ。テスト: plugins/worktree/tests/session-proc-cleanup.bats「subagent-stop: only a1's records whose shell is gone are stopped; ledger untouched」
 - 持ち主が生きているあいだは、セッション終了の後始末は何も止めず、記録も消さない。テスト: plugins/worktree/tests/session-proc-cleanup.bats「ledger session-end: owner alive -> nothing stopped and the ledger is kept」
 - 記録した PID でも、開始時刻が違えば止めない（PID の使い回し）。テスト: plugins/worktree/tests/session-proc-cleanup.bats「real ledger: a recorded pid whose start time differs is not stopped」

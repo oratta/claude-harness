@@ -788,7 +788,7 @@ LEDGER() { printf '%s/session-proc-ledger/%s' "$LOGDIR" "${1:-$M}"; }
   grep -q "record-miss mark=${M} agent=a1 trigger=post-tool-use" "$LOG"
 }
 
-@test "record: 'make' does not match a shell running 'make test' or 'maketest' (exact and normalized paths)" {
+@test "record: 'make' does not match a shell running 'make test' or 'maketest'" {
   make_tool_fixture
   record_cmd 'make' main
   [ ! -e "$(LEDGER)" ]
@@ -808,10 +808,72 @@ sleep 60" a1
   [ "$(wc -l <"$(LEDGER)" | tr -d ' ')" = 1 ]
 }
 
-@test "record: normalized comparison is used only when no exact match exists" {
+# 固定出力にツールのシェル $1（引数の eval の中身は $2）と、その子の tail（$1 + 1）を足す
+add_tool_shell() { # <pid> <quoted command>
+  local c=$(($1 + 1))
+  printf "  %s   100   %s /bin/zsh -c export X=1 && eval '%s' < /dev/null && pwd -P >| /tmp/claude-x-cwd\n" "$1" "$1" "$2" >>"$FIX/ps-args.txt"
+  printf '  %s   100 /bin/zsh -c export X=1 && eval tail\n  %s   %s /usr/bin/tail -f x\n' "$1" "$c" "$1" >>"$FIX/ps-env.txt"
+  printf '  %s S /bin/zsh\n  %s S /usr/bin/tail\n' "$1" "$c" >>"$FIX/ps-comm.txt"
+  printf '  %s Fri Dec  4 11:00:00 2026\n  %s Fri Dec  4 11:00:01 2026\n' "$1" "$c" >>"$FIX/lstart.txt"
+}
+
+@test "record: a shell whose command differs only in whitespace or quotes is another command -> record-miss" {
   make_tool_fixture
-  record_cmd 'printf x; sleep 66' a1
-  grep -q "^461 .* 460 .* a1 /bin/sleep$" "$(LEDGER)"
+  local q="'\"'\"'"
+  add_tool_shell 480 "tail -f ${q}ab${q}"
+  add_tool_shell 482 'tail -f "a b"'
+  add_tool_shell 484 'tail -f a b'
+  local n=0 cmd
+  for cmd in "tail -f 'a b'" 'tail -f ab' 'tail -f "ab"' 'tail -f a  b' 'tail -f a
+b' 'printf x; sleep 66'; do
+    n=$((n + 1))
+    record_cmd "$cmd" a1
+    echo "cmd=$cmd"
+    [ ! -e "$(LEDGER)" ]
+    [ "$(grep -c 'record-miss' "$LOG")" = "$n" ]
+  done
+}
+
+@test "record: quotes, tab, newline, backslashes, non-ASCII and surrounding spaces match the shell's quoted form exactly" {
+  make_tool_fixture
+  # ps が実際に出す形: ' は '"'"'、タブは \011、改行は \012。バックスラッシュと日本語はそのまま
+  local q="'\"'\"'"
+  add_tool_shell 480 "  tail -f ${q}a  \"b\"${q}\\011\\\\ \\n 日本語 ✅\\012true  "
+  record_cmd "$(printf '  tail -f \047a  "b"\047\t\\\\ \\n 日本語 ✅\ntrue  ')" a1
+  cat "$FIX/ps-args.txt" "$LOG" 2>/dev/null | tail -2
+  grep -q "^481 .* 480 .* a1 /usr/bin/tail$" "$(LEDGER)"
+}
+
+# 関数 $1 の実行が終わった直後に、固定出力の PID $2 の開始時刻を別のものに変えてから記録する
+# （一覧を取ったあとに PID が別のプロセスに渡った状態）
+record_with_reuse_after() { # <function> <pid>
+  local cmdf="${BATS_TEST_TMPDIR}/cmd"
+  printf '%s' 'tail -n +1 -f /s/t.log | grep -m1 DONE' >"$cmdf"
+  bash -c '. "$REAPER"
+    eval "orig_$(declare -f "$1")"
+    eval "$1() { orig_$1 \"\$@\"; reuse; }"
+    P=$2
+    reuse() {
+      sed "s/^  $P .*/  $P Sat Jan  2 03:04:05 2027/" "$FIX/lstart.txt" >"$FIX/lstart.new"
+      mv "$FIX/lstart.new" "$FIX/lstart.txt"
+    }
+    srp_record "$3" 100 a1 "$4"' _ "$1" "$2" "$M" "$cmdf"
+}
+
+@test "record: the start time is the one in the listing that identified the descendant, not a later read" {
+  make_tool_fixture
+  local before
+  before=$(tok 401)
+  record_with_reuse_after srp_select_shell_descendants 401
+  cat "$(LEDGER)"
+  [ "$(tok 401)" != "$before" ]
+  grep -q "^401 ${before} 400 .* a1 /usr/bin/tail$" "$(LEDGER)"
+}
+
+@test "record: a shell pid reused after it was matched does not lend its descendants" {
+  make_tool_fixture
+  record_with_reuse_after srp_find_tool_shells 400
+  [ ! -e "$(LEDGER)" ]
 }
 
 @test "record: a command that clears the mark itself is not recorded (its OS-bundled child is unreadable)" {
@@ -927,6 +989,28 @@ post_input() { # <shape>
   [ "$status" -ne 0 ]
   [ ! -e "$(LEDGER "$GONE_MARK")" ]
   [ -s "$(LEDGER)" ]
+}
+
+@test "ledger merge: a desc pid with a valid record becomes the ledger row in place; mark and stale rows stay" {
+  make_tool_fixture
+  mkdir -p "$LOGDIR/session-proc-ledger"
+  {
+    printf '401 %s 400 %s a1 /usr/bin/tail\n' "$(tok 401)" "$(tok 400)"
+    printf '402 WrongTok 400 %s a1 /usr/bin/grep\n' "$(tok 400)"
+    printf '405 %s 400 %s a1 node\n' "$(tok 405)" "$(tok 400)"
+    printf '421 %s 420 %s a1 /bin/sleep\n' "$(tok 421)" "$(tok 420)"
+  } >"$(LEDGER)"
+  run reaper_fn srp_merge_ledger_targets "402 desc 400 /usr/bin/grep
+401 desc 400 /usr/bin/tail
+405 mark 400 node
+400 mark 100 /bin/zsh" "$(LEDGER)" ""
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "$output" = "421 ledger $(tok 421) /bin/sleep
+402 desc 400 /usr/bin/grep
+401 ledger $(tok 401) /usr/bin/tail
+405 mark 400 node
+400 mark 100 /bin/zsh" ]
 }
 
 # ---------------------------------------------------------------------------
@@ -1137,6 +1221,23 @@ wait_gone() { # <pid>
   alive "$TAIL_PID"
   run grep -q "pid=${TAIL_PID} " "$LOG"
   [ "$status" -ne 0 ]
+}
+
+@test "real ledger: a recorded tail also selected as desc is stopped even if its shell exits before the signal" {
+  wt_require_process_listing
+  start_owner_with_tool_shell
+  record_real a1
+  local base targets
+  base="${TAIL_PID} desc ${SHELL_PID} $(ps -o comm= -p "$TAIL_PID")"
+  targets=$(reaper_fn srp_merge_ledger_targets "$base" "$(LEDGER "$REAL_MARK")" "")
+  echo "$targets"
+  kill -TERM "$SHELL_PID"
+  wait_gone "$SHELL_PID"
+  run env SESSION_REAPER_TERM_GRACE_SECS=1 bash -c '. "$REAPER"; srp_stop_targets "$@"' _ "$targets" "$REAL_MARK" session-end
+  [ "$status" -eq 0 ]
+  cat "$LOG"
+  wait_gone "$TAIL_PID"
+  grep -Eq " TERM pid=${TAIL_PID} comm=tail mark=${REAL_MARK} trigger=session-end" "$LOG"
 }
 
 # ---------------------------------------------------------------------------

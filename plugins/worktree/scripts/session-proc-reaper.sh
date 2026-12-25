@@ -279,13 +279,14 @@ srp_ledger_file() { # <mark>
 
 # 持ち主 $1 の直接の子でグループのリーダーのシェルのうち、引数の最初の `eval '` と最後の
 # `' < /dev/null` に挟まれた部分が、ファイル $2 のコマンドを引用の形（' -> '"'"'、制御文字 -> \ooo）に
-# したものと完全に一致するものの PID を 1 行ずつ返す。完全一致が無いときに限り、両方から
-# 引用符・空白・\012 等を除いて比べ直す（そのときも完全一致。含むでは一致としない）。
+# したものと完全に一致するものの PID を 1 行ずつ返す。空白や引用符だけが違うものも別のコマンドなので、
+# ゆるめた比べ直しはしない（完全一致が無ければ何も返さない）。
 #
 # 守備範囲: 入力は候補の引数とフックの入力のコマンドだけ。拾いたい誤りは別の呼び出しのシェルを
 # 今の呼び出しのものとして記録すること。同じコマンドの並行起動（2 本以上）・自分のシェルが先に
 # 終わった（0 本）・引数の形が変わった（0 本）は呼び出し側が - と record-miss に倒す。
-# 引数の形が変わるたびに取り出し方を足していくことを完了条件にしない。
+# 引数の形が変わるたびに取り出し方を足していくことを完了条件にしない。ps は改行を \012 と出すので、
+# 改行と、コマンドに文字で書いた \012 は区別できない（ps の出力に違いが残らない。守備範囲の外）。
 srp_find_tool_shells() { # <owner_pid> <command_file>
   srp_ps_args_list | perl -e '
     my ($owner, $cmdf) = @ARGV;
@@ -294,10 +295,7 @@ srp_find_tool_shells() { # <owner_pid> <command_file>
     $cmd = "" unless defined $cmd;
     (my $q = $cmd) =~ s/\x27/\x27"\x27"\x27/g;
     $q =~ s/([\x00-\x1f\x7f])/sprintf("\\%03o", ord $1)/ge;
-    sub norm { my $x = shift; $x =~ s/\\[0-7]{3}//g; $x =~ s/[\x27"\s]//g; return $x; }
     $/ = "\n";
-    my (@exact, @loose);
-    my $nq = norm($q);
     while (my $l = <STDIN>) {
       chomp $l;
       next unless $l =~ /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/;
@@ -308,11 +306,8 @@ srp_find_tool_shells() { # <owner_pid> <command_file>
       next if $a < 0 || $b < 0;
       $a += 6;
       next if $b < $a;
-      my $part = substr($args, $a, $b - $a);
-      if ($part eq $q) { push @exact, $pid; }
-      elsif ($nq ne "" && norm($part) eq $nq) { push @loose, $pid; }
+      print "$pid\n" if substr($args, $a, $b - $a) eq $q;
     }
-    print "$_\n" for (@exact ? @exact : @loose);
   ' "$1" "$2" 2>/dev/null
 }
 
