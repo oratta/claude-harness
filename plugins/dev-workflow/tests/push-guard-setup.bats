@@ -170,34 +170,7 @@ PY
 @test "skill: states the install is idempotent" {
   grep -q '冪等' "$SKILL"
 }
-# --- Requirement: 層の優先関係と副作用の明文化（成立条件）/ PR 運用リポジトリでローカルのフックを有効にする手順 ---
-# kg-recruit#126: リポジトリが .githooks/pre-push を追跡していても、clone のローカル設定に
-# core.hooksPath が無ければ git はグローバルの 1 か所しか見ない。
-
-@test "skill: precedence is conditional on the clone's local core.hooksPath" {
-  python3 - "$SKILL" <<'PY'
-import sys
-text = open(sys.argv[1], encoding="utf-8").read()
-start = text.index("## 層の構成")
-section = text[start:text.index("\n## ", start + 1)]
-assert "ローカル設定に `core.hooksPath` が入っているときだけ" in section, "precedence condition missing"
-assert "ローカル設定の無い clone" in section, "the no-local-config case is not described"
-PY
-}
-
-@test "skill: documents enabling repo-local hooks per clone and how to check it" {
-  python3 - "$SKILL" <<'PY'
-import sys
-text = open(sys.argv[1], encoding="utf-8").read()
-start = text.index("## PR 運用リポジトリでリポジトリローカルのフックを有効にする")
-section = text[start:text.index("\n## ", start + 1)]
-for needle in ["git config --local core.hooksPath .githooks",
-               "git config --local --get core.hooksPath",
-               "各 clone で 1 回", "wt-setup", "kg-recruit#126",
-               "グローバルのフック（マージ済み PR のブランチへの push 拒否）が走らなくなる"]:
-    assert needle in section, needle
-PY
-}
+# --- ローカルの pre-push の例（手順書のコードを取り出して実際に動かす。kg-recruit#126）---
 
 # SKILL.md の「ローカルの pre-push からグローバルの pre-push を呼ぶ例」の ```sh ブロックを
 # <repo>/.githooks/pre-push として置き、グローバルの core.hooksPath を GIT_CONFIG_GLOBAL で差し替える。

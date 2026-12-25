@@ -1,7 +1,7 @@
 ---
 name: wt-setup
 description: Git worktree の開発環境セットアップ。worktree 作成後に実行する。「worktreeセットアップ」「ワークツリー初期化」で起動。引数で後続作業指示を渡せる。`--with-pr` で作業開始と同時に Draft PR を作る（PR 経由のマージを必須にしている repo 向け）。
-version: 1.8.0
+version: 1.7.1
 model: sonnet
 # この frontmatter の model / context / background は、いまの呼び出し経路では効かない（同名の commands ラッパーが勝つ）。理由は本文の「frontmatter の fork 指定について」
 context: fork

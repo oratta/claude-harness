@@ -192,6 +192,7 @@ print('ok')
 # 他に残タスクが無くても「残タスクなし。報告不要」にせず、注意を残タスクに載せる。
 @test "wt-setup-guard: a git-hooks notice from wt-setup.sh is carried as remaining work" {
   local repo wt
+  unset GIT_CONFIG_COUNT # git_isolate_config が core.hooksPath を固定しているのを、この検査でだけ外す
   export GIT_CONFIG_NOSYSTEM=1
   export GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/gitconfig-global"
   : >"$GIT_CONFIG_GLOBAL"

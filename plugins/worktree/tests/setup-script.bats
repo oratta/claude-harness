@@ -367,6 +367,7 @@ wt_run_setup_issue320() {
 # core.hooksPath would change the scope wt-setup.sh sees). $1 (optional) = a
 # global core.hooksPath value to put in the isolated global config.
 wt_isolate_git_config() {
+  unset GIT_CONFIG_COUNT # git_isolate_config pins core.hooksPath at command scope; these tests read its real scope
   export GIT_CONFIG_NOSYSTEM=1
   export GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/gitconfig-global"
   : >"$GIT_CONFIG_GLOBAL"
@@ -410,7 +411,7 @@ wt_make_hooks_repo() {
   grep -q '^=== git フック: core.hooksPath を .githooks に設定' "$out"
   # no global value: the hooks that stop running are the clone's .git/hooks/
   grep -q 'これまで実行されていたフック（.git/hooks/）' "$out"
-  ! grep -q '~/.githooks' "$out"
+  ! grep -q '~/.githooks' "$out" || return 1
 }
 
 @test "githooks: with a global core.hooksPath, the notice names that value and push-guard-setup" {
@@ -423,7 +424,7 @@ wt_make_hooks_repo() {
   grep -q '^=== git フック: core.hooksPath を .githooks に設定' "$out"
   grep -qF "これまで実行されていたフック（${BATS_TEST_TMPDIR}/global-hooks-dir）" "$out"
   grep -q 'push-guard-setup' "$out"
-  ! grep -q '~/.githooks' "$out"
+  ! grep -q '~/.githooks' "$out" || return 1
 }
 
 @test "githooks: a value in config.worktree (extensions.worktreeConfig) is left as is" {
@@ -439,7 +440,7 @@ wt_make_hooks_repo() {
   run git -C "$main" config --local --get core.hooksPath
   [ "$status" -eq 1 ]
   [ "$(git -C "$wt" config --get core.hooksPath)" = "wt-own-hooks" ]
-  ! grep -q 'git フック' "$out"
+  ! grep -q 'git フック' "$out" || return 1
 }
 
 @test "githooks: a local value reached through include.path is left as is" {
@@ -453,7 +454,7 @@ wt_make_hooks_repo() {
   ( cd "$wt" && bash "$WT_SETUP_SH" ) >"$out" 2>&1
   [ -z "$(git -C "$main" config --local --no-includes --get-all core.hooksPath)" ]
   [ "$(git -C "$wt" config --get core.hooksPath)" = "included-hooks" ]
-  ! grep -q 'git フック' "$out"
+  ! grep -q 'git フック' "$out" || return 1
 }
 
 @test "githooks: existing non-sample hooks in .git/hooks/ block the switch with one notice line" {
@@ -530,7 +531,7 @@ STUB
   out="${BATS_TEST_TMPDIR}/hk-wfail.txt"
   ( cd "$wt" && PATH="$stubdir:$PATH" bash "$WT_SETUP_SH" ) >"$out" 2>&1
   [ "$(grep -c 'WARNING: git config --local core.hooksPath .githooks に失敗' "$out")" -eq 1 ]
-  ! grep -q '^=== git フック:' "$out"
+  ! grep -q '^=== git フック:' "$out" || return 1
   grep -q '=== 依存状況 ===' "$out"
   run git -C "$main" config --local --get core.hooksPath
   [ "$status" -eq 1 ]
@@ -546,8 +547,8 @@ STUB
   ( cd "$wt" && PATH="$stubdir:$PATH" bash "$WT_SETUP_SH" ) >"$out" 2>&1
   run git -C "$main" config --local --get core.hooksPath
   [ "$status" -eq 1 ]
-  ! grep -q 'git フック' "$out"
-  ! grep -q 'WARNING: git config --local core.hooksPath' "$out"
+  ! grep -q 'git フック' "$out" || return 1
+  ! grep -q 'WARNING: git config --local core.hooksPath' "$out" || return 1
   grep -q '=== 依存状況 ===' "$out"
 }
 
@@ -558,7 +559,7 @@ STUB
   git -C "$wt" config --local core.hooksPath .githooks
   ( cd "$wt" && bash "$WT_SETUP_SH" ) >"${BATS_TEST_TMPDIR}/hk-same.txt" 2>&1
   [ "$(git -C "$wt" config --local --get core.hooksPath)" = ".githooks" ]
-  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-same.txt"
+  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-same.txt" || return 1
 }
 
 @test "githooks: a different local value is never overwritten" {
@@ -568,7 +569,7 @@ STUB
   git -C "$wt" config --local core.hooksPath .husky/_
   ( cd "$wt" && bash "$WT_SETUP_SH" ) >"${BATS_TEST_TMPDIR}/hk-other.txt" 2>&1
   [ "$(git -C "$wt" config --local --get core.hooksPath)" = ".husky/_" ]
-  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-other.txt"
+  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-other.txt" || return 1
 }
 
 @test "githooks: a repo without .githooks is left untouched" {
@@ -578,7 +579,7 @@ STUB
   ( cd "$wt" && bash "$WT_SETUP_SH" ) >"${BATS_TEST_TMPDIR}/hk-none.txt" 2>&1
   run git -C "$wt" config --local --get core.hooksPath
   [ "$status" -eq 1 ]
-  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-none.txt"
+  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-none.txt" || return 1
 }
 
 @test "githooks: an untracked .githooks alone is not enabled" {
@@ -589,5 +590,5 @@ STUB
   ( cd "$wt" && bash "$WT_SETUP_SH" ) >"${BATS_TEST_TMPDIR}/hk-untracked.txt" 2>&1
   run git -C "$wt" config --local --get core.hooksPath
   [ "$status" -eq 1 ]
-  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-untracked.txt"
+  ! grep -q 'core.hooksPath' "${BATS_TEST_TMPDIR}/hk-untracked.txt" || return 1
 }

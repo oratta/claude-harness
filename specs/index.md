@@ -31,6 +31,7 @@
   - [dev-workflow の PR の CI の見張り](dev-workflow-ci-watch.md)
   - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
+  - [dev-workflow のリポジトリローカルの pre-push の例](dev-workflow-push-guard.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
@@ -40,4 +41,4 @@
 - tool-defer — plugins/tool-defer/
   - 仕様書はまだない
 - worktree — plugins/worktree/
-  - 仕様書はまだない
+  - [worktree の追跡された .githooks の有効化](worktree-githooks.md)
