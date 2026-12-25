@@ -22,7 +22,9 @@ class Shared(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.env = dict(os.environ, HOME=str(self.root), CODEX_HOME=str(self.root/'current'),
-                        CLAUDE_CONFIG_DIR=str(self.root/'.claude'))
+                        CLAUDE_CONFIG_DIR=str(self.root/'.claude'),
+                        # sync.sh of this checkout is outside any installed location.
+                        HARNESS_SYNC_ALLOW_OUTSIDE='1')
         # sync.sh also checks marketplace updates. Keep that independent path
         # deterministic and never call the host Codex from temporary-home tests.
         binary = self.root/'bin'; binary.mkdir()
