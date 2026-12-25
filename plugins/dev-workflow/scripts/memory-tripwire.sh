@@ -6,11 +6,14 @@
 # stdout に出し、それ以外・メモリディレクトリ不在・読めないときは無出力で exit 0（fail-open）。
 # 書くのはメモリディレクトリの外の控え（DEV_WORKFLOW_MEMORY_PATCHES_CACHE。既定
 # ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.memory-patches-cache.tsv。1 行が URL・確かめた日・状態・閉じ方の
-# タブ区切り）と、裏の確認が走っている間だけ置く目印のディレクトリ（控えのパスに .lock）だけ。
+# タブ区切り）と、裏の確認が走っている間だけ置く目印のディレクトリ（<控え>.<メモリディレクトリの cksum>.lock。
+# プロジェクトごとに分け、別のプロジェクトの確認を飛ばさない。#1662）と、古い目印を取り直す間だけの
+# <目印>.takeover だけ。
 # 開始の処理は控えだけを読んで知らせ、gh を待たない。当日に閉じたと控えた URL のほかは、裏のプロセスで
 # gh に確かめ直して控えを書き換える（知らせはその次のセッション）。裏の確認は
 # DEV_WORKFLOW_MEMORY_PATCHES_TIMEOUT 秒（既定 3。0 なら gh を呼ばない）で打ち切る。確かめられなかった
-# URL はその日の UNKNOWN（不明）と控え、閉じたとして扱わない。gh が無いときは控えを書かない。
+# URL はその日の UNKNOWN（不明）と控え、閉じたとして扱わない。ただし CLOSED の控えは UNKNOWN で
+# 上書きしない（gh が一時的に失敗した日に知らせが消えないように。#1662）。gh が無いときは控えを書かない。
 # macOS の bash 3.2 で動く書き方にする。直し方の正本は skills/memory-refresh/SKILL.md。
 set -uo pipefail
 
@@ -132,16 +135,31 @@ check_patches() {
   # 別のファイルに書いてから置き換える。
   cur=""
   [ -r "$PATCHES_CACHE" ] && cur="$(cat "$PATCHES_CACHE" 2>/dev/null)"
+  # 確かめられなかった URL（UNKNOWN）の控えが CLOSED なら、新しい行を捨てて前の行を残す（日付も前の
+  # ままなので、次の開始でまた確かめ直す）
+  new_lines="$(printf '%s' "$new_lines" | awk -F '\t' '
+    NR == FNR { if ($1 != "") st[$1] = $3; next }
+    !($3 == "UNKNOWN" && st[$1] == "CLOSED")
+  ' <(printf '%s\n' "$cur") - 2>/dev/null)"
+  new_lines="${new_lines:+${new_lines}
+}"
   kept="$(printf '%s\n' "$cur" | awk -F '\t' '
     NR == FNR { if ($1 != "") skip[$1] = 1; next }
     $1 != "" && !($1 in skip)
-  ' <(printf '%s' "$new_lines") - 2>/dev/null)"
+  ' <(printf '%s\n' "$new_lines") - 2>/dev/null)"
   body="${kept:+${kept}
 }${new_lines}"
   tmpc="$(mktemp "${PATCHES_CACHE}.XXXXXX" 2>/dev/null)" || return 0
   if ! { printf '%s' "$body" > "$tmpc" && mv -f "$tmpc" "$PATCHES_CACHE"; } 2>/dev/null; then
     rm -f "$tmpc"
   fi
+}
+
+# 打ち切りより 60 秒以上古いディレクトリか（無い・読めないときは偽）
+stale() {
+  local m
+  m="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" || return 1
+  [ -n "$m" ] && [ $((now - m)) -gt $((PATCHES_TIMEOUT + 60)) ]
 }
 
 closed_list=""
@@ -165,12 +183,21 @@ if [ -n "$patch_pairs" ]; then
   if [ -n "$need" ] && [ "$PATCHES_TIMEOUT" -gt 0 ] && command -v gh >/dev/null 2>&1; then
     # 目印が取れたときだけ裏の確認を起こす（同時に 2 つ走らせない）。打ち切りより 60 秒以上古い目印は、
     # 途中で止まった確認の残りとみなして取り直す。控えの置き場所が無ければ目印も取れず、確かめない
-    lock="${PATCHES_CACHE}.lock"
+    lock="${PATCHES_CACHE}.$(printf '%s' "$dir" | cksum | cut -d' ' -f1).lock"
     if ! mkdir "$lock" 2>/dev/null; then
-      lm="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null)" || lm=""
-      if [ -n "$lm" ] && [ $((now - lm)) -gt $((PATCHES_TIMEOUT + 60)) ] && rmdir "$lock" 2>/dev/null; then
-        mkdir "$lock" 2>/dev/null || lock=""
+      # 取り直しは <目印>.takeover を取った 1 つだけが、取ったあとで古さを読み直してから行う。
+      # 読み直さないと、先に取り直した側の新しい目印を消して 2 つ同時に走る（#1662）
+      guard="${lock}.takeover"
+      if stale "$lock" && mkdir "$guard" 2>/dev/null; then
+        if stale "$lock" && rmdir "$lock" 2>/dev/null; then
+          mkdir "$lock" 2>/dev/null || lock=""
+        else
+          lock=""
+        fi
+        rmdir "$guard" 2>/dev/null
       else
+        # 取り直しの途中で止まった残りは片付けだけして、取り直すのは次の開始にする
+        stale "$guard" && rmdir "$guard" 2>/dev/null
         lock=""
       fi
     fi

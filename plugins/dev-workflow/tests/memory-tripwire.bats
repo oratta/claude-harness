@@ -95,19 +95,22 @@ elapsed_ms() {
 t = time.time(); subprocess.run(sys.argv[1:], capture_output=True)
 print(int((time.time() - t) * 1000))' "$@"
 }
-# 起動してから裏の確認が終わる（<控え>.lock が消える）までの時間（ミリ秒）: bg_ms <控え> <コマンド...>
+# 起動してから裏の確認が終わる（目印が消える）までの時間（ミリ秒）: bg_ms <控え> <コマンド...>
 bg_ms() {
   python3 -c 'import os, subprocess, sys, time
-lock = sys.argv[1] + ".lock"; t = time.time()
+lock = sys.argv[1]; t = time.time()
 subprocess.run(sys.argv[2:], capture_output=True)
 while os.path.exists(lock) and time.time() - t < 30: time.sleep(0.01)
-print(int((time.time() - t) * 1000))' "$@"
+print(int((time.time() - t) * 1000))' "$(lock_of "$1")" "${@:2}"
 }
+# 目印のパス: <控え>.<メモリディレクトリの cksum>.lock: lock_of [<控え>] [<メモリディレクトリ>]
+lock_of() { printf '%s.%s.lock' "${1:-$CACHE}" "$(printf '%s' "${2:-$MEM}" | cksum | cut -d' ' -f1)"; }
+locks_left() { ls -d "${1:-$CACHE}".*lock >/dev/null 2>&1; }
 # 裏の確認が終わるまで最大 10 秒待つ: wait_bg [<控え>]
 wait_bg() {
-  local lock="${1:-$CACHE}.lock" i=0
-  while [ -e "$lock" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
-  [ ! -e "$lock" ]
+  local i=0
+  while locks_left "${1:-$CACHE}" && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+  ! locks_left "${1:-$CACHE}"
 }
 # 1 回目で裏の確認を走らせ、終わるのを待ってから 2 回目を run する（2 回目の結果が $output に残る）
 run_twice() { run_check "$@"; wait_bg; run_check "$@"; }
@@ -305,7 +308,7 @@ PY
   echo "elapsed ${ms}ms"
   [ "$ms" -lt 500 ]
   [ "$(gh_calls)" -eq 0 ]
-  [ ! -e "${CACHE}.lock" ]
+  ! locks_left || return 1
 }
 
 @test "patches: open at the first session, closed before the second → reported at the third" {
@@ -355,7 +358,7 @@ PY
   [[ "$output" == *"known.md ← ${I1}"* ]] || return 1
   [[ "$output" != *"fresh.md"* ]] || return 1
   # 開始の処理は gh の返事を待たずに返る: この時点で裏の確認はまだ動いている
-  [ -d "${CACHE}.lock" ]
+  [ -d "$(lock_of)" ]
   : > "${WORK}/release"
   wait_bg
   [ "$(gh_calls)" -eq 1 ]
@@ -426,7 +429,7 @@ PY
     DEV_WORKFLOW_MEMORY_DIR="$MEM" "$SCRIPT"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ ! -e "${CACHE}.lock" ]
+  ! locks_left || return 1
   [ ! -e "$CACHE" ]
 }
 
@@ -471,7 +474,7 @@ PY
     DEV_WORKFLOW_MEMORY_PATCHES_TIMEOUT=3 DEV_WORKFLOW_MEMORY_DIR="$MEM" "$SESSION")"
   echo "session start ${ms}ms"
   [ "$ms" -lt 2500 ]
-  [ -e "${CACHE}.lock" ]
+  [ -e "$(lock_of)" ]
 }
 
 @test "patches: the timeout holds in seconds even when each wait step runs slow" {
@@ -492,16 +495,59 @@ PY
 @test "patches: a background check already running is not started twice; a stale one is taken over" {
   add_mem a.md "name: a\nmetadata:\n  patches: ${I1}"
   respond "$I1" "OPEN"
-  mkdir "${CACHE}.lock"
+  mkdir "$(lock_of)"
   run_check
   [ "$status" -eq 0 ]
   sleep 0.3
   [ "$(gh_calls)" -eq 0 ]
-  touch -t 202001010000 "${CACHE}.lock"
+  touch -t 202001010000 "$(lock_of)"
   run_check
   wait_bg
   [ "$(gh_calls)" -eq 1 ]
   [ -s "$CACHE" ]
+}
+
+@test "patches: a failed re-check keeps the CLOSED cached on a previous day, and the next session still reports it (#1662)" {
+  add_mem a.md "name: a\nmetadata:\n  patches: ${I1}"
+  printf '%s\t%s\t%s\t%s\n' "$I1" "2020-01-01" CLOSED COMPLETED > "$CACHE"
+  respond "$I1" "fail"
+  run_check
+  [[ "$output" == *"a.md ← ${I1}"* ]] || return 1
+  wait_bg
+  [ "$(gh_calls)" -eq 1 ]
+  [ "$(cat "$CACHE")" = "$(printf '%s\t%s\t%s\t%s' "$I1" 2020-01-01 CLOSED COMPLETED)" ]
+  run_check
+  [[ "$output" == *"a.md ← ${I1}"* ]] || return 1
+}
+
+@test "patches: another project's running check does not skip this project's check (#1662)" {
+  add_mem a.md "name: a\nmetadata:\n  patches: ${I1}"
+  respond "$I1" "OPEN"
+  mkdir "$(lock_of "$CACHE" "${WORK}/other-project/memory")"
+  run_check
+  [ "$status" -eq 0 ]
+  i=0; while [ ! -s "$CACHE" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+  [ "$(gh_calls)" -eq 1 ]
+  [ -d "$(lock_of "$CACHE" "${WORK}/other-project/memory")" ]
+  rmdir "$(lock_of "$CACHE" "${WORK}/other-project/memory")"
+}
+
+@test "patches: a lock taken over by another session after the stale check is not removed (#1662)" {
+  add_mem a.md "name: a\nmetadata:\n  patches: ${I1}"
+  respond "$I1" "OPEN"
+  mkdir "$(lock_of)"  # 別のセッションが取り直した直後の新しい目印
+  # 最初の 1 回だけ古い時刻を返す stat: 「古いと読んだあとに別のセッションが取り直した」順を作る
+  real_stat="$(command -v stat)"
+  printf '#!/bin/sh\nfor a; do last="$a"; done\ncase "$last" in *.lock) [ -e "%s" ] || { : > "%s"; echo 0; exit 0; } ;; esac\nexec %s "$@"\n' \
+    "${WORK}/stat.once" "${WORK}/stat.once" "$real_stat" > "${WORK}/bin/stat"
+  chmod +x "${WORK}/bin/stat"
+  run_check
+  [ "$status" -eq 0 ]
+  [ -e "${WORK}/stat.once" ]
+  [ -d "$(lock_of)" ]
+  sleep 0.3
+  [ "$(gh_calls)" -eq 0 ]
+  rmdir "$(lock_of)"
 }
 
 @test "patches: a failed lookup does not hide the threshold or another closed issue" {
@@ -528,7 +574,7 @@ PY
   [ -z "$output" ]
   [ "$(gh_calls)" -eq 0 ]
   [ ! -e "$CACHE" ]
-  [ ! -e "${CACHE}.lock" ]
+  ! locks_left || return 1
 }
 
 @test "patches: only open issues → no output" {
