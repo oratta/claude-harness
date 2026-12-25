@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 #
 # PreModelSwitch hook: モデルを切り替えるときに、読み直すトークン数とキャッシュ書き込みの推定費用を
-# systemMessage だけで知らせる（issue #714）。切替は止めない（どの失敗でも無出力・exit 0）。
+# systemMessage だけで知らせる（issue #714）。切替は止めない（中で失敗したら、終了コード 1 と
+# stderr の 1 行で知らせて通す。references/hook-failure.md）。
 #
 # spec: dev-workflow-model-switch-recache-notice
 #

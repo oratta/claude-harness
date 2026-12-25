@@ -23,6 +23,7 @@ setup() {
   export TRIPWIRE_STATE_DIR="${WORK}/tripwire-state"
   unset CLAUDE_SECURESTORAGE_CONFIG_DIR CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS CLAUDE_PLUGIN_ROOT DEVELOP_ROLE \
     DEV_WORKFLOW_MODEL_GUARD DEV_WORKFLOW_GIT_GUARD DEV_WORKFLOW_GIT_GUARD_NO_ASK EPIC_DISPATCH_PARENT_EPIC \
+    DEV_WORKFLOW_STOP_GUARD DEV_WORKFLOW_CONTEXT_TRIPWIRE \
     FABLE_BUDGET_MODE SHARED_BUDGET_MODE TRIPWIRES_SCOPE CLAUDE_HARNESS_DEV_DIR || true
 }
 
@@ -78,7 +79,7 @@ explode() {
 }
 
 # 判定の本体を python3 で動かす dev-workflow の hook と、本体まで進む入力（INPUT に置く）
-BODY_HOOKS="agent-model-guard pr-token-guard git-guard-base-write-guard develop-compact-reread prompt-tripwires-refresh unclear-reply-rephrase model-switch-recache-notice"
+BODY_HOOKS="agent-model-guard pr-token-guard git-guard-base-write-guard develop-compact-reread prompt-tripwires-refresh unclear-reply-rephrase model-switch-recache-notice git-destructive-guard subagent-stop-guard context-tripwire"
 
 input_for() {
   case "$1" in
@@ -91,6 +92,9 @@ input_for() {
       ;;
     unclear-reply-rephrase) INPUT='{"prompt":"説明して"}' ;;
     model-switch-recache-notice) INPUT='{"hook_event_name":"PreModelSwitch","context_tokens":10}' ;;
+    git-destructive-guard) INPUT='{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}' ;;
+    subagent-stop-guard) INPUT='{"agent_id":"a1","session_id":"s1","background_tasks":[]}' ;;
+    context-tripwire) INPUT='{"agent_id":"a1","session_id":"s1","hook_event_name":"PostToolUse","transcript_path":"/x/s1.jsonl"}' ;;
     *) INPUT="$AGENT" ;;
   esac
 }

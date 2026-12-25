@@ -86,6 +86,28 @@ escape_prefix() {
   python3 -c 'print(chr(92) + "u00", end="")'
 }
 
+# 効いていないことの知らせ（references/hook-failure.md）。JSON を出さず、終了コード 1 と stderr の 1 行目: $@=その行が含む語
+# 失敗ではない診断（表に無いモデル・再検証）は、今の行のままうしろに残ってよい。
+told() {
+  [ "$status" -eq 1 ] || { echo "status=$status"; return 1; }
+  [ -z "$output" ] || { echo "output=$output"; return 1; }
+  [ "$(grep -c '効いていない' <<<"$stderr")" -eq 1 ] || { echo "$stderr"; return 1; }
+  is_notice "$(sed -n 1p <<<"$stderr")" "$@"
+}
+
+# JSON も出すときは、終了コード 0 と同じ JSON の systemMessage: $@=その行が含む語
+noticed() {
+  [ "$status" -eq 0 ] || { echo "status=$status"; return 1; }
+  [[ "$stderr" != *効いていない* ]] || { echo "$stderr"; return 1; }
+  is_notice "$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("systemMessage", ""))' <<<"$output")" "$@"
+}
+
+is_notice() {  # $1=知らせの行  $2..=含む語
+  local line="$1" word; shift
+  [[ "$line" == '[dev-workflow context-tripwire] 効いていない: '*（*） ]] || { echo "$line"; return 1; }
+  for word in "$@"; do [[ "$line" == *"$word"* ]] || { echo "$word が無い: $line"; return 1; }; done
+}
+
 # ---------- 1. 計測ロジック ----------
 
 @test "script: exists and is executable" {
@@ -119,10 +141,9 @@ escape_prefix() {
   [ -z "$output" ]
 }
 
-@test "measure: missing transcript is silent (fail-open)" {
+@test "measure: missing transcript tells and passes" {
   run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 会話記録が見つからない
 }
 
 @test "measure: subagent-context.sh --file and the hook report the same value" {
@@ -216,17 +237,15 @@ escape_prefix() {
   [ -z "$output" ]
 }
 
-@test "fail-open: a non-integer cap is silent" {
+@test "fail-open: a non-integer cap tells" {
   make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,900000" >/dev/null
   run --separate-stderr bash -c "DEV_WORKFLOW_CONTEXT_CAP=abc '$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told DEV_WORKFLOW_CONTEXT_CAP
 }
 
-@test "fail-open: unparsable stdin is silent" {
+@test "fail-open: unparsable stdin tells" {
   run --separate-stderr bash -c "printf '{\"agent_id\": broken' | '$SCRIPT'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 入力を読めない
 }
 
 @test "silent: under the cap nothing is emitted" {
@@ -255,8 +274,7 @@ escape_prefix() {
 @test "nested: deeper than three levels is not found (fail-open)" {
   make_transcript "${SUBAGENTS}/a/b/c" "agent-${AGENT_ID}.jsonl" "0,0,300000" >/dev/null
   run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 会話記録が見つからない
 }
 
 @test "nested: the scan gives up past the entry budget" {
@@ -264,8 +282,7 @@ escape_prefix() {
   for i in $(seq 1 260); do : > "${SUBAGENTS}/filler-${i}.jsonl"; done
   make_transcript "${SUBAGENTS}/deep" "agent-${AGENT_ID}.jsonl" "0,0,300000" >/dev/null
   run --separate-stderr bash -c "'$SCRIPT' <<< '$(payload PostToolUse "$AGENT_ID" Read)'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 会話記録が見つからない
 }
 
 # ---------- 2.6 PostToolUse の通知 ----------
@@ -791,9 +808,7 @@ threshold_hook() {
     export DEV_WORKFLOW_CONTEXT_CAP DEV_WORKFLOW_CONTEXT_HARD_CAP
     for event in PostToolUse PreToolUse; do
       run --separate-stderr threshold_hook "$event"
-      [ "$status" -eq 0 ]
-      [ -z "$output" ]
-      [[ "$stderr" == *context-tripwire*invalid_hook_threshold* ]] || return 1
+      told invalid_hook_threshold
     done
   done
   for value in abc -1 1.5 １２; do
@@ -802,9 +817,7 @@ threshold_hook() {
       if [ "$pair" = cap ]; then export DEV_WORKFLOW_CONTEXT_CAP="$value"; else export DEV_WORKFLOW_CONTEXT_HARD_CAP="$value"; fi
       for event in PostToolUse PreToolUse; do
         run --separate-stderr threshold_hook "$event"
-        [ "$status" -eq 0 ]
-        [ -z "$output" ]
-        [[ "$stderr" == *context-tripwire*invalid_override* ]] || return 1
+        told invalid_override
       done
     done
   done
@@ -845,10 +858,7 @@ PYFIX
     esac
     for event in PostToolUse PreToolUse; do
       run --separate-stderr threshold_hook "$event"
-      [ "$status" -eq 0 ]
-      [ -z "$output" ]
-      [[ "$stderr" == *context-tripwire* ]] || return 1
-      if [ "$kind" = resolver ]; then [[ "$stderr" == *resolver_unavailable* ]] || return 1; else [[ "$stderr" == *invalid_table* ]] || return 1; fi
+      if [ "$kind" = resolver ]; then told resolver_unavailable; else told invalid_table; fi
     done
   done
 }
@@ -1021,9 +1031,7 @@ broken_resolver() {
     broken_resolver "$kind"
     for event in PostToolUse PreToolUse; do
       run --separate-stderr threshold_hook "$event"
-      [ "$status" -eq 0 ]
-      [ -z "$output" ]
-      [[ "$stderr" == *"context-tripwire: resolver_unavailable"* ]] || return 1
+      told resolver_unavailable
       [[ "$stderr" != *Traceback* ]] || return 1
       [[ "$stderr" != *LEAK* ]] || return 1
       [[ "$stderr" != *revalidation_required* ]] || return 1
@@ -1039,10 +1047,13 @@ broken_resolver() {
 role_context() {
   make_transcript "$PARENT_DIR" "${SESS}.jsonl" "$@" >/dev/null
 }
-role_hook() {
+role_run() {
   local body
   body="$(payload "$1" "" "$2" "${3-}")"
   run --separate-stderr env DEVELOP_ROLE=worker "$SCRIPT" <<<"$body"
+}
+role_hook() {
+  role_run "$@"
   [ "$status" -eq 0 ]
 }
 @test "role: inherited main marker selects own latest usage, never a sibling" {
@@ -1083,8 +1094,8 @@ role_hook() {
   role_hook PostToolUse Read
   [ -z "$output" ]
   rm -f "$TRANSCRIPT_PATH"
-  role_hook PostToolUse Read
-  [ -z "$output" ]
+  role_run PostToolUse Read
+  told 会話記録が見つからない
 }
 @test "role: off and invalid thresholds retain fail-open behavior" {
   role_context "999999,0,0"
@@ -1095,12 +1106,13 @@ role_hook() {
       equal) export DEV_WORKFLOW_CONTEXT_CAP=220000 ;;
       reversed) export DEV_WORKFLOW_CONTEXT_CAP=220001 ;;
     esac
-    role_hook PreToolUse Bash true
+    role_run PreToolUse Bash true
+    if [ "$mode" = invalid ]; then told invalid_override; continue; fi
+    [ "$status" -eq 0 ]
     [ -z "$output" ]
   done
   run --separate-stderr env DEVELOP_ROLE=worker "$SCRIPT" <<<'broken'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 入力を読めない
 }
 @test "role: absent empty and payload-only markers leave main untouched" {
   role_context "999999,0,0"
@@ -1250,17 +1262,22 @@ elapsed_state() {
   echo "$TMPDIR/dev-workflow-context-tripwire/elapsed-${SESS}-${1:-$AGENT_ID}.json"
 }
 
-elapsed_hook() {
+elapsed_run() {
   payload "$1" "$AGENT_ID" "${2:-Read}" "${3-}" > "$WORK/payload.json"
   run --separate-stderr "$SCRIPT" < "$WORK/payload.json"
+}
+elapsed_hook() {
+  elapsed_run "$@"
   [ "$status" -eq 0 ]
 }
 
-# stdout が経過時間の通知だけを持つ単一 JSON であることを確かめ、分数を $1 と照合する
+# stdout が経過時間の通知だけを持つ単一 JSON であることを確かめ、分数を $1 と照合する。
+# $2=systemMessage の知らせが含む語（省略時は、知らせが無いことを確かめる）
 assert_elapsed_only() {
   HOOK_OUT="$output" python3 - "$1" <<'PYC'
 import json, os, sys
 d = json.loads(os.environ["HOOK_OUT"])
+d.pop("systemMessage", None)                 # 知らせは下の noticed が見る
 assert list(d) == ["hookSpecificOutput"], d
 h = d["hookSpecificOutput"]
 assert set(h) == {"hookEventName", "additionalContext"}, h
@@ -1274,6 +1291,7 @@ assert len(ac.splitlines()) <= 2, ac
 for bad in ("途中計測", "再検証", "拒否", "return"):
     assert bad not in ac, (bad, ac)
 PYC
+  if [ -n "${2-}" ]; then noticed "$2"; else [[ "$output" != *systemMessage* ]] || return 1; fi
 }
 
 setup_elapsed() {
@@ -1349,7 +1367,7 @@ PYS
   assert_elapsed_only 25
 }
 
-@test "elapsed: shown even when the thresholds cannot be resolved, with the reason kept on stderr" {
+@test "elapsed: shown even when the thresholds cannot be resolved, with the reason in systemMessage" {
   setup_elapsed
   local mode
   for mode in bad zero; do
@@ -1360,8 +1378,7 @@ PYS
     esac
     make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,300000" >/dev/null
     elapsed_hook PostToolUse
-    assert_elapsed_only 25
-    [ -n "$stderr" ]
+    assert_elapsed_only 25 コンテキストの上限の判定
   done
 }
 
@@ -1371,8 +1388,19 @@ PYS
   rm -f "$WORK/cache-installed/scripts/token_thresholds.py"
   make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "0,0,300000" >/dev/null
   elapsed_hook PostToolUse
-  assert_elapsed_only 25
-  [[ "$stderr" == *resolver_unavailable* ]] || return 1
+  assert_elapsed_only 25 resolver_unavailable
+}
+
+@test "elapsed: shown even when measuring the usage raises, with the reason in systemMessage" {
+  setup_elapsed
+  local usage f
+  for usage in 1e400 NaN; do
+    rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+    f="$(make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530)"
+    printf '{"type":"assistant","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":%s}}}\n' "$usage" >> "$f"
+    elapsed_hook PostToolUse
+    assert_elapsed_only 25 途中で落ちた
+  done
 }
 
 @test "elapsed: an existing slot record that cannot be read or parsed suppresses the notice and is not overwritten" {
@@ -1380,21 +1408,21 @@ PYS
   make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
   mkdir -p "$(dirname "$(elapsed_state)")"
   printf 'garbage' > "$(elapsed_state)"
-  elapsed_hook PostToolUse
-  [ -z "$output" ]
+  elapsed_run PostToolUse
+  told 経過時間の通知
   [ "$(cat "$(elapsed_state)")" = garbage ]
   rm -f "$(elapsed_state)"
   mkdir -p "$(elapsed_state)"          # 読めない（ディレクトリ）
-  elapsed_hook PostToolUse
-  [ -z "$output" ]
+  elapsed_run PostToolUse
+  told 経過時間の通知
 }
 
 @test "elapsed: a slot record that cannot be written suppresses the notice" {
   setup_elapsed
   make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
   printf 'x' > "$TMPDIR/dev-workflow-context-tripwire"   # 置き場がファイルで塞がれている
-  elapsed_hook PostToolUse
-  [ -z "$output" ]
+  elapsed_run PostToolUse
+  told 経過時間の通知
 }
 
 @test "elapsed: missing, unparsable or future timestamps show nothing and keep the other judgments" {
@@ -1529,8 +1557,8 @@ SHIM
              '{"start": "2026-01-01T00:00:00Z"}' '{"start": "2026-01-01T00:00:00Z", "slot": 0}' \
              '{"start": "2026-01-01T00:00:00Z", "slot": true}' '{"start": "2026-01-01T00:00:00Z", "slot": "1"}'; do
     printf '%s' "$rec" > "$(elapsed_state)"
-    elapsed_hook PostToolUse
-    [ -z "$output" ] || { echo "notice shown for $rec: $output"; return 1; }
+    elapsed_run PostToolUse
+    told 経過時間の通知 || { echo "$rec"; return 1; }
     [ "$(cat "$(elapsed_state)")" = "$rec" ] || { echo "overwritten: $rec"; return 1; }
   done
 }
@@ -1559,8 +1587,7 @@ SHIM
   mkdir -p "$WORK/temp"
   payload PostToolUse "$AGENT_ID" Read > "$WORK/payload.json"
   run --separate-stderr env TMPDIR="$WORK/missing" TEMP="$WORK/temp" TMP="$WORK/temp" "$SCRIPT" < "$WORK/payload.json"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 経過時間の通知
   [ ! -e "$WORK/missing" ]
   [ -z "$(ls -A "$WORK/temp")" ]
 }
@@ -1582,6 +1609,7 @@ PYL
   while [ ! -e "$WORK/locked" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
   local t0=$SECONDS
   elapsed_hook PostToolUse
+  [[ "$output$stderr" != *効いていない* ]] || { kill "$holder"; return 1; }   # 並んだ呼び出しは正常な動き
   local ac
   ac="$(notify_text)"
   [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { kill "$holder"; return 1; }
@@ -1599,15 +1627,36 @@ PYL
   mkdir -p "$(dirname "$(elapsed_state)")"
   : > "$WORK/victim"
   ln -s "$WORK/victim" "$(elapsed_state).lock"
-  elapsed_hook PostToolUse
-  [ -z "$output" ]
+  elapsed_run PostToolUse
+  told 経過時間の通知
   [ ! -e "$(elapsed_state)" ]
   rm -rf "$TMPDIR/dev-workflow-context-tripwire"
   mkdir -p "$WORK/elsewhere"
   ln -s "$WORK/elsewhere" "$TMPDIR/dev-workflow-context-tripwire"
-  elapsed_hook PostToolUse
-  [ -z "$output" ]
+  elapsed_run PostToolUse
+  told 経過時間の通知
   [ -z "$(ls -A "$WORK/elsewhere")" ]
+}
+
+@test "elapsed fix: a slot record that is not a regular file is not a first time and is kept" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  printf '{"start": "2026-01-01T00:00:00Z", "slot": 1}' > "$WORK/record"
+  local to
+  # 切れたリンクと、中身を読めるリンク
+  for to in "$WORK/nowhere" "$WORK/record"; do
+    ln -s "$to" "$(elapsed_state)"
+    elapsed_run PostToolUse
+    told 経過時間の通知 || { echo "$to"; return 1; }
+    [ "$(readlink "$(elapsed_state)")" = "$to" ]
+    rm "$(elapsed_state)"
+  done
+  [ ! -e "$WORK/nowhere" ]
+  mkfifo "$(elapsed_state)"               # 開くと書き手を待ち続ける
+  elapsed_run PostToolUse
+  told 経過時間の通知
+  [ -p "$(elapsed_state)" ]
 }
 
 @test "elapsed fix: the state directory is created private to the owner" {
@@ -1661,12 +1710,11 @@ PYO
     make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
     threshold_record "$f" '"claude-sonnet-5-5"' 9999 append
     elapsed_hook PostToolUse
-    assert_elapsed_only 25
-    [ -n "$stderr" ]
+    assert_elapsed_only 25 コンテキストの上限の判定
     # PreToolUse は例外にしない（同じ条件で stdout 空）
     rm -rf "$TMPDIR/dev-workflow-context-tripwire"
-    elapsed_hook PreToolUse Edit
-    [ -z "$output" ] || { echo "PreToolUse output in $mode: $output"; return 1; }
+    elapsed_run PreToolUse Edit
+    told コンテキストの上限の判定 || { echo "$mode"; return 1; }
     cp "$WORK/table.bak" "$TABLE"
     unset DEV_WORKFLOW_CONTEXT_HARD_CAP
   done
@@ -1698,6 +1746,7 @@ PYO
     ac="$(notify_text)"
     [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { echo "cap notice lost for $rec"; return 1; }
     [[ "$ac" != *経過時間* ]] || { echo "notice shown for $rec: $ac"; return 1; }
+    noticed 経過時間の通知 || { echo "$rec"; return 1; }
     [ "$(cat "$(elapsed_state)")" = "$rec" ] || { echo "overwritten: $rec"; return 1; }
   done
   # 読取失敗（権限なし）
@@ -1707,6 +1756,7 @@ PYO
   ac="$(notify_text)"
   chmod 600 "$(elapsed_state)"
   [[ "$ac" != *経過時間* ]] || return 1
+  noticed 経過時間の通知 PermissionError
   [ "$(cat "$(elapsed_state)")" = '{"start": "2026-01-01T00:00:00Z", "slot": 1}' ]
   # 正常なオブジェクト（開始時刻が違う）: 比較に進み、初回として見せて記録を置き換える
   elapsed_hook PostToolUse
@@ -1741,6 +1791,7 @@ PYS
     ac="$(notify_text)"
     [[ "$ac" == "[dev-workflow 途中計測]"* ]] || { echo "cap notice lost for TMPDIR='$v'"; return 1; }
     [[ "$ac" != *経過時間* ]] || { echo "notice shown for TMPDIR='$v'"; return 1; }
+    noticed 経過時間の通知 || { echo "TMPDIR='$v'"; return 1; }
     [ -z "$(ls -A "$WORK/temp")" ] || { echo "fell back to TEMP for TMPDIR='$v'"; return 1; }
   done
   chmod 700 "$WORK/ro"
@@ -1758,4 +1809,120 @@ PYS
   ac="$(notify_text)"
   [[ "$ac" == *"[dev-workflow 経過時間]"* ]] || return 1
   [ -d "$WORK/temp/dev-workflow-context-tripwire" ]
+}
+
+# ---------- 失敗の知らせ（references/hook-failure.md、issue #1641） ----------
+
+# 任意の入力で 1 回動かす: $1=stdin
+raw_hook() {
+  printf '%s' "$1" > "$WORK/raw.json"
+  run --separate-stderr "$SCRIPT" < "$WORK/raw.json"
+}
+quiet() { [ "$status" -eq 0 ] && [ -z "$output" ] && [ -z "$stderr" ]; }
+
+@test "failure: a child or role payload that cannot be read tells, the main session stays silent" {
+  local body v
+  for body in '' 'not json' '[]' '{"session_id": "s"'; do
+    raw_hook "$body"
+    quiet
+    DEVELOP_ROLE=worker raw_hook "$body"
+    told 入力を読めない
+  done
+  raw_hook '["agent_id"]'
+  told オブジェクトでない
+  for v in '""' 7 null; do                    # agent_id の型違いだけなら、メインとして通す
+    raw_hook "{\"agent_id\": ${v}, \"hook_event_name\": \"PostToolUse\"}"
+    quiet
+  done
+  for v in '""' 7 null '"a/b"' '"."' '".."'; do
+    raw_hook "{\"agent_id\": \"a1\", \"hook_event_name\": \"PreToolUse\", \"session_id\": ${v}, \"transcript_path\": \"/x/y.jsonl\"}"
+    told session_id
+  done
+  for v in a/b . ..; do
+    raw_hook "{\"agent_id\": \"${v}\", \"hook_event_name\": \"PreToolUse\", \"session_id\": \"s\", \"transcript_path\": \"/x/y.jsonl\"}"
+    told agent_id
+  done
+  for v in '""' 7 null; do
+    raw_hook "{\"agent_id\": \"a1\", \"hook_event_name\": \"PreToolUse\", \"session_id\": \"s\", \"transcript_path\": ${v}}"
+    told transcript_path
+  done
+}
+
+@test "failure: another event is out of scope even when the other fields are broken" {
+  raw_hook '{"agent_id": "a1", "hook_event_name": "Stop", "session_id": 7}'
+  quiet
+  DEVELOP_ROLE=worker raw_hook '{"session_id": 7}'
+  quiet
+}
+
+@test "failure: a transcript that cannot be opened tells for both events" {
+  local f event
+  f="$(make_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" "0,0,300000")"
+  chmod 000 "$f"
+  for event in PostToolUse PreToolUse; do
+    elapsed_run "$event" Edit
+    told 会話記録を開けない PermissionError
+  done
+  chmod 600 "$f"
+}
+
+@test "failure: an unexpected exception tells in one line" {
+  raw_hook '{"agent_id": "a1", "hook_event_name": "PreToolUse", "session_id": "s", "transcript_path": "/x/y.jsonl", "cwd": 1'
+  told 入力を読めない
+  # 表のある場所を求める行より前の、部品に当たらない所で落とす（usage の無限大は整数にできない）
+  mkdir -p "$SUBAGENTS"
+  printf '{"type":"assistant","message":{"model":"m","usage":{"input_tokens":Infinity}}}\n' > "${SUBAGENTS}/agent-${AGENT_ID}.jsonl"
+  elapsed_run PreToolUse Edit
+  told 途中で落ちた OverflowError
+  [ "$(wc -l <<<"$stderr" | tr -d ' ')" -eq 1 ]
+}
+
+@test "failure: a broken slot record is told together with whatever the call outputs" {
+  setup_elapsed
+  threshold_plugin
+  unset DEV_WORKFLOW_CONTEXT_CAP DEV_WORKFLOW_CONTEXT_HARD_CAP
+  local f="$SUBAGENTS/agent-${AGENT_ID}.jsonl"
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  printf 'garbage' > "$(elapsed_state)"
+  # usage がまだ無い: しきい値の部品は確かめに行かないので、壊れていても知らせに入らない
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 >/dev/null
+  mv "$TABLE" "$TABLE.saved"
+  elapsed_run PostToolUse
+  told 経過時間の通知
+  [[ "$stderr" != *上限の判定* ]] || return 1
+  # 使用量があれば、2 つの失敗を 1 行にまとめる
+  threshold_record "$f" '"new-model"' 100 append
+  elapsed_run PostToolUse
+  told 経過時間の通知 コンテキストの上限の判定 invalid_table
+  # 再検証の通知だけが出る
+  mv "$TABLE.saved" "$TABLE"
+  elapsed_run PostToolUse
+  noticed 経過時間の通知
+  [[ "$(notify_text)" == '[dev-workflow 再検証通知]'* ]] || return 1
+}
+
+@test "failure: the notice is the first stderr line and the model diagnostics stay behind it" {
+  threshold_plugin
+  threshold_record "$SUBAGENTS/agent-${AGENT_ID}.jsonl" '"new-model"' 50
+  export DEV_WORKFLOW_CONTEXT_CAP=0
+  run --separate-stderr threshold_hook PostToolUse
+  told invalid_hook_threshold
+  [[ "$stderr" == *$'\n''context-tripwire: unknown_model'* ]] || return 1
+}
+
+@test "failure: normal calls never carry the notice (no usage yet, no start time, unknown model)" {
+  setup_elapsed
+  threshold_plugin
+  local f="$SUBAGENTS/agent-${AGENT_ID}.jsonl" event
+  for event in PostToolUse PreToolUse; do
+    mkdir -p "$SUBAGENTS"; : > "$f"
+    elapsed_hook "$event" Edit
+    [[ "$output$stderr" != *効いていない* ]] || return 1
+    make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" none "1,1,1" >/dev/null
+    elapsed_hook "$event" Edit
+    [[ "$output$stderr" != *効いていない* ]] || return 1
+    threshold_record "$f" '"new-model"' 50
+    elapsed_hook "$event" Edit
+    [[ "$output$stderr" != *効いていない* ]] || return 1
+  done
 }
