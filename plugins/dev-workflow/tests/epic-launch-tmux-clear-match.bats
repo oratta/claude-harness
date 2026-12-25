@@ -113,3 +113,20 @@ NFD_GA=$'\xe3\x81\x8b\xe3\x82\x99'   # 「か」+ 結合濁点 U+3099
   box $'\xe3\x81\x82\xe3\x82\x99を直して'
   emptied $'\xe3\x81\x82\xe3\x82\x99を直して'
 }
+
+# 80 桁の入力欄。空白と最初の語が 1 行に収まらないと、1 行目が空になり語は 2 行目に出る（実機 2.1.358）
+wide_box() {
+  local rule; rule="$(printf '─%.0s' {1..80})"
+  { printf '%s\n' "$rule"; printf '❯\xc2\xa0\n'; printf '  %s\n' "$1"; printf '%s\n' "$rule" '  ⏸ manual mode on'; } > "$STUB_CFG/screen_typed"
+}
+
+@test "the sent text whose leading spaces wrapped onto an empty first row is erased" {
+  local url; url="https://example.com/$(printf 'a%.0s' {1..56})"
+  wide_box "$url"
+  emptied "  $url"
+}
+
+@test "a short draft after an empty first row does not match a sent text that starts with spaces" {
+  wide_box 'hello'
+  kept '  hello'
+}

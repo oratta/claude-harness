@@ -170,7 +170,11 @@ else:
         pattern = r"\s*".join(as_pattern(r) for r in rows if r.strip())
         # 上の端が見えていれば、文の先頭から合わせる。先頭の改行は、入力欄の頭の空の行の数と同じだけ認める
         blank = next((i for i, r in enumerate(rows) if r.strip()), 0)
-        head = r"(?:[ \t\r]*\n){%d}" % blank
+        # 先頭の空白と最初の語が 1 行に収まらない長さなら、Claude Code は空白だけの行を残して語を次の行へ送る。空の行を空白とも読む
+        lead = re.match(r"[^\S\n]*(\S*)", sent)
+        need = len(lead.group()) + sum(unicodedata.east_asian_width(c) in "WF" for c in lead.group())
+        wrap = r"|[ \u3000]+" if top is not None and need > len(lines[top].rstrip()) - 4 else ""
+        head = r"(?:[^\S\n]*\n%s){%d}" % (wrap, blank)
         found = re.compile("(%s%s)" % (head, pattern) if whole_visible else r"(?s:.*)(%s)" % pattern).match(sent.replace("\u00a0", " "))
         if found:
             match = "whole" if found.end(1) == len(sent) else "part"
