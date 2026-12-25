@@ -143,7 +143,7 @@ cost_ledger_fake_env() {
   [ -s "$FAKE_MARKER" ] || { echo "偽の json.py が読まれない（検査が効いていない）"; return 1; }
   rm -f "$FAKE_MARKER"
 
-  run in_fake cost_ledger_fake_env bash -c "printf '{}' | '${cl}/backfill.sh'"
+  run in_fake cost_ledger_fake_env bash -c "printf '%s' '{\"cwd\":\"/\"}' | '${cl}/backfill.sh'"
   [ "$status" -eq 0 ]
   grep -q -- "-E -s ${cl}/backfill.py" "${WORK}/py-started" || { echo "backfill.py が起動されていない"; return 1; }
   [ ! -e "$FAKE_MARKER" ] || { cat "$FAKE_MARKER"; return 1; }
