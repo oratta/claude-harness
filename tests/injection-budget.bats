@@ -1467,6 +1467,7 @@ read_first_byte_fixtures() {
 
 @test "rules carry no yoku-kangae phrase (issue 712 acceptance)" {
   # README.md は配布されず読み込まれないので、list_synced_md と同じく外す。
+  # 文言テストではない: 禁止句が無いことの検査で、文があることを固定しない
   run grep -rn --exclude=README.md 'よく考え' "$REPO_ROOT/rules/"
   [ "$status" -ne 0 ]
   [ -z "$output" ]
