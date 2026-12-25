@@ -2801,7 +2801,7 @@ class SharedTierCaps(unittest.TestCase):
 
     def test_the_refusal_names_the_role_and_both_tiers(self):
         text = m.tier_caps.refusal('implement', '最上位', '上位')
-        for word in ('implement', '最上位', '上位', 'role_caps'):
+        for word in ('implement', '格 最上位', '上限は 上位', 'role_caps'):
             self.assertIn(word, text)
 
 
@@ -2834,7 +2834,7 @@ class RoleCaps(RequestFixture, unittest.TestCase):
         with patch.object(m, 'TIER_MAP', self.lowered_map()):
             with self.assertRaises(RuntimeError) as caught:
                 self.request('--pre-class', 'contract', profile='codex-standard')
-        for word in ('implement', '上位', '中位'):
+        for word in ('implement', '格 上位', '上限は 中位'):
             self.assertIn(word, str(caught.exception))
         self.assertFalse(self.out.exists())
 
@@ -2844,6 +2844,9 @@ class RoleCaps(RequestFixture, unittest.TestCase):
             depleted = {'FABLE_BUDGET_MODE': 'abundant', 'SHARED_BUDGET_MODE': 'depleted'}
             self.assertEqual(self.request('--pre-class', 'contract', modes=depleted)['executed_tier'],
                              '中位')
+            # The cap is held against the executed tier, not the requested one.
+            economy = self.request('--pre-class', 'merge', profile='codex-economy')
+            self.assertEqual((economy['tier'], economy['executed_tier']), ('上位', '最安'))
 
     def test_readers_are_not_capped(self):
         with patch.object(m, 'TIER_MAP', self.lowered_map()):
@@ -2861,12 +2864,12 @@ class LegacyRoleCaps(RequestFixture, unittest.TestCase):
 
     def test_a_top_tier_model_on_a_writer_is_refused(self):
         for model in ('gpt-6-astra', 'astra'):
-            for phase in ('implement', 'spec'):
+            for phase in ('implement', 'spec', 'finish', 'gate'):
                 with self.subTest(model=model, phase=phase):
                     with self.assertRaises(RuntimeError) as caught:
                         self.legacy(model, phase)
-                    role = 'implement' if phase == 'implement' else 'spec-write'
-                    for word in (role, '最上位', '上位'):
+                    role = m.PHASES[phase][0]
+                    for word in (role, '格 最上位', '上限は 上位'):
                         self.assertIn(word, str(caught.exception))
                     self.assertFalse(self.out.exists())
 
@@ -2875,6 +2878,7 @@ class LegacyRoleCaps(RequestFixture, unittest.TestCase):
             with self.subTest(model=model):
                 result = self.legacy(model)
                 self.assertEqual((result['model'], result['tier']), (model, None))
+                self.assertEqual(json.loads(self.out.read_text())['model'], model)
 
     def test_an_unreadable_table_stops_a_writer(self):
         with patch.object(m, 'TIER_MAP', self.root / 'absent.json'), self.assertRaises(RuntimeError):
