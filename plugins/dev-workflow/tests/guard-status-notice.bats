@@ -19,7 +19,11 @@ setup() {
   settings "$HOME/.claude/settings.json" worktree@oratta-claude-harness=true infra@oratta-claude-harness=true
 }
 
-push_hook() { printf '#!/bin/sh\n# PREPUSH_ALLOW_MERGED\n' >"$1/pre-push" && chmod +x "$1/pre-push"; }
+# push_hook <ディレクトリ> — 配布する実物（push-guard-setup の SKILL.md のテンプレート）を置く
+push_hook() {
+  awk '/^```sh$/ {on = 1; next} on && /^```$/ {exit} on' "$PLUGINS/dev-workflow/skills/push-guard-setup/SKILL.md" >"$1/pre-push"
+  chmod +x "$1/pre-push"
+}
 
 # settings <ファイル> <プラグイン=true|false>...
 settings() {
@@ -80,6 +84,16 @@ assert not missing, (missing, m)' "${words[@]}"
   told "プラグイン worktree の hook" --
 }
 
+@test "plugin: the local settings are read at the repository root, from a subdirectory and a worktree" {
+  mkdir -p "$T/repo/sub"
+  git -C "$T/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init
+  git -C "$T/repo" worktree add -q "$T/wt"
+  silent env CLAUDE_PROJECT_DIR="$T/repo/sub"
+  settings "$T/repo/.claude/settings.local.json" infra@oratta-claude-harness=false
+  told "プラグイン infra の hook" -- CLAUDE_PROJECT_DIR="$T/repo/sub"
+  told "プラグイン infra の hook" -- CLAUDE_PROJECT_DIR="$T/wt"
+}
+
 @test "plugin: no hooks, another marketplace, another project and not installed stay silent" {
   plugin casting@oratta-claude-harness user none
   plugin other@somewhere user hooks
@@ -118,6 +132,7 @@ assert not missing, (missing, m)' "${words[@]}"
 @test "model: only the forced replacement is told" {
   told "役ごとのモデルの指定" "haiku" -- CLAUDE_CODE_SUBAGENT_MODEL=haiku CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
   told "役ごとのモデルの指定" "親の会話のモデル" -- CLAUDE_CODE_SUBAGENT_MODEL_FORCE=true
+  told "役ごとのモデルの指定" "親の会話のモデル" -- CLAUDE_CODE_SUBAGENT_MODEL=inherit CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
   silent env CLAUDE_CODE_SUBAGENT_MODEL=haiku
   silent env CLAUDE_CODE_SUBAGENT_MODEL=haiku CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0
 }
@@ -125,7 +140,7 @@ assert not missing, (missing, m)' "${words[@]}"
 @test "push guard: missing, not executable, or another hook is told as not installed" {
   chmod -x "$HOME/.githooks/pre-push"
   told "マージ済みのブランチへの push を止めるガード（未導入" "/dev-workflow:push-guard-setup" --
-  printf '#!/bin/sh\nexit 0\n' >"$HOME/.githooks/pre-push" && chmod +x "$HOME/.githooks/pre-push"
+  printf '#!/bin/sh\n# PREPUSH_ALLOW_MERGED gh pr list\nexit 0\n' >"$HOME/.githooks/pre-push" && chmod +x "$HOME/.githooks/pre-push"
   told "未導入" --
   git config --global --unset core.hooksPath
   told "未導入" --
@@ -145,6 +160,30 @@ assert not missing, (missing, m)' "${words[@]}"
   silent env
 }
 
+@test "push guard: correct installations stay silent (own hook with the guard, relative and spaced paths, an included config)" {
+  # 自分の pre-push の後ろにガードを足した形
+  { printf '#!/bin/sh\necho mine\n'; tail -n +2 "$HOME/.githooks/pre-push"; } >"$T/own" && cat "$T/own" >"$HOME/.githooks/pre-push"
+  silent env
+  mkdir -p "$T/repo/sub" "$T/repo/hooks "
+  push_hook "$T/repo/hooks "
+  git -C "$T/repo" config core.hooksPath 'hooks '
+  silent env
+  silent env CLAUDE_PROJECT_DIR="$T/repo/sub"
+  # グローバルの指定が include の先にあっても、未導入と間違えない
+  git config --global --unset core.hooksPath
+  git config --file "$T/extra" core.hooksPath '~/.githooks'
+  git config --global include.path "$T/extra"
+  git -C "$T/repo" config core.hooksPath .husky/_
+  told "core.hooksPath=.husky/_ が優先されている" --
+  git -C "$T/repo" config --unset core.hooksPath
+  silent env
+}
+
+@test "push guard: a newline in the path keeps the notice in one line" {
+  git -C "$T/repo" config core.hooksPath $'a\nb'
+  told 'core.hooksPath=a\nb が優先されている' --
+}
+
 @test "several guards are told in one line" {
   git config --global --unset core.hooksPath
   told "INFRA_GUARD=off" "役ごとのモデル" "未導入" -- INFRA_GUARD=off CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
@@ -153,6 +192,10 @@ assert not missing, (missing, m)' "${words[@]}"
 @test "failure: broken settings are told and the other checks go on; no python3 is silent" {
   echo '{broken' >"$HOME/.claude/settings.json"
   told "プラグインの有効・無効の確かめ" "settings.json" "INFRA_GUARD=off" -- INFRA_GUARD=off
+  settings "$HOME/.claude/settings.json" worktree@oratta-claude-harness=true infra@oratta-claude-harness=false
+  echo '[broken' >>"$T/repo/.git/config"
+  told "push のガードの確かめ（OSError: fatal: bad config" "プラグイン infra の hook" --
+  [[ "$output" != *未導入* ]]
   mkdir -p "$T/bin"
   ln -s "$(command -v bash)" "$T/bin/bash"
   silent env PATH="$T/bin" INFRA_GUARD=off

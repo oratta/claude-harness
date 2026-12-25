@@ -23,7 +23,7 @@ sys.excepthook = lambda kind, error, tb: print(f"{NAME}守りの状態の確か�
 MARKET = "@oratta-claude-harness"
 # 守りの hook を切る環境変数（値が off のとき切れる）。hook に足したらここにも足す（テストが漏れを見つける）
 SWITCHES = {
-    "DEV_WORKFLOW_GIT_GUARD": "破壊的な git 操作の確認",
+    "DEV_WORKFLOW_GIT_GUARD": "破壊的な git 操作の確認と、git ガードの記録先への書き込みの拒否",
     "DEV_WORKFLOW_MODEL_GUARD": "サブエージェントのモデルの検査",
     "DEV_WORKFLOW_PROCESS_GUARD": "別プロジェクトのプロセスを止める操作の拒否",
     "DEV_WORKFLOW_STOP_GUARD": "サブエージェントの停止の検査",
@@ -48,9 +48,26 @@ def load(path):
         raise ValueError(f"{path} がオブジェクトでない")
     return data
 
+def git(*args):
+    """出力。設定が無い（終了コード 1）と git の外は空。設定が壊れているなど、ほかの失敗は例外にする。"""
+    r = subprocess.run(["git", "-C", project, *args], capture_output=True, text=True, timeout=5, env={**env, "LC_ALL": "C"})
+    if r.returncode in (0, 1) or "not a git repository" in r.stderr:
+        return r.stdout[:-1] if r.returncode == 0 else ""  # 末尾の空白はパスの一部なので、区切りの改行だけを除く
+    raise OSError(r.stderr.strip() or f"git {args[0]} の終了コード {r.returncode}")
+
+def local_root():
+    """Claude Code が settings.local.json を置く場所。リポジトリの直下（worktree では main の checkout の直下）。"""
+    try:
+        common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+        root = os.path.dirname(common) if os.path.basename(common) == ".git" else git("rev-parse", "--show-toplevel")
+    except OSError:
+        root = ""  # git を読めないことは push のガードの確かめが知らせる
+    return root if root and os.path.realpath(root) != os.path.realpath(os.path.expanduser("~")) else project
+
 def plugins():
     enabled = {}
-    for path in (f"{config}/settings.json", f"{project}/.claude/settings.json", f"{project}/.claude/settings.local.json"):
+    for path in (f"{config}/settings.json", f"{project}/.claude/settings.json", f"{project}/.claude/settings.local.json",
+                 f"{local_root()}/.claude/settings.local.json"):
         try:
             enabled.update(load(path).get("enabledPlugins") or {})  # 後ろほど優先される
         except (OSError, ValueError, TypeError) as error:
@@ -71,19 +88,16 @@ def switches():
 def model():
     # CLAUDE_CODE_SUBAGENT_MODEL だけなら役ごとの指定が優先される。FORCE が付くと、指定が無視される
     if (env.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE") or "").strip().lower() in ("1", "true", "yes", "on"):
-        to = env.get("CLAUDE_CODE_SUBAGENT_MODEL") or "親の会話のモデル"
-        found.append(f"役ごとのモデルの指定（CLAUDE_CODE_SUBAGENT_MODEL_FORCE で全部の役が {to} になる。戻すなら外して起動し直す）")
+        to = env.get("CLAUDE_CODE_SUBAGENT_MODEL") or "inherit"
+        to = "親の会話のモデル" if to == "inherit" else to  # inherit は未設定と同じ
+        found.append(f"役ごとのモデルの指定（CLAUDE_CODE_SUBAGENT_MODEL_FORCE で無視され、{to} で動く。戻すなら外して起動し直す）")
 
-def git(*args):
-    r = subprocess.run(["git", "-C", project, *args], capture_output=True, text=True, timeout=5)
-    return r.stdout.strip() if r.returncode == 0 else ""
-
-def guarded(directory):
-    path = os.path.join(directory, "pre-push")
-    if not directory or not os.access(path, os.X_OK) or not os.path.isfile(path):
+def guarded(path):
+    if not path or not os.access(path, os.X_OK) or not os.path.isfile(path):
         return False
     with open(path, encoding="utf-8", errors="replace") as f:
-        return "PREPUSH_ALLOW_MERGED" in f.read()  # push-guard-setup が設置の確認に使う語と同じ
+        code = "\n".join(line for line in f if not line.lstrip().startswith("#"))
+    return "PREPUSH_ALLOW_MERGED" in code and "gh pr list" in code  # push-guard-setup が置く判定の 2 つの部分
 
 def push_guard():
     what = "マージ済みのブランチへの push を止めるガード"
@@ -91,11 +105,13 @@ def push_guard():
         found.append(f"{what}（環境変数 PREPUSH_ALLOW_MERGED=1。戻すなら外して起動し直す）")
         return
     top = git("rev-parse", "--show-toplevel") or project
-    path = git("config", "--type=path", "--get", "core.hooksPath")
-    used = os.path.join(top, path) if path else os.path.join(project, git("rev-parse", "--git-path", "hooks"))
-    if guarded(used):
+    shared = git("config", "--global", "--includes", "--type=path", "--get", "core.hooksPath")
+    shared = os.path.join(top, shared, "pre-push") if shared else ""
+    # git が実際に使う pre-push。相対の core.hooksPath は作業ツリーの直下から読まれる
+    if guarded(git("-C", top, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push") or shared):
         return
-    if guarded(git("config", "--global", "--type=path", "--get", "core.hooksPath")):
+    if guarded(shared):
+        path = git("config", "--type=path", "--get", "core.hooksPath")
         found.append(f"{what}（このリポジトリの core.hooksPath={path} が優先されている。使うなら、その pre-push にガードを足す）")
     else:
         found.append(f"{what}（未導入。入れるなら /dev-workflow:push-guard-setup）")
@@ -108,7 +124,8 @@ for check, what in ((plugins, "プラグインの有効・無効の確かめ"), 
         found.append(f"{what}（{cause(error)}）")
 
 if found:
-    print(json.dumps({"systemMessage": NAME + "／".join(found) + "。わざと切っているなら、このままでよい"}, ensure_ascii=False))
+    text = NAME + "／".join(found) + "。わざと切っているなら、このままでよい"
+    print(json.dumps({"systemMessage": "\\n".join(text.splitlines())}, ensure_ascii=False))  # パスに改行があっても 1 行
 PY
 python3 -I -c "$PY_SRC" </dev/null
 exit $?
