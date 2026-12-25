@@ -249,6 +249,25 @@ asked() { : >"$FAKE/calls"; passed "$2" && [ "$(wc -l <"$FAKE/calls")" -eq 1 ] &
   [ ! -s "$FAKE/calls" ]
 }
 
+@test "target: a merge behind a prefix command whose option takes a value is judged" {
+  local p
+  for p in 'env -u FOO' 'timeout -s TERM 60' 'timeout -k 5 60' 'sudo -u me' 'nice -n 5' 'caffeinate -i' \
+    'timeout 60' 'timeout --signal=TERM 60' 'time' 'nohup' 'command' 'env FOO=1' 'if ! env -u FOO'; do
+    stopped ask "$p gh pr merge 2" "pull/2" || return 1
+    asked 1 "$p gh pr merge 1" || return 1
+  done
+  : >"$FAKE/calls"
+  for p in 'env -u GH_REPO' 'env -u GH_HOST' 'env -uGH_REPO' 'env --unset=GH_HOST' 'env -u FOO GH_REPO=o/x'; do
+    stopped ask "$p gh pr merge 1" "GH_REPO か GH_HOST" || return 1
+  done
+  stopped ask "echo 1 | env -u FOO xargs gh pr merge" "xargs"
+  [ ! -s "$FAKE/calls" ]
+  untouched "timeout 60 rg 'gh pr merge'"
+  untouched "env -u FOO grep 'gh pr merge' x"
+  untouched "env -u FOO gh pr view 2 --json mergedAt"
+  untouched "timeout -k 5 60 gh pr comment 2 --body 'gh pr merge 2'"
+}
+
 @test "target: GH_HOST and GH_REPO in the text of a merge are not environment settings" {
   asked 1 "gh pr merge 1 --squash --body 'GH_HOST=github.com'"
   asked 1 "gh pr merge 1 --subject 'GH_REPO=xxx' -b GH_REPO"

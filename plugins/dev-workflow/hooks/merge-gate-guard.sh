@@ -199,18 +199,25 @@ def git_sub(args):
     return rest[0] if rest else ""
 
 
+PREFIX = {"env", "timeout", "sudo", "nice", "caffeinate", "nohup", "command", "time"}
+
+
 def merges(found):
     pushed = switched = elsewhere = False
     for c, where in sh.with_cwd(parse(command), cwd):
-        before = c.words[:len(c.words) - len(c.args)] if c.name == "gh" else c.words  # gh の引数は環境を変えない
-        sets_env = any(re.match(r"GH_(REPO|HOST)(=|$)", w) for w in before)
+        names, args, front = [os.path.basename(w) for w in c.words], c.args, len(c.words) - len(c.args)
+        # xargs と、値を取るオプションのついた前置き（env -u FOO など。c.name がその値になる）では、語の並びから gh を探す
+        searched = c.name == "xargs" or c.name not in ("gh", "git") and not PREFIX.isdisjoint(names[:front])
+        if searched and "gh" in names:
+            front = names.index("gh") + 1
+            args = c.words[front:]
+        is_gh = c.name == "gh" or searched and "gh" in names
+        piped = is_gh and "xargs" in names[:front]
+        before = c.words[:front] if is_gh else c.words  # gh の引数は環境を変えない
+        sets_env = any(re.match(r"(-u|--unset=)?GH_(REPO|HOST)(=|$)", w) for w in before)
         if c.name in ("cd", "pushd"):  # with_cwd は、次のコマンドへ進むときにこの引数を読む
             c.args = [resolved(a) for a in c.args]
-        args, piped = c.args, c.name == "xargs"
-        if piped:
-            names = [os.path.basename(a) for a in args]
-            args = args[names.index("gh") + 1:] if "gh" in names else []
-        if c.name == "gh" or piped:
+        if is_gh:
             merge = merge_of(args)
             if merge:
                 if piped:
