@@ -92,7 +92,7 @@ parse_options "$@" || exit 1
 # この sync.sh がインストール先にあるかを確かめる。作業ツリーや開発用 clone のものが誤って走ると、
 # ~/.claude の配線がマージ前の中身を向くため（#2312）。正規の置き場は、下の 3 つの直下だけ。
 # 直下に限るのは、marketplace の clone の中に切った作業ツリーを通さないため。
-physical_dir() { (CDPATH= cd "$1" 2>/dev/null && pwd -P); } # CDPATH があると cd の出力が混ざる
+physical_dir() { (CDPATH='' cd "$1" 2>/dev/null && pwd -P); } # CDPATH があると cd の出力が混ざる
 installed_location() {
   here="$(physical_dir "$HARNESS_DIR")" || return 1
   parent="$(dirname "$here")"
