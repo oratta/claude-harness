@@ -131,3 +131,11 @@ not_judged_after() {
 @test "an error of false is not judged" {
   not_judged_after "d['cases'][1]['arms']['with'][0]['error'] = False"
 }
+
+@test "no eval case is kept in the repository and no CI workflow runs plugin eval" {
+  run git -C "$REPO_ROOT" ls-files -- ':(glob)plugins/*/evals/**'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run grep -rq 'plugin eval' "$REPO_ROOT/.github/workflows"
+  [ "$status" -eq 1 ]
+}
