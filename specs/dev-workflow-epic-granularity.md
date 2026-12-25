@@ -15,8 +15,6 @@
 - 出力の子は `device_check_after`・`merged_from`・`shared_files` を必ず持つ。テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_historical_fixtures」 テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_split_by_capacity_fixture」
 - `boundaries` の末尾は `device_check_wait`。テスト: plugins/dev-workflow/tests/test_epic_granularity.py「test_exit_code_and_output_contract」
 - 途中の合流は、`体験:` に並べた体験のどれかと同じなら同じ体験とみなし、見積もりの合計が同じ上限以下なら足す。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「merge fixtures: exactly six cases with fixed destinations」
-- `approval_wait: true` の項目の子には、起票するとき（既存の issue を子に足すとき）に `needs-approval` を付け、親が主の承認を受けたときに外す。外すまで起動しない。テスト: plugins/dev-workflow/tests/epic-granularity-workflow.bats「approval_wait children get needs-approval at creation, removed by the parent after the owner's approval」
-- 区切った PR が開いているあいだは、残りの項目へ再開しない。テスト: plugins/dev-workflow/tests/develop-skill.bats「pr split gate (#1958): W is not resumed while the split PR is open」
 
 ## 守らないもの
 

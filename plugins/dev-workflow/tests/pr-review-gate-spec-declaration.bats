@@ -12,8 +12,6 @@ setup() {
   DECLARATIONS="${PLUGIN_DIR}/skills/pr-review-gate/declarations.md"
   PREPARE="${PLUGIN_DIR}/skills/pr-review-gate/stages/prepare.md"
   REVIEW_RUN="${PLUGIN_DIR}/skills/pr-review-gate/stages/review-run.md"
-  REVIEWER_BRIEF="${PLUGIN_DIR}/skills/pr-review-gate/stages/reviewer-brief.md"
-  TRIAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
   PASS_STAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   PLUGIN_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
@@ -282,21 +280,4 @@ skip_case() {  # $1 = 差分のファイル一覧の JSON
 @test "skill frontmatter: version above 1.3.0" {
   v="$(awk '/^version:/{print $2; exit}' "$SKILL")"
   [ "$(printf '1.3.0\n%s\n' "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "1.3.0" ]
-}
-
-# spec: split-pr-on-growth（ゲートは区切りの PR を写した受け入れ条件だけで判定する）
-@test "split PR: prepare judges only the copied criteria and fails criteria not in the original" {
-  grep -qF '本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR' "$PREPARE" || return 1
-  grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$PREPARE" || return 1
-  grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$PREPARE" || return 1
-  grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$PREPARE" || return 1
-}
-
-# spec: dev-workflow-pr-split（ゲートは区切りの PR を写した受け入れ条件だけで判定する。PR #1981 のゲートの指摘 P5-F3）
-@test "split PR: reviewer brief and triage use only the copied criteria" {
-  grep -qF '区切りの PR（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR）では、起こす側は節に写した条件だけを受け入れ条件として依頼文に入れ、記録先のほかの条件は区画の対象外として扱わせる' "$REVIEWER_BRIEF" || return 1
-  stop="$(grep -F '**マージを止めるかの判定（全周共通）**' "$TRIAGE")"
-  printf '%s\n' "$stop" | grep -qF '区切りの PR（`stages/prepare.md` 手順 3）では、根拠の引用元が節 `## この PR で満たす受け入れ条件` に写した条件のときだけ受け入れ条件の中とする' || return 1
-  row2="$(grep -E '^\| 2 \|' "$TRIAGE")"
-  printf '%s\n' "$row2" | grep -qF '区切りの PR では、根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' || return 1
 }

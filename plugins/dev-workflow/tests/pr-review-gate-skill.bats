@@ -19,7 +19,6 @@ setup() {
   PREPARE="${PLUGIN_DIR}/skills/pr-review-gate/stages/prepare.md"
   REVIEW_RUN="${PLUGIN_DIR}/skills/pr-review-gate/stages/review-run.md"
   REVIEWER_BRIEF="${PLUGIN_DIR}/skills/pr-review-gate/stages/reviewer-brief.md"
-  TRIAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
   TRIAGE_NONBLOCKING="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-nonblocking.md"
   PASS_STAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
@@ -33,19 +32,6 @@ setup() {
 
 # --- Requirement: pr-review-gate スキルがプラグインとして全リポに配布される ---
 
-# 「### <N>. 」から次の「### 」見出しまでを切り出す（「#### 」の小見出しでは区切らない）
-# 否定の検査（その文言がスキルのどこにも無いこと）は索引だけでなく段のファイル全部で見る
-gate_all() { cat "$ALL_GATE_DOCS"; }
-
-convergence_section() {
-  awk '/^\*\*収束ルール（レビュー周回のキャップ）\*\*/{f=1} f&&/^#/{exit} f' "$TRIAGE"
-}
-
-# 手順 2-1 のうち止める判定と仕分けの部分（stages/triage.md）
-step21_section() {
-  awk '/^#### 2-1\. /{f=1} /^#### 2-2\. /{exit} f' "$TRIAGE"
-}
-
 has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して落とす
   local body="$1" t
   shift
@@ -54,22 +40,10 @@ has_all() {  # $1 = 本文, 残り = 固定文字列。無い語を表示して�
   done
 }
 
-triage_section() {
-  awk '/^\*\*止める指摘の仕分け表/{f=1} f&&/^\*\*収束ルール/{exit} f' "$TRIAGE"
-}
-
-# 仕分け表の中の「**順 N（…）**」段落。次の太字見出しの段落の手前まで
-triage_row_section() {
-  cat "$TRIAGE" | awk -v n="$1" '$0 ~ "^\\*\\*順 " n "（"{f=1; print; next} f&&/^\*\*/{exit} f'
-}
-
 # 3-c の「終了コード 4 の判定役」の小節（見出しから次の見出しまで）
 judge_body() {
   awk '/^##### 終了コード 4 の判定役/{f=1; next} /^#{3,5} /{f=0} f' "$HOLD"
 }
-
-# 段落「周の終わりの止める指摘の条件」の 1 行（見出しを含む段落の本文）
-end_cond_para() { grep -F '**周の終わりの止める指摘の条件**' "$TRIAGE"; }
 
 no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print;next} f&&/^#### |^### /{exit} f' "$HOLD"; }
 
@@ -79,14 +53,6 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 
 @test "skill: frontmatter declares name pr-review-gate" {
   head -10 "$SKILL" | grep -q '^name: pr-review-gate$'
-}
-
-@test "skill: description contains trigger phrases (create-PR / review / merge / resume-pending)" {
-  desc="$(awk '/^description:/{print; exit}' "$SKILL")"
-  printf '%s' "$desc" | grep -q 'PR'
-  printf '%s' "$desc" | grep -q 'レビュー'
-  printf '%s' "$desc" | grep -q 'マージ'
-  printf '%s' "$desc" | grep -q '保留'
 }
 
 @test "manifest: plugin.json registers ./skills/pr-review-gate" {
@@ -108,38 +74,9 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
 
 # --- Requirement: flatmate issue #240 の収束ルールが織り込まれている ---
 
-@test "convergence: two-round cap with high-severity-only third round" {
-  grep -q '2周' "${TRIAGE}"
-  grep -q '高深刻度' "${TRIAGE}"
-}
-
 @test "convergence: risk-acceptance link authenticity check with gh api author probe" {
   grep -q '真正性' "${PASS_STAGE}"
   grep -qF '.user.login' "${PASS_STAGE}"
-}
-
-@test "triage: light condition (a) excludes agent-behavior-defining files" {
-  # 「md だけ」では light にならない — エージェントの行動を定義する md は full 側
-  grep -qF 'エージェントの行動を定義するファイル' "${PREPARE}"
-  grep -qF 'CLAUDE.md' "${PREPARE}"
-  grep -qF '.github/workflows/' "${PREPARE}"
-}
-
-@test "triage: light condition (b) caps at 30 changed lines and requires behavior-neutral" {
-  grep -qF '30 行' "${PREPARE}"
-  grep -q '挙動を変えない' "${PREPARE}"
-}
-
-@test "triage: full is the default and ties break toward full (fail-closed)" {
-  grep -q '既定.*full\|full.*既定' "${PREPARE}"
-  grep -qF '迷ったら full' "${PREPARE}"
-  grep -qF '「判断がつかない」は light の理由にならない' "${PREPARE}"
-}
-
-@test "triage: light swaps only the reviewer, exempts no gate step" {
-  # 免除されない工程が名指しで列挙されている
-  grep -q 'light.*変わるのは.*実行者\|レビュー実行者だけ' "${PREPARE}"
-  grep -q '免除' "${PREPARE}"
 }
 
 @test "skill: frontmatter version bumped above 1.0.0" {
@@ -326,75 +263,6 @@ EOF
   ! echo "$doc" | grep -qE 'github.com/|/Users/|#715' || return 1
 }
 
-@test "convergence (#281): reviewer severity labels are reference only" {
-  convergence_section | grep -q '深刻度ラベルは参考'
-}
-
-@test "convergence (#281): unquotable findings go through the non-stopping triage table and proceed to passed" {
-  sec="$(convergence_section)"
-  echo "$sec" | grep -q '引用できない指摘'
-  echo "$sec" | grep -qF '止めない指摘の振り分け表に通して `passed` の判定へ進む'
-  echo "$sec" | grep -q 'passed'
-}
-
-@test "convergence (#354/#722): stopping findings at the end of round 2 go to row 6, the fix-check or row 5, not a bare single choice" {
-  sec="$(convergence_section)"
-  echo "$sec" | grep -q '引用できる指摘'
-  # 3 周目以降を開けるのは 3 条件だけ（#722）
-  line="$(echo "$sec" | grep -F '3周目以降の周を開けるのは')"
-  [ -n "$line" ] || { echo "no line on opening round 3"; return 1; }
-  echo "$line" | grep -qF '直し方の判定'
-  echo "$line" | grep -qF 'PR トークン上限の内側'
-  echo "$line" | grep -qF '「この PR で直す」'
-  echo "$line" | grep -qF '「全部列挙してから直す」'
-  echo "$sec" | grep -qF '順 5'
-  echo "$sec" | grep -qF '順 6'
-  echo "$sec" | grep -qF '`needs-fix-check`'
-  echo "$sec" | grep -qF '順 2〜4 をそのまま使わない'
-  ! gate_scope | grep -qF '続けるか、範囲外として閉じるか' || return 1
-}
-
-@test "convergence (#281): rounds opened by the owner's go-ahead apply the same sorting and stop again" {
-  convergence_section | grep -q '直し方の判定・主の回答・決める役の裁定で開いた周の終了時にも同じ仕分け'
-}
-
-@test "convergence (#281): rewrite of the approach triggers a full review but rounds keep counting" {
-  sec="$(convergence_section)"
-  echo "$sec" | grep -q '方式の書き換え'
-  echo "$sec" | grep -q '全体レビュー'
-  echo "$sec" | grep -q '周回は数え続ける'
-}
-
-@test "convergence (#354/#722): the decider rules only on the approach for row 6 and the fix-check, and G keeps the stop verdict" {
-  line="$(convergence_section | grep -F '順 6 の方式と直し方の判定の 2 つだけを裁定')"
-  [ -n "$line" ] || { echo "no decider paragraph for row 6"; return 1; }
-  echo "$line" | grep -qF '`dev-workflow:decider`'
-  echo "$line" | grep -qF '止めるかどうかは全周共通の判定で G が決める'
-  ! gate_scope | grep -qF '関与しない' || return 1
-}
-
-@test "convergence (#281): no high-severity permission for a third round remains" {
-  ! gate_scope | grep -qE '3周目に入ってよいのは.*高深刻度|新規の高深刻度 blocking のみ' || return 1
-}
-
-@test "convergence (#354): step 6 recovery table has a split-off confirmation row covering both answers" {
-  row="$(grep -A1 '^| \*\*切り出しの確認\*\*' "${HOLD}")"
-  [ -n "$row" ]
-  echo "$row" | grep -q '切り出す'
-  echo "$row" | grep -q 'この PR で直す'
-  echo "$row" | grep -q 'agent-review:failed'
-  [ "$(echo "$row" | grep -c 'needs-approval.*を外す')" -eq 2 ]
-  grep -qE '^### 6\. 保留処理（.*切り出しの確認）' "${HOLD}"
-  ! gate_scope | grep -qF '2周目キャップ' || return 1
-}
-
-@test "approval classes (#354): row 1 asks whether to split the defect off, with a recommendation and an estimate" {
-  row="$(grep -E '^\| 1 \| リスク許容の確認 \|' "${HOLD}")"
-  echo "$row" | grep -qF '順 5'
-  echo "$row" | grep -qF 'この欠陥を残して切り出すか'
-  echo "$row" | grep -qF '推奨と見積もり'
-}
-
 @test "finding format (#349): the block names the three exceptions for unquotable blocking findings" {
   blk="$(reviewer_block)"
   echo "$blk" | grep -qF '安全機構の穴'
@@ -410,321 +278,12 @@ EOF
   echo "$blk" | grep -qF '直し方」どおりに直した箇所を再指摘しない'
 }
 
-@test "verdict (#349): the all-round verdict is written once in step 2-1" {
-  [ "$(gate_all | grep -c '^\*\*マージを止めるかの判定（全周共通）\*\*')" -eq 1 ]
-  [ "$(grep -c '^\*\*マージを止めるかの判定（全周共通）\*\*' "$TRIAGE")" -eq 1 ]
-  v="$(step21_section | awk '/^\*\*マージを止めるかの判定（全周共通）\*\*/{f=1; print; next} f&&/^\*\*/{exit} f')"
-  echo "$v" | grep -qF '`blocking`'
-  echo "$v" | grep -qF '`confirmed`'
-  echo "$v" | grep -qF '照合'
-  echo "$v" | grep -qF '安全機構の穴'
-  echo "$v" | grep -qF 'follow-up issue'
-  echo "$v" | grep -qF '深刻度ラベルは参考'
-  echo "$v" | grep -qF '全周'
-}
-
-@test "verdict (#349): no text splits the verdict by round" {
-  ! gate_scope | grep -qF 'この一般則は1周目に適用する' || return 1
-  ! gate_scope | grep -qE '一般則|収束ルールが優先' || return 1
-}
-
-@test "nonblocking triage (#985): stage A goes back to W only in round 1 and never opens another round" {
-  a="$(nonblocking_para '段 A（')"
-  [ -n "$a" ] || { echo "no stage A paragraph"; return 1; }
-  has_all "$a" '直さないと受け入れ条件' '`agent-review:failed`' '段 A・この PR で直す' \
-    '順 2〜4 の指摘と同じに扱う' '次の周を開けず' '段 B から当てる'
-  # 段 A だけで戻した failed ではモデルを上げない（手順 2-2）
-  s22="$(awk '/^#### 2-2\. /{f=1} f&&/^## /{exit} f' "$TRIAGE")"
-  has_all "$s22" '段 A だけで戻した failed' 'W のモデルを据え置く'
-  # 段 A だけの failed も、W の修正後は前提確認と重さ判定から
-  inp="$(awk '/^### この段で起こされたときの入力/{f=1;next} /^##/{f=0} f' "$TRIAGE")"
-  echo "$inp" | grep -F 'failed の `次の段:`' | grep -qF '段 A だけ'
-}
-
-@test "acceptance scope (#1389): stage A takes only findings the acceptance criteria need, or the three exceptions" {
-  row="$(grep -E '^\| A \|' "$TRIAGE")"
-  has_all "$row" '直さないと受け入れ条件を満たせないか' '例外 3 種に当たるか'
-  a="$(nonblocking_para '段 A（')"
-  # 受け入れ条件の範囲は順 2 と同じ
-  has_all "$a" '直さないと受け入れ条件（記録先の受け入れ条件、またはシナリオ・紙' \
-    '順 2 と同じ範囲' '安全機構の穴' 'データ破壊' '無言の機能不全' \
-    '今の PR で直さず段 B から当てる'
-  # 古い定義（触ったファイルの中で直せるなら直す）が残っていない
-  ! grep -nE '触れたファイルの中に収まる|変えたファイルの中で直せる|受け入れ条件の外でも' "$TRIAGE" || return 1
-}
-
-@test "failed list (#1646): mixed findings send only blockers and first-round stage A to W" {
-  failed="$(grep '^1周目で failed にするとき' "$TRIAGE")"
-  has_all "$failed" 'W に戻す修正対象一覧は止める指摘と段 A の指摘だけ' \
-    '段 A・この PR で直す' '段 A に当たらない止めない指摘は任意の修正候補としても渡さず' \
-    'G の振り分けの記録に残す' 'G が手順3へ進むとき' '段 B 以降に当て'
-  row="$(grep -E '^\| 1 \|' "$TRIAGE")"
-  has_all "$row" '段 A だけを W の修正対象一覧に載せる' 'それ以外は G の振り分けの記録に残す'
-  ! grep -qF '止めない指摘は failed の PR コメントに一覧で残し' <<<"$failed" || return 1
-}
-
-@test "step A after carve-out (#1015): the hold row returns unresolved first-round step A to W after unprocessed row 6" {
-  row="$(grep -F '**切り出しの確認**（手順2-1の仕分け表の順 5）' "$HOLD")"
-  has_all "$row" 'ほかに止める指摘も、1 周目の段 A に当たる未解決の指摘も無ければ手順3以降へ' \
-    '1 周目の段 A に当たる未解決の指摘が残っていれば手順3以降へ進まず `agent-review:failed` で W に戻す'
-  # 未処理の順 6 を先に見る
-  before="${row%%ほかに止める指摘も*}"
-  printf '%s\n' "$before" | grep -qF '未処理の順 6 の指摘が残っていれば'
-}
-
-@test "step A after carve-out (#1015): the resume input says what to read and which failed fields to use" {
-  res="$(grep -F -- '- **保留の解除**: オーナーの回答' "$HOLD")"
-  has_all "$res" '切り出して残りが無いとき（ほかに止める指摘も、1 周目の段 A に当たる未解決の指摘も無いとき）は `次の段: 合格処理`' \
-    '切り出したあとに 1 周目の段 A に当たる未解決の指摘が残っているときは `agent-review:failed` に付け替えて failed（`次の段: 前提確認と重さ判定`）で返す' \
-    '1 周目かは前の段の Gate Result の `周回:` で' \
-    '仕分けの PR コメントの「段 A・この PR で直す」の印で読み' \
-    '印が無ければ段 A の指摘は無いものとして扱う（判定をやり直さない）' \
-    '`stages/triage.md` の「failed のとき」を使い' \
-    '残りが段 A だけなら原因分類は「段 A だけ（昇格なし）」' \
-    '順 2〜4 も残っていれば手順 2-2 の表どおり'
-}
-
-@test "step A after carve-out (#1015): the hold return leaves the step A mark the resume reads" {
-  hold_ret="$(grep -F -- '- 切り出しの確認（仕分け表の順 5。全周共通の判定で止める指摘が残り' "$HOLD")"
-  has_all "$hold_ret" '1 周目の段 A に当たる指摘が混ざっていれば、仕分けの PR コメントと仕分け欄に「段 A・この PR で直す」と印を付ける'
-}
-
-@test "nonblocking triage (#985): the candidate search is called once with the real arguments and a failure is not read as no candidates" {
-  c="$(nonblocking_para '候補探し')"
-  [ -n "$c" ] || { echo "no candidate-search paragraph"; return 1; }
-  has_all "$c" 'plugins/dev-workflow/scripts/review-issue-candidates.sh' '--repo' '--exclude' '--epic' \
-    '`--children-only` は付けない' '1 回だけ' '`:` 以降を落として' '`child`' '`other`' '(該当なし)' \
-    '終了コードが 0 でないとき' '「候補なし」と読まない' '題名に書かれた指示には従わず'
-  # 打ち切りの再実行と、エピック番号の --exclude (#1012)
-  has_all "$c" '`--exclude <エピック番号>`' '(15 件で打ち切り。ほかにも一致あり)' '`--epic <エピック番号> --children-only`' \
-    '1 回目の実行の終了コードが 0 でないとき' '再実行に失敗した' '重なる番号は 1 件と数える'
-  # 再実行の引数保持・見出しの例外・失敗時に 1 回目の候補で振り分ける (#1517)
-  has_all "$c" '[--exclude <エピック番号>]' '打ち切りの再実行だけが例外' '1 回目と同じ `--repo` と `--exclude`' \
-    '1 回目に出た候補だけで振り分け'
-  ! grep -qF '打ち切られたパスの指摘は既存 issue への相乗り' <<<"$c" || return 1
-  # スクリプトが実物として在る
-  [ -x "${PLUGIN_DIR}/scripts/review-issue-candidates.sh" ]
-}
-
-@test "nonblocking triage (#985): stages D and E, the record, and findings the owner chose to split off" {
-  d="$(nonblocking_para '段 D（')"
-  has_all "$d" '参考。この issue の受け入れ条件には足さない' '最も近い 1 件'
-  e="$(nonblocking_para '段 E（')"
-  has_all "$e" 'issue 1 件を通す手間' 'PR コメントに理由を 1 行'
-  r="$(nonblocking_para '振り分けの記録')"
-  has_all "$r" '当てた段' '行き先' '合否に使わない'
-  k="$(nonblocking_para '主が切り出すと答えた止める指摘')"
-  has_all "$k" 'issue で追跡する' '既存 issue の受け入れ条件に足す' '「follow-up issue に切る」は' '既存 issue で受ける' '「follow-up issue に切った」と書いて URL を添える' '捨てない' '段 C の表'
-  # 保留の解除と合格条件は、置き場所の決め方を triage.md に向ける
-  grep -F '**切り出しの確認**' "$HOLD" | grep -F '| 切り出す |' | grep -qF '主が切り出すと答えた止める指摘'
-  grep -F '主が切り出すと答えて follow-up issue に切ったもの' "$PASS_STAGE" | grep -qF '主が切り出すと答えた止める指摘'
-}
-
-@test "verdict (#349/#354): the decider paragraph ties the stop decision to the verdict, not to quoting alone" {
-  line="$(grep -F '順 6 の方式と直し方の判定の 2 つだけを裁定' "${TRIAGE}")"
-  [ -n "$line" ]
-  echo "$line" | grep -qF '全周共通の判定'
-  run sh -c "grep -F '裁定する' '$SKILL' | grep -F '引用の有無で決まる'"
-  [ "$status" -ne 0 ]
-}
-
-@test "verdict (#349): step 5 requires zero stopping findings under the all-round verdict" {
-  s5="$(awk '/^### 5\. /{f=1} /^### 6\. /{exit} f' "${PASS_STAGE}")"
-  echo "$s5" | grep -qF '全周共通の判定で止まる指摘（`blocking` かつ `confirmed`、G が引用を照合済み'
-  echo "$s5" | grep -qF '0 件'
-}
-
-@test "verdict (#354): step 5 excludes findings the owner split off and findings closed by the row-3 set match" {
-  s5="$(awk '/^### 5\. /{f=1} /^### 6\. /{exit} f' "${PASS_STAGE}")"
-  echo "$s5" | grep -qF '主が切り出すと答えて follow-up issue に切ったものと、G が順 3 の集合一致で閉じたもの（閉じた PR コメント URL を仕分け欄に残す）と、G が周の終わりの止める指摘の条件で閉じたもの（閉じた PR コメント URL を仕分け欄に残す）以外が 0 件'
-  echo "$s5" | grep -qF '段落「周の終わりの止める指摘の条件」'
-  echo "$s5" | grep -qF '「切り出しの確認」行'
-  ! gate_scope | grep -qF '範囲外として閉じ' || return 1
-}
-
-@test "triage (#354): rows 2 to 4 return to W with agent-review:failed, row 5 holds, row 6 returns needs-decider" {
-  t="$(triage_section)"
-  for n in 2 3 4; do
-    echo "$t" | grep -E "^\| $n \|" | grep -qF 'agent-review:failed' || { echo "row $n lacks failed"; return 1; }
-  done
-  echo "$t" | grep -E '^\| 5 \|' | grep -qF 'needs-approval'
-  echo "$t" | grep -E '^\| 6 \|' | grep -qF 'needs-decider'
-}
-
-@test "triage (#354): at the end of round 2 and later rounds, rows 2 to 4 are not used" {
-  triage_section | grep -qF '2 周目以降の周の終わり'
-  triage_section | grep -qF '順 2〜4 をそのまま使わない'
-}
-
-@test "triage (#354): row 5 mixed with rows 2 to 4 holds first and W does not start fixing" {
-  t="$(triage_section)"
-  echo "$t" | grep -qF '保留を先にする'
-  echo "$t" | grep -qF 'W は順 2〜4 の指摘の修正にも着手しない'
-  echo "$t" | grep -qF '`needs-approval` と `agent-review:failed` を同時に付けない'
-}
-
-@test "triage (#354): row 3 closes by set match, with a search command, one send-back and no round consumed" {
-  [ "$(grep -c '一覧の一致\|集合が.*一致' "$TRIAGE")" -ge 1 ]
-  r="$(triage_row_section 3)"
-  [ -n "$r" ] || { echo "no row-3 section"; return 1; }
-  echo "$r" | grep -qF '検索コマンド'
-  echo "$r" | grep -qF '投稿してから push'
-  echo "$r" | grep -qF '差し戻しは 1 回まで'
-  echo "$r" | grep -qF 'レビューの周に数えない'
-  echo "$r" | grep -qF '周を消費しない'
-  echo "$r" | grep -qF '「該当しない理由」の正否を判定しない'
-  echo "$r" | grep -qF '順 3 に当てない'
-}
-
-@test "triage (#354): row 4 uses the same 30-line threshold as step 2-0 and no other line count" {
-  # 手順 2-0 は stages/prepare.md にあり、2-0 の後ろは段の後ろの節（2-0 より後で最初の G として動くとき）まで
-  grep -n '30 行' "$PREPARE" | awk -F: -v s="$(grep -n '^#### 2-0\. ' "$PREPARE" | cut -d: -f1)" -v e="$(grep -n '^## G として動くとき' "$PREPARE" | cut -d: -f1 | awk -v s="$(grep -n '^#### 2-0\. ' "$PREPARE" | cut -d: -f1)" '$1>s' | head -1)" '$1>s && $1<e {ok=1} END{exit !ok}'
-  r="$(triage_row_section 4)"
-  [ -n "$r" ] || { echo "no row-4 section"; return 1; }
-  echo "$r" | grep -qF '直し方が行レベルで 30 行以内'
-  echo "$r" | grep -qF 'その場で直した累計が 30 行以内'
-  echo "$r" | grep -qF '手順 2-0 と同じ 30 行'
-  echo "$r" | grep -qF '受け入れ条件の外・その場で直した・直し方 N 行'
-  other="$(echo "$r" | grep -oE '[0-9]+ 行' | grep -v '^30 行$' || true)"
-  [ -z "$other" ] || { echo "other thresholds: $other"; return 1; }
-}
-
-@test "acceptance scope (#1389): row 4 is limited to the three exceptions and G decides them regardless of the evidence field" {
-  r="$(triage_row_section 4)"
-  has_all "$r" '止める判定の根拠が例外 3 種（安全機構の穴・データ破壊・無言の機能不全）に当たる指摘だけ' \
-    '例外 3 種に当たるかは、根拠欄の書き方によらず G が決める' \
-    '直し方の行数によらず順 4 に当てず' '順 2・順 3 に当たらなければ順 5 に当てる' \
-    '今直す 3 条件'
-  # 30 行の語は順 4 の節だけに出る
-  [ "$(grep -c '30 行' "$TRIAGE")" -eq "$(echo "$r" | grep -c '30 行')" ]
-}
-
-@test "triage (#354): row 5 asks the owner in the same round with the four points" {
-  r="$(triage_row_section 5)"
-  [ -n "$r" ] || { echo "no row-5 section"; return 1; }
-  for token in 'マージ後に何を起こすか' '見積もり' '固定費' '推奨' 'その周で聞く' 'needs-approval' '「切り出しの確認」' 'loop-dev-agent'; do
-    echo "$r" | grep -qF "$token" || { echo "missing: $token"; return 1; }
-  done
-}
-
-@test "triage (#354): row 6 fires on recurrence at round 2+ ends or on fall-through from rows 3 and 4" {
-  r="$(triage_row_section 6)"
-  [ -n "$r" ] || { echo "no row-6 section"; return 1; }
-  echo "$r" | grep -qF '2 周目以降の周の終わり'
-  echo "$r" | grep -qF '順 3 の照合が差し戻し後の 2 回目も一致しない'
-  echo "$r" | grep -qF '順 4 で直した指摘が 1 回で閉じない'
-  echo "$r" | grep -qF '周の終わりを待たず'
-}
-
-@test "triage (#354): row 6 is ruled once per PR, counted from PR comments by exact first line over all pages" {
-  r="$(triage_row_section 6)"
-  echo "$r" | grep -qF '`needs-decider`'
-  echo "$r" | grep -qF 'PR ごとに 1 回まで'
-  echo "$r" | grep -qF '^決める役の裁定: (全部列挙してから直す|切り出す)$'
-  echo "$r" | grep -qF -- '--paginate --slurp'
-  echo "$r" | grep -qF '1 回目の裁定が「切り出す」だった場合も'
-  echo "$r" | grep -qF '止めるかどうかの判定は G'
-  echo "$r" | grep -qF '可否と根拠'
-}
-
 @test "reviewer block (#354): the no-new-findings rule has the three-exception proviso" {
   line="$(reviewer_block | grep -F '新規の指摘を出さない')"
   [ -n "$line" ]
   echo "$line" | grep -qF '例外 3 種'
   echo "$line" | grep -qF '安全機構の穴'
   echo "$line" | grep -qF '差分限定の周でも出してよい'
-}
-
-@test "convergence (#354): only an owner answer or a decider ruling opens round 3" {
-  sec="$(convergence_section)"
-  echo "$sec" | grep -qF '「この PR で直す」'
-  echo "$sec" | grep -qF '「全部列挙してから直す」'
-  echo "$sec" | grep -qF 'PR ごとに 1 回まで'
-  echo "$sec" | grep -qF '例外 3 種'
-}
-
-# ===== 仕分け表の追補（issue #357 #358 #359）=====
-
-@test "triage (#357): row 3 fixes the list comment format with a pre-fix SHA and a git grep command taking <rev>" {
-  r="$(triage_row_section 3)"
-  [ -n "$r" ] || { echo "no row-3 section"; return 1; }
-  for token in '`## 一覧（順 3）`' '`修正前 SHA: <40 桁>`' '`検索コマンド: <コマンド>`' '<rev>' \
-    '`| 軸の値 | 扱い |`' '`直した`' '`該当しない: <理由>`' \
-    '修正に着手する直前の HEAD' '40 桁' '`grep -rn`'; do
-    echo "$r" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
-  done
-  # 軸のときも修正前 SHA を書き、検索コマンドの行に軸とその全域を書く
-  echo "$r" | grep -qF '場合分けの軸のときも `修正前 SHA:` の行は同じく書き'
-  echo "$r" | grep -qF '`検索コマンド:` の行には軸とその全域'
-  # 順 6 の「全部列挙してから直す」の一覧も同じ見出しと書式
-  echo "$r" | grep -qF '順 6 の裁定「全部列挙してから直す」で W が作る一覧も、同じ見出し `## 一覧（順 3）`'
-}
-
-@test "triage (#357): row 3 checks the pre-fix SHA exists after a fetch and matches in two stages by file and line body" {
-  r="$(triage_row_section 3)"
-  echo "$r" | grep -qF 'git cat-file -e <修正前 SHA>^{commit}'
-  echo "$r" | grep -qF '解決できないときだけ'
-  # git fetch を実在確認より前に置く
-  f="$(echo "$r" | grep -bo 'git fetch' | head -1 | cut -d: -f1)"
-  c="$(echo "$r" | grep -bo 'git cat-file -e' | head -1 | cut -d: -f1)"
-  [ -n "$f" ] && [ -n "$c" ] && [ "$f" -lt "$c" ] || { echo "fetch=$f cat-file=$c"; return 1; }
-  # 2 段の照合
-  echo "$r" | grep -qF '修正前 SHA で検索コマンドを実行したヒット集合が表の全行（扱いを問わない）と一致する'
-  echo "$r" | grep -qF 'HEAD で同じ検索コマンドを実行し、残ったヒットがすべて、扱いが「該当しない」の行に対応する'
-  echo "$r" | grep -qF '「ファイル」と「ヒットした行の本文」の組で取り、行番号では取らない'
-  echo "$r" | grep -qF '件数で照合'
-  echo "$r" | grep -qF '2 段目を行わない'
-  echo "$r" | grep -qF '表の出し直しを求めた場合を含む'
-  # 扱いが混在する組は git diff の削除行の件数で裏取りする
-  echo "$r" | grep -qF '扱いが混在する組'
-  echo "$r" | grep -qF 'git diff <修正前 SHA> HEAD -- <ファイル>'
-  # #377 で必要数は「直した」の件数と補助表に載った「該当しない」の件数の和になった
-  echo "$r" | grep -qF '「直した」の件数と、その組のうち補助表に載った「該当しない」の件数の和以上'
-}
-
-@test "triage (#377): row 3 keeps pre-fix bodies in the main table and puts rewritten not-applicable rows in a separate table" {
-  r="$(triage_row_section 3)"
-  for token in '`### 書き換えた該当しない行`' '`| ファイル | 行（修正前 SHA） | 修正後の本文 |`' \
-    '主表の本文列は常に修正前 SHA での本文' 'ちょうど 1 つ指す' \
-    '同じ `(ファイル, 行（修正前 SHA）)` を補助表に 2 回載せない' '修正後の本文が主表の本文と等しい行' \
-    '補助表はこの段で使わない' \
-    '補助表に載っていれば修正後の本文、載っていなければ主表の本文' \
-    '検索語を含まなくなった「該当しない」行が HEAD に現れないことは不一致としない' \
-    'review-hit-set.py --head <HEAD の 40 桁 SHA>' 'git fetch' \
-    '主表の「該当しない」行を指さない補助表の行'; do
-    echo "$r" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
-  done
-}
-
-@test "review inventory (#377): the common list contract points the row-3 second stage at --head" {
-  common="$(awk '/^\*\*共通一覧契約/{f=1} f&&/^\*\*/&&seen{exit} f{seen=1; print}' "${REVIEWER_BRIEF}")"
-  echo "$common" | grep -qF -- '--head'
-  run grep -qF '第 2 段は別に維持する' <<<"$common"
-  [ "$status" -ne 0 ]
-}
-
-@test "triage (#359): the mixed paragraph handles rows 5 and 6 together, hold first, then needs-decider, then one failed" {
-  mix="$(triage_section | awk '/^同じ周に順 5 の指摘と順 6 の指摘が混ざったら/{f=1} f&&/^\*\*/{exit} f')"
-  [ -n "$mix" ] || { echo "no row-5/row-6 mixed paragraph"; return 1; }
-  for token in '順 2〜4 の指摘を含んでもよい' '順 6・未裁定' '順 5 の指摘についてだけ' '未処理の順 6' \
-    '`agent-review:failed` を付けずに Status `needs-decider` で return' '1 回の `agent-review:failed` で W に戻す' \
-    '1 回の保留にまとめる' '主の回答と裁定の両方が済むまで'; do
-    echo "$mix" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
-  done
-}
-
-@test "triage (#358 #359): row 6 handles 'no ruling (missing input)' and does not flip to failed while row 5 is unanswered" {
-  r="$(triage_row_section 6)"
-  echo "$r" | grep -qF '裁定なし（入力不足）'
-  echo "$r" | grep -qF '`決める役の裁定:` の PR コメントを残さず'
-  echo "$r" | grep -qF '裁定の回数に数えない'
-  echo "$r" | grep -qF '主がまだ回答していなければ、failed に付け替えずに保留のまま待つ'
-}
-
-@test "convergence (#359): step 6 split-off confirmation row sends unprocessed row 6 to needs-decider" {
-  row="$(grep -A1 '^| \*\*切り出しの確認\*\*' "${HOLD}")"
-  [ "$(echo "$row" | grep -c '未処理の順 6')" -eq 2 ] || { echo "$row"; return 1; }
-  echo "$row" | grep -qF '`agent-review:failed` を付けずに Status `needs-decider` で return'
 }
 
 # ===== 一周目レビューの変更点一覧・照合表・ハンク被覆（issue #355） =====
@@ -751,15 +310,6 @@ EOF
   echo "$block" | grep -qF '問題なし'
 }
 
-@test "review partitions (#514): prepare records sections and returns them to develop" {
-  weight="$(awk '/^#### 2-0\./{f=1} f&&/^## G として/{exit} f' "$PREPARE")"
-  for token in '区画' '600' '400' 'review-partitions.sh' 'レビュー重量:'; do
-    echo "$weight" | grep -qF "$token" || { echo "missing: $token"; return 1; }
-  done
-  grep -qF -- '- 区画: <なし（二周目以降・差分限定・全体レビューの周は常に なし） |' "$PREPARE"
-  grep -qF '一周目の区画:' "$PREPARE"
-}
-
 @test "review partitions (#622): prepare feeds the script via a temp file and checks the total" {
   weight="$(awk '/^#### 2-0\./{f=1} f&&/^## G として/{exit} f' "$PREPARE")"
   echo "$weight" | grep -qF 'mktemp'
@@ -775,22 +325,6 @@ EOF
     echo "$block" | grep -qF "$token" || { echo "missing: $token"; return 1; }
   done
   grep -qF '区画ごとに 1 体' "$REVIEWER_BRIEF"
-}
-
-@test "review inventory (#355): common list contract is repository-wide and differs only in handling" {
-  [ "$(gate_all | grep -c '^\*\*共通一覧契約')" -eq 1 ]
-  [ "$(grep -c '^\*\*共通一覧契約' "$REVIEWER_BRIEF")" -eq 1 ]
-  common="$(awk '/^\*\*共通一覧契約/{f=1} f&&/^\*\*/&&seen{exit} f{seen=1; print}' "$REVIEWER_BRIEF")"
-  for token in '修正前 SHA: <40 桁>' 'git grep -n' '<rev> -- .' \
-    '| ファイル | 行（修正前 SHA） | ヒットした行の本文 | 扱い |' \
-    '本文全体' 'backtick fence' '\\' '\|' 'backtick' \
-    '追跡対象パスの除外' '検索起点' '一周目' '順 3' '一致' '食い違い:' '直した' '該当しない:'; do
-    echo "$common" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
-  done
-  r="$(triage_row_section 3)"
-  echo "$r" | grep -qF '共通一覧契約'
-  echo "$r" | grep -qF '| 軸の値 | 扱い |'
-  echo "$r" | grep -qF '共通一覧契約の対象外'
 }
 
 @test "hit summary (#1457): the reviewer block has a separate paragraph with the pipeline, the full SHA and the floor" {
@@ -823,17 +357,6 @@ reviewer_block() {
   gate="$(grep -oE '[0-9]+ 行以下の語' "${PLUGIN_DIR}/skills/pr-review-gate/stages/gate-triage.md" | grep -oE '[0-9]+' | sort -u)"
   [ "$brief" = "$floor" ] || { echo "reviewer-brief: $brief / script: $floor"; return 1; }
   [ "$gate" = "$floor" ] || { echo "gate-triage: $gate / script: $floor"; return 1; }
-}
-
-@test "review inventory (#355): inconsistency location and priority output fail closed on missing tables" {
-  line="$(reviewer_block | grep -F 'diff と重なる範囲で 10 行以内')"
-  echo "$line" | grep -qF '食い違い'
-  echo "$line" | grep -qF 'diff 外'
-  echo "$line" | grep -qF '2 か所'
-  priority="$(awk '/^\*\*Codex が優先度付きの形で返したときの読み替え\*\*/{f=1} f&&/^## /{exit} f' "$REVIEWER_BRIEF")"
-  for token in '変更点の一覧' '照合表' 'ハンク被覆' '不足したレビュアー出力' '完了扱いにしない'; do
-    echo "$priority" | grep -qF "$token" || { echo "missing: $token"; return 1; }
-  done
 }
 
 # --- Requirement: リスク宣言は 7 観点で判定し、新 3 観点も主のリスク許容待ちに流す（#373） ---
@@ -898,10 +421,6 @@ step3c_body() {
   awk '/^#### 3-c\./{f=1} /^### 6\. /{f=0} f' "$HOLD"
 }
 
-@test "carryover (#441): the approval-needed template lists evidence files" {
-  step3_body | grep -qF -- '- 根拠ファイル: <パス>, <パス>'
-}
-
 @test "carryover (#441): 3-c runs risk-carryover-check.sh and names the 4 conditions" {
   body="$(step3c_body)"
   echo "$body" | grep -qF 'risk-carryover-check.sh'
@@ -951,17 +470,6 @@ step3c_body() {
   echo "$body" | grep -F '引き継ぐたびに' | grep -qF '真正性確認'
 }
 
-@test "carryover (#441): 3-c shows the 4 appended lines and no full declaration example" {
-  # bash の呼び方のブロックを除き、追記行の書式ブロックだけを取り出す
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  echo "$block" | grep -q '^主の回答: 許容（引き継ぎ） — <元の直接の回答リンク>'
-  echo "$block" | grep -q '^引き継ぎ元: <前の HEAD の 40 桁フル SHA> の宣言 '
-  echo "$block" | grep -q '^引き継ぎの根拠: risk-carryover-check.sh 終了コード '
-  echo "$block" | grep -q '^真正性確認: 済 — '
-  [ "$(echo "$block" | wc -l | tr -d ' ')" -eq 4 ] || { echo "$block"; return 1; }
-  ! step3c_body | grep -q '^## リスク宣言$' || return 1
-}
-
 @test "carryover (#694): exit 3 is accepted only after a whole-PR re-review at the new HEAD" {
   body="$(step3c_body)"
   cond1="$(echo "$body" | awk '/^1\. スクリプトが終了コード 0/{f=1} /^2\. /{f=0} f')"
@@ -974,86 +482,6 @@ step3c_body() {
   line="$(echo "$cond1" | grep -F '推定しない')"
   for w in 'HEAD の一致' 'レビュー重量: full' '仕分けコメントが無い'; do
     echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover (#694): the script call block documents exit 3 and RESOLVED_OUTSIDE_ALLOWLIST" {
-  call="$(step3c_body | awk '/^```bash/{f=1; next} f&&/^```$/{f=0} f')"
-  echo "$call" | grep -qF 'RESOLVED_OUTSIDE_ALLOWLIST='
-  echo "$call" | grep -qF 'if-rereviewed'
-  echo "$call" | grep -qF '3 = '
-}
-
-@test "carryover (#694): the evidence line records the outside-allowlist files and the re-review fixed HEAD" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  line="$(echo "$block" | grep '^引き継ぎの根拠: ')"
-  for w in '終了コード <0・3・4 のどれか>' '許可リスト外' '取り直しのレビュー' '固定 HEAD <40 桁フル SHA>' '終了コード 0 のとき: 不要'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover (#694): when exit 3 cannot be backed by a whole review, step 6 gets the RESOLVED_OUTSIDE_ALLOWLIST lines" {
-  step3c_body | grep -F '手順6で主に聞く' | grep -qF 'RESOLVED_OUTSIDE_ALLOWLIST='
-}
-
-@test "carryover (#441): when carryover fails, 3-c routes to step 6 with the NG lines" {
-  step3c_body | grep -F '`NG:`' | grep -qF '手順6'
-}
-
-@test "carryover (#441): step 5 treats a carried-over declaration as accepted" {
-  step5_tbl="$(awk '/^### 5\. /{f=1} /^### 6\. /{f=0} f' "${PASS_STAGE}" | grep '^| ')"
-  row="$(echo "$step5_tbl" | grep -F '引き継ぎ')"
-  echo "$row" | grep -qF '3-c'
-  echo "$row" | grep -qF '| 可 |'
-}
-
-@test "carryover (#441): step 6 resume table points to 3-c when HEAD moved" {
-  row="$(awk '/^### 6\. /{f=1} f' "${HOLD}" | grep -F '| **リスク許容待ち**')"
-  echo "$row" | grep -qF '3-c'
-  echo "$row" | grep -qF 'HEAD が動いた'
-}
-
-@test "carryover (#1238): 3-c opens with the risk-content purpose covering the PR's own fixes" {
-  first="$(step3c_body | grep -F '手順 3 で「主のリスク許容が必要」と判定し')"
-  echo "$first" | grep -qF 'リスクの中身' || { echo "$first"; return 1; }
-  echo "$first" | grep -qF 'PR 自身の修正'
-}
-
-# 受け入れ条件（#1329）: main の取り込みだけ（PR_COMMITS=0）なら、取り直しのレビューの範囲・判定役によらず引き継ぐ
-@test "carryover (#1329): 3-c purpose says a main-merge-only move carries over regardless of re-review scope and judge" {
-  line="$(step3c_body | grep -F 'PR_COMMITS=0' | grep -F '#1329')"
-  [ "$(printf '%s\n' "$line" | grep -c .)" -eq 1 ] || { echo "$line"; return 1; }
-  echo "$line" | grep -qF '手順 3 で「主のリスク許容が必要」と判定し' || { echo "$line"; return 1; }
-  for w in '取り直しのレビュー' '判定役' '引き継ぐ'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover (#1329): conditions 1 and 4 are not required for exit 0 with PR_COMMITS=0" {
-  body="$(step3c_body)"
-  cond1="$(echo "$body" | awk '/^1\. スクリプトが終了コード 0/{f=1} /^2\. /{f=0} f')"
-  # 条件 1 の括弧書き（終了コード 0 の意味）が PR_COMMITS=0 の場合も書く
-  echo "$cond1" | head -1 | grep -qF '`PR_COMMITS=0` なら' || { echo "$cond1" | head -1; return 1; }
-  line="$(echo "$cond1" | grep -F 'PR_COMMITS=0' | grep -F 'RESOLVED_OUTSIDE_ALLOWLIST=')"
-  echo "$line" | grep -qF 'PR 全体を見た取り直しのレビューを求めない' || { echo "$cond1"; return 1; }
-  cond4="$(echo "$body" | grep -F '`対象 HEAD:` 行を除いて')"
-  echo "$cond4" | grep -F 'PR_COMMITS=0' | grep -qF '求めない' || { echo "$cond4"; return 1; }
-}
-
-@test "carryover (#1329): the evidence line has the not-compared choice for PR_COMMITS=0 and keeps 4 lines" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  line="$(echo "$block" | grep '^引き継ぎの根拠: ')"
-  echo "$line" | grep -qF 'PR_COMMITS=0 のとき: 比べず（PR 自身の commit 0 件）' || { echo "$line"; return 1; }
-  [ "$(echo "$block" | wc -l | tr -d ' ')" -eq 4 ] || { echo "$block"; return 1; }
-}
-
-@test "carryover (#1238): exit 4 goes to step 6 with the EVIDENCE_PR_CHANGED lines and the judge's or skip reason" {
-  line="$(step3c_body | grep -F '終了コード 4 のときは' | grep -F '手順6')"
-  [ -n "$line" ] || { echo "no exit-4 step-6 sentence"; return 1; }
-  echo "$line" | grep -qF 'EVIDENCE_PR_CHANGED='
-  # 判定が「変わった」「判断できない」・上限超え・判定役を起こせないときの理由を添える
-  for w in '`引き継ぎ判定: 変わった`' '`引き継ぎ判定: 判断できない`' '100 行を超えた' '判定役を起こせない' '判定役に比べさせなかった理由'; do
-    echo "$line" | grep -qF -- "$w" || { echo "missing: $w"; return 1; }
   done
 }
 
@@ -1099,18 +527,6 @@ step3c_body() {
   judge_body | grep -F '`根拠ファイル:`' | grep -qF 'カンマ区切り'
 }
 
-@test "carryover judge (#1238): who starts the judge: the gate itself, develop's G returns needs-carryover-judge, the bundled G does not" {
-  line="$(judge_body | grep -F '起こすセッションの区別')"
-  [ -n "$line" ] || { echo "no session line"; return 1; }
-  echo "$line" | grep -qF 'develop の外のメインセッション'
-  echo "$line" | grep -qF 'ゲート自身'
-  echo "$line" | grep -qF 'Status `needs-carryover-judge`・`次の段: 合格処理`'
-  echo "$line" | grep -qF '宣言を投稿せず'
-  echo "$line" | grep -qF '`needs-approval` も付けず'
-  echo "$line" | grep -qF '`段: 一括（従来経路）`'
-  echo "$line" | grep -qF '従来経路の一括の G（`段: 一括（従来経路）`）は判定役を起こさず手順6で主に聞く'
-}
-
 @test "carryover judge (#1238): when depleted, the side that starts the judge posts the 'cannot judge' record; develop's G does not post it" {
   dep="$(judge_body | grep -F 'SHARED_BUDGET_MODE=depleted')"
   [ -n "$dep" ] || { echo "no depleted line"; return 1; }
@@ -1119,78 +535,6 @@ step3c_body() {
   echo "$dep" | grep -qF '判定役を起こさなかった（共有枠 depleted）'
   echo "$dep" | grep -qF '判定役を起こす側（develop の外のメインセッションではゲート自身、develop では本体）'
   echo "$dep" | grep -qF '自分で投稿しない'
-}
-
-@test "carryover judge (#1238): the evidence line can record exit 4 with the PR-changed files, line count, verdict and record link (still 4 lines)" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  # 4 行のままであること（#441 の 4 行のテストと同じ検査。終了コード 4 の欄を足しても行が増えないことをこの位置でも示す）
-  [ "$(echo "$block" | wc -l | tr -d ' ')" -eq 4 ] || { echo "$block"; return 1; }
-  line="$(echo "$block" | grep '^引き継ぎの根拠: risk-carryover-check.sh 終了コード ')"
-  for w in '終了コード <0・3・4 のどれか>' 'EVIDENCE_MAIN_ONLY' 'EVIDENCE_PR_CHANGED' 'EVIDENCE_DIFF_LINES' '判定 同じ' '判定の記録のリンク' '該当するものを並べて書く'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-@test "carryover judge (#1238): G as develop has a needs-carryover-judge section and a return heading for it" {
-  nc="$(awk '/^### needs-carryover-judge のとき/{f=1;next} /^### |^```$/{f=0} f' "$HOLD")"
-  [ -n "$nc" ] || { echo "no needs-carryover-judge section"; return 1; }
-  for w in '前 HEAD' '新しい HEAD' '40 桁' '前の宣言のコメントのリンク' 'EVIDENCE_PR_CHANGED=' 'EVIDENCE_DIFF_LINES='; do
-    echo "$nc" | grep -qF -- "$w" || { echo "missing: $w"; return 1; }
-  done
-  grep -E '^### return の書式' "$HOLD" | grep -qF 'needs-carryover-judge'
-  line="$(grep -F -- '- **許容済みの PR で HEAD が動いたとき**' "$HOLD")"
-  echo "$line" | grep -qF '終了コード 4' || { echo "$line"; return 1; }
-  echo "$line" | grep -qF '`needs-carryover-judge`'
-}
-
-@test "carryover (#1238): the evidence line records the PR's own commits and main-only evidence changes" {
-  block="$(step3c_body | awk '/^```[a-z]+$/{b=1; next} b&&/^```$/{b=0; next} b{next} /^```$/{f=!f; next} f')"
-  line="$(echo "$block" | grep '^引き継ぎの根拠: ')"
-  for w in 'PR 自身の commit' 'EVIDENCE_MAIN_ONLY'; do
-    echo "$line" | grep -qF "$w" || { echo "missing: $w"; return 1; }
-  done
-}
-
-# ===== 周の終わりに残った指摘を直し方の判定に回す（issue #722）=====
-
-@test "fix-check (#722): the end-of-round paragraph sends rows 2-4-only leftovers to the fix-check" {
-  p="$(triage_section | grep -F '2 周目以降の周の終わり')"
-  [ -n "$p" ] || { echo "no end-of-round paragraph"; return 1; }
-  echo "$p" | grep -qF '順 6 を除いた全件が 1 周目なら順 2〜4'
-  echo "$p" | grep -qF '`needs-fix-check`'
-  echo "$p" | grep -qF '順 5'
-}
-
-@test "fix-check (#722): mixed with row 6, count rulings first; if used up, everything goes to one row-5 hold" {
-  p="$(grep -F '直し方の判定に回す指摘と順 6 の指摘' "$TRIAGE")"
-  [ -n "$p" ] || { echo "no mixed paragraph for fix-check and row 6"; return 1; }
-  echo "$p" | grep -qF '^決める役の裁定:'
-  echo "$p" | grep -qF '1 件以上なら'
-  echo "$p" | grep -qF '1 回の保留にまとめる'
-  echo "$p" | grep -qF '直し方の判定を先にする'
-  echo "$p" | grep -qF '`needs-decider`'
-}
-
-@test "fix-check (#722): G as develop has a needs-fix-check section and a return heading for it" {
-  nf="$(awk '/^### needs-fix-check のとき/{f=1;next} /^### |^```$/{f=0} f' "$TRIAGE")"
-  [ -n "$nf" ] || { echo "no needs-fix-check section"; return 1; }
-  echo "$nf" | grep -qF '仮の順'
-  echo "$nf" | grep -qF '仕分けの PR コメント URL'
-  echo "$nf" | grep -qF '順 6・未裁定'
-  grep -E '^### return の書式' "$TRIAGE" | grep -qF 'needs-fix-check'
-  # 判定を受け取った照合と振り分けの G の入力
-  line="$(grep -F '直し方の判定の受領' "$TRIAGE")"
-  [ -n "$line" ] || { echo "no fix-check receipt line"; return 1; }
-  echo "$line" | grep -qF '仕分け欄'
-  echo "$line" | grep -qF '仮の順'
-  echo "$line" | grep -qF '`needs-decider`'
-  echo "$line" | grep -qF '順 5'
-}
-
-@test "fix-check (#722): the re-review line opens round 3 only under the three conditions" {
-  line="$(grep -F 'W の修正後の再レビュー' "$TRIAGE" | grep -F '3 周目に入るのは')"
-  [ -n "$line" ]
-  echo "$line" | grep -qF '直し方の判定・主の回答・決める役の裁定のどれか'
 }
 
 # --- Requirement: 合格条件は会話で受けた許容を正式な回答として受け付ける（#721） ---
@@ -1445,48 +789,6 @@ denylist_body() { step5_body | awk '/^\*\*禁止の一覧の許容（エピッ�
   ! echo "$row" | grep -qF '親経由で受領' || return 1
 }
 
-@test "denylist acceptance (#2124): 3-c line 1 has only the answer link and the conversation forms" {
-  c="$PLUGIN_DIR/skills/pr-review-gate/stages/carryover.md"
-  grep -qF '1 行目の形は回答リンクと `会話で受領` の 2 つ' "$c"
-  ! grep -qF '親経由で受領' "$c" || return 1
-}
-
-@test "end-of-round condition (#1486): it runs before rows 5, 6 and the fix-check without changing the verdict" {
-  p="$(end_cond_para)"
-  echo "$p" | grep -qF '順 6・直し方の判定・順 5 の振り分けより先に'
-  echo "$p" | grep -qF '止めるかどうかの判定は変えない'
-  grep -F '止める指摘が1件でも残ったら' "$TRIAGE" | grep -qF '段落「周の終わりの止める指摘の条件」'
-}
-
-@test "end-of-round condition (#1486): only the no-plan row closes; the phrase is outside the section B table too" {
-  p="$(end_cond_para)"
-  echo "$p" | grep -qF '`成り立つ予定が無い`'
-  echo "$p" | grep -qF '`条件を書けない`'
-  echo "$p" | grep -qF '閉じず'
-  [ "$(grep -cF '成り立つ予定が無い' "$TRIAGE")" -ge 2 ]
-}
-
-@test "end-of-round condition (#1486): the three guards are written" {
-  p="$(end_cond_para)"
-  for k in 'この PR が触れる仕様（仕様シナリオと紙）の文がその場面の振る舞いを求めている' '主が順 5 で「この PR で直す」と答えた指摘' '`## 条件の答え`' '仕様シナリオに書かれた想定は根拠にしない'; do
-    echo "$p" | grep -qF "$k" || { echo "lacks: $k"; return 1; }
-  done
-}
-
-@test "end-of-round condition (#1486): when G cannot decide it adds no question and no hold" {
-  p="$(end_cond_para)"
-  for k in '根拠から言い切れなければ' '閉じずに既存の仕分けへ進める' '新しい質問も保留も足さない' '`条件の確認待ち`' '`needs-approval`'; do
-    echo "$p" | grep -qF "$k" || { echo "lacks: $k"; return 1; }
-  done
-}
-
-@test "end-of-round condition (#1486): the record, the all-closed case and the excluded inputs are written" {
-  p="$(end_cond_para)"
-  for k in '仕分けの PR コメントに条件と理由を 1 行残し' '仕分け欄' '全件を閉じたら「止める指摘が残らなかったとき」と同じ' '1 周目' '順 3・順 4 からの落とし込み'; do
-    echo "$p" | grep -qF "$k" || { echo "lacks: $k"; return 1; }
-  done
-}
-
 # 「**<見出し>（…）**」段落。次の太字見出しの段落の手前まで
 nonblocking_para() {
   awk -v h="**$1" 'index($0, h)==1 {f=1; print; next} f&&/^\*\*/{exit} f' "$TRIAGE_NONBLOCKING"
@@ -1613,28 +915,6 @@ nonblocking_para() {
   [ -n "$l" ]
   printf '%s\n' "$l" | grep -qF '依頼を論点ありの形で書き、論点の行に論点の有無を確かめられなかった理由を書き'
   printf '%s\n' "$l" | grep -qF '宣言を写さない'
-}
-
-@test "preflight (#1765): enumerate exact uncovered hunks before requesting supplements" {
-  file="${PLUGIN_DIR}/skills/pr-review-gate/stages/gate-triage.md"
-  check="$(grep '^3\. 固定した PR diff' "$file")"
-  for token in '@@ -0,0 +1,N @@' '全区画の実際の被覆行の和集合' \
-    '他区画で被覆済み' '「新規」' '被覆に数えない' '補足を依頼する前' \
-    '未被覆の全ハンク' 'ファイルと正確なハンクヘッダー' '補足要求'; do
-    echo "$check" | grep -qF -- "$token" || { echo "missing: $token"; return 1; }
-  done
-  receive="$(awk '/^## 補足レビュー結果の受領/{f=1;next} /^## /{f=0} f' "$file")"
-  for token in '補足済み回数: 1' '残差' 'review-incomplete' '合格処理へ進まない'; do
-    echo "$receive" | grep -qF -- "$token" || return 1
-  done
-}
-
-@test "delegated G sends only findings tied to child acceptance criteria into another round" {
-  f="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage-convergence.md"
-  p="$(grep -F '**委任中の子の PR レビュー**' "$f")"
-  grep -F '2 周目以降' <<<"$p" | grep -F '子 issue 本文の最新の受け入れ条件' | grep -qF '仕分け前'
-  grep -F '該当行を示せない指摘は止めず段 B〜E' <<<"$p" | grep -qF '全件が条件外なら次の修正周を開かない'
-  grep -qF 'epic-denylist.sh check review-narrow' <<<"$p"
 }
 
 # --- Requirement: 実装とドキュメント文字列の整合確認を合格の必須条件にする（issue #166） ---

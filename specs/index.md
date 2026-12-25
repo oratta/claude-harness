@@ -19,7 +19,7 @@
   - [dev-workflow の破壊的 git 操作の hook が、ジョブに渡したリポジトリへの操作を通すこと](dev-workflow-git-destructive-guard.md)
   - [dev-workflow のエピックの子のメインの git ガード](dev-workflow-git-guard-epic-child.md)
   - [dev-workflow の git ガードが、許可を書くスクリプトを読むだけのコマンドを止めないこと](dev-workflow-git-guard-permit-read.md)
-  - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
+  - [dev-workflow の自動マージの判定と聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow の tmux の起動部品](dev-workflow-epic-launch.md)
   - [dev-workflow のエピックの禁止の一覧](dev-workflow-epic-denylist.md)
@@ -30,14 +30,17 @@
   - [dev-workflow の途中計測（上限超の通知と経過時間の通知）](dev-workflow-context-tripwire.md)
   - [dev-workflow のサブエージェントの停止の検査](dev-workflow-subagent-stop-guard.md)
   - [dev-workflow の develop の本文の大きさ](dev-workflow-develop-skill.md)
+  - [hook が中で失敗したときの知らせ方](dev-workflow-hook-failure.md)
   - [dev-workflow の PR トークン上限の判断](dev-workflow-pr-token-cap.md)
   - [dev-workflow の PR の CI の見張り](dev-workflow-ci-watch.md)
   - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
   - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
   - [毎回読み込まれる文の量と禁止句の検査](dev-workflow-injection-budget.md)
+  - [dev-workflow の別プロジェクトのプロセスの停止を止める hook](dev-workflow-other-project-process.md)
+  - [守りが設定で切れていることの、開始時の知らせ](dev-workflow-guard-status-notice.md)
 - infra — plugins/infra/
-  - 仕様書はまだない
+  - [infra の `supabase start` と鍵の載る `git add` を止める hook](infra-command-guard.md)
 - product-handover — plugins/product-handover/
   - 仕様書はまだない
 - statusline — plugins/statusline/
@@ -45,4 +48,4 @@
 - tool-defer — plugins/tool-defer/
   - 仕様書はまだない
 - worktree — plugins/worktree/
-  - 仕様書はまだない
+  - [worktree の `.claude` を丸ごと消す操作を止める hook](worktree-claude-dir-guard.md)

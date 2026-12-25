@@ -7,10 +7,16 @@
 # 発火は毎セッションだが、**出力するのは未セットアップの worktree の初回だけ**。
 # それ以外（メインリポ、git 外、セットアップ済み）は無出力で即終了し、会話に何も出さない。
 #
-# fail-soft 厳守: 何が起きても exit 0。セッション開始をブロックしない。
-# （dev-workflow/scripts/session-tripwires.sh と同じ方針）
+# 失敗してもセッション開始をブロックしない。python3 か wt-setup.sh が無いときは、終了コード 1 と stderr の
+# 1 行で、wt-setup.sh が失敗したときは出力する JSON の systemMessage で知らせる
+# （決まり: plugins/dev-workflow/references/hook-failure.md）。これも worktree ごとに初回だけ。
 
 set -uo pipefail
+
+tell() {
+  echo "[worktree wt-setup-guard] 効いていない: 未セットアップの worktree の自動セットアップ（$1）" >&2
+  exit 1
+}
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -31,16 +37,23 @@ MARKER="$GIT_DIR/wt-setup-done"
 [ -f "$MARKER" ] && exit 0   # 済み → 無出力
 
 # --- ここから初回のみ ---
-SETUP_OUT=""
-if [ -f "$SCRIPT_DIR/wt-setup.sh" ]; then
-  SETUP_OUT=$(bash "$SCRIPT_DIR/wt-setup.sh" 2>&1) || true
+SETUP=""
+[ -f "$SCRIPT_DIR/wt-setup.sh" ] && SETUP="$SCRIPT_DIR/wt-setup.sh"
+SETUP_OUT="" SETUP_FAILED=""
+if [ -n "$SETUP" ]; then
+  SETUP_OUT=$(bash "$SETUP" 2>&1) || SETUP_FAILED="wt-setup.sh が終了コード $? で終わった"
 fi
 
 # 一度処理したら以降は黙る（ユーザーが .worktreeinclude を作らない方針でも鳴り続けないため）
 touch "$MARKER" 2>/dev/null || true
+[ -n "$SETUP" ] || tell "wt-setup.sh が無い"
 
 # --- Claude に渡す残タスクを組み立てる ---
 NOTES=""
+if [ -n "$SETUP_FAILED" ]; then
+  NOTES="${NOTES}
+- ${SETUP_FAILED}。上の実行結果を見て、済んでいないセットアップを補うこと。"
+fi
 if [ ! -f .worktreeinclude ]; then
   NOTES="${NOTES}
 - \`.worktreeinclude\` が無いため gitignore 対象ファイル（.env 等）はコピーされていない。必要なら wt-setup スキルの Step 2 の手順で生成すること。"
@@ -66,16 +79,23 @@ else
 fi
 
 # --- JSON で additionalContext を返す ---
-if command -v python3 >/dev/null 2>&1; then
-  CONTEXT="$CONTEXT" python3 -c '
-import json, os
-print(json.dumps({
+command -v python3 >/dev/null 2>&1 || tell "${SETUP_FAILED:-セットアップは実行した}。python3 が無いので結果と残りの作業を Claude に渡せない"
+CONTEXT="$CONTEXT" SETUP_FAILED="$SETUP_FAILED" python3 -I -c '
+import json, os, sys
+def unexpected(kind, error, tb):
+    cause = " ".join(f"{kind.__name__}: {error}".split())
+    print(f"[worktree wt-setup-guard] 効いていない: 未セットアップの worktree の自動セットアップ（{cause}）", file=sys.stderr)
+sys.excepthook = unexpected
+out = {
     "hookSpecificOutput": {
         "hookEventName": "SessionStart",
         "additionalContext": os.environ["CONTEXT"],
     }
-}))
-' 2>/dev/null || true
-fi
+}
+if os.environ["SETUP_FAILED"]:
+    out["systemMessage"] = ("[worktree wt-setup-guard] 効いていない: 未セットアップの worktree の自動セットアップ（"
+                            + os.environ["SETUP_FAILED"] + "）")
+print(json.dumps(out))
+' || exit 1
 
 exit 0

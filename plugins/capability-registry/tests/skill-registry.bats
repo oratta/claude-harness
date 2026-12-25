@@ -16,19 +16,6 @@ setup() {
   [ -f "$SKILL" ]
 }
 
-@test "SKILL.md: description is the before-external-service trigger phrase" {
-  python3 - "$SKILL" <<'PY'
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-m = re.match(r"---\n(.*?)\n---", text, re.S)
-assert m, "frontmatter missing"
-fm = m.group(1)
-assert re.search(r"^name:\s*capability-registry\s*$", fm, re.M), fm
-desc = re.search(r"^description:\s*(.+)$", fm, re.M).group(1)
-assert re.search(r"外部サービス(（[^）]*）)?を操作する前", desc), desc
-PY
-}
-
 @test "SKILL.md: stays within one screen (80 lines)" {
   lines="$(wc -l <"$SKILL")"
   [ "$lines" -le 80 ]

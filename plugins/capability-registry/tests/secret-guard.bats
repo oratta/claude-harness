@@ -349,38 +349,67 @@ EOF'
   assert_denied Read /x/process.env.ts
 }
 
-@test "fail-open: unreadable stdin passes" {
-  run bash -c "'$SCRIPT' </dev/null 2>/dev/null"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run bash -c "printf 'not json' | '$SCRIPT' 2>/dev/null"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+# assert_told <hook> <入力> [原因に含む語] — 操作は通り（終了コード 1）、効いていないことを stderr の 1 行で知らせた
+assert_told() {
+  local line
+  printf '%s' "$2" >"${WORK}/payload.json"
+  run bash -c "'$1' <'${WORK}/payload.json' 2>'${WORK}/err'"
+  line="$(cat "${WORK}/err")"
+  [ "$status" -eq 1 ] && [ -z "$output" ] && [ "$(wc -l <"${WORK}/err" | tr -d ' ')" = 1 ] \
+    && [[ "$line" == "[capability-registry secret-guard] 効いていない: "*"（"*"${3:-}"*"）" ]] \
+    || { echo "入力: $2 / status=$status / 出力: $output / stderr: $line"; return 1; }
 }
 
-@test "fail-open: no python3 on PATH passes" {
+@test "fail-open: unreadable stdin passes and is told on one line" {
+  assert_told "$SCRIPT" '' JSONDecodeError
+  assert_told "$SCRIPT" 'not json' JSONDecodeError
+  assert_told "$SCRIPT" '["Bash"]' オブジェクト
+}
+
+@test "fail-open: no python3 on PATH passes and is told" {
   mkdir "${WORK}/empty"
   payload Bash 'echo "$GH_TOKEN"' >"${WORK}/payload.json"
   run bash -c "PATH='${WORK}/empty' /bin/bash '$SCRIPT' <'${WORK}/payload.json' 2>/dev/null"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]  # 1 は通したうえで知らせる。payload に session_id が無いので毎回
   [ -z "$output" ]
 }
 
-@test "fail-open: a missing body never exits 2 (exit 2 would block the tool call)" {
+@test "fail-open: a missing body never exits 2 (exit 2 would block the tool call) and is told" {
   mkdir "${WORK}/copy"
   cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
   payload Bash 'echo "$GH_TOKEN"' >"${WORK}/payload.json"
   run bash -c "'${WORK}/copy/secret-guard.sh' <'${WORK}/payload.json' 2>/dev/null"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]  # 1 は通したうえで知らせる。payload に session_id が無いので毎回
   [ -z "$output" ]
 }
 
-@test "fail-open: a crash inside the check passes and reports on stderr" {
-  # tool_input が文字列だと ti.get で例外になる
-  run bash -c "printf '%s' '{\"tool_name\":\"Bash\",\"tool_input\":\"x\"}' | '$SCRIPT' 2>'${WORK}/err'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  [ -s "${WORK}/err" ]
+@test "fail-open: an empty body passes and is told" {
+  mkdir "${WORK}/copy"
+  cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
+  : >"${WORK}/copy/secret-guard.py"
+  assert_told "${WORK}/copy/secret-guard.sh" '{"tool_name":"Bash","tool_input":{"command":"printenv"}}' 'secret-guard.py が空'
+}
+
+@test "fail-open: an unreadable command or file_path passes and is told; other tools stay silent" {
+  local p
+  for p in '{"tool_name":"Bash","tool_input":"x"}' '{"tool_name":"Bash"}' '{"tool_name":"Bash","tool_input":{}}' \
+    '{"tool_name":"Bash","tool_input":{"command":["x"]}}'; do
+    assert_told "$SCRIPT" "$p" command
+  done
+  assert_told "$SCRIPT" '{"tool_name":"Read","tool_input":{"file_path":null}}' file_path
+  for p in '{"tool_name":"Grep"}' '{"tool_name":"NotebookRead","tool_input":{"notebook_path":"/x"}}' '{"tool_name":["Bash"]}' '{}'; do
+    run bash -c "printf '%s' '$p' | '$SCRIPT' 2>&1"
+    [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "$p: $status $output"; return 1; }
+  done
+}
+
+@test "fail-open: a crash inside the check or a broken body passes and is told on one line" {
+  mkdir "${WORK}/copy"
+  cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
+  sed 's/^def check_bash(.*/&\n    raise RuntimeError("boom")/' "$BODY" >"${WORK}/copy/secret-guard.py"
+  assert_told "${WORK}/copy/secret-guard.sh" '{"tool_name":"Bash","tool_input":{"command":"ls"}}' 'RuntimeError: boom'
+  echo 'def (' >"${WORK}/copy/secret-guard.py"
+  assert_told "${WORK}/copy/secret-guard.sh" '{"tool_name":"Bash","tool_input":{"command":"ls"}}' SyntaxError
 }
 
 @test "switch: off in the hook process environment skips the check" {

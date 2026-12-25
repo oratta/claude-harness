@@ -412,7 +412,12 @@ PY
   [ "$(posts)" -eq 1 ]
 }
 
-@test "backfill: prints nothing when a row is stacked, when gh fails, and on broken JSON" {  # 候補がある・gh がすべて失敗する・壊れた JSON のどれでも stdout と stderr は空で終了コード 0
+told() {  # 終了コード 1 と、失敗を知らせる 1 行だけ（#1641）
+  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] && [[ "$output" == "[cost-ledger backfill] 効いていない: "* ]] \
+    || { echo "status=$status output=[$output]"; return 1; }
+}
+
+@test "backfill: prints nothing when a row is stacked, and when gh fails, and tells about broken JSON" {  # 候補がある・gh がすべて失敗するときは無出力で 0。壊れた JSON は知らせる
   one_pr_candidate
   run_backfill
   [ "$status" -eq 0 ]
@@ -427,12 +432,11 @@ PY
   forget_gh_log
   printf '%s' '{"cwd": ' > "$WORK/payload.json"
   run bash "$SCRIPT" < "$WORK/payload.json"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
   no_gh_call
 }
 
-@test "backfill: prints nothing when dirname is not on PATH" {  # PATH に gh と python3 しか無く dirname が見つからなくても（スクリプトの場所は ${0%/*} から求めるので先へ進み、python3 が失敗しても）、stdout と stderr は空で終了コード 0
+@test "backfill: tells about a failing python3 when dirname is not on PATH" {  # PATH に gh と python3 しか無く dirname が見つからなくても（スクリプトの場所は ${0%/*} から求めるので）先へ進み、python3 の失敗を 1 行で知らせる
   one_pr_candidate
   real_bash="$(command -v bash)"
   mkdir -p "$WORK/onlybin"
@@ -441,8 +445,7 @@ PY
   chmod +x "$WORK/onlybin/python3"
   session_json startup > "$WORK/payload.json"
   run env PATH="$WORK/onlybin" "$real_bash" "$SCRIPT" < "$WORK/payload.json"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
 }
 
 @test "backfill: with COST_LEDGER_HOOK_FOREGROUND=1 the comment is written before the hook ends" {  # その場で実行すると、hook が終わった時点でコメントの作成が済んでいる
@@ -586,7 +589,7 @@ PY
   no_gh_call
   printf '%s' '{"hook_event_name":"SessionStart","source":"startup","cwd":7}' > "$WORK/payload.json"
   run bash "$SCRIPT" < "$WORK/payload.json"
-  [ "$status" -eq 0 ]
+  told
   no_gh_call
   [ ! -e "$STATE" ]
 }

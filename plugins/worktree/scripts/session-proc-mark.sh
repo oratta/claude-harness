@@ -7,7 +7,8 @@
 # 2. 前回から既定 10 分以上たっていれば、落ちたセッションの分の掃除（reaper --sweep）を
 #    切り離して起動する。スタンプファイルはログと同じディレクトリに置く。
 #
-# fail-soft 厳守: 会話に何も出力せず、何が起きても exit 0（wt-setup-guard.sh と同じ方針）。
+# 会話には何も出力せず、セッション開始をブロックしない。session-proc-reaper.sh を読めないときだけ、終了コード 1 と
+# stderr の 1 行で知らせる（決まり: plugins/dev-workflow/references/hook-failure.md）。
 
 set -uo pipefail
 
@@ -17,10 +18,16 @@ REAPER="$SCRIPT_DIR/session-proc-reaper.sh"
 # stdin は読み捨てる（詰まり防止）
 cat >/dev/null 2>&1 || true
 
-{
-  # shellcheck source=session-proc-reaper.sh
-  . "$REAPER" || exit 0
+# shellcheck source=session-proc-reaper.sh
+if ! . "$REAPER" >/dev/null 2>&1 ||
+  # 空や書きかけのファイルでも読み込みは成功するので、下で使う関数と定数があるかまで見る
+  ! declare -F srp_find_owner srp_mark_for srp_log srp_log_dir srp_detach >/dev/null ||
+  [ -z "${SRP_MARK_VAR:-}" ] || [ -z "${SRP_STAMP_NAME:-}" ]; then
+  echo "[worktree session-proc-mark] 効いていない: セッションが残したプロセスの掃除（session-proc-reaper.sh を読めない）" >&2
+  exit 1
+fi
 
+{
   owner=$(srp_find_owner "${SESSION_REAPER_HOOK_PID:-$$}") || owner=""
   if [ -n "$owner" ] && mark=$(srp_mark_for "$owner"); then
     if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
