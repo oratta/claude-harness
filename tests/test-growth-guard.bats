@@ -88,7 +88,7 @@ each_line() {
   suite tests/new.bats 'true' 'grep -qF "new phrase" "$DOC"'
   save add
   fails_with 'tests/new.bats:8: grep -qF "new phrase" "$DOC"' \
-    '元のテスト' '実行' '抜き出し' 'evals/' '# 文言テストではない: <理由>'
+    '元のテスト' '実行' '抜き出し' 'フックなど止める仕組み' '# 文言テストではない: <理由>'
 }
 
 @test "the usual shell ways to look for a phrase in a doc fail" {

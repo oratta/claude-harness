@@ -4,12 +4,42 @@
 #
 # spec: dev-workflow-subagent-waiting, dev-workflow-develop, dev-workflow-pr-review-gate
 #
-# 手順書の契約は、正本から抽出した雛形を実行して検査する。
+# 手順書の契約は文言と、正本から抽出した雛形の実行の両方で検査する。
 # テスト名は ASCII のみ。
+
+load lib/gate-docs
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  DECLARATIONS="${PLUGIN_DIR}/skills/pr-review-gate/declarations.md"
+  PREPARE="${PLUGIN_DIR}/skills/pr-review-gate/stages/prepare.md"
+  REVIEW_RUN="${PLUGIN_DIR}/skills/pr-review-gate/stages/review-run.md"
+  REVIEWER_BRIEF="${PLUGIN_DIR}/skills/pr-review-gate/stages/reviewer-brief.md"
+  TRIAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
+  PASS_STAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md"
+  HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   CANON="${PLUGIN_DIR}/references/subagent-waiting.md"
+  ROLES="${PLUGIN_DIR}/skills/develop/references/roles"
+  GATE="${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
+  # W の指示書は索引と worker/ の段のファイルに分かれている。禁止 1 行と正本への参照は (3a) の段（worker/implement.md）に置く
+  WORKER="${ROLES}/worker/implement.md"
+  REVIEWER="${ROLES}/spec-reviewer.md"
+  RUNNER="${ROLES}/gate-runner.md"
+  README="${PLUGIN_DIR}/README.md"
+
+  ROLE_FILES=("$WORKER" "$REVIEWER" "$RUNNER")
+  # 禁止語の検査対象＝サブエージェント（W / R1 / G）が手順として読む文書。
+  # pr-review-gate は索引と段のファイルに分かれているので、1 つの文書として連結して検査する
+  # （背景起動を書いた段と前景ポーリングを書いた段が別でも、スキル全体で併記されていればよい）。
+  # 全ファイル（移した条件付きの詳細を含む）を連結した GATE_SCOPE_DOCS をそのまま使う。
+  # GATE は pr-review-gate の SKILL.md を指すので、gate_test_docs は置き換えない
+  gate_test_docs
+  GATE_ALL="$GATE_SCOPE_DOCS"
+  # W の禁止語の検査は、索引・worker/ の 4 本・事前分類表の全部を連結して見る
+  WORKER_ALL="${BATS_TEST_TMPDIR}/worker-all.md"
+  cat "${ROLES}/worker.md" "${ROLES}/worker/common.md" "${ROLES}/worker/spec.md" "${ROLES}/worker/implement.md" "${ROLES}/worker/finish.md" "${PLUGIN_DIR}/skills/develop/references/pre-classification.md" > "$WORKER_ALL"
+  SUBAGENT_DOCS=("$WORKER_ALL" "$REVIEWER" "$RUNNER" "$GATE_ALL")
+
   # Claude Code の Bash ツールの前景 1 回あたりの上限（ミリ秒）。
   # ハーネス側の上限が変わったら、この 1 行だけを直せば検査 2 全体が追随する。
   FOREGROUND_LIMIT_MS=600000
@@ -37,7 +67,16 @@ open(dst, "w", encoding="utf-8").write(m.group(1))
 PY
 }
 
-# --- 検査 2: 待ち値が前景上限未満であること ---
+# --- 検査 1: 待ちを完了通知 / Monitor に委ねる指示が残っていないこと ---
+#
+# 除外規定はこの検査 1 だけに掛ける。正本（references/subagent-waiting.md）と本テスト自身は
+# 「何が禁止か」を説明するために禁止語をそのまま含むため、禁止語スキャンの対象にしない。
+# 検査 2（待ち値が前景上限未満）は正本にも掛ける — 正本に 900000 を書き戻したら落ちる。
+#
+# 禁止語のブラックリストは既知の言い換えを止めるだけで、意味を保った別の言い回しは素通りする
+# （grep で意味は見られない）。網羅性を担うのは下の構造検査のほうで、ブラックリストはその補助:
+#   - background 起動を書いている文書は前景ポーリングと禁止 1 行と正本参照を必ず併記していること
+#   - 待ちの雛形・待ち値・上限回数は正本にしか現れないこと（再掲を許すと片方だけ古くなる）
 
 @test "every wait value in dev-workflow docs is below the foreground limit" {
   # 見るのは `--timeout-ms <数値>` と `timeout: <数値>` の 2 パターンだけ。
@@ -55,6 +94,23 @@ PY
     done <<< "$(grep -oE '(--timeout-ms|timeout:)[[:space:]]*[0-9]+' "$doc" | grep -oE '[0-9]+$')"
   done <<< "$(find "$PLUGIN_DIR" -name '*.md' -type f)"
   [ "$bad" -eq 0 ]
+}
+
+@test "companion identity relies on the full launch job id for waiting and results" {
+  # (a) の nonce の説明を拾わず、companion 経路の契約だけを検査する。
+  section="$(sed -n '/^### (b) /,/^## /p' "$CANON")"
+  for pat in '.jobId' '完全な job id' '切り詰めない' '省略した `result` は使わない' \
+    '完全一致を優先' '複数一致・未一致は例外' '追加の nonce は不要' \
+    'scripts/lib/job-control.mjs:191-211' \
+    'task … --effort medium --background --json' \
+    'job id が一意に保持される前提' '重複検査がなく、衝突すると上書きされうる' \
+    '36^6' '同じ prefix・同じミリ秒' 'scripts/lib/state.mjs:129-145'; do
+    printf '%s\n' "$section" | grep -qF "$pat" || return 1
+  done
+  # 説明とコード根拠の両方で、ID 省略時の範囲を明記する。
+  scope='CODEX_COMPANION_SESSION_ID` 設定時はそのセッション、未設定時はリポジトリ全体の最新の終了ジョブ'
+  [ "$(printf '%s\n' "$section" | grep -cF "$scope")" -eq 2 ]
+  if printf '%s\n' "$section" | grep -qF '現セッションの最新の終了ジョブ'; then return 1; fi
 }
 
 # --- 雛形を実際に走らせる検査（文言検査だけでは落ちない改悪を落とす） ---
@@ -123,6 +179,13 @@ PY
   PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" TMPDIR="$BATS_TEST_TMPDIR" run sh "$SNIP"
   [ "$status" -ne 0 ]
   ! printf '%s\n' "$output" | grep -q '^nonce=' || return 1
+}
+
+@test "the canonical contract caps the total wait and defines the fallback trigger" {
+  grep -qE '3 回' "$CANON"
+  grep -qE '27 分' "$CANON"
+  grep -qF 'needs-reviewer' "$CANON"
+  grep -q 'タイムアウト' "$CANON"
 }
 
 # --- Codex への指示文に指摘の固定書式を渡す（issue #349） ---

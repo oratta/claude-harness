@@ -2,7 +2,7 @@
 #
 # wt-clean の SKILL.md から診断・対象リポジトリの解決・ロック・LLM 退避のコード片を抜き出し、
 # 偽の gh と一時リポジトリで実行する。消したら戻せないものを「消してよい」と判定しないことを見る。
-# どの分岐へ進むか（文で書いてある手順）は evals/wt-clean-unattended-holds が見る。
+# どの分岐へ進むか（文で書いてある手順）は見ない。
 
 load "$(dirname "$BATS_TEST_FILENAME")/helper.bash"
 load ../../../tests/lib/git-isolate

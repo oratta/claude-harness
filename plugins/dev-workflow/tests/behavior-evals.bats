@@ -56,7 +56,8 @@ setup() {
     [ -f "${d}$(sed -n 's/^ *scaffold_script: *//p' "${d}case.yaml")" ]
     grep -rq 'source: file' "${d}graders"
   done
-  [ "$found" = 1 ]
+  # hook が効かないと分かった場合は 0 件でよい（spec の例外）。その場合は docs に理由がある
+  if [ "$found" = 0 ]; then grep -q 'hook が働かなかった' "${ROOT}/docs/plugin-evals.md"; fi
 }
 
 @test "casting cases inject rules via append_system_prompt and judge with llm" {

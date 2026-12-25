@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 #
-# memory-refresh スキルとコマンド（#295）: 登録と、控えを作るコマンドの実行（承認と適用の順は evals/owner-approval-before-apply が見る）
+# memory-refresh スキルとコマンド（#295）: 登録と、手順の欠かせない要素が本文にあること
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -23,6 +23,23 @@ assert "./commands/memory-refresh.md" in d["commands"], d["commands"]
 PY
 }
 
+@test "skill: classifies into the four kinds and shows file / kind / reason before applying" {
+  for kw in 削除 統合 短縮 維持; do grep -q "| ${kw} |" "$SKILL"; done
+  grep -q 'ファイル名 / 分類 / 理由' "$SKILL"
+  grep -q '適用前に 1 回だけ承認を取る' "$SKILL"
+}
+
+@test "skill: takes a whole-directory backup before applying and reports its location" {
+  grep -q 'cp -R "\$M" "\$B"' "$SKILL"
+  grep -q '控えの場所を主に報告' "$SKILL"
+}
+
+@test "skill: the backup never lands inside an old one, and a failed backup stops the apply" {
+  grep -qF 'B="${M}.bak-$(date +%Y%m%d-%H%M%S)"' "$SKILL"
+  grep -qF 'if [ -e "$B" ]; then echo "STOP:' "$SKILL"
+  grep -qF '`BACKUP OK` が出なければ適用しない' "$SKILL"
+}
+
 @test "skill: the backup snippet refuses an existing path and passes on a fresh one" {
   work="$(mktemp -d)"
   mkdir -p "$work/memory" && printf 'x\n' > "$work/memory/a.md"
@@ -35,4 +52,9 @@ PY
   [[ "$output" == "STOP: "* ]] || return 1
   [ ! -e "$bak/memory" ]
   rm -rf "$work"
+}
+
+@test "skill: deletes memories whose patches: issue closed as completed and checks other closes first (#1654)" {
+  grep -E '^\| 削除 \|' "$SKILL" | grep -F '`patches:`' | grep -qF '`COMPLETED`'
+  grep -F '`NOT_PLANNED`' "$SKILL" | grep -F '削除に決め打ちせず' | grep -F '直ったか' | grep -qF '書き換える'
 }

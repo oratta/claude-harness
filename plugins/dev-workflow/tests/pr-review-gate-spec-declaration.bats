@@ -1,25 +1,80 @@
 #!/usr/bin/env bats
 #
-# pr-review-gate の受け入れ条件・仕様化判断・仕様レビューの読み取り（issue #191 #211 #2076）。
-# 手順 1（stages/prepare.md）と手順 5（stages/pass.md）のコマンドを抜き出し、偽の gh で実行して確かめる。
+# pr-review-gate の仕様宣言（issue #191）
+# 手順 3 の第 3 のコメント（仕様宣言）、手順 5 の 4 見出し実測と issue 記録との整合照合、
+# spec-touch-check の参照、auto-merge 範囲外の明記を 段のファイル（declarations.md・stages/prepare.md・stages/pass.md）の記述として検証する。
 # spec: dev-workflow-pr-review-gate
+
+load lib/gate-docs
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  DECLARATIONS="${PLUGIN_DIR}/skills/pr-review-gate/declarations.md"
   PREPARE="${PLUGIN_DIR}/skills/pr-review-gate/stages/prepare.md"
+  REVIEW_RUN="${PLUGIN_DIR}/skills/pr-review-gate/stages/review-run.md"
+  REVIEWER_BRIEF="${PLUGIN_DIR}/skills/pr-review-gate/stages/reviewer-brief.md"
+  TRIAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
   PASS_STAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md"
+  HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
+  PLUGIN_ROOT="$(cd "${PLUGIN_DIR}/../.." && pwd)"
   SKILL="${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
+  MANIFEST="${PLUGIN_DIR}/.claude-plugin/plugin.json"
+  MARKETPLACE="${PLUGIN_ROOT}/.claude-plugin/marketplace.json"
+  gate_test_docs
 }
 
+head_sec() { awk '/^## 前提と理由/{f=1} /^## 手順/{f=0} f' "$DECLARATIONS"; }
+step3() { awk '/^### 3\. /{f=1} /^## 出口/{f=0} f' "$DECLARATIONS"; }
 step5() { awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "$PASS_STAGE"; }
 
-# --- Requirement: 合格処理は仕様宣言の実在と issue 記録との整合を実測する ---
+# --- Requirement: 仕様宣言を通過の必須点に加える ---
 
 # 手順 5 に書かれた jq 式を SKILL.md から抜き出し、fixture で実行する（式が実際に「最新 1 件」を選ぶこと）
 jq_prog() { step5 | grep -- "| jq -r" | grep "$1" | head -1 | sed -E "s/.*jq -r '([^']*)'.*/\\1/"; }
+
 fixture_pages() {
   # --paginate --slurp の出力形（ページの配列）を模す
   printf '[[{"body":"仕様レビュー: APPROVE\\n1 周目"},{"body":"雑談"}],[{"body":"仕様レビュー: REQUEST_CHANGES\\n2 周目"},{"body":"仕様化判断: **する**"},{"body":"仕様化判断: しない\\n理由: x"}]]'
+}
+
+@test "intro: required points list includes the spec declaration" {
+  sed -n 1,20p "$SKILL" | grep -q '通過の必須' 
+  sed -n 1,20p "$SKILL" | grep '通過の必須' | grep -q '仕様宣言'
+}
+
+@test "step 3: both forms (updated / no-change with reason) are templated" {
+  step3 | grep -q '仕様: シナリオの流れ — 紙'
+  step3 | grep -q '仕様: 変更なし'
+  step3 | grep -qF '仕様レビュー: <APPROVE | 省略>'
+  step3 | grep -qE '変更なし.*理由'
+  if step3 | grep -qE '仕様: 更新した|archive 済み'; then echo "step 3 still has the updated-change form"; return 1; fi
+}
+
+@test "step 3: declaration is mandatory (not writing is not an option)" {
+  step3 | grep -qE '仕様宣言.*書かない.*選べない'
+}
+
+# --- Requirement: 合格処理は仕様宣言の実在と issue 記録との整合を実測する ---
+
+@test "step 5: SHA-bound listing must show all four headings" {
+  step5 | grep -q '仕様宣言'
+  step5 | grep -q 'ドキュメント文字列の整合確認'
+  step5 | grep -qE '4 ?(見出し|つ).*(すべて|全部|揃)'
+  ! step5 | grep -q '見出しが両方' || return 1
+}
+
+@test "step 5: consistency table has yes / no / no-record rows" {
+  step5 | grep -q '仕様化判断: する'
+  step5 | grep -q '仕様化判断: しない'
+  step5 | grep -q '記録なし'
+  step5 | grep -qE 'しない.*openspec.*(差分|矛盾)|差分.*しない.*矛盾'
+  step5 | grep -q '仕様レビュー: APPROVE'
+  step5 | grep -E '^\| `仕様化判断: する`' | grep -qF '`変えるテストの確認: 一致`'
+  if step5 | grep -qE 'archive.*実測|実測.*archive'; then echo "step 5 still measures archive"; return 1; fi
+}
+
+@test "step 5: no record -> no pass, record first" {
+  step5 | grep -qE '記録なし.*(合格しない|合格処理をしない|不可)'
 }
 
 @test "step 5 jq: latest review result wins (stale APPROVE does not pass)" {
@@ -36,6 +91,19 @@ fixture_pages() {
   [ -n "$prog" ]
   out="$(fixture_pages | jq -r "$prog")"
   [ "$out" = "仕様化判断: しない" ]
+}
+
+@test "step 5: comments are fetched with --paginate --slurp piped to jq (slurp is incompatible with --jq)" {
+  step5 | grep '仕様' | grep -- '--paginate --slurp' | grep -q -- '| jq -r'
+  ! step5 | grep '^gh api' | grep -- '--slurp' | grep -q -- '--jq' || return 1
+}
+
+# --- Requirement: spec-touch-check スクリプトが規範パス接触と openspec 差分を報告する ---
+
+@test "step 5: runs spec-touch-check.sh and demands a reason on exit 2" {
+  step5 | grep -q 'spec-touch-check.sh'
+  step5 | grep -qE '(終了コード|exit) ?2'
+  step5 | grep -qE '規範.*(言及|理由)'
 }
 
 # --- Requirement（issue #211）: issue 参照の無い PR では受け入れ条件・仕様化判断の取得先が PR 自身にフォールバックする ---
@@ -204,7 +272,31 @@ skip_case() {  # $1 = 差分のファイル一覧の JSON
   [ "$(sr_of)" = "SR_OK" ]
 }
 
+# --- 配布 ---
+
+@test "pr-review-gate skill: the pass conditions name the spec declaration" {
+  # plugin.json の description は /plugin メニュー用に 1 文へ短縮したので、スキル本文の通過条件で確かめる
+  grep -q '②仕様宣言' "${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
+}
+
 @test "skill frontmatter: version above 1.3.0" {
   v="$(awk '/^version:/{print $2; exit}' "$SKILL")"
   [ "$(printf '1.3.0\n%s\n' "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "1.3.0" ]
+}
+
+# spec: split-pr-on-growth（ゲートは区切りの PR を写した受け入れ条件だけで判定する）
+@test "split PR: prepare judges only the copied criteria and fails criteria not in the original" {
+  grep -qF '本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR' "$PREPARE" || return 1
+  grep -qF '節に写した条件と、既存のテスト・検査が壊れていないことだけで判定する' "$PREPARE" || return 1
+  grep -qF '節に写した文が記録先の受け入れ条件の原文に無ければ不合格にする' "$PREPARE" || return 1
+  grep -qF '最初の参照が `Closes`／`Fixes` の PR は今までどおり受け入れ条件の全部で判定する' "$PREPARE" || return 1
+}
+
+# spec: dev-workflow-pr-split（ゲートは区切りの PR を写した受け入れ条件だけで判定する。PR #1981 のゲートの指摘 P5-F3）
+@test "split PR: reviewer brief and triage use only the copied criteria" {
+  grep -qF '区切りの PR（本文で最初に現れる参照が `Refs` で、本文に `## この PR で満たす受け入れ条件` の節がある PR）では、起こす側は節に写した条件だけを受け入れ条件として依頼文に入れ、記録先のほかの条件は区画の対象外として扱わせる' "$REVIEWER_BRIEF" || return 1
+  stop="$(grep -F '**マージを止めるかの判定（全周共通）**' "$TRIAGE")"
+  printf '%s\n' "$stop" | grep -qF '区切りの PR（`stages/prepare.md` 手順 3）では、根拠の引用元が節 `## この PR で満たす受け入れ条件` に写した条件のときだけ受け入れ条件の中とする' || return 1
+  row2="$(grep -E '^\| 2 \|' "$TRIAGE")"
+  printf '%s\n' "$row2" | grep -qF '区切りの PR では、根拠の引用元が節に写した条件のときだけ受け入れ条件の中とする' || return 1
 }

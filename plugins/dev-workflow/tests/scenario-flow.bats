@@ -1,12 +1,70 @@
 #!/usr/bin/env bats
 #
-# シナリオの流れ（issue #1977）— pr-review-gate の手順書のコマンドを抜き出して実行する。
+# シナリオの流れ（issue #1977）— develop と pr-review-gate の手順書に、シナリオの流れの要の語句があること。
+# spec: dev-workflow-scenario-flow
 
 load ../../../tests/lib/git-isolate
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  REPO_ROOT="$(cd "$PLUGIN_DIR/../.." && pwd)"
+  DEV="$PLUGIN_DIR/skills/develop"
+  REF="$DEV/references"
   GATE="$PLUGIN_DIR/skills/pr-review-gate"
+}
+
+has() { grep -qF -- "$2" "$1" || { echo "missing in $1: $2"; return 1; }; }
+
+# <file> <始まりの行の正規表現> <終わりの行の正規表現>: 始まりの行から、終わりの行の手前までを出す
+section() {
+  awk -v s="$2" -v e="$3" 'f && $0 ~ e {exit} $0 ~ s {f=1} f' "$1"
+}
+
+sec_has() { printf '%s\n' "$1" | grep -qF -- "$2" || { echo "missing in section: $2"; return 1; }; }
+
+# 軽い通し方から戻るときの節に、流れを決めるスクリプトと行の読み替えの文が無いこと
+no_flow_rule() {
+  for k in 'spec-flow.sh' '通し方: シナリオ' '`通し方: 軽い` と `通し方: 文言合わせ` の行の無い' '読み替える'; do
+    if printf '%s\n' "$1" | grep -qF -- "$k"; then echo "section still has: $k"; return 1; fi
+  done
+}
+
+# --- develop: 判断の記録 ---
+
+@test "scenario-flow: gate-runner.md returns the missing-line cause and resumes W at spec" {
+  f="$REF/roles/gate-runner.md"
+  has "$f" '`原因: 変えるテストの記録漏れ`'
+  has "$f" '`段: spec`'
+  grep -E '^\| *前提確認と重さ判定' "$f" | grep -qF 'failed（変えるテストの記録漏れ。'
+}
+
+@test "scenario-flow: the changed-test check and the scenario pass row use the same condition" {
+  # 確認を走らせる範囲（prepare）と、合格に確認を求める範囲（pass の SCN）がそろっている
+  has "$GATE/stages/pass.md" "SCN=\$(printf '%s\\n' \"\$DEC\" | head -1 | grep -cx '仕様化判断: する')"
+  has "$GATE/stages/prepare-scenario.md" "SCN=\$(printf '%s\\n' \"\$DEC\" | head -1 | grep -cx '仕様化判断: する')"
+}
+
+# --- pr-review-gate: 合格判定と宣言 ---
+
+@test "scenario-flow: pass.md consistency table has the scenario row" {
+  f="$GATE/stages/pass.md"
+  rows=$(grep -E '^\| `仕様化判断: する`' "$f")
+  [ "$(printf '%s\n' "$rows" | grep -c .)" -eq 1 ] || { echo "the yes row is not exactly one: $rows"; return 1; }
+  sec_has "$rows" '`変えるテストの確認: 一致`'
+  sec_has "$rows" 'APPROVE'
+  sec_has "$rows" '理由つきの `省略`'
+  sec_has "$rows" 'シナリオの形'
+  sec_has "$rows" '`openspec/` の差分の有無は見ない'
+  if printf '%s\n' "$rows" | grep -qF 'archive'; then echo "the yes row still asks for archive"; return 1; fi
+  if grep -qF -- '--flow' "$f"; then echo "pass.md still passes --flow"; return 1; fi
+  grep -F '`仕様レビュー: 省略`' "$f" | grep -F '`理由:`' | grep -qF 'MERGE_CONDITION'
+}
+
+@test "scenario-flow: pass.md plain 'yes' row does not apply to a scenario PR" {
+  f="$GATE/stages/pass.md"
+  for k in '（`通し方:` の行なし）' '通し方: シナリオ' '通し方: 文言合わせ' 'pass-wording' '未 archive'; do
+    if grep -qF -- "$k" "$f"; then echo "pass.md still has: $k"; return 1; fi
+  done
 }
 
 @test "scenario-flow: pass.md reads the latest of APPROVE, REQUEST_CHANGES and skip with one jq" {
@@ -98,4 +156,9 @@ GH
   [ "$output" = $'変えるテストの確認: 漏れあり\n対象 HEAD: bbbb\nSCN=1 HEAD_NOW=bbbb' ]
   run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" R=o/r N=8 DEC=$'仕様化判断: しない\n理由: x' bash -c "$cmds"
   [[ "$output" == *'SCN=0 HEAD_NOW=bbbb' ]] || return 1
+}
+
+@test "scenario-flow: declarations.md and finish.md accept the skip in the scenario declaration" {
+  grep -qF '仕様レビュー: <APPROVE | 省略>（' "$GATE/declarations.md"
+  grep -qF '仕様レビュー: <APPROVE | 省略>（' "$REF/roles/worker/finish.md"
 }

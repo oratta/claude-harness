@@ -81,6 +81,16 @@ run_smoke_with_code() { # $1=HTTP code $2=body
   grep -qF '# <<< revert-script' "$RV"
 }
 
+@test "readme: documents the three mandatory replacements and operations" {
+  grep -q '聖域' "$README"
+  grep -qF 'REQUIRED_CHECKS' "$README"
+  grep -qF 'AUTOMERGE_PAT' "$README"
+  grep -qF 'AUTOMERGE_PAUSED' "$README"
+  grep -qF 'revert-pr.yml' "$README"
+  grep -qF 'docs/auto-merge.md' "$README"
+  grep -qF 'merge-condition-paths' "$README"
+}
+
 # --- Requirement: テンプレートは flatmate で実証済みの安全不変条件を維持する ---
 
 @test "invariant: no bare pull_request trigger (head-side definition must never run)" {

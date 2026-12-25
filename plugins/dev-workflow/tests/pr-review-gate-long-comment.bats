@@ -1,21 +1,32 @@
 #!/usr/bin/env bats
 #
 # 守備範囲: 三表と順 3 の一覧がコメント長の上限を超えるときの規則（#1249）。
-# 規則のとおりに切った部分から復元の 2 行で作った表ファイルが
+# 文面の検査は stages/triage.md の節と案内の文字列だけを見て、手順に従って動くかは見ない。
+# 動きの検査は、規則のとおりに切った部分から復元の 2 行で作った表ファイルが
 # review-hit-set.py を通ることを見る（切る処理はこのファイルのヘルパーで、規則の実装ではない）。
 # gh は呼ばず、取得の代わりに部分のファイルを読む。投稿の順と、親の数と取得した部分の数を
 # 比べる確認は G と W の手順なのでここでは見ない（部分を丸ごと抜く入力は扱わない）。
 
 bats_require_minimum_version 1.5.0
 
+load lib/gate-docs
 load ../../../tests/lib/git-isolate
 
 setup() {
   git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   export LC_ALL=C.UTF-8
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  TRIAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/triage.md"
+  IMPLEMENT="${PLUGIN_DIR}/skills/develop/references/roles/worker/implement.md"
   CHECKER="${PLUGIN_DIR}/scripts/review-hit-set.py"
   WORK="$(mktemp -d "${BATS_TEST_TMPDIR}/work.XXXXXX")"
+  gate_test_docs
+}
+
+section() {
+  awk '/^## コメント長の上限を超えるとき（三表と順 3 の一覧）$/ { found = 1; next }
+       found && /^## / { exit }
+       found { print }' "$TRIAGE"
 }
 
 # 200 行のヒットを持つリポジトリを作り、3 通りの扱いが混ざる修正を commit する。
@@ -158,6 +169,23 @@ restore_table() {
 
 check_table() {
   python3 "$CHECKER" --repo "$REPO" --head "$HEAD_SHA" "$1"
+}
+
+# ---- 文面の検査 ----
+
+@test "long comment (#1249): unreadable parts stop the existing way" {
+  s="$(section)"
+  echo "$s" | grep -qF '`review-incomplete`'
+  echo "$s" | grep -qF '差し戻し 1 回'
+  echo "$s" | grep -qF '照合を行わず'
+  echo "$s" | grep -qF '2 回目の `needs-reviewer` を返さない'
+}
+
+@test "long comment (#1249): matching after the restore stays on the existing paths" {
+  s="$(section)"
+  echo "$s" | grep -qF 'review-hit-set.py'
+  echo "$s" | grep -qF '場合分けの軸はスクリプトへ渡さず'
+  echo "$s" | grep -qF '全域との集合一致'
 }
 
 @test "long comment (#1249): a table within the character limit but over in bytes is split and restores exactly" {

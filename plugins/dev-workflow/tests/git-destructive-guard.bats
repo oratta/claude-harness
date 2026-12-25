@@ -956,6 +956,18 @@ assert h["command"] == '"${CLAUDE_PLUGIN_ROOT}/scripts/git-destructive-guard.sh"
 PY
 }
 
+@test "rules: destructive-git-guard.md says subagents and unattended sessions are denied without a screen" {
+  local rule="${PLUGIN_DIR}/../../rules/destructive-git-guard.md"
+  local sec
+  sec="$(awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "$rule")"
+  printf '%s' "$sec" | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '打ち直さず' | grep -qF '親に返る'
+  printf '%s' "$sec" | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
+  ! grep -qF 'DEV_WORKFLOW_GIT_GUARD_FORCE' "$rule" || return 1
+  printf '%s' "$sec" | grep -qF '入っていれば'
+  printf '%s' "$sec" | grep -F 'hook' | grep -qF 'このルールだけが'
+  ! grep -qF 'rules-archive' "$rule" || return 1
+}
+
 # --- 親が書く許可（spec: 子への拒否を記録し、親が 1 回だけ通せるようにする／許可を書くスクリプトは
 #     一時領域の中に収まるコマンドだけを許可する／子は許可を書くスクリプトを呼べない／許可を書いたこと・
 #     使ったことを記録する） ---
@@ -2670,6 +2682,7 @@ assert_role_deny() {
   [[ "$r" == *本体* && "$r" == *承認* && "$r" == *主が実行* ]] || return 1
   [[ "$r" != *'許可を受けられる打ち方'* && "$r" != *確認画面* && "$r" != *'2 回目'* ]] || return 1
 }
+
 @test "role: nine kinds deny for every mode FORCE and bypass marks including off" {
   export DEVELOP_ROLE=worker
   local mode force cmd
@@ -2700,6 +2713,7 @@ assert_role_deny() {
   done
   [ ! -e "$(GUARD_BASE)" ]
 }
+
 @test "role: known self-permit paths stop with off while read-only references pass" {
   export DEVELOP_ROLE=worker DEV_WORKFLOW_GIT_GUARD=off
   local cmd
@@ -2714,6 +2728,7 @@ assert_role_deny() {
   done
   [ ! -e "$(GUARD_BASE)" ]
 }
+
 @test "role: unjudgeable nested git denies and malformed input fails open" {
   export DEVELOP_ROLE=worker
   local c open close
@@ -2728,6 +2743,7 @@ assert_role_deny() {
     [ -z "$output" ]
   done
 }
+
 @test "role: deny preserves real child permit records and count, inherited child consumes once" {
   setup_permit
   deny_then_permit 'git checkout -- .' "$REPO"
@@ -2752,6 +2768,7 @@ assert_role_deny() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
 @test "role: main env inheritance changes the same payload but empty and body-only do not" {
   local body
   body="$(payload 'git reset --hard # DEVELOP_ROLE=worker')"

@@ -261,7 +261,7 @@ def compare(limit, base, head):
               "  - 同じことを確かめている元のテストを探して直す。守るものが無くなったテストは消す\n"
               "  - hook やスクリプトを実行して、結果を確かめる\n"
               "  - 手順書のコマンドを抜き出して実行する（例: plugins/dev-workflow/tests/doc-command-templates.bats）\n"
-              "  - 挙動のお題（plugins/<プラグイン>/evals/）にする\n"
+              "  - 破られて困る決まりは、テストではなくフックなど止める仕組みで守る\n"
               "文を確かめる行ではないのに拾われたなら、行末か直前の行に次の印を書く: # 文言テストではない: <理由>")
     if over:
         print("test-growth-guard: テスト用データが 1 ファイルの大きさの目安（%d バイト）を超えて増えている:" % limit, *over, sep="\n")

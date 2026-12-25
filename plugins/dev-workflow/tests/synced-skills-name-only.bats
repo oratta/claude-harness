@@ -333,6 +333,31 @@ EOF
   [ -f "$CMD" ]
 }
 
+@test "command asks for confirmation between dry-run and apply, and declining writes nothing" {
+  head -8 "$CMD" | grep -q '^allowed-tools:.*AskUserQuestion'
+  d=$(grep -n 'name-only.sh" --dry-run$' "$CMD" | head -1 | cut -d: -f1)
+  q=$(grep -n '^### 3\..*AskUserQuestion' "$CMD" | head -1 | cut -d: -f1)
+  a=$(grep -n 'name-only.sh"$' "$CMD" | head -1 | cut -d: -f1)
+  [ -n "$d" ] && [ -n "$q" ] && [ -n "$a" ]
+  [ "$d" -lt "$q" ] && [ "$q" -lt "$a" ]
+  grep -q '断られたらスクリプトを `--dry-run` なしで呼ばずに終了' "$CMD"
+}
+
+@test "command documents undo, name-only caveat and the measured version" {
+  grep -q 'settings.json.bak-' "$CMD"
+  grep -q 'del(.skillOverrides' "$CMD"
+  grep -q '自動' "$CMD"
+  grep -q '2.1.314' "$CMD"
+}
+
+@test "command undo follows CLAUDE_CONFIG_DIR, the printed backup path and symlinks" {
+  sed -n '/^## 元に戻す/,/^## 注意/p' "$CMD" > "$BATS_TEST_TMPDIR/undo"
+  grep -q 'CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"' "$BATS_TEST_TMPDIR/undo"
+  grep -q '`バックアップ:`' "$BATS_TEST_TMPDIR/undo"
+  grep -q 'symlink なら' "$BATS_TEST_TMPDIR/undo"
+  ! grep -q '~/.claude/settings.json' "$BATS_TEST_TMPDIR/undo" || return 1
+}
+
 @test "no hook calls the script" {
   ! grep -rq 'synced-skills-name-only' "$PLUGIN_DIR/hooks" || return 1
 }

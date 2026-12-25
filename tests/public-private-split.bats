@@ -34,6 +34,7 @@ def err(msg):
     errors.append(msg)
 
 ALLOWED = {"公開版", "個人版", "分割"}
+
 # #1129 で公開版に確定した 5 行。確定を覆すときはここも一緒に直す（spec「表と一覧の検査の守備範囲」）
 CONFIRMED_PUBLIC = [
     "plugins/dev-workflow/scripts/epic-dispatch.sh",
@@ -169,18 +170,24 @@ for ln, (part, dest, sha) in read_table(MOVED_HEADER):
         if m.group(1) in bundled:
             err(f"移したプラグインが marketplace.json の bundle に残っている: {m.group(1)}")
 
-# --- 公開版のプラグイン編集ルール（#1129）: 公開版の分類で、オーナー個人の名前を持たない ---
+# --- 公開版のプラグイン編集ルール（#1129）: 全員に要る部分だけを持つ ---
 PE = "rules/plugin-editing.md"
 if PE not in tracked or not os.path.isfile(os.path.join(root, PE)):
     err(f"公開版のプラグイン編集ルールが無い: {PE}")
 else:
     with open(os.path.join(root, PE), encoding="utf-8") as f:
         pe_text = f.read()
-    for w in ["CLAUDE_HARNESS_DEV_DIR", "claude-harness-oratta"]:
+    for w in ["CLAUDE_HARNESS_DEV_DIR", "/wt-setup", "sync.sh", "claude-harness-oratta", "Draft PR"]:
         if w in pe_text:
             err(f"公開版のプラグイン編集ルールに Harness 開発者向けの語がある: {w}")
+    for w in ["/plugin uninstall", "/plugin install", "/reload-plugins"]:
+        if w not in pe_text:
+            err(f"公開版のプラグイン編集ルールに復旧の手順の語が無い: {w}")
     if cls_of.get(PE) != "公開版":
         err(f"仕分けの表の {PE} の分類が公開版でない: {cls_of.get(PE)}")
+    # (6) メモリの patches: の規則（#1654）: issue を立てて frontmatter に patches: を書く行がある
+    if not any("patches:" in l and "issue" in l and "メモリ" in l for l in pe_text.splitlines()):
+        err(f"公開版のプラグイン編集ルールにメモリの patches: の規則が無い: {PE}")
 
 # --- 分割したプラグインを部品の行で覆う ---
 def headings(path):
@@ -608,6 +615,11 @@ DELIVERED_SIX=(rules/communication-style.md rules/link-when-requesting-review.md
   for f in "${DELIVERED_SIX[@]}"; do
     ! grep -n -i -E 'oratta|genetta|suimei|flatmate|fmtoken|Dropbox|marketplaces/' "${REPO_ROOT}/$f" || return 1
   done
+}
+
+@test "destructive-git-guard has no rules-archive path and the hook section is conditional" {
+  ! grep -qF 'rules-archive' "${REPO_ROOT}/rules/destructive-git-guard.md" || return 1
+  awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "${REPO_ROOT}/rules/destructive-git-guard.md" | grep -qF '入っていれば'
 }
 
 # --- 公開版の部品が決めた固有名とオーナーの PC のパスを持たない: 検索の範囲（#1168）---

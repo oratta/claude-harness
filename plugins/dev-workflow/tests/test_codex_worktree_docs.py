@@ -113,6 +113,7 @@ class WorktreeDocsTests(unittest.TestCase):
         self.assertEqual(len(launches), 2)
         for launch in launches:
             self.assertNotIn('--sandbox', launch)
+        self.assertIn('codex sandbox --', guide)
 
     def test_single_codex_trial_launch_uses_restricted_tool_shell(self):
         guide = (ROOT/GUIDE).read_text().split('### 完走試験の初回入力', 1)[1]
@@ -595,6 +596,16 @@ class WorktreeDocsTests(unittest.TestCase):
     def test_preview_and_worker_handoff_from_separate_test_cwd(self):
         self.run_preparation(preview=True)
 
+    def test_terminal_trial_documents_guard_evidence(self):
+        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
+        self.assertIn('`installed_path`', guide.split('```bash', 1)[0])
+        self.assertIn('候補 worktree の dispatch に切り替えない', guide)
+        for token in ('epic-dispatch.sh', 'preview_worktree', 'CLAUDE_ACCOUNTS_FILE',
+                      'hooks.json', '一時 home', 'CDX_DEFAULT_ARGS',
+                      '--dangerously-bypass-hook-trust', 'reply --relaunch',
+                      '最初のツール', '空の通常ファイル', 'thread/turn', '未検査'):
+            self.assertIn(token, guide)
+
     def test_terminal_trial_preserves_existing_trust_argument(self):
         guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
         launch = '"$dispatch" launch --cli codex "$trial_epic" "$trial_child"'
@@ -642,6 +653,30 @@ class WorktreeDocsTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn('candidate-dispatch-called', result.stdout)
                     self.assertNotIn('launch', result.stdout)
+
+    def test_trial_probe_recovery_and_nested_turn_exit_follow_canonical_guides(self):
+        references = ROOT/'plugins/dev-workflow/references'
+        startup = (references/'codex-trial-start.md').read_text()
+        provider = (references/'develop-providers/codex.md').read_text()
+        role = provider.split('## op:role-start', 1)[1].split('## op:role-resume', 1)[0]
+        launcher = (references/'claude-role-launch.md').read_text()
+        for token in ('--verify', 'verification_approved', '欠落', '不一致', '再開条件', '再利用'):
+            self.assertIn(token, role)
+            self.assertIn(token, launcher)
+        for token in ('初回', '再起動', '--verify', 'epic-child-stop.md'):
+            self.assertIn(token, startup)
+        for token in ('nested', '毎通常ターン', '最終発言直前', 'epic-child-stop.md',
+                      '主の返事待ち', '作業報告', '予約文'):
+            self.assertIn(token, provider)
+        self.assertIn('epic-child-stop.md', role)
+
+    def test_terminal_trial_documents_folder_trust_in_temporary_home(self):
+        guide = (ROOT/GUIDE).read_text().split('### 群 6.3 の Codex 子', 1)[1].split('\n### ', 1)[0]
+        preparation = guide.split('"$dispatch" launch', 1)[0]
+        for token in ('群 6.4', '承認済みの試験フォルダ', 'config.toml', 'trust_level = "trusted"',
+                      'projects.', 'codex app-server', 'lsof', 'kill -TERM', '再確認', '通常の home'):
+            self.assertIn(token, preparation)
+        self.assertNotIn('/Users/', preparation)
 
     def test_cache_comparison_scope_and_missing_hook_dependency(self):
         for mode in ('helper-mismatch', 'reference-mismatch', 'candidate-drift',

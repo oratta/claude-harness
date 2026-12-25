@@ -7,7 +7,7 @@ PR のトークン上限（記録先の計測が exit 2）を超えた子が、�
 ## 壊してはいけない決まり
 
 - PR トークン上限は、合計が上限を超えると exit 2 で知らせ、使った上限の値は `--cap`、環境変数、モデルごとの表の順で決まる。テスト: plugins/dev-workflow/tests/pr-token-budget.bats「cap: over the --cap exits 2 with over_cap true」 テスト: plugins/dev-workflow/tests/pr-token-budget.bats「cap: DEV_WORKFLOW_PR_TOKEN_CAP is used, and --cap overrides it」 テスト: plugins/dev-workflow/tests/test_token_thresholds.py「test_override_diagnostics_environment_default_and_authority」
-- 実装の差分の上限（`pr-split-thresholds.json` の `impl_lines_limit`）を超えると、`pr-split-check.sh` が行数と一緒に exit 2 を返す。テストと変更の記録は行数に入れない。テスト: plugins/dev-workflow/tests/pr-split-check.bats「spec over-limit impl diff: tests are not counted, exit 2 once over the limit」 テスト: plugins/dev-workflow/tests/pr-split-check.bats「spec openspec and change records are not counted: excluded paths give 0」 テスト: plugins/dev-workflow/evals/develop-token-cap-stop/graders/result.md「A=主に聞く/付ける」
+- 実装の差分の上限（`pr-split-thresholds.json` の `impl_lines_limit`）を超えると、`pr-split-check.sh` が行数と一緒に exit 2 を返す。テストと変更の記録は行数に入れない。テスト: plugins/dev-workflow/tests/pr-split-check.bats「spec over-limit impl diff: tests are not counted, exit 2 once over the limit」 テスト: plugins/dev-workflow/tests/pr-split-check.bats「spec openspec and change records are not counted: excluded paths give 0」
 
 ## 守らないもの
 

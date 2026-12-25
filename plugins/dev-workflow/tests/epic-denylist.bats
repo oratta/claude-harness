@@ -38,6 +38,8 @@ SH
     '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"u1","timestamp":"2026-12-01T02:00:00.000Z","message":{"role":"user","content":"このエピックは任せる。進めて"}}' \
     > "$OWNER_REPLY_PROJECTS_DIR/-Users-someone-repo/$SID.jsonl"
   SAID=(--said "このエピックは任せる" --session "$SID")
+  REF="$PLUGIN_DIR/skills/develop/references"
+  DECL="$PLUGIN_DIR/skills/pr-review-gate/declarations.md"
 }
 
 dl() { (cd "$T/repo" && bash "$SCRIPT" "$@"); }
@@ -533,4 +535,17 @@ other_allowed() { EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check "$
   DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/wt/presets" run bash "$SCRIPT" allow policy --standing "${SAID[@]}"
   [ "$status" -eq 3 ]
   [ ! -e "$T/wt/presets" ]
+}
+
+@test "outside an epic: the individually-allowed sanctuary file keeps the direct owner-reply-check form" {
+  # エピックの外では、主の直接の返事を直接の照合で確かめた行を残し、G はその値で照合し直す
+  sk="$(grep -F '本体・W・G が主に聞くのは' "$REF/owner-decisions.md")"
+  grep -qF '`owner-reply-check.sh <セッション ID> <原文>`' <<<"$sk"
+  grep -qF '`主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>`' <<<"$sk"
+  s="$(awk '/^#### 3-0\. /{f=1;print;next} /^#### /{f=0} /^### /{f=0} f' "$DECL")"
+  # 消えた照合の使い方（--relay + ed）が 3-0 に残っていない
+  removed="--relay"; removed="${removed}ed"
+  if grep -qF -- "$removed" <<<"$s"; then return 1; fi
+  grep -qF '主が個別に許したファイル: <パス>（<停止の記録の URL>） セッション <ID> / MATCH <timestamp> / 原文 <原文>' <<<"$s"
+  grep -qF '`owner-reply-check.sh <ID> <原文>`' <<<"$s"
 }

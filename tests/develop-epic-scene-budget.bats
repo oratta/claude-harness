@@ -80,7 +80,7 @@ check_budget() {
   return "$rc"
 }
 
-# 案内元と必須の参照先。
+# 案内元と必須の参照先。親だけの操作本文を子に読ませない。
 edges() {
   cat <<'EDGES'
 epic.md epic-loop.md
@@ -130,6 +130,29 @@ check_naming() {
   while read -r from to; do
     grep -qF "$to" "$root/$R/$from" || { echo "missing edge $from -> $to" >&2; rc=1; }
   done < <(edges)
+  if grep -Eq '^([1-9]\. |\*\*(マージ待ちの子|実装の差分の上限の子|禁止の一覧|別のリポジトリの子|サブエージェント方式)\*\*)' "$root/$R/epic.md"; then
+    echo 'entry contains parent operations' >&2; rc=1
+  fi
+  if grep -Eq '^[[:space:]]*([-+*][[:space:]]+)?\*\*マージ待ちの子\*\*' "$root/$R/epic-loop.md"; then
+    echo 'parent loop contains merge-wait operations' >&2; rc=1
+  fi
+  local f
+  for f in epic-child-stop.md epic-keepalive.md epic-worker-slots.md; do
+    if grep -Eq 'epic-(loop|stop|merge-wait|multirepo|subagent|keepalive-watch)\.md`( の)?[[:space:]]*((「)?手順[[:space:]]*([0-9]|０|１|２|３|４|５|６|７|８|９)+([[:space:]]*と[[:space:]]*([0-9]|０|１|２|３|４|５|６|７|８|９)+)*(」)?)?[[:space:]]*を(先に)?読' "$root/$R/$f"; then
+      echo "child reads parent operations: $f" >&2; rc=1
+    fi
+  done
+  for f in epic-keepalive.md epic-worker-slots.md; do
+    if grep -Eq 'epic-dispatch\.sh (launch|reap|clear|wait|adopt)' "$root/$R/$f"; then
+      echo "child file contains parent launch/cleanup: $f" >&2; rc=1
+    fi
+  done
+  if grep -Eq '3000 秒以上|TTL' "$root/$R/epic-keepalive.md"; then
+    echo 'child keepalive contains parent watch' >&2; rc=1
+  fi
+  if grep -Eq '親の開始時に.*epic-(stop|merge-wait|multirepo|subagent)\.md` を読' "$root/$R/epic-loop.md"; then
+    echo 'parent startup reads scene-only operations unconditionally' >&2; rc=1
+  fi
   return "$rc"
 }
 copy_real() {
@@ -141,6 +164,7 @@ copy_real() {
     done < <(scene_files "$s")
   done
 }
+
 # 予算checkerのfixtureは構造検査と独立。実ファイルの有無に依存しない。
 fixture() {
   local s p
@@ -156,12 +180,34 @@ fixture_budget() {
   local s
   for s in $SCENES; do printf '%s %s\n' "$s" "$(scene_total "$BATS_TEST_TMPDIR/r" "$s")"; done > "$BATS_TEST_TMPDIR/b.txt"
 }
+
 @test "real: scene budgets and entry connections" {
   run check_budget "$PLUGIN_DIR" "$BUDGET_FILE"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   run check_naming "$PLUGIN_DIR"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
+
+@test "real: shared rule bodies each have one develop canonical source" {
+  local r="$PLUGIN_DIR/$R"
+  [ "$(grep -lF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '自分の禁止の一覧に当たる操作だけ止まって上に聞き' "$r/epic-delegation.md"
+  [ "$(grep -lF '| 親の最後のリクエストから 60 分以上 |' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '| 親の最後のリクエストから 60 分以上 |' "$r/reply-after-idle.md"
+  ! grep -qF '60 分以上: timeout' "$r"/*.md || return 1
+  [ "$(grep -lF '型どおり' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '型どおり' "$r/epic-keepalive.md"
+  ! grep -qF 'request_template' "$r/epic-child-stop.md" || return 1
+  [ "$(grep -lF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR"/references/develop-providers/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '3000 秒以上 3600 秒未満' "$PLUGIN_DIR/references/develop-providers/claude.md"
+  grep -qF 'op:cache-keepalive' "$r/epic-keepalive-watch.md"
+  [ "$(grep -lF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r"/*.md | wc -l | tr -d ' ')" = 1 ]
+  grep -qF '`scripts/epic-dispatch.sh max-parallel` を 1 回呼んでその値を上限にし' "$r/epic-worker-slots.md"
+  grep -qF '一回確認（`--interval 0 --timeout 0`）と片付け待ちだけの wait では送らない' "$r/epic-keepalive-watch.md"
+  grep -qF '入力を消去しない' "$r/epic-keepalive-watch.md"
+  grep -qF '`references/epic-loop.md` 手順５に従う' "$r/epic-keepalive-watch.md"
+}
+
 @test "regress: exact budget and same size content substitution pass" {
   fixture
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/b.txt"
@@ -170,6 +216,7 @@ fixture_budget() {
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/b.txt"
   [ "$status" -eq 0 ]
 }
+
 @test "regress: one byte over budget and missing file fail" {
   fixture
   printf x >> "$BATS_TEST_TMPDIR/r/$R/epic.md"
@@ -181,6 +228,7 @@ fixture_budget() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"parent-pass-criteria.md"* ]] || return 1
 }
+
 @test "regress: exactly 1.1 times passes but one byte more fails" {
   fixture
   sed 's/nested-entry 10/nested-entry 11/' "$BATS_TEST_TMPDIR/b.txt" > "$BATS_TEST_TMPDIR/bound.txt"
@@ -190,6 +238,7 @@ fixture_budget() {
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/bound.txt"
   [ "$status" -eq 1 ]
 }
+
 @test "regress: malformed unknown duplicate and missing keys fail" {
   local bad
   for bad in 'nested-entry' 'nested-entry 0' 'nested-entry 010' 'nested-entry 1e3' 'nested-entry 1 2' 'nested-entry  10' ' nested-entry 10' 'nested-entry 10 ' 'unknown 10'; do
@@ -208,6 +257,7 @@ fixture_budget() {
   run check_format "$BATS_TEST_TMPDIR/no.txt"
   [ "$status" -eq 1 ]
 }
+
 @test "regress: removing each scene connection fails" {
   local from to r="$BATS_TEST_TMPDIR/r"
   copy_real "$r"
