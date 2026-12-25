@@ -913,6 +913,7 @@ assert_caught() {
   command -v jq >/dev/null || skip "jq not installed"
   assert_caught "宣言だけ" 'index("## リスク宣言") != null' "| (index(\"## リスク宣言\") != null)' <<<\"\$COMMENTS_JSON\")"
   assert_caught "証拠だけ" 'index("## リスク宣言") != null' "| (index(\"## 動作確認\") != null)' <<<\"\$COMMENTS_JSON\")"
+  assert_caught "投稿者が関係者でない" 'select(.author_association == "OWNER" or' ''
   assert_caught "compare の files が 300 件" '(.files | length) < 300' "jq -e '(.files | type) == \"array\"' <<<\"\$rd_json\" >/dev/null 2>&1 || return 0"
   assert_caught "pulls の一覧にだけある" 'if rd_json=$(gh api' 'if rd_json=$(gh api "repos/$REPO/pulls/7/files" --jq "{files: .}"); then break; fi'
   assert_caught "人が付け直した human-merge" '| select(.actor.login == "github-actions[bot]") | .created_at' "| .created_at' <<<\"\$uh_events\")"

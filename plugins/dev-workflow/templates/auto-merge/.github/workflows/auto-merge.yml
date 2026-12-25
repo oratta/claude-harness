@@ -8,7 +8,7 @@
 #
 #   1. PR に `agent-review:passed` ラベル（レビューループ通過）
 #   2. その合格が現在の HEAD に束縛されている（リスク宣言と動作確認の証拠の両方のコメントが
-#      `対象 HEAD: <HEAD SHA>` 付きで実在する）
+#      `対象 HEAD: <HEAD SHA>` 付きで実在し、投稿者が OWNER・MEMBER・COLLABORATOR である）
 #   3. HEAD の check-run に未完了が無く（自分のジョブを除く）、ci.yml の必須チェックが green
 #      （下の REQUIRED_CHECKS で名前指定）
 #   4. マージ先の先端との実差分が、聖域パスに一切触れていない（パスベース判定。意味判定に委ねない）
@@ -63,9 +63,10 @@
 #   `## 動作確認` のもの。どちらも 2 行目が「対象 HEAD: <40桁フル SHA>」）を判定時の HEAD SHA と
 #   突き合わせ、両方が実在しない限りマージしない（fail-closed。取得の失敗も同じ側に倒れる）。
 #   この照合は `対象 HEAD:` という文言規約に依存する — スキル側の規約を変えると機械
-#   マージが全停止するため、変更は必ずスキルとこのファイルを同時に直す。守っているのは
-#   stale 検知であって、コメント偽装への対策ではない（ラベル付与に write 権限が要る
-#   ことが引き続き認可の主条件）。
+#   マージが全停止するため、変更は必ずスキルとこのファイルを同時に直す。数えるのは
+#   投稿者が OWNER・MEMBER・COLLABORATOR のコメントだけで、第三者が同じ書式で書いても合格の
+#   根拠にならない。関係者のうち誰がレビュー担当かと、中身が正しいかは見ない（ラベル付与に
+#   write 権限が要ることが引き続き認可の主条件）。
 # - **共有の待ち行列に入る実行は、どれも合格ラベルの付いた全 open PR を見る**。GitHub の
 #   concurrency は group ごとに待ちを 1 つしか残さず、後から来た実行が待っている実行を取り消す。
 #   取り消された実行の PR は、置き換えた実行が拾う。判定に関係ないラベルの実行・dry_run・pr 指定は
@@ -452,17 +453,20 @@ jobs:
             # ラベルは PR 番号にしか紐づかない。合格後に push された未レビューコミットを
             # マージしないよう、pr-review-gate 規約の宣言コメントと証拠コメント（1 行目が見出し、2 行目が
             # 「対象 HEAD: <40桁フル SHA>」）の**両方**が、判定時の HEAD_SHA と一致して実在することを
-            # 合格条件に加える。1 件のコメントに両方を書いたものは数えない。取得の失敗は打ち切り。
+            # 合格条件に加える。1 件のコメントに両方を書いたものと、投稿者が関係者（OWNER・MEMBER・
+            # COLLABORATOR。親の判断の印と同じ）でないものは数えない。取得の失敗は打ち切り。
             # マージは同じ HEAD_SHA にピンされるため、照合対象とマージ対象の一致は
             # 変数の同一性で保証される（追加のロック不要）。
             # jq が入力を最後まで読むので、コメントが多くても SIGPIPE で照合が失敗しない。
             # >>> passed-head-binding
             COMMENTS_JSON=$(gh api "repos/$REPO/issues/$N/comments?per_page=100" --paginate --slurp)
             BOUND=$(jq -r --arg head "$HEAD_SHA" '
-              [add[]? | (.body // "") | gsub("\r"; "") | split("\n") | select(.[1] == "対象 HEAD: " + $head) | .[0]]
+              [add[]?
+               | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+               | (.body // "") | gsub("\r"; "") | split("\n") | select(.[1] == "対象 HEAD: " + $head) | .[0]]
               | (index("## リスク宣言") != null) and (index("## 動作確認") != null)' <<<"$COMMENTS_JSON")
             if [ "$BOUND" != "true" ]; then
-              echo "agent-review:passed はあるが、「対象 HEAD: ${HEAD_SHA}」を持つ「## リスク宣言」と「## 動作確認」のコメントがそろっていない（合格後の push で stale の疑い。pr-review-gate をやり直すこと）: スキップ"
+              echo "agent-review:passed はあるが、リポジトリの関係者が投稿した「対象 HEAD: ${HEAD_SHA}」を持つ「## リスク宣言」と「## 動作確認」のコメントがそろっていない（合格後の push で stale の疑い。pr-review-gate をやり直すこと）: スキップ"
               return 0
             fi
             # <<< passed-head-binding
