@@ -75,6 +75,7 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   printf '# parent-comment\n' >> "$DL/epic.txt"
   dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
   grep -qx '親の一覧: pr-risk' "${POSTED}-9"
+  grep -qxF pr-risk "$DL/o.r-5.txt"
   if grep -q 'parent-comment' "$DL/o.r-5.txt"; then return 1; fi
 }
 

@@ -182,7 +182,7 @@ case "$*" in
   'pr diff '*) echo 'diff --git a/new.sh b/new.sh' ;;
   'api repos/{owner}/{repo}/issues/400') echo '{"body":"エピック本文","author_association":"OWNER"}' ;;
   'api repos/other/child/issues/11') echo '{"body":"子本文","author_association":"MEMBER"}' ;;
-  'api --paginate repos/{owner}/{repo}/issues/400/comments') cat "$CFG/epic-comments" ;;
+  'api --paginate repos/{owner}/{repo}/issues/400/comments') : > "$CFG/epic-comments-read"; cat "$CFG/epic-comments" ;;
   'api --paginate repos/other/child/issues/'*'/comments') echo '[]' ;;
   'api --paginate repos/other/child/pulls/99/files') echo '[{"filename":"new.sh","status":"modified"}]' ;;
   'api repos/other/child/contents/'*) printf '%s\n' 'parent-merge-approved' '# >>> sacred-paths' 'SACRED=secret' '# <<< sacred-paths' '# >>> merge-condition-paths' 'MERGE_CONDITION=wf' '# <<< merge-condition-paths' | base64 ;;
@@ -201,4 +201,5 @@ JSON
   [[ "$output" == *"## 禁止の一覧の確認"* ]] || return 1
   [[ "$output" == *"pr-merge: 許可（deny-url）"* ]] || return 1
   [[ "$output" != *old-record* ]] || return 1
+  [ ! -e "$CFG/epic-comments-read" ] || { echo "the epic comments were read"; return 1; }
 }
