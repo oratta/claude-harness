@@ -2016,7 +2016,7 @@ permit_self_denied() {
     "git ls-files $s" "/usr/bin/git grep $n" "git grep -n '$n\$' -- plugins"
   # sed は -n と行の表示だけ。awk・find は通さない
   permit_self_denied "sed -n '1e $s' f" "sed -n '1,5w $s' f" "sed -n '/x/p' $s" "sed -n '1p; 3p' $s" "sed -n 1p -i $s" \
-    "sed -i s/a/b/ $s" "sed 1p $s" "awk 1 $s" "find . -name $n.sh -exec bash {} \\;"
+    "sed -i s/a/b/ $s" "sed 1p $s" "sed -n 1p \"\$P\" $s" "awk 1 $s" "find . -name $n.sh -exec bash {} \\;"
 }
 
 @test "permit read: assignments, global options, substitutions and braces that build arguments are denied" {
@@ -3471,6 +3471,31 @@ grant_list_setup() {
   # NO_ASK の無い主の呼び出しでは確認画面に進む
   gcall "${GRANT[@]}" -- "ln -sfn $OUT link; git -C link reset --hard" "$JOB"
   [ "$(decision)" = ask ]
+}
+
+@test "grant list: npm, pnpm and yarn are listed only when the task name is fixed" {
+  grant_list_setup
+  local c bad=0
+  # npm run env は package.json に無いコマンドを走らせ、npm のオプションはどこに書いても読まれる。通ったものを全部出してから落とす
+  granted_deny "${GRANT[@]}" -- "npm run env -- ln -sfn $OUT link; git -C link reset --hard" "$JOB" || bad=1
+  for c in 'npm run env && git reset --hard' \
+           'npm run && git reset --hard' \
+           'npm run --silent test && git reset --hard' \
+           'npm run -- env ls; git reset --hard' \
+           'npm test --script-shell=./x && git reset --hard' \
+           'npm run test --prefix x && git reset --hard' \
+           'pnpm run env ls; git reset --hard' \
+           'yarn run env; git reset --hard'; do
+    granted_deny "${GRANT[@]}" -- "$c" "$APP" || bad=1
+  done
+  [ "$bad" -eq 0 ]
+  for c in 'npm run test:unit && git reset --hard' \
+           'npm test -- --watch=false && git reset --hard' \
+           'npm run lint src && git reset --hard' \
+           'pnpm run test && git reset --hard' \
+           'yarn test && git reset --hard'; do
+    granted_pass "${GRANT[@]}" -- "$c" "$APP"
+  done
 }
 
 @test "grant list: listed commands anywhere, and any command after the last operation of an ordered line, pass" {

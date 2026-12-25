@@ -76,7 +76,8 @@
 #   複製と /dev/null への捨ては除く）・予約語（{ if then do ! など）や関数定義のあとに上の止める語がある・trap がある・-C の値か push の行き先に $・先頭の ~・* ? [ {・バッククォートがある・
 #   読み切れない）は通さず、今までの判定に進む。
 #   同じ行のほかのコマンドは、判定のあとで symlink・.git・作業ディレクトリを変えうるので、一覧（GRANT_QUIET・git・
-#   npm / pnpm / yarn の test と run）に無いコマンドが最後の破壊的操作より前にあれば通さない（#2330）。書いた順に走るとは
+#   npm / pnpm / yarn の test と run <タスク名>）に無いコマンドが最後の破壊的操作より前にあれば通さない（#2330）。
+#   run env と、-- より前にオプションがある npm 等は一覧に入れない（grant_runner_ok）。書いた順に走るとは
 #   限らない行（パイプ・&・予約語・関数定義がある行）では、後ろにあっても通さない。判定はマーカー付き役の
 #   deny のあと、子の分岐（許可の使用・回数・記録）と NO_ASK・UNATTENDED・FORCE の前に置く。git は GIT_* を外して呼ぶ。
 #   2 つが揃わなければ git を起動せず、振る舞いは今までと変わらない。
@@ -204,7 +205,7 @@ READ_ARGS = {
 }
 # シェルが別の語に広げうる語（置換・変数・波括弧）。字句読みのあとでは引用の有無が分からないので、引用の中でも当たる
 READ_EXPANDS = re.compile(r"`|\$[A-Za-z0-9_({@*#?!$-]|^\{|^-.*\{", re.S)
-# sed -n の、行を表示するだけのスクリプト（1,80p・1p;3p・10,$p）
+# sed -n の、行を表示するだけのスクリプト（1,80p と 1p;3p と 10,$p の形）
 SED_PRINT = re.compile(r"(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p(?:;(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p)*")
 # 許可の置き場所（<base> の名前と、その下の許可のディレクトリ名）。子のコマンド文字列に両方があれば、書き方を読み分けずに
 # permit-store とする（部分文字列・大文字小文字を区別する）。<base> の名前だけでは止めない（拒否の記録を読む用事がある）
@@ -1141,7 +1142,7 @@ GRANT_RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done
 # パス付きの語・代入が前に付いたコマンド・この一覧と git のほかは「一覧に無いコマンド」
 GRANT_QUIET = {"true", "false", ":", "echo", "printf", "print", "pwd", "test", "sleep", "date", "ls", "cat", "head",
                "tail", "wc", "grep", "egrep", "fgrep", "cut"}
-# 2 語目が test か run のときだけ一覧に入るもの（スクリプトの中身がする書き換えは守らない）
+# grant_runner_ok が真のときだけ一覧に入るもの（package.json のスクリプトの中身がする書き換えは守らない）
 GRANT_RUNNERS = {"npm", "pnpm", "yarn"}
 # 予約語のうち、続く語を変数に代入するもの（for HOME in /x・coproc HOME { … }）。読み飛ばさずに止める
 GRANT_LOOP_WORDS = {"for", "select", "foreach", "coproc"}
@@ -1188,6 +1189,20 @@ def grant_git(d, *args):
     except Exception:
         raise Undecided()
     return p.returncode, [line for line in p.stdout.splitlines() if line]
+
+
+def grant_runner_ok(args):
+    """npm・pnpm・yarn の引数が、タスク名の決まる test [語…] か run <タスク名> [語…] か。run env は package.json に無い
+    コマンドを走らせ、npm はオプションをどこに書いても読む（--script-shell=<パス>）ので、-- より前のオプションも外す。"""
+    if args[:1] == ["run"]:
+        args = args[1:]
+        if not args or args[0] == "env":
+            return False
+    elif args[:1] != ["test"]:
+        return False
+    # args の先頭はタスク名。-- はタスク名の後ろでだけ区切りと読む（run -- env はタスク名が - で始まる形）
+    end = args.index("--", 1) if "--" in args[1:] else len(args)
+    return not any(w.startswith("-") or READ_EXPANDS.search(w) for w in args[:end])
 
 
 class GrantOps:
@@ -1241,7 +1256,7 @@ class GrantOps:
                                                      for w in cmd[i + 1:]))):
             raise Undecided()
         if assigned or not (head == "git" or head in GRANT_QUIET
-                            or (head in GRANT_RUNNERS and cmd[i + 1:i + 2] in (["test"], ["run"]))):
+                            or (head in GRANT_RUNNERS and grant_runner_ok(cmd[i + 1:]))):
             self.unlisted = True
         if base != "git":
             self.subs.append(None)
