@@ -17,6 +17,7 @@
 #   4. 残りは、他の bats の本文にファイル名が出るかを検索して選ぶ。1 つも出なければ全件に倒す
 #      同じ名前の別の追跡ファイルがあるとき（README.md・SKILL.md など）は、ファイル名ではなく次で当てる（#1840）
 #        - リポジトリ相対パス（直下のファイルは、別のディレクトリの同名を除いた形）
+#        - 直下でないファイルは、ワイルドカードを含むパス（plugins/*/hooks/hooks.json）でも当てる
 #        - plugins/<名前>/ の下のファイルは、そのプラグインの中の bats に限り、プラグイン内の相対パスでも当てる
 #   5. 全件に倒れていなければ、選ぶ集合を出す
 #
@@ -91,7 +92,10 @@ ere_quote() {
 # 同名があるファイル $1 を、bats $2 がパスで参照しているか
 refers_by_path() {
   case "$1" in
-    */*) grep -qF -- "$1" "$2" && return 0 ;;
+    */*)
+      grep -qF -- "$1" "$2" && return 0
+      # plugins/*/hooks/hooks.json のように、ワイルドカードで同名のファイルを巡る参照も数える
+      grep -qE -- "\\*[A-Za-z0-9_./*-]*/$(ere_quote "${1##*/}")" "$2" && return 0 ;;
     *)
       # 直下のファイル: 前に別のディレクトリが付く言及は数えない。リポジトリの根の変数は数える
       grep -qE -- "(^|[^A-Za-z0-9_./-]|\\\$\\{?(REPO_ROOT|ROOT)\\}?/)$(ere_quote "$1")" "$2" && return 0 ;;
@@ -133,7 +137,7 @@ $f"; continue; fi ;;
       grep -qF -- "$base" "$t" && echo "$t"
     fi
   done)
-  [ -n "$hits" ] || print_all "どのテストにも名前が出ない: $f"
+  [ -n "$hits" ] || print_all "どのテストにも${dup:+パスでは}名前が出ない: $f"
   SELECTED="$SELECTED
 $hits"
 done
