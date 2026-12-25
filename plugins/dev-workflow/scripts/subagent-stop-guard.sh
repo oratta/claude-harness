@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# SubagentStop hook: 自分が run_in_background で起動した背景タスクを終わらせないまま
-# ターンを終えようとするサブエージェントの停止を拒否する（issue #264）。
+# SubagentStop / Stop（DEVELOP_ROLE の役）hook: サブエージェントの停止を次の 2 つで拒否する。
+#   1. 自分が run_in_background で起動した背景タスクを終わらせないままターンを終えようとした（issue #264）
+#   2. 強制停止（context-tripwire.sh）のあとの報告の 1 行目が `工程中断: <理由>` でない（issue #2334）
+# 1 を先に見て、通すか見送ったあとで 2 を見る。拒否の回数は別々に数える。
 #
 #   未完了 = {自分のトランスクリプトの tool_result 本文 `Command running in background with ID: <id>` の id}
 #          ∩ {payload background_tasks のうち status:"running" の id}
@@ -48,9 +50,10 @@ export CANON_PATH
 # -I（隔離モード）で起動し、PYTHON* の環境変数・ユーザー site・カレントディレクトリを検索パスに使わない。
 PY_SRC=""
 IFS= read -r -d '' PY_SRC <<'PY' || true
-import json, os, re, sys, time
+import json, os, re, stat, sys, tempfile, time
 
 MAX_BLOCKS = 3           # 正本 subagent-waiting.md の総待ちの上限回数と一致させる（bats で突き合わせる）
+MAX_REPORT_BLOCKS = 3    # 報告の 1 行目の差し戻しの上限
 ENTRY_BUDGET = 200       # 探索で走査するディレクトリエントリの上限（context-tripwire.sh と同じ）
 SCAN_SEC = 0.020         # 探索に費やす時間の上限（context-tripwire.sh と同じ）
 NEEDLE = b"Command running in background with ID"
@@ -68,11 +71,25 @@ REASON = (
     "待ち方の正本: {canon}"
 )
 
+REPORT_REASON = (
+    "[dev-workflow 報告の差し戻し {n}/{max}] コンテキストの上限でツールを拒否された（強制停止）のに、"
+    "報告の 1 行目が「工程中断: <理由>」になっていない。このままでは終わった報告と取り違えられる。\n"
+    "1 行目を「工程中断: <理由>」（太字や全角コロンにしない。例: 工程中断: コンテキストの強制停止）にして、"
+    "報告の全文を書き直して終えよ。親に届くのは最後の発言だけなので、1 行目だけや差分だけを書かない。"
+)
 
-def skip(msg):
-    """判定を見送って停止を通す。stderr に 1 行だけ残す。"""
+
+def note(msg):
+    """判定を見送った理由を stderr に 1 行だけ残す。"""
     sys.stderr.write("[dev-workflow subagent-stop-guard] %s\n" % msg)
-    sys.exit(0)
+
+
+def forget(path):
+    """回数のファイルを消す。無ければ何もしない。"""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def find_transcript(root, fname):
@@ -151,14 +168,10 @@ session_id = payload.get("session_id")
 transcript_path = payload.get("transcript_path")
 bad = lambda v: not isinstance(v, str) or not v or os.sep in v or v in (".", "..")
 if (is_child and bad(agent_id)) or bad(session_id):
-    skip("agent_id / session_id が読めないので判定を見送る")
+    note("agent_id / session_id が読めないので判定を見送る")
+    sys.exit(0)
 
-tasks = payload.get("background_tasks")
-if not isinstance(tasks, list):
-    skip("payload に background_tasks が無いので判定を見送る（Claude Code の版を確かめる）")
-
-# 拒否回数（後詰め）の置き場。running / pending の判定より前に決めておき、
-# 停止を通すどの分岐でも同じ変数で削除できるようにする（issue #561）。
+# 背景タスクの拒否回数（後詰め）の置き場
 counter_dir = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-stop-guard")
 if is_role:
     counter_dir = os.path.join(counter_dir, "role-sessions")
@@ -166,78 +179,144 @@ if is_role:
 else:
     counter = os.path.join(counter_dir, "%s-%s.count" % (session_id, agent_id))
 
-running = {t.get("id") for t in tasks
-           if isinstance(t, dict) and t.get("status") == "running" and isinstance(t.get("id"), str)}
-if is_child:
-    running.discard(agent_id)           # 停止する本人（type:"subagent"）
-if not running:
+
+def task_check():
+    """背景タスクの検査。(拒否の理由文 or None, 拒否が上限に達していたか) を返す。
+    未完了が無いと分かったときは回数を消し（issue #561）、判定を見送ったときは残す（issue #1419）。"""
+    tasks = payload.get("background_tasks")
+    if not isinstance(tasks, list):
+        note("payload に background_tasks が無いので判定を見送る（Claude Code の版を確かめる）")
+        return None, False
+
+    running = {t.get("id") for t in tasks
+               if isinstance(t, dict) and t.get("status") == "running" and isinstance(t.get("id"), str)}
+    if is_child:
+        running.discard(agent_id)           # 停止する本人（type:"subagent"）
+    if not running:
+        forget(counter)
+        return None, False
+
+    # 対象トランスクリプト: agent_transcript_path → 導出 → 上限つきの探索（後の 2 つは context-tripwire.sh と同じ）
+    if is_role:
+        target = transcript_path if isinstance(transcript_path, str) and os.path.isfile(transcript_path) else None
+    else:
+        target = payload.get("agent_transcript_path")
+        if not (isinstance(target, str) and os.path.isfile(target)):
+            target = None
+            if isinstance(transcript_path, str) and transcript_path:
+                root = os.path.join(os.path.dirname(transcript_path), session_id, "subagents")
+                fname = "agent-%s.jsonl" % agent_id
+                target = os.path.join(root, fname)
+                if not os.path.isfile(target):
+                    target = find_transcript(root, fname)
+    if not target:
+        note("サブエージェントのトランスクリプトが見つからないので判定を見送る")
+        return None, False
+
     try:
-        os.remove(counter)          # 停止を通す時点でカウンタを消す。無ければ何もしない
+        mine = launches(target)
     except OSError:
-        pass
-    sys.exit(0)
+        note("サブエージェントのトランスクリプトが読めないので判定を見送る")
+        return None, False
 
-# 対象トランスクリプト: agent_transcript_path → 導出 → 上限つきの探索（後の 2 つは context-tripwire.sh と同じ）
-if is_role:
-    target = transcript_path if isinstance(transcript_path, str) and os.path.isfile(transcript_path) else None
-else:
-    target = payload.get("agent_transcript_path")
-    if not (isinstance(target, str) and os.path.isfile(target)):
-        target = None
-        if isinstance(transcript_path, str) and transcript_path:
-            root = os.path.join(os.path.dirname(transcript_path), session_id, "subagents")
-            fname = "agent-%s.jsonl" % agent_id
-            target = os.path.join(root, fname)
-            if not os.path.isfile(target):
-                target = find_transcript(root, fname)
-if not target:
-    skip("サブエージェントのトランスクリプトが見つからないので判定を見送る")
+    pending = [(i, out) for i, out in mine.items() if i in running]
+    if not pending:
+        forget(counter)
+        return None, False
 
-try:
-    mine = launches(target)
-except OSError:
-    skip("サブエージェントのトランスクリプトが読めないので判定を見送る")
-
-pending = [(i, out) for i, out in mine.items() if i in running]
-if not pending:
+    # 正当な出口は前景で待つか TaskStop で止めることで、ここから先は理由を無視し続ける場合の上限
     try:
-        os.remove(counter)          # 停止を通す時点でカウンタを消す。無ければ何もしない
+        os.makedirs(counter_dir, exist_ok=True)
     except OSError:
-        pass
-    sys.exit(0)
-
-# 正当な出口は前景で待つか TaskStop で止めることで、ここから先は理由を無視し続ける場合の上限
-try:
-    os.makedirs(counter_dir, exist_ok=True)
-except OSError:
-    skip("拒否回数のディレクトリ %s が作れないので判定を見送る" % counter_dir)
-try:
-    with open(counter) as f:
-        n = int(f.read().strip())
-except FileNotFoundError:
-    n = 0
-except (OSError, ValueError):
-    skip("拒否回数のファイル %s が読めないので判定を見送る" % counter)
-
-if n >= MAX_BLOCKS:
+        note("拒否回数のディレクトリ %s が作れないので判定を見送る" % counter_dir)
+        return None, False
     try:
-        os.remove(counter)
+        with open(counter) as f:
+            n = int(f.read().strip())
+    except FileNotFoundError:
+        n = 0
+    except (OSError, ValueError):
+        note("拒否回数のファイル %s が読めないので判定を見送る" % counter)
+        return None, False
+
+    if n >= MAX_BLOCKS:
+        note("未完了の背景タスク %s が残っているが、拒否が上限 %d 回に達したのでこの検査は通す"
+             % (",".join(i for i, _ in pending), MAX_BLOCKS))
+        return None, True
+
+    try:
+        with open(counter, "w") as f:
+            f.write(str(n + 1))
     except OSError:
-        pass
-    skip("未完了の背景タスク %s が残っているが、拒否が上限 %d 回に達したので停止を通す"
-         % (",".join(i for i, _ in pending), MAX_BLOCKS))
+        note("拒否回数のファイル %s に書けないので判定を見送る" % counter)
+        return None, False
 
-try:
-    with open(counter, "w") as f:
-        f.write(str(n + 1))
-except OSError:
-    skip("拒否回数のファイル %s に書けないので判定を見送る" % counter)
+    listed = "、".join("%s（出力: %s）" % (i, out) if out else i for i, out in pending)
+    canon = os.path.normpath(os.environ.get("CANON_PATH") or "plugins/dev-workflow/references/subagent-waiting.md")
+    return REASON.format(n=n + 1, max=MAX_BLOCKS, tasks=listed, canon=canon), False
 
-listed = "、".join("%s（出力: %s）" % (i, out) if out else i for i, out in pending)
-canon = os.path.normpath(os.environ.get("CANON_PATH") or "plugins/dev-workflow/references/subagent-waiting.md")
-print(json.dumps({"decision": "block",
-                  "reason": REASON.format(n=n + 1, max=MAX_BLOCKS, tasks=listed, canon=canon)},
-                 ensure_ascii=False))
+
+def hard_stop_mark():
+    """context-tripwire.sh が残した強制停止の印のパス。置き場の決め方は同スクリプトの own_state_dir と揃える。
+    置き場が無い・自分の持ち物でない・印が無いなら None（強制停止を受けていないとみなす）。"""
+    base = os.environ["TMPDIR"] if "TMPDIR" in os.environ else tempfile.gettempdir()
+    if not base:
+        return None
+    state_dir = os.path.join(base, "dev-workflow-context-tripwire")
+    mark = os.path.join(state_dir, "hard-stop-%s-%s.count" % (session_id, agent_id if is_child else "role"))
+    try:
+        st = os.lstat(state_dir)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or not os.path.lexists(mark):
+            return None
+    except OSError:
+        return None
+    return mark
+
+
+def report_check():
+    """強制停止のあとの報告の 1 行目の検査。差し戻しの理由文か None を返す。通すときは印を消す。"""
+    mark = hard_stop_mark()
+    if mark is None:
+        return None
+    message = payload.get("last_assistant_message")
+    if not isinstance(message, str):
+        note("payload に last_assistant_message が無いので報告の 1 行目を見ない（Claude Code の版を確かめる）")
+        forget(mark)
+        return None
+    first = next((line for line in message.splitlines() if line.strip()), "")
+    if re.match(r"工程中断: +[^ \t　]", first):
+        forget(mark)
+        return None
+    try:
+        with os.fdopen(os.open(mark, os.O_RDWR | os.O_NOFOLLOW), "r+") as f:
+            text = f.read().strip()
+            if not re.fullmatch(r"[0-9]{1,3}", text):
+                raise ValueError(text)
+            n = int(text)
+            if n < MAX_REPORT_BLOCKS:
+                f.seek(0)
+                f.truncate()
+                f.write(str(n + 1))
+    except (OSError, ValueError):
+        note("差し戻しの回数のファイル %s を読み書きできないので、報告の 1 行目を見ずに通す" % mark)
+        forget(mark)
+        return None
+    if n >= MAX_REPORT_BLOCKS:
+        note("強制停止のあとの報告の 1 行目が「工程中断: <理由>」でないが、差し戻しが上限 %d 回に達したので停止を通す"
+             % MAX_REPORT_BLOCKS)
+        forget(mark)
+        return None
+    return REPORT_REASON.format(n=n + 1, max=MAX_REPORT_BLOCKS)
+
+
+reason, tasks_exhausted = task_check()
+if reason is None:
+    reason = report_check()
+    # 差し戻しのあいだは背景タスクの拒否回数を上限のまま残す（消すと 1/3 から拒否し直してしまう）
+    if reason is None and tasks_exhausted:
+        forget(counter)
+if reason is not None:
+    print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
 sys.exit(0)
 PY
 if [ -z "$PY_SRC" ]; then
