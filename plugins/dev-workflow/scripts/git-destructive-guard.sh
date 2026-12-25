@@ -93,7 +93,9 @@
 #   リポジトリを指さない。force の付かない push ではこれらの設定と URL の比較を調べない。省略した長いオプション
 #   （--force-w）と、設定の + で force になる push は force と見ない（守らないもの）。
 #
-# fail-open: python3 が無い・payload が読めない・Bash 以外・command が文字列でないときは何も出さず exit 0。
+# fail-open: payload が読めない・command が文字列でない・想定外の例外のときは、終了コード 1 と stderr の 1 行で知らせて
+# 通す（references/hook-failure.md）。許可の確かめか記録だけの失敗では判定を変えず、拒否か許可の JSON に systemMessage を
+# 足す。Bash 以外は何も出さず exit 0。python3 が無いことは team-mode-warning.sh が知らせる。
 set -uo pipefail
 
 # 独立した役は off でも対象。実在する子の off は Python の識別後に保つ。
@@ -121,15 +123,58 @@ PY_SRC=""
 IFS= read -r -d '' PY_SRC <<'PY' || true
 import hashlib, json, os, re, sys, time
 
+CHECK = "破壊的 git 操作の検査"
+failures = []  # 効いていないもの。最後に 1 行にまとめて知らせる
+
+
+def failed(what, cause):
+    if isinstance(cause, BaseException):
+        cause = "%s: %s" % (type(cause).__name__, cause)
+    failures.append("%s（%s）" % (what, " ".join(str(cause).split())))
+
+
+def notice():
+    return "[dev-workflow git-destructive-guard] 効いていない: " + "／".join(failures)
+
+
+def emit(out):
+    """判定の JSON を出す。失敗があれば同じ JSON の systemMessage で知らせる。"""
+    if failures:
+        out["systemMessage"] = notice()
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def give_up(what, cause):
+    """判定できないので、知らせてコマンドを通す。"""
+    failed(what, cause)
+    print(notice(), file=sys.stderr)
+    sys.exit(1)
+
+
+def crashed(kind, error, tb):
+    give_up(CHECK + "が途中で落ちた", error)
+
+
+sys.excepthook = crashed
+
 try:
     payload = json.load(sys.stdin)
-except Exception:
+except Exception as e:
+    give_up(CHECK + "。入力を読めない", e)
+if not isinstance(payload, dict):
+    give_up(CHECK + "。入力を読めない", "JSON のオブジェクトでない")
+if payload.get("tool_name") != "Bash":
     sys.exit(0)
-if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
+# 子（サブエージェント）の呼び出しは agent_id が空でない文字列（context-tripwire.sh と同じ判定）。
+# off は子に効き、独立した役には効かない。子の off では壊れた command も知らせないので、command より先に見る
+agent_id = payload.get("agent_id")
+is_child = isinstance(agent_id, str) and agent_id != ""
+is_role = not is_child and bool(os.environ.get("DEVELOP_ROLE"))
+if not is_role and os.environ.get("DEV_WORKFLOW_GIT_GUARD") == "off":
     sys.exit(0)
 inp = payload.get("tool_input")
 if not isinstance(inp, dict) or not isinstance(inp.get("command"), str):
-    sys.exit(0)
+    give_up(CHECK + "。入力を読めない", "tool_input.command が文字列でない")
 command = inp["command"]
 
 LABELS = {
@@ -862,14 +907,8 @@ try:
     kinds = judge(command)
 except TooMuch:
     kinds = None  # 判定しきれなかった。破壊的操作を含むものとして止める
-# 子（サブエージェント）の呼び出しは agent_id が空でない文字列（context-tripwire.sh と同じ判定）。
 # 親は子の確認画面に応答できず、子が止まっていることも分からないので、子には ask を返さない。
-# FORCE より先に見る: FORCE=ask が残ったセッションで子が起きても確認画面で止めないため。
-agent_id = payload.get("agent_id")
-is_child = isinstance(agent_id, str) and agent_id != ""
-is_role = not is_child and bool(os.environ.get("DEVELOP_ROLE"))
-if not is_role and os.environ.get("DEV_WORKFLOW_GIT_GUARD") == "off":
-    sys.exit(0)
+# is_child は FORCE より先に見る: FORCE=ask が残ったセッションで子が起きても確認画面で止めないため。
 # エピックの子のメイン（#2263）: epic-dispatch.sh が起こした別セッションの主の呼び出し。NO_ASK の印と
 # EPIC_DISPATCH_PARENT_EPIC の両方があり、マーカー付き役でないもの。NO_ASK だけの主（flatmate の burn の子など）は含めない。
 # 親がこのセッションの拒否の記録に専用オプションで許可を書けるようにし、自分で書く分かりやすい経路と置き場所の名指しは子と同じく止める
@@ -991,7 +1030,7 @@ if kinds is not None and not kinds:
 
 
 def count_child_deny(common, base, agent_id):
-    """この子（session_id と agent_id の組）への拒否の回数を 1 足して返す。数えられなければ 1。
+    """この子（session_id と agent_id の組）への拒否の回数を 1 足して返す。数えられなければ、知らせて 1。
     base は確かめを満たした <base>。回数のファイルは共通ファイルの関数で symlink を辿らずに読み、一時ファイルからの
     rename で置く（symlink なら読めないものとして 1 回目に扱い、先を書き換えない）。<base> は作らない。"""
     session_id = payload.get("session_id")
@@ -1000,12 +1039,16 @@ def count_child_deny(common, base, agent_id):
     f = os.path.join(base, hashlib.sha256((session_id + "\0" + agent_id).encode("utf-8", "surrogatepass")).hexdigest())
     try:
         n = max(common["read_int_nofollow"](f), 0)
-    except Exception:
+    except FileNotFoundError:
+        n = 0  # 1 回目
+    except Exception as e:
+        failed("子への拒否の回数。読めないので 1 回目として数え直す", e)
         n = 0
     n += 1
     try:
         common["write_text_atomic"](f, str(n))
-    except Exception:
+    except Exception as e:
+        failed("子への拒否の回数。書けないので 1 回目として扱う", e)
         return 1
     return n
 
@@ -1016,8 +1059,9 @@ def str_field(name):
 
 
 def load_common():
-    """共通ファイル（git-guard-scratchpad.py）を取り込む。読めない・取り込めないときは None（判定を満たさない側）。"""
+    """共通ファイル（git-guard-scratchpad.py）を取り込む。読めない・取り込めないときは、知らせて None（判定を満たさない側）。"""
     path = sys.argv[1] if len(sys.argv) > 1 else ""
+    what = "許可の確かめと拒否の記録。git-guard-scratchpad.py を使えない"
     try:
         with open(path, encoding="utf-8") as fh:
             src = fh.read()
@@ -1026,17 +1070,19 @@ def load_common():
         for name in ("key_of", "check", "append_log", "write_json_atomic", "check_base", "read_json_nofollow",
                      "read_int_nofollow", "write_text_atomic"):
             if not callable(ns.get(name)):
+                failed(what, "%s が無い" % name)
                 return None
         return ns
-    except Exception:
+    except Exception as e:
+        failed(what, e)
         return None
 
 
 def log_event(common, base, entry):
     try:
         common["append_log"](base, entry)
-    except Exception:
-        pass  # 記録の失敗で判定を変えない
+    except Exception as e:
+        failed("許可の使用や期限切れの記録。permit-log.jsonl に書けない", e)  # 記録の失敗で判定を変えない
 
 
 def use_permit(common, base, key):
@@ -1070,6 +1116,7 @@ def use_permit(common, base, key):
     try:
         err, sp, repos = common["check"](session_id, cwd, command)
     except Exception as e:
+        failed("許可の確かめ。一時領域の判定が失敗した", e)
         err, sp, repos = "一時領域の判定が失敗した: %s" % e, None, None
     if err:
         log_event(common, base, dict(entry, event="rejected", error=err))
@@ -1079,7 +1126,7 @@ def use_permit(common, base, key):
 
 
 def write_record(common, base, key):
-    """拒否の記録を <base>/denied/<key>.json に書き、パスを返す。書けなければ None。"""
+    """拒否の記録を <base>/denied/<key>.json に書き、パスを返す。書けなければ、知らせて None。"""
     path = os.path.join(base, "denied", key + ".json")
     rec = {"session_id": session_id, "agent_id": rec_agent_id, "cwd": cwd, "command": command,
            "kinds": sorted(kinds) if kinds is not None else ["undecidable"], "time": int(time.time())}
@@ -1089,7 +1136,8 @@ def write_record(common, base, key):
         rec["parent_epic"] = parent_epic
     try:
         common["write_json_atomic"](path, rec)
-    except Exception:
+    except Exception as e:
+        failed("拒否の記録。書けないので親は許可を書けない", e)
         return None
     return path
 
@@ -1545,10 +1593,10 @@ elif is_child or is_epic_main:
     if key and usable and not self_permit and not permit_store:
         used = use_permit(common, guard_base, key)
     if used and used[0] == "allow":
-        print(json.dumps({"hookSpecificOutput": {
+        emit({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "allow",
             "permissionDecisionReason": ("[dev-workflow git-destructive-guard] 親が書いた許可に一致したので、"
-                                         "このコマンドをこの 1 回だけ通す。")}}, ensure_ascii=False))
+                                         "このコマンドをこの 1 回だけ通す。")}})
         sys.exit(0)
     if used:
         unverified = used[1]
@@ -1609,6 +1657,7 @@ elif is_child or is_epic_main:
             store_dir = os.path.join(guard_base, STORE_NAMES[1])
             for p in sorted({store_dir, os.path.realpath(store_dir)}, key=len, reverse=True):
                 base_err = base_err.replace(p, "置き場所の下の許可のフォルダ")
+        failed("許可の確かめと拒否の記録。置き場所 " + guard_base + " を確かめられない", base_err)
         body += ("拒否の記録を作れなかった（拒否の記録の置き場所 " + guard_base + " を確かめられない: " + base_err
                  + "）。親に返す報告にコマンドの全文を書き、この置き場所の問題も書く。")
     elif not permit_store:
@@ -1643,7 +1692,7 @@ if is_child and deny_count >= 2:
     out["continue"] = False
     out["stopReason"] = ("[dev-workflow git-destructive-guard] 同じサブエージェントが破壊的 git 操作で 2 回以上"
                          "拒否されたので、この子の作業を打ち切った。")
-print(json.dumps(out, ensure_ascii=False))
+emit(out)
 PY
 if [ -z "$PY_SRC" ]; then
   # 本体を読めなかった（ヒアドキュメントの一時ファイルを作れない等）。空の本体を python3 に渡すと
@@ -1652,5 +1701,6 @@ if [ -z "$PY_SRC" ]; then
   exit 1
 fi
 # 共通の判定ファイル（git-guard-scratchpad.py）のパスを引数で渡す。-I なので本体からは自分の場所が分からない
-printf '%s' "$payload" | python3 -I -c "$PY_SRC" "$(dirname "$0")/git-guard-scratchpad.py"
+# 終了コード 2 はコマンドを止めるので、失敗はどれも 1 にする
+printf '%s' "$payload" | python3 -I -c "$PY_SRC" "$(dirname "$0")/git-guard-scratchpad.py" || exit 1
 exit 0
