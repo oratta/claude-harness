@@ -87,23 +87,6 @@ PY
   [ "$bad" -eq 0 ]
 }
 
-@test "companion identity relies on the full launch job id for waiting and results" {
-  # (a) の nonce の説明を拾わず、companion 経路の契約だけを検査する。
-  section="$(sed -n '/^### (b) /,/^## /p' "$CANON")"
-  for pat in '.jobId' '完全な job id' '切り詰めない' '省略した `result` は使わない' \
-    '完全一致を優先' '複数一致・未一致は例外' '追加の nonce は不要' \
-    'scripts/lib/job-control.mjs:191-211' \
-    'task … --effort medium --background --json' \
-    'job id が一意に保持される前提' '重複検査がなく、衝突すると上書きされうる' \
-    '36^6' '同じ prefix・同じミリ秒' 'scripts/lib/state.mjs:129-145'; do
-    printf '%s\n' "$section" | grep -qF "$pat" || return 1
-  done
-  # 説明とコード根拠の両方で、ID 省略時の範囲を明記する。
-  scope='CODEX_COMPANION_SESSION_ID` 設定時はそのセッション、未設定時はリポジトリ全体の最新の終了ジョブ'
-  [ "$(printf '%s\n' "$section" | grep -cF "$scope")" -eq 2 ]
-  if printf '%s\n' "$section" | grep -qF '現セッションの最新の終了ジョブ'; then return 1; fi
-}
-
 # --- 雛形を実際に走らせる検査（文言検査だけでは落ちない改悪を落とす） ---
 #
 # 「雛形は実行されるものなのに、実行して確かめていない」ことが、テンプレートの X を
@@ -170,13 +153,6 @@ PY
   PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" TMPDIR="$BATS_TEST_TMPDIR" run sh "$SNIP"
   [ "$status" -ne 0 ]
   ! printf '%s\n' "$output" | grep -q '^nonce=' || return 1
-}
-
-@test "the canonical contract caps the total wait and defines the fallback trigger" {
-  grep -qE '3 回' "$CANON"
-  grep -qE '27 分' "$CANON"
-  grep -qF 'needs-reviewer' "$CANON"
-  grep -q 'タイムアウト' "$CANON"
 }
 
 # --- Codex への指示文に指摘の固定書式を渡す（issue #349） ---

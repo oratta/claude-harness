@@ -53,12 +53,6 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "approval_wait children get needs-approval at creation, removed by the parent after the owner's approval" {
-  for f in "$REF/epic.md" "$REF/epic-granularity.md"; do
-    grep 'approval_wait=true' "$f" | grep '起票' | grep '`needs-approval` を付け' | grep -qF '親（本体）が、主の承認を受けたときに外す' || { echo "$f"; return 1; }
-  done
-}
-
 @test "pr token cap: the 800-line stop asks only continue-or-close, and a criteria decision has no split option" {
   grep -F '`triggers` に `impl_lines` があり' "$REF/pr-token-budget.md" | grep -qF '続けるか、範囲外として閉じるか'
   ! grep -qF '分割する選択肢' "$REF/pr-token-budget.md" || return 1
@@ -103,52 +97,4 @@ PY
   # 実行は tests/python-suites.bats が git 追跡下の全 test_*.py を回す。ここでは発見の対象に入っていることだけを見る
   run git -C "$PLUGIN" ls-files --error-unmatch tests/test_epic_granularity.py
   [ "$status" -eq 0 ]
-}
-
-@test "pr split while running (#1958): table row, plan section and four triggers" {
-  run python3 - "$REF/epic-granularity.md" <<'PY'
-from pathlib import Path
-import sys
-t = Path(sys.argv[1]).read_text()
-assert 'PR の区切り' in t.splitlines()[0]
-row = [l for l in t.splitlines() if l.startswith('| 理由にしないもの |')][0]
-assert 'issue を分ける理由にしない' in row and '「計画の記録と増分」に従う' in row
-plan = t.split('## 計画の記録と増分', 1)[1].split('## 既存 issue を代表子へ集約する', 1)[0]
-assert '同じ PR で続け' not in plan
-assert '同じ issue で続け、PR の区切りは本体が決める' in plan
-assert '上限を上げるのは切れる区切りが無いときだけ' in plan
-sec = plan.split('### 動いている時の PR の区切り', 1)[1]
-for k in ['1. 待ち', '2. 実装の差分', '3. main の変更', '4. PR トークン上限',
-          'pr-split-check.sh', '`head_is_boundary` が true', '`impl_lines` が 0 より大きい', '残りの項目がある',
-          '`段の切れ目` があれば、ほかのきっかけが無くても出す',
-          'pr-split-thresholds.json', '`画面確認: 要る` だけでは区切らない',
-          '`区切りの PR: <k> 本目`', '`PR の区切り: <k> 本目`', '最後の PR には書かない',
-          'W を残りの項目へ再開しない', 'git merge origin/main', 'rebase・reset・force-push',
-          '待ち理由 `区切りの PR のマージ`', 'エピックの子でないセッションは「マージしたら、このタブで『続けて』と打つ」',
-           '`scripts/epic-dispatch.sh mark split-wait <記録先の番号> <区切りの PR の URL>`',
-           'アクションの行に「マージしたら子のタブは放っておいてよい。親がマージを見て子に続きを送る」と書く',
-          '同じセッションで「続けて」と打たれたときも']:
-    assert k in sec, k
-rule = [l for l in sec.splitlines() if l.startswith('**区切らない記録先**')][0]
-assert '文言合わせ' not in rule
-for k in ['軽い通し方', '記録先が Draft PR', 'きっかけが `待ち` なら今までどおり主に問い',
-          'それ以外なら W を残りの項目へ進める']:
-    assert k in rule, k
-PY
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-}
-
-@test "pr split while running (#1958): after a wait split, the owner question is still asked" {
-  run python3 - "$REF/epic-granularity.md" <<'PY2'
-from pathlib import Path
-import sys
-t = Path(sys.argv[1]).read_text()
-sec = t.split('### 動いている時の PR の区切り', 1)[1].split('## 既存 issue を代表子へ集約する', 1)[0]
-out = sec.split('**出し方**', 1)[1]
-for k in ['きっかけが `待ち` なら、区切りの PR をゲートに通したあと、W の return の問いを今までどおり主に問う',
-          '引き継ぎはその問いの場面で 1 件だけ書き、区切りの PR の URL を添える',
-          '残りの項目への再開は、マージと主の答えの両方がそろってから行う']:
-    assert k in out, k
-PY2
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

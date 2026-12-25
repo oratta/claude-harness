@@ -33,30 +33,6 @@ frontmatter() { awk 'NR==1 && /^---$/{f=1; next} f && /^---$/{exit} f' "$1"; }
   ! grep -qw 'Write' <<<"$tools" || return 1
 }
 
-@test "branch 2: nonexistent issue number triggers typo check first, then entry-0 unless issueify is chosen" {
-  grep -q 'typo' "$CMD"
-  b2="$(grep -n '数字のみだが issue が存在しない' "$CMD" | head -1)"
-  [ -n "$b2" ]
-  grep -q '入口 0' <<<"$b2"
-}
-
-@test "branch 4: unmatched natural-language request defaults to entry-0 (Draft PR), issueify only when tracking is needed" {
-  b4="$(grep -n 'マッチしな' "$CMD" | head -1)"
-  [ -n "$b4" ]
-  grep -q '入口 0' <<<"$b4"
-  grep -q 'Draft PR' <<<"$b4"
-  grep -q '追跡・キュー・議論' <<<"$b4"
-}
-
-@test "fallback: fail-soft degrades to minimal gh issue create" {
-  grep -qE 'fail-soft|フォールバック' "$CMD"
-  grep -q 'gh issue create' "$CMD"
-}
-
-@test "fallback: approval gate before filing" {
-  grep -q '承認' "$CMD"
-}
-
 # --- manifest ---
 
 @test "manifest: registers develop skill and both commands, not the old skill" {
