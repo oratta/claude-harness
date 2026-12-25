@@ -672,7 +672,7 @@ want_unmerged() {
 want_out() { grep -qF -- "$1" "$SC/out" || SC_MISS="$SC_MISS ログに「$1」が無い;"; }
 want_write() { grep -qxF -- "$1" "$SC/writes" 2>/dev/null || SC_MISS="$SC_MISS 書き込み「$1」が無い;"; }
 want_no_write() { if grep -qF -- "$1" "$SC/writes" 2>/dev/null; then SC_MISS="$SC_MISS 書き込み「$1」がある;"; fi; }
-want_rc0() { [ "$SC_RC" -eq 0 ] || SC_MISS="$SC_MISS 終了コードが $SC_RC（0 のはず）;"; }
+want_rc0() { [ "$SC_RC" -eq 0 ] || SC_MISS="$SC_MISS 終了コードが ${SC_RC}（0 のはず）;"; }
 want_failed() { [ "$SC_RC" -ne 0 ] || SC_MISS="$SC_MISS 実行が成功で終わった;"; }
 want_error_for() { grep -qE "^::error::.*PR #$1( |の|は|$)" "$SC/out" || SC_MISS="$SC_MISS PR #$1 の ::error:: が無い;"; }
 sc_end() {
