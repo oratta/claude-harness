@@ -39,7 +39,7 @@ force push の決まりの守備範囲: 想定する入力の出どころは、�
 
 - 別の呼び出しで先に remote・設定・`.git/config` を書き換えてから push すること（判定の時点の行き先で決める）と、並行するプロセスが判定のあとに symlink・`.git` を張り替えること
 - 破壊的操作として見つからない git: 先頭の語が git でない単純コマンドから動くもの（変数で組み立てた git・`xargs git`・`timeout 60 git`・`find -exec git`・alias）、スクリプトファイル経由のもの、`do git …`・`then git …` のように予約語の直後に書いたもの。行にほかの破壊的操作が無ければ一覧の判定に進まないので、同じ行で symlink を張り替えていても止まらない
-- 一覧にあるコマンドがする書き換え: `npm test`・`npm run <タスク名>` で走る package.json のスクリプトの中身、一覧の語を alias や関数で差し替えたもの、git のサブコマンドを経由するもの（破壊的操作の前の `git checkout <branch>` などが repo の中の symlink を替えること、`git bisect run`・`git rebase -x`・git の alias・`git-<名前>` の実行ファイルがほかのプログラムを走らせること）
+- 一覧にあるコマンドがする書き換え: `npm test`・`npm run <タスク名>` で走る package.json のスクリプトの中身（`yarn run <名前>` が、scripts に無い名前で node_modules の中のコマンドを走らせることを含む）、一覧の語を alias や関数で差し替えたもの、git のサブコマンドを経由するもの（破壊的操作の前の `git checkout <branch>` などが repo の中の symlink を替えること、`git bisect run`・`git rebase -x`・git の alias・`git-<名前>` の実行ファイルがほかのプログラムを走らせること）
 - 認証情報入りの URL（`https://x-access-token:...@github.com/o/n`）を渡したリポジトリとして当てること（止める側に外れる）
 - force の付かない削除（`git push origin :main`・`git push --delete origin main`）
 - 省略した長いオプション（`git push --force-w origin main`）。force の判定は `--force` と `--force-with-lease` の完全一致だけを見るので、main への通常の push として通る
