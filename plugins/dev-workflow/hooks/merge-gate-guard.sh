@@ -67,17 +67,24 @@ GRAPHQL = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge)\b")
 UNREAD = re.compile(r"[$`\s]")  # 置き換えたあとにこれが残る語は、値を読み取れていない
 # GraphQL の文字列とコメント。その外の $( と ` から後ろ（シェルが埋める部分）は、読み分けずに残す
 GRAPHQL_TEXT = re.compile(r'''(\$\(.*|`.*)|"""(?:\\"""|.)*?"""|"(?:\\.|[^"\\\n])*"|#[^\r\n]*''', re.S)
+# 算術式の中で変えられる変数（N++・--N・N=・N+= など。比較は含まない）
+CHANGED = re.compile(r"(?:\+\+|--)\s*(\w+)|(\w+)\s*(?:\+\+|--|(?:[-+*/%&^|]|<<|>>)?=(?!=))")
 values = {}  # 同じコマンドの中で代入された変数。None は、値を 1 つに決められないもの
 
 
 def parse(text):
-    """sh.parse と同じ。プロセス置換（sh.parse は語に残さない）は、値を読み取れない 1 語 $(:) として残す。"""
-    spans, close = [], sh._close
+    """sh.parse と同じ。プロセス置換（sh.parse は語に残さない）は、値を読み取れない 1 語 $(:) として残す。
+
+    単純な代入（NAME=値）のほかで変えられる変数は、ループで前に戻ることもあるので、先に「決められない」と覚える。
+    """
+    spans, sums, close = [], [], sh._close
 
     def spy(source, i, end, code=True):
         after = close(source, i, end, code)
         if source[i - 2:i] in ("<(", ">("):
             spans.append((i - 2, after))
+        elif source[i - 2:i] == "((":  # 算術式も、語に残らない
+            sums.append(source[i:after - 1])
         return after
 
     sh._close = spy
@@ -85,7 +92,14 @@ def parse(text):
     sh._close = close
     for start, after in reversed(spans):
         text = text[:start] + "$(:)" + text[after:]
-    return sh.parse(text)
+    commands = sh.parse(text)
+    for c in commands:
+        sums += c.args if c.name == "let" else []
+        named = [re.match(r"(\w+)\+=", w) for w in c.words]
+        named += [re.search(r" -v ?(\w+)", " " + " ".join(c.args))] if c.name == "printf" else []
+        values.update({m.group(1): None for m in named if m})
+    values.update({m.group(1) or m.group(2): None for expr in sums for m in CHANGED.finditer(expr)})
+    return commands
 
 
 def subst(word):
@@ -106,9 +120,6 @@ def note(c):
     """c が変数に入れる値を覚える。"""
     if c.name in ("for", "read", "unset", "mapfile", "readarray"):
         values.update({str(a): None for a in (c.args[:1] if c.name == "for" else c.args)})
-    if c.name == "for":  # for (( 式 )) の式は語に残らないので、元の文字から、式に出る変数を拾う
-        for m in re.finditer(r"\bfor\s*\(\((.*?)(?:\bdo\b|$)", command, re.S):
-            values.update(dict.fromkeys(re.findall(r"[A-Za-z_]\w*", m.group(1))))
     if c.name and c.name not in ("export", "declare", "local", "readonly", "typeset"):
         return
     for w in c.words:

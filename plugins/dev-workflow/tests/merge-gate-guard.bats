@@ -222,6 +222,20 @@ asked() { : >"$FAKE/calls"; passed "$2" && [ "$(wc -l <"$FAKE/calls")" -eq 1 ] &
   asked 1 'N=1; gh pr merge "$N" --squash'
 }
 
+@test "target: a variable changed by anything but a plain assignment is not decided, wherever the change is" {
+  local c
+  for c in 'N=1; ((N++)); gh pr merge $N' 'N=1; while ((N<=3)); do gh pr merge $N; ((N++)); done' 'N=1; : $((N+=1)); gh pr merge $N' \
+    'N=1; ((N=2)); gh pr merge $N' 'N=1; N+=2; gh pr merge $N' 'N=1; let N=2; gh pr merge $N' 'N=1; let "N += 1"; gh pr merge $N' \
+    'N=1; printf -v N 2; gh pr merge $N' 'N=1; printf -vN 2; gh pr merge $N' 'D=sub; D+=/deep; cd $D && gh pr merge 1'; do
+    stopped ask "$c" "決められない" || return 1
+  done
+  [ ! -s "$FAKE/calls" ]
+  # 値を読むだけの式と、単純な代入は、今までどおり
+  asked 1 'N=1; if ((N>=1 && N!=2)); then gh pr merge $N; fi; echo "$((N+1))"; printf "%s\n" N'
+  asked 1 'N=1; gh pr merge $N'
+  asked 1 'D=sub; cd "$D" && gh pr merge 1'
+}
+
 @test "target: cd to a variable assigned in the same command is followed" {
   asked 1 'D=sub; cd "$D" && gh pr merge 1'
   grep -q "^$T/repo/sub|" "$FAKE/calls"
