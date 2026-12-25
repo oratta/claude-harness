@@ -108,7 +108,7 @@ version: 1.0.0             # 必須: SemVer
 
 ### 常時注入の予算と削る PR
 
-常時注入される固定分（`rules/`・`CLAUDE.md`・`output-styles/`・各種 `description`）は `tests/injection-budget.bats` が予算（`tests/injection-budget.txt`）と突き合わせ、増えすぎても減らしすぎても落ちる。減らしすぎで落ちるのは「予算 × 10 > 実測 × 11」、つまり実測が予算の約 91% を下回ったときだけで、1 文を削っただけの PR は予算ファイルを変えずに通る。削る PR が重なって実測が予算の約 91% を下回ったら、その PR で予算ファイルを下げる（予算ファイルは聖域なので、人のマージになる）。
+常時注入される固定分（`rules/`・`CLAUDE.md`・`output-styles/`・各種 `description`・起動時の hook `session-tripwires.sh` が入れる文）は `tests/injection-budget.bats` が予算（`tests/injection-budget.txt`）と突き合わせ、増えすぎても減らしすぎても落ちる。減らしすぎで落ちるのは「予算 × 10 > 実測 × 11」、つまり実測が予算の約 91% を下回ったときだけで、1 文を削っただけの PR は予算ファイルを変えずに通る。削る PR が重なって実測が予算の約 91% を下回ったら、その PR で予算ファイルを下げる（予算ファイルは聖域なので、人のマージになる）。起動時の hook の文だけは、1 バイトでも変わると落ちる。落ちたテストが出す値に `tests/injection-budget.bats` の `SESSION_START_PIN` を書き換え、理由を PR の本文に書く。
 
 ## プルリクエスト
 

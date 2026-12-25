@@ -1,6 +1,6 @@
 # 常時注入の予算を見直すときの診断手順
 
-`tests/injection-budget.txt` の値を見直すとき（`tests/injection-budget.bats` が超過側か下振れ側で落ちたとき、または固定分を削りたいとき）に、削れるものを Claude Code の公式の診断コマンド 3 つで探す手順。予算の仕組みそのもの（測定対象・上下両方向の判定・聖域扱い）は `openspec/specs/injection-budget-gate/spec.md` が正本。
+`tests/injection-budget.txt` の値を見直すとき（`tests/injection-budget.bats` が超過側か下振れ側で落ちたとき、または固定分を削りたいとき）に、削れるものを Claude Code の公式の診断コマンド 3 つで探す手順。予算の仕組みそのもの（測定対象・上下両方向の判定・聖域扱い）は `specs/dev-workflow-injection-budget.md` が正本。
 
 確かめた Claude Code の版: 2.1.294（2026-10-08）。`/doctor prompt-audit` は 2.1.283 以降、`/skill-doctor` は 2.1.261 以降にある。コマンド名や出力の形は版で変わりうるので、手順を確かめ直したらこの行の版と日付を書き換える。
 
@@ -33,7 +33,7 @@ claude plugin details <プラグイン名>
 ## 指摘の扱い
 
 - **提案差分をそのまま適用しない。** `~/.claude/rules/` と `~/.claude/output-styles/` は install 先への symlink なので、直すならこのリポジトリの `rules/` と `output-styles/`、プラグインなら `plugins/` 側を編集する
-- **思考の深さを文で指示する句（「よく考えて」「Think deeply.」の類）は削る。** `rules/`・`CLAUDE.md`・`output-styles/`・`plugins/*/skills/*/SKILL.md`・`.claude/commands/`・`.claude/skills/`・`.agents/skills/` にこの句があると `tests/injection-budget.bats` が落ちる。テストが見るのは決まった 5 つの句だけなので、言い換えはこの診断で見つける
+- **思考の深さを文で指示する句（「よく考えて」「Think deeply.」の類）は削る。** `rules/`・`CLAUDE.md`・`output-styles/`・`plugins/*/skills/*/SKILL.md`・`plugins/*/agents/`・`plugins/*/commands/`・`.claude/commands/`・`.claude/skills/`・`.agents/skills/` と、起動時の hook（`session-tripwires.sh`）が入れる文にこの句があると `tests/injection-budget.bats` が落ちる。テストが見るのは決まった 5 つの句だけなので、言い換えはこの診断で見つける
 - **「必ず」「絶対」は一律には削らない。** 破壊的操作・データ消失・認証情報の扱いに理由つきで付いているものは残す
 - **`CLAUDE.md` を書き換えるときは `AGENTS.md` も同じに直す**（`tests/agents-md-sync.bats` が同期を見ている）
 - 個人の `~/.claude/skills/` への指摘はこのリポジトリの外なので、ここでは直さない
@@ -41,7 +41,7 @@ claude plugin details <プラグイン名>
 ## 記録
 
 - 診断結果の要点を、見直しの issue か PR にコメントする。このリポジトリは public なので、個人の `~/.claude/skills/` にあるスキルの名前と中身は載せず、件数だけ書く
-- 削減量の数値目標は置かない。削った結果（`scripts/test.sh injection-budget` の失敗時の出力に出る内訳の、前後のバイト数）を記録する。内訳はテストが落ちたときしか出ないので、通っている状態の数値は、`tests/injection-budget.txt` を一時的に 1 にして `scripts/test.sh injection-budget` を実行し、出力の「内訳（測定対象 8 種）」の下を控えてから元の値に戻す（この変更はコミットしない）。落ちる件数が増えるのは予算を 1 にしたためで（予算値に依存する他のテストも `not ok` になる。2026-10-10 に git 管理下のリポジトリの複製で測ったときは「約 5% の余裕」「予算ファイルから読む」「10% を超える削減が under 側で落ちる」の 3 件）、見るのは bats の出力で各行に `# ` が付いた `# --- 内訳（測定対象 8 種）---` の下だけ
+- 削減量の数値目標は置かない。削った結果（`scripts/test.sh injection-budget` の失敗時の出力に出る内訳の、前後のバイト数）を記録する。内訳はテストが落ちたときしか出ないので、通っている状態の数値は、`tests/injection-budget.txt` を一時的に 1 にして `scripts/test.sh injection-budget` を実行し、出力の「内訳（測定対象 9 種）」の下を控えてから元の値に戻す（この変更はコミットしない）。落ちる件数が増えるのは予算を 1 にしたためで（予算値に依存する他のテストも `not ok` になる。2026-10-10 に git 管理下のリポジトリの複製で測ったときは「約 5% の余裕」「予算ファイルから読む」「10% を超える削減が under 側で落ちる」の 3 件）、見るのは bats の出力で各行に `# ` が付いた `# --- 内訳（測定対象 9 種）---` の下だけ
 - 予算値を動かす PR は、本文に理由を書く（`CLAUDE.md`「常時注入の予算」）。値を動かさなかったときも、動かさなかった理由を 1 行書いておくと後で読む人が迷わない
 - 直さないと決めた指摘は、理由と一緒に issue に残す
 
