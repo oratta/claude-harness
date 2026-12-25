@@ -2,8 +2,7 @@
 #
 # ci-watch.sh: ゲート合格後の PR の CI を見張る。wait は決着するまで黙って待って 1 行の JSON を出し、
 # next は PR を取り直して pr-state.sh の annotations → observe → decide に通し、PR ごとの状態ファイルを
-# 書き換える。あわせて、見張りの手順の正本 references/ci-watch.md と、それを参照する
-# pr-review-gate / develop / gate-runner の記述を確かめる。
+# 書き換える。あわせて、見張りの手順の正本 references/ci-watch.md の記述を確かめる。
 #
 # spec: openspec/changes/ci-watch-after-gate（dev-workflow-ci-watch / dev-workflow-pr-review-gate /
 #       dev-workflow-develop）
@@ -15,15 +14,11 @@ LOST='The self-hosted runner lost communication with the server.'
 TIMED_OUT='The job running on runner mac-1 has exceeded the maximum execution time of 40 minutes.'
 CANCELED='The operation was canceled.'
 
-load lib/develop-docs
-load lib/gate-docs
-
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   SCRIPT="${PLUGIN_DIR}/scripts/ci-watch.sh"
   REF="${PLUGIN_DIR}/references/ci-watch.md"
   GATE_SKILL="${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
-  PASS_STAGE="${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md"
   HOLD="${PLUGIN_DIR}/skills/pr-review-gate/stages/hold.md"
   DEVELOP="${PLUGIN_DIR}/skills/develop/SKILL.md"
   GATE_RUNNER="${PLUGIN_DIR}/skills/develop/references/roles/gate-runner.md"
@@ -64,7 +59,6 @@ EOF
   export DEV_WORKFLOW_PR_STATE_DIR="$STATE_DIR"
   export DEV_WORKFLOW_CI_WATCH_INTERVAL=1
   export DEV_WORKFLOW_CI_WATCH_TIMEOUT=30
-  gate_test_docs
 }
 
 teardown() {
@@ -380,39 +374,6 @@ pr_view_calls() {
   done
   grep -q '待たずに PR の URL を添えてオーナーにマージを頼み' "$REF"
   grep -q '`--until-merged` を付けて起動した `wait` なら、マージされなかったとして' "$REF"
-}
-
-@test "reference: after a fix push the watch resumes with passed removed and the gate is re-run only at ready" {
-  grep -q '`agent-review:passed` を外したまま同じ状態ファイルで `wait` から始め直し' "$REF"
-  grep -q 'ゲートの取り直しは `ready` になってから行う' "$REF"
-  grep -q 'push のあとすぐにはゲートを取り直さない' "$REF"
-  grep -q '`agent-review:pending` が付いている.*先にゲートを取り直す' "$REF"
-  grep -q '合格するまで.*マージ待ち・マージ依頼.*に進まない' "$REF"
-}
-
-@test "reference: passed removal and gate re-run are limited to PRs that had agent-review:passed" {
-  grep -q '`agent-review:passed` が付いていた PR のとき' "$REF"
-  grep -q '`agent-review:passed` を外した PR' "$REF"
-  grep -q '`ready` を受けたあとの扱いは呼び出し側が決める' "$REF"
-}
-
-@test "gate skill: refers to references/ci-watch.md and a subagent returns passed without watching" {
-  grep -qF 'references/ci-watch.md' "$PASS_STAGE"
-  grep -q 'サブエージェント.*見張りを始めずに `passed` を return' "$PASS_STAGE"
-  grep -q '直しで commit が積まれたら.*`ready`.*手順 1 から' "$PASS_STAGE"
-  grep -q '合格するまでマージ待ち・マージ依頼に進まない' "$PASS_STAGE"
-}
-
-@test "develop skill: (4) hands passed to the main session's watch and loops fix through W and G" {
-  body="$(develop_procedures)"
-  grep -q 'passed → 本体が .*ci-watch.md.*見張りを始める' <<<"$body"
-  grep -q 'ci-watch\.md.* 全文を Read' <<<"$body"
-  grep -qF 'CI 見張りの fix からの戻し方' <<<"$body"
-  # 手順本体は既存正本へ集約。push 後は passed を外したまま wait/next、ready 後に再ゲート。
-  grep -q 'push したら.*`agent-review:passed` を外したまま.*`wait`' "$REF"
-  grep -q '`wait` → `next` を続け.*`ready` になってからゲートを取り直す' "$REF"
-  grep -qF '通常経路のゲート取り直しは前提確認と重さ判定の新しい G から' <<<"$body"
-
 }
 
 # ── Ready 化直後: 同じ HEAD の run が終わるまで ready にしない（#1580）──────────

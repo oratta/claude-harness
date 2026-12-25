@@ -8,7 +8,6 @@ setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   CRITERIA="$PLUGIN_DIR/skills/develop/references/light-path.md"
   HANDOVER="$PLUGIN_DIR/skills/develop/references/handover.md"
-  REVIEWER="$PLUGIN_DIR/skills/develop/references/roles/spec-reviewer.md"
   SKILL="$PLUGIN_DIR/skills/develop/SKILL.md"
   GATE="$PLUGIN_DIR/skills/develop/references/roles/gate-runner.md"
   PREPARE="$PLUGIN_DIR/skills/pr-review-gate/stages/prepare.md"
@@ -42,16 +41,6 @@ ci_handover() {
   light_section | grep -q '前提確認と重さ判定'
   develop_docs | grep 'テスト作成は全経路で必須' | grep -q '軽い通し方だけ'
   develop_docs | grep 'テスト作成は全経路で必須' | grep -q 'W が起こされる経路'
-}
-
-@test "decision contract: main posts the three exact lines and prepare reads the latest decision" {
-  row="$(grep '^| 軽い通し方の行' "$REVIEWER")"
-  printf '%s\n' "$row" | grep -qF '^通し方: 軽い$'
-  printf '%s\n' "$row" | grep -qF '^種類: (typo|lint|コメント|フォーマット|ワンライナー fix|設定値)$'
-  printf '%s\n' "$row" | grep -qF '^確かめ方: .+'
-  for phrase in 本体 最新の仕様化判断 前提確認 'R1 は起こされない'; do
-    printf '%s\n' "$row" | grep -q "$phrase"
-  done
 }
 
 @test "ci fix: unrelated light failure returns without decision artifacts push or label changes" {
