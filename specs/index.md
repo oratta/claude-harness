@@ -37,8 +37,9 @@
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
   - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
   - [毎回読み込まれる文の量と禁止句の検査](dev-workflow-injection-budget.md)
+  - [dev-workflow の別プロジェクトのプロセスの停止を止める hook](dev-workflow-other-project-process.md)
 - infra — plugins/infra/
-  - 仕様書はまだない
+  - [infra の `supabase start` と鍵の載る `git add` を止める hook](infra-command-guard.md)
 - product-handover — plugins/product-handover/
   - 仕様書はまだない
 - statusline — plugins/statusline/
@@ -46,4 +47,4 @@
 - tool-defer — plugins/tool-defer/
   - 仕様書はまだない
 - worktree — plugins/worktree/
-  - 仕様書はまだない
+  - [worktree の `.claude` を丸ごと消す操作を止める hook](worktree-claude-dir-guard.md)
