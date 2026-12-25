@@ -30,10 +30,24 @@
 #   - カテゴリのルートを plugins/<プラグイン>/<カテゴリ> に固定する（入れ子で二重計上しない）
 #   - 予算ファイルは数字だけの 1 行しか受理しない（変更が 1 行の diff として見える）
 #
+# 起動時の hook（session-tripwires.sh）が入れる文は、合計に足すほかに、1 バイト単位でも固定する
+# （SESSION_START_PIN。予算には約 5% の余裕があり、小さな増加では落ちないため。#1674）。
+#
 # テスト名は ASCII のみ（bats はマルチバイトのテスト名を扱えない。既存スイートと同じ制約）。
+
+# 起動時の hook が入れる本文の、残量モード 12 通りぶんのバイト数の合計。本文を変えたら、
+# 落ちたテストが出す値に書き換える。
+SESSION_START_PIN=43920
+
+# hook の実行は 12 回かかるので、このファイルで 1 回だけ実行して使い回す。
+setup_file() {
+  session_start_bodies "$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)/plugins/dev-workflow" \
+    "$BATS_FILE_TMPDIR/session-start"
+}
 
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  SESSION_START_DIR="$BATS_FILE_TMPDIR/session-start"
   BUDGET_FILE="$REPO_ROOT/tests/injection-budget.txt"
   TMPD="$(mktemp -d)"
 }
@@ -284,8 +298,45 @@ list_all_description_files() {
   list_local_commands
 }
 
+# ── 起動時の hook が入れる文 ─────────────────────────────────
+# session_start_bodies <plugin のルート> <出力先> — session-tripwires.sh を残量モード 4 × 共有枠
+# モード 3 の 12 通りで実行し、additionalContext の本文を 1 通り 1 ファイルで書く。
+# 手元の使用量・メモリ・環境変数で長さが変わらないよう、環境を空にし、テンプレートだけを
+# 置いたルートを渡す（usage-probe とメモリ索引の検知は、ルートに無いので動かない）。
+session_start_bodies() {
+  local src="$1" out="$2" root="$2/root" fable shared
+  mkdir -p "$root/templates" "$out/home" "$out/bodies"
+  cp "$src/templates/escalation-tripwires.md" "$root/templates/"
+  for fable in abundant conserve reserve exhausted; do
+    for shared in ok throttled depleted; do
+      env -i PATH="$PATH" HOME="$out/home" CLAUDE_PLUGIN_ROOT="$root" \
+        USAGE_SNAPSHOT="$out/none" USAGE_PROBE_NOW=1700000000 \
+        FABLE_BUDGET_MODE="$fable" SHARED_BUDGET_MODE="$shared" \
+        bash "$src/scripts/session-tripwires.sh" > "$out/hook.json" || return 1
+      python3 -c 'import json, sys
+body = json.load(open(sys.argv[1], encoding="utf-8"))["hookSpecificOutput"]["additionalContext"]
+sys.stdout.buffer.write(body.encode("utf-8"))' "$out/hook.json" > "$out/bodies/$fable-$shared.md" || return 1
+    done
+  done
+}
+
+list_session_start_bodies() { list_dir_files "$1/bodies" '*.md'; }
+
+# 予算の合計に入れる値: 12 通りのうち一番長い本文のバイト数。
+session_start_longest() {
+  local f n max=0
+  while IFS= read -r -d '' f; do
+    n=$(wc -c < "$f")
+    if [ "$n" -gt "$max" ]; then max=$((n)); fi
+  done < <(list_session_start_bodies "$1")
+  printf '%s\n' "$max"
+}
+
+# 1 バイト単位で固定する値: 12 通りの合計。どのモードの文が増えても変わる。
+session_start_sum() { list_session_start_bodies "$1" | sum_files_z; }
+
 # ── 内訳と合計 ──────────────────────────────────────────────
-# 内訳は「表示名 <TAB> バイト数」を 8 行。AGENTS.md は CLAUDE.md の同期複製
+# 内訳は「表示名 <TAB> バイト数」を 9 行。AGENTS.md は CLAUDE.md の同期複製
 # （tests/agents-md-sync.bats が同一性を強制）で、セッションに注入されるのは片方だけ
 # なので測定対象に含めない（含めると同じ文が二重計上される）。
 breakdown() {
@@ -298,6 +349,7 @@ breakdown() {
   printf '%s\t%s\n' "plugins command description"    "$(list_plugin_commands | sum_descriptions_z)"
   printf '%s\t%s\n' ".claude/skills SKILL.md description" "$(list_local_skills | sum_descriptions_z)"
   printf '%s\t%s\n' ".claude/commands description"   "$(list_local_commands | sum_descriptions_z)"
+  printf '%s\t%s\n' "dev-workflow SessionStart hook additionalContext" "$(session_start_longest "$SESSION_START_DIR")"
 }
 
 sum_breakdown() { # 内訳テキストを stdin から受け、バイト数の列を足す
@@ -340,7 +392,7 @@ recommended_budget() { printf '%s\n' "$(( $1 + $1 / 20 ))"; }
 
 REVIEW_DOC='docs/injection-budget-review.md'
 
-# ── 失敗時の出力（予算・実測・差分量／どちら側か／8 種の内訳／取るべき行動）──
+# ── 失敗時の出力（予算・実測・差分量／どちら側か／9 種の内訳／取るべき行動）──
 report() { # <verdict> <budget> <total> <内訳テキスト>
   local v="$1" budget="$2" total="$3" lines="$4" name bytes
   if [ "$v" = "over" ]; then
@@ -348,7 +400,7 @@ report() { # <verdict> <budget> <total> <内訳テキスト>
   else
     echo "注入予算の下振れ（下振れ側 fail）: 予算 ${budget} バイト / 実測 ${total} バイト / 下振れ $((budget - total)) バイト"
   fi
-  echo "--- 内訳（測定対象 8 種）---"
+  echo "--- 内訳（測定対象 9 種）---"
   printf '%s\n' "$lines" | while IFS=$'\t' read -r name bytes; do
     printf '  %8s バイト  %s\n' "$bytes" "$name"
   done
@@ -514,12 +566,15 @@ check_thinking_phrases_z() {
 check_thinking_phrases() { emit_z "$@" | check_thinking_phrases_z; }
 
 # 検査対象: 常時注入の文書（rules / CLAUDE.md / output-styles）と、プラグイン・.claude/・.agents/ の
-# スキル・コマンド（本文を含む）。plugins/ 配下は SKILL.md だけで、references/ 等は対象外。
+# スキル・コマンド（本文を含む）、プラグインのサブエージェントの指示文。plugins/ 配下の
+# references/ 等は対象外。起動時の hook が入れる文は、ファイルでなく実行結果なのでテスト側で足す。
 list_thinking_phrase_targets() {
   list_synced_md "$REPO_ROOT/rules"
   printf '%s\0' "$REPO_ROOT/CLAUDE.md"
   list_synced_md "$REPO_ROOT/output-styles"
   list_plugin_skills
+  list_plugin_agents
+  list_plugin_commands
   list_dir_files "$REPO_ROOT/.claude/commands" '*'
   list_dir_files "$REPO_ROOT/.claude/skills" '*'
   list_dir_files "$REPO_ROOT/.agents/skills" '*'
@@ -859,6 +914,38 @@ EOF
   [ "$(verdict "$raised" "$total")" = "ok" ]
 }
 
+# ══ 2b. 起動時の hook が入れる文 ═══════════════════════════════
+
+@test "the SessionStart hook text matches the pinned byte count" {
+  local sum
+  sum=$(session_start_sum "$SESSION_START_DIR")
+  if [ "$sum" -ne "$SESSION_START_PIN" ]; then
+    echo "起動時の hook（session-tripwires.sh）が全セッションに入れる文の量が変わった:" >&2
+    echo "  12 通りの合計 ${sum} バイト / 固定値 ${SESSION_START_PIN} バイト" >&2
+    echo "  増やす必要がなければ文を削る。要るなら tests/injection-budget.bats の SESSION_START_PIN を ${sum} にし、理由を PR 本文に書く" >&2
+    false
+  fi
+}
+
+@test "one more byte in the hook text changes the counts, in the template or in any mode" {
+  local src="$TMPD/plugin" from="$REPO_ROOT/plugins/dev-workflow" sum longest
+  sum=$(session_start_sum "$SESSION_START_DIR")
+  longest=$(session_start_longest "$SESSION_START_DIR")
+  mkdir -p "$src/templates"
+  cp -R "$from/scripts" "$src/scripts"
+  # テンプレートの 1 バイトは 12 通りの全部に載る
+  { cat "$from/templates/escalation-tripwires.md"; printf 'x'; } > "$src/templates/escalation-tripwires.md"
+  session_start_bodies "$src" "$TMPD/template"
+  [ "$(session_start_longest "$TMPD/template")" -gt "$longest" ]
+  [ "$(session_start_sum "$TMPD/template")" -gt "$sum" ]
+  # 一番長くはないモードの文だけが増えても、合計の側で分かる（abundant の 3 通りで 1 バイトずつ）
+  cp "$from/templates/escalation-tripwires.md" "$src/templates/"
+  sed 's/"abundant": "/&x/' "$from/scripts/session-tripwires.sh" > "$src/scripts/session-tripwires.sh"
+  session_start_bodies "$src" "$TMPD/mode"
+  [ "$(session_start_longest "$TMPD/mode")" -eq "$longest" ]
+  [ "$(session_start_sum "$TMPD/mode")" -eq $((sum + 3)) ]
+}
+
 # ══ 3. 失敗時の出力 ═════════════════════════════════════════
 
 @test "the over-budget report shows budget, total and the overshoot" {
@@ -870,7 +957,7 @@ EOF
   [[ "$output" == *"超過側 fail"* ]] || return 1
 }
 
-@test "the over-budget report lists all eight categories" {
+@test "the over-budget report lists all nine categories" {
   run report over 50000 52000 "$(breakdown)"
   [[ "$output" == *"rules/*.md"* ]] || return 1
   [[ "$output" == *"CLAUDE.md"* ]] || return 1
@@ -880,6 +967,7 @@ EOF
   [[ "$output" == *"plugins command description"* ]] || return 1
   [[ "$output" == *".claude/skills SKILL.md description"* ]] || return 1
   [[ "$output" == *".claude/commands description"* ]] || return 1
+  [[ "$output" == *"SessionStart hook additionalContext"* ]] || return 1
 }
 
 @test "AGENTS.md is not counted; CLAUDE.md appears exactly once" {
@@ -933,7 +1021,7 @@ EOF
   [[ "$output" == *"12000"* ]] || return 1
   [[ "$output" == *"42000"* ]] || return 1
   [[ "$output" == *"tests/injection-budget.txt を推奨値"* ]] || return 1
-  [[ "$output" == *"内訳（測定対象 8 種）"* ]] || return 1
+  [[ "$output" == *"内訳（測定対象 9 種）"* ]] || return 1
 }
 
 @test "removing more than ten percent of the total fails on the under side" {
@@ -1346,9 +1434,9 @@ read_first_byte_fixtures() {
   [ -z "$output" ]
 }
 
-@test "no depth-of-thinking phrase in rules, CLAUDE.md, output-styles, skills, .claude or .agents" {
+@test "no depth-of-thinking phrase in any always-read or plugin prompt text" {
   local hits
-  if ! hits=$(list_thinking_phrase_targets | check_thinking_phrases_z); then
+  if ! hits=$({ list_thinking_phrase_targets; list_session_start_bodies "$SESSION_START_DIR"; } | check_thinking_phrases_z); then
     echo "思考の深さを文で指示する言い回しが見つかった（該当の文を削る）:"
     printf '%s\n' "$hits"
     echo "手順: $REVIEW_DOC"
@@ -1356,18 +1444,21 @@ read_first_byte_fixtures() {
   fi
 }
 
-@test "the phrase check covers plugin skills and the .claude and .agents files" {
+@test "the phrase check covers plugin skills, agents, commands and the .claude and .agents files" {
   # .claude/・.agents/ のスキルは今のリポジトリに無いので、一時フォルダに同じ配置を作って確かめる。
   local root="$TMPD/repo" f
   for f in rules/r.md plugins/p/skills/s/SKILL.md plugins/p/skills/s/references/x.md \
+    plugins/p/agents/g.md plugins/p/commands/m.md \
     .claude/commands/c/a.md .claude/skills/b/SKILL.md .agents/skills/d/SKILL.md; do
     mkdir -p "$root/$(dirname "$f")"
     printf 'x\n' > "$root/$f"
   done
-  run bash -c "$(declare -f list_thinking_phrase_targets list_synced_md list_plugin_skills list_plugin_category list_dir_files); REPO_ROOT='$root'; list_thinking_phrase_targets | tr '\\000' '\\n'"
+  run bash -c "$(declare -f list_thinking_phrase_targets list_synced_md list_plugin_skills list_plugin_agents list_plugin_commands list_plugin_category list_dir_files); REPO_ROOT='$root'; list_thinking_phrase_targets | tr '\\000' '\\n'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"/rules/r.md"* ]] || return 1
   [[ "$output" == *"/plugins/p/skills/s/SKILL.md"* ]] || return 1
+  [[ "$output" == *"/plugins/p/agents/g.md"* ]] || return 1
+  [[ "$output" == *"/plugins/p/commands/m.md"* ]] || return 1
   [[ "$output" == *"/.claude/commands/c/a.md"* ]] || return 1
   [[ "$output" == *"/.claude/skills/b/SKILL.md"* ]] || return 1
   [[ "$output" == *"/.agents/skills/d/SKILL.md"* ]] || return 1
@@ -1375,7 +1466,8 @@ read_first_byte_fixtures() {
 }
 
 @test "rules carry no yoku-kangae phrase (issue 712 acceptance)" {
-  run grep -rn 'よく考え' "$REPO_ROOT/rules/"
+  # README.md は配布されず読み込まれないので、list_synced_md と同じく外す。
+  run grep -rn --exclude=README.md 'よく考え' "$REPO_ROOT/rules/"
   [ "$status" -ne 0 ]
   [ -z "$output" ]
 }
