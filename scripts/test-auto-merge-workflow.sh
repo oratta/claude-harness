@@ -619,11 +619,18 @@ sc_labels() { # $1=ファイル名 $2=ラベル（空白区切り）
   j=""; for l in $2; do j="$j${j:+,}{\"name\":\"$l\"}"; done
   printf '[%s]' "$j" > "$SC/$1.json"
 }
-sc_comment() { # $1=投稿者 $2=created_at $3=本文（JSON の文字列の中身）
-  printf '{"user":{"login":"%s"},"author_association":"OWNER","html_url":"https://example.test/c","created_at":"%s","body":"%s"}' "$1" "$2" "$3"
+# $1=投稿者 $2=created_at $3=本文（JSON の文字列の中身） $4=author_association（missing なら欄ごと無し。
+# 省略時は、ロボットが NONE、それ以外が OWNER）
+sc_comment() {
+  case "${4:-$1}" in
+    missing) assoc="" ;;
+    'github-actions[bot]') assoc='"author_association":"NONE",' ;;
+    *) assoc="\"author_association\":\"${4:-OWNER}\"," ;;
+  esac
+  printf '{"user":{"login":"%s"},%s"html_url":"https://example.test/c","created_at":"%s","body":"%s"}' "$1" "$assoc" "$2" "$3"
 }
-sc_declared() { sc_comment owner "$T1" "## リスク宣言\\n対象 HEAD: $1\\n中身"; }
-sc_evidence() { sc_comment owner "$T1" "## 動作確認\\n対象 HEAD: $1\\n中身"; }
+sc_declared() { sc_comment owner "$T1" "## リスク宣言\\n対象 HEAD: $1\\n中身" "${2:-}"; } # $1=HEAD $2=author_association
+sc_evidence() { sc_comment owner "$T1" "## 動作確認\\n対象 HEAD: $1\\n中身" "${2:-}"; }
 sc_mark() { sc_comment owner "$T1" "親のマージ判断: 可\\n親が見た HEAD: $1\\n理由: 検査"; }
 sc_comments() { printf '[%s]' "$2" > "$SC/$1.json"; }
 sc_files() { # $1=ファイル名 $2=パス（空白区切り）。compare の形
@@ -700,10 +707,10 @@ else
     sc_suites "suites-$H7" auto "1:github-actions:completed 2:github-actions:in_progress 3:github-actions:queued 4:vercel:queued"
     sc_go; want_merged 7; want_rc0; sc_end; }
 
-  # 閉じて開き直した直後の形（検証用 PR #2340 で観測）: 前の suite の成功と、新しい suite の未完了が並ぶ
+  # 閉じて開き直した直後の形（検証用 PR #2340 で観測）: 前の suite の成功と、新しい suite の成功済み・未完了が並ぶ
   sc "CI: 前回の成功が残っていても、未完了の check-run があればマージしない" && {
     sc_pr 7
-    sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 200 "shard 2/4" in_progress "" "$T2" 2)"
+    sc_runs "runs-$H7" auto "$(sc_required_runs 100 success "$T1" 1),$(sc_run_json 199 "$(head -1 "$TMPD/sc-required.txt")" completed success "$T2" 2),$(sc_run_json 200 "shard 2/4" in_progress "" "$T2" 2)"
     sc_suites "suites-$H7" auto "1:github-actions:completed 2:vercel:in_progress"
     sc_go; want_unmerged 7; want_out "shard 2/4"; want_rc0; sc_end; }
 
@@ -776,6 +783,24 @@ else
   binding_blocks "1 つのコメントに両方の見出し" "$(sc_comment owner "$T1" "## リスク宣言\\n対象 HEAD: $H7\\n## 動作確認\\n対象 HEAD: $H7")"
   binding_blocks "動作確認を主に依頼したコメント" "$(sc_declared "$H7"),$(sc_comment owner "$T1" "## 動作確認: 主に依頼\\n対象 HEAD: $H7")"
   binding_blocks "HEAD が 2 行目に無い宣言" "$(sc_comment owner "$T1" "## リスク宣言\\n\\n対象 HEAD: $H7"),$(sc_evidence "$H7")"
+
+  # 関係者（OWNER・MEMBER・COLLABORATOR）でない投稿者の分は、書式と HEAD が正しくても数えない
+  for assoc_out in CONTRIBUTOR NONE missing; do
+    binding_blocks "宣言だけ投稿者が関係者でない（${assoc_out}）PR" "$(sc_declared "$H7" "$assoc_out"),$(sc_evidence "$H7")"
+    binding_blocks "証拠だけ投稿者が関係者でない（${assoc_out}）PR" "$(sc_declared "$H7"),$(sc_evidence "$H7" "$assoc_out")"
+    binding_blocks "宣言も証拠も投稿者が関係者でない（${assoc_out}）PR" "$(sc_declared "$H7" "$assoc_out"),$(sc_evidence "$H7" "$assoc_out")"
+  done
+
+  for assoc_in in OWNER MEMBER COLLABORATOR; do
+    sc "照合: 投稿者が ${assoc_in} の宣言と証拠は数える" && {
+      sc_pr 7; sc_comments comments-7 "$(sc_declared "$H7" "$assoc_in"),$(sc_evidence "$H7" "$assoc_in")"
+      sc_go; want_merged 7; want_rc0; sc_end; }
+  done
+
+  sc "照合: 関係者の宣言と証拠がそろっていれば、関係者でない投稿者の同じ書式のコメントが混じってもマージする" && {
+    sc_pr 7
+    sc_comments comments-7 "$(sc_declared "$H7" NONE),$(sc_declared "$H7"),$(sc_evidence "$H7"),$(sc_evidence "$H7" CONTRIBUTOR)"
+    sc_go; want_merged 7; want_rc0; sc_end; }
 
   sc "照合: A で合格したあと B を push したらマージしない" && {
     sc_pr 7
