@@ -28,6 +28,8 @@ passed() { run_hook "$@"; echo "[$1] $status $output"; [ "$status" -eq 0 ] && [ 
   denied "rmdir .claude"
   denied "cd sub && rm -r ../.claude"
   denied "rm -rf ~/.claude"
+  denied "cd .claude && rm -rf *"
+  denied "mv -t sub .claude"
   denied "rm .claude" "$T/linked"
 }
 
@@ -36,6 +38,8 @@ passed() { run_hook "$@"; echo "[$1] $status $output"; [ "$status" -eq 0 ] && [ 
   passed "rm .claude/context-guard/restart-requested.json"
   passed "rm -rf .claude/context-guard"
   passed "mv a.md .claude"
+  passed "mv -t .claude a.md b.md"
+  passed "cd sub && rm -rf *"
   passed "mv .claude/settings.json sub/"
   passed "rm -rf $T/scratch/.claude"
   passed "cd $T/scratch && rm -rf .claude"
@@ -59,18 +63,31 @@ X"
 
 @test "failure: a missing part or python3 is told once per session, a crash and unreadable input every time" {
   run bash -c 'echo ".claude rm {" | "$1/claude-dir-guard.sh"' _ "$HOOKS"
-  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] && [[ "$output" == "[worktree claude-dir-guard] 効いていない: "* ]]
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == "[worktree claude-dir-guard] 効いていない: "* ]] || false
   mkdir "$T/copy"; cp "$HOOKS/claude-dir-guard.sh" "$T/copy/"
   HOOKS="$T/copy"
   run_hook "rm -rf .claude"
-  [ "$status" -eq 1 ] && [[ "$output" == *"shell_words.py が無い"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"shell_words.py が無い"* ]] || false
   passed "rm -rf .claude"
+  run bash -c 'for i in 1 2; do printf "%s" "$1" | "$2/claude-dir-guard.sh"; echo "rc=$?"; done' _ \
+    "$(jq -nc --arg c "rm -rf .claude" '{session_id:"me",agent_id:"a1",cwd:"/",tool_input:{command:$c}}')" "$HOOKS"
+  [ "$(grep -c 'rc=1' <<<"$output")" -eq 2 ]   # サブエージェントからは毎回
   echo "raise RuntimeError('boom')" >"$T/copy/shell_words.py"
   run_hook "rm -rf .claude"
-  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] && [[ "$output" == *"RuntimeError: boom"* ]]
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == *"RuntimeError: boom"* ]] || false
   mkdir "$T/bin"; ln -s "$(command -v cat)" "$T/bin/cat"
   run env PATH="$T/bin" /bin/bash -c 'echo "rm .claude" | /bin/bash "$1/claude-dir-guard.sh"' _ "$HOOKS"
-  [ "$status" -eq 1 ] && [[ "$output" == *"python3 が無い"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"python3 が無い"* ]] || false
+  sed '/^import json, os/,/^PY$/{/^PY$/!d;}' "$HOOKS/claude-dir-guard.sh" >"$T/copy/empty.sh"; cp "$T/copy/empty.sh" "$T/copy/claude-dir-guard.sh"
+  run bash -c 'printf "%s" "$1" | bash "$2/claude-dir-guard.sh"' _ "$(jq -nc --arg c "rm -rf .claude" '{session_id:"s3",cwd:"/",tool_input:{command:$c}}')" "$HOOKS"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"判定の本体を読めない"* ]] || false
 }
 
 @test "registered in hooks.json for Bash" {

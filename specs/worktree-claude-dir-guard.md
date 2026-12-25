@@ -8,7 +8,7 @@
 
 ## 壊してはいけない決まり
 
-- `rm`・`rmdir`・`mv` の対象が、いまある `.claude`（リンクを含む）か `.claude/*` なら拒否する。`cd` のあとの相対パスも、その場所で判定する。 テスト: plugins/worktree/tests/claude-dir-guard.bats「deny: removing or moving .claude itself or everything in it」
+- `rm`・`rmdir`・`mv` の対象が、いまある `.claude`（リンクを含む）か `.claude/*`（`.claude` に移ってからの `*` を含む）なら拒否する。`cd` のあとの相対パスも、その場所で判定する。 テスト: plugins/worktree/tests/claude-dir-guard.bats「deny: removing or moving .claude itself or everything in it」
 - 読み取り・下のファイルやフォルダ 1 つの操作・`.claude` へ移す `mv`・一時領域の `.claude` は通す。 テスト: plugins/worktree/tests/claude-dir-guard.bats「pass: reading, one file under .claude, moving into it, and copies in a temp area」
 - いま無い `.claude`・読み取れない場所・触れるだけの文は通す。 テスト: plugins/worktree/tests/claude-dir-guard.bats「pass: a missing .claude, unreadable places, and text that only mentions it」
 - コマンド文字列は、引用符の中の文・ヒアドキュメントの本文・コメントをコマンドと読まない。丸括弧の中の `cd` は外に及ばない。3 つのプラグインの `shell_words.py` は同じ中身にする。 テスト: tests/hook-shell-words.bats「quoted text, heredoc bodies and comments are not commands; subshell cd stays inside」 テスト: tests/hook-shell-words.bats「shell_words.py is identical in the three plugins」

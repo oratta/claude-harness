@@ -58,8 +58,12 @@ def deny(reason):
 def out(*argv):
     """コマンドの標準出力。終了コードは見ない（相手が無いときも 0 以外になるため）。"""
     try:
-        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                              timeout=8).stdout.decode("utf-8", "replace")
+        child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return child.communicate(timeout=8)[0].decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        child.terminate()  # SIGKILL では git が index.lock を残し、あとの git が失敗する
+        child.wait(5)
+        raise
     except FileNotFoundError:
         print("%s が無い" % argv[0], file=sys.stderr)
         sys.exit(3)  # 欠落は、呼んだ側のシェルが 1 セッションに 1 回だけ知らせる
@@ -68,8 +72,16 @@ def out(*argv):
 for c, here in sh.with_cwd(sh.parse(command), cwd):
     if c.name not in ("rm", "rmdir", "mv"):
         continue
-    paths = [a for a in c.args if not a.startswith("-")]
-    for path in paths[:-1] if c.name == "mv" else paths:
+    args, last_is_target = list(c.args), c.name == "mv"
+    for i, a in enumerate(args):
+        if last_is_target and (a == "-t" or a.startswith("--target-directory")):  # GNU の mv -t <移す先> <移すもの>...
+            del args[i:i + (1 if "=" in a else 2)]
+            last_is_target = False
+            break
+    paths = [a for a in args if not a.startswith("-")]
+    for path in paths[:-1] if last_is_target else paths:
+        if here and path in ("*", "./*"):  # cd .claude のあとの rm -rf *
+            path = sh.Word(os.path.normpath(here))
         whole = re.sub(r"/+\*?$", "", path) if path.endswith(("/", "/*")) else str(path)
         if path.dyn or os.path.basename(whole) != ".claude":
             continue
@@ -84,6 +96,7 @@ for c, here in sh.with_cwd(sh.parse(command), cwd):
                  "worktree の準備や直しなら `/wt-setup` に任せる。中の 1 つだけを消すなら、そのファイルを名指しする。"
                  "丸ごと消す必要があるなら、理由を伝えて、オーナーに `! <コマンド>` と打ってもらう。" % os.path.normpath(whole))
 PY
+[ -n "$PY_SRC" ] || tell "判定の本体を読めない"
 
 # 拒否の JSON は fd 3 で標準出力へ通し、標準エラーだけを受け取る
 { err="$(printf '%s' "$payload" | python3 -I -B -c "$PY_SRC" "$dir" 2>&1 >&3)"; } 3>&1

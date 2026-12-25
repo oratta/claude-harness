@@ -15,6 +15,7 @@ infra-setup で作ったプロジェクトで、使わない決まりのロー�
 - すでに追跡しているファイルは止めない。 テスト: plugins/infra/tests/infra-guard.bats「pass: a file the project already tracks」
 - コマンド文字列は、引用符の中の文・ヒアドキュメントの本文・コメントをコマンドと読まない。丸括弧の中の `cd` は外に及ばない。3 つのプラグインの `shell_words.py` は同じ中身にする。 テスト: tests/hook-shell-words.bats「quoted text, heredoc bodies and comments are not commands; subshell cd stays inside」 テスト: tests/hook-shell-words.bats「shell_words.py is identical in the three plugins」
 - 中で失敗したら知らせて通す。部品と python3 の欠落は 1 セッションに 1 回だけ知らせる。 テスト: plugins/infra/tests/infra-guard.bats「failure: a missing part or python3 is told once per session, a crash and unreadable input every time」
+- 試しの `git add -n` が時間切れになったら、`.git/index.lock` を残さずに知らせて通す。 テスト: plugins/infra/tests/infra-guard.bats「failure: a slow git add -n is told, and leaves no index.lock behind」
 - 切れるのは hook の環境変数 `INFRA_GUARD=off` だけ。 テスト: plugins/infra/tests/infra-guard.bats「switch: off in the hook environment passes」
 
 ## 守らないもの

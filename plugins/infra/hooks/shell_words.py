@@ -11,6 +11,8 @@ import re
 
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"}
 WRAPPERS = {"sudo", "command", "env", "nohup", "exec", "builtin", "timeout"}
+# 置換 $( ) の中のヒアドキュメント。始まりの行から、終わりの語だけの行まで
+HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n(?:.*\n)*?\t*\2(?=[ \t]*(?:\n|\)|\Z))")
 
 
 class Word(str):
@@ -53,7 +55,10 @@ def _close(text, i, end):
     start, depth = {")": "(", "}": "{"}[end], 1
     while i < len(text):
         c = text[i]
-        if c == "\\":
+        doc = HEREDOC.match(text, i) if c == "<" else None
+        if doc:
+            i = doc.end() - 1
+        elif c == "\\":
             i += 1
         elif c == "'":
             i = _find(text, "'", i + 1)
@@ -130,7 +135,8 @@ def _parse(text):
             while i < n and text[i] != "\n":
                 i += 1
         elif c == "\n":
-            end_command()
+            if words or not piped:  # `a |` のあとの改行では、受ける側がまだ来ていない
+                end_command()
             i += 1
             for tag, strip in docs:
                 while True:
@@ -145,7 +151,7 @@ def _parse(text):
         elif c in "<>" or text.startswith("&>", i):
             op = re.compile(r"&>>?|<<<|<<-?|<>|>>|>\||[<>]&?").match(text, i).group()
             if c in "<>" and text.startswith("(", i + 1):  # プロセス置換。引数の 1 つだが中は読まない
-                i = _close(text, i + 2, ")")
+                i, target = _close(text, i + 2, ")"), False
                 continue
             i += len(op)
             if words and words[-1].isdigit() and text[i - len(op) - 1].isdigit():

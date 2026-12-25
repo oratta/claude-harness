@@ -59,8 +59,12 @@ def deny(reason):
 def out(*argv):
     """コマンドの標準出力。終了コードは見ない（相手が無いときも 0 以外になるため）。"""
     try:
-        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                              timeout=8).stdout.decode("utf-8", "replace")
+        child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return child.communicate(timeout=8)[0].decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        child.terminate()  # SIGKILL では git が index.lock を残し、あとの git が失敗する
+        child.wait(5)
+        raise
     except FileNotFoundError:
         print("%s が無い" % argv[0], file=sys.stderr)
         sys.exit(3)  # 欠落は、呼んだ側のシェルが 1 セッションに 1 回だけ知らせる
@@ -118,10 +122,10 @@ def check_add(args, here):
 
 for c, here in sh.with_cwd(sh.parse(command), cwd):
     name, args = c.name, list(c.args)
-    if name in ("npx", "bunx", "pnpm", "yarn"):
-        while args and (args[0].startswith("-") or args[0] in ("dlx", "exec")):
+    if name in ("npx", "bunx", "npm", "pnpm", "yarn", "bun"):
+        while args and (args[0].startswith("-") or args[0] in ("dlx", "exec", "x")):
             args.pop(0)
-        name = args.pop(0) if args else ""
+        name = args.pop(0).split("@")[0] if args else ""  # supabase@latest の版を外す
     if name == "supabase" and "--help" not in args and "-h" not in args:
         if [str(a) for a in args[:1]] == ["start"] or [str(a) for a in args[:2]] == ["db", "start"]:
             check_start(args, here)
@@ -134,6 +138,7 @@ for c, here in sh.with_cwd(sh.parse(command), cwd):
         if args and args[0] == "add":
             check_add(args[1:], here)
 PY
+[ -n "$PY_SRC" ] || tell "判定の本体を読めない"
 
 # 拒否の JSON は fd 3 で標準出力へ通し、標準エラーだけを受け取る
 { err="$(printf '%s' "$payload" | python3 -I -B -c "$PY_SRC" "$dir" 2>&1 >&3)"; } 3>&1

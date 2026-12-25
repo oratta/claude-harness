@@ -5,7 +5,7 @@
 # 止める相手の PID を、kill の引数・lsof -ti:<port>・pkill / killall の条件・kill-port のポートから求め、次の全部に
 # 当たるプロセスが 1 つでもあれば拒否する: 作業ディレクトリが、このセッションのリポジトリ（hook に渡る cwd と
 # CLAUDE_PROJECT_DIR。コマンドの中の cd では変わらない）と別の git リポジトリにある・一時領域と Homebrew の置き場でない・
-# 環境変数を読めて、このセッションの ID が無い。決められないものは通す。
+# 環境変数（読めなければ、同じリポジトリで動く親のもの）を読めて、このセッションの ID が無い。決められないものは通す。
 #
 # 失敗したら知らせて通す（references/hook-failure.md）。python3 が無いことは team-mode-warning.sh が知らせる。
 # 切るときは、セッションの起動時の環境に DEV_WORKFLOW_PROCESS_GUARD=off を入れる（コマンドの前置きでは効かない）。
@@ -60,8 +60,12 @@ def deny(reason):
 def out(*argv):
     """コマンドの標準出力。終了コードは見ない（相手が無いときも 0 以外になるため）。"""
     try:
-        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                              timeout=8).stdout.decode("utf-8", "replace")
+        child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return child.communicate(timeout=8)[0].decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        child.terminate()  # SIGKILL では git が index.lock を残し、あとの git が失敗する
+        child.wait(5)
+        raise
     except FileNotFoundError:
         print("%s が無い" % argv[0], file=sys.stderr)
         sys.exit(3)  # 欠落は、呼んだ側のシェルが 1 セッションに 1 回だけ知らせる
@@ -77,15 +81,35 @@ def repo(path):
     return os.path.realpath(os.path.join(path, top)) if top else None
 
 
-def listeners(ports):
-    return out("lsof", "-nP", "-t", "-iTCP:" + ",".join(ports), "-sTCP:LISTEN").split() if ports else []
+def users(ports, clients=False):
+    """ポートで待ち受ける PID。clients なら、つないでいる側も含む（LISTEN で絞らない lsof -ti と同じ）。"""
+    only = [] if clients else ["-sTCP:LISTEN"]
+    return out("lsof", "-nP", "-t", "-iTCP:" + ",".join(ports), *only).split() if ports else []
+
+
+def cwd_of(pid):
+    lines = out("lsof", "-a", "-d", "cwd", "-Fn", "-p", pid).splitlines()
+    return next((x[1:] for x in lines if x[:1] == "n"), "")
+
+
+def environ(pid, top):
+    """pid の環境変数。next-server や npm のように表示名を変えて読めないときは、同じリポジトリで動く親のもの。"""
+    for _ in range(5):
+        env = out("ps", "eww", "-o", "command=", "-p", pid)
+        if " PATH=" in env:
+            return env
+        pid = out("ps", "-o", "ppid=", "-p", pid).strip()
+        where = cwd_of(pid) if pid.isdigit() and int(pid) > 1 else ""
+        if not where or repo(where) != top:
+            break
+    return ""
 
 
 def lsof_ports(text):
     found = []
     if re.search(r"\blsof\b", text):
-        for m in re.finditer(r"-[a-zA-Z]*i\s*[\"']?[^\s\"':]*:(\d+(?:[,-]\d+)*)", text):
-            found.append(m.group(1))
+        for m in re.finditer(r"-[a-zA-Z]*i\s*[\"']?[^\s\"':]*:(\d+(?:[,-]\d+)*(?:\s+\d+\b)*)", text):
+            found.append(",".join(m.group(1).split()))
     return found
 
 
@@ -99,11 +123,11 @@ def expand(raw):
 def pids_of(command, upstream):
     """command が止める PID の一覧。読み取れない相手は含めない。"""
     name, args = command.name, command.args
-    if name in ("npx", "bunx", "pnpm", "yarn"):
-        rest = [a for a in args if not a.startswith("-") and a not in ("dlx", "exec")]
-        name, args = (rest[0], rest[1:]) if rest else ("", [])
+    if name in ("npx", "bunx", "npm", "pnpm", "yarn", "bun"):
+        rest = [a for a in args if not a.startswith("-") and a not in ("dlx", "exec", "x")]
+        name, args = (rest[0].split("@")[0], rest[1:]) if rest else ("", [])
     if name == "kill-port":
-        return listeners([a for a in args if a.isdigit()])
+        return users([a for a in args if a.isdigit()])
     piped = name == "xargs" and any(os.path.basename(a) == "kill" for a in args)
     if piped:
         args = args[[os.path.basename(a) for a in args].index("kill") + 1:]
@@ -129,11 +153,11 @@ def pids_of(command, upstream):
             deny("`kill` の相手が -1 だと、ほかのプロジェクトも含めて自分の全部のプロセスが止まる。止めたい PID を名指しする。")
         elif re.match(r"-\d+$", bare):  # プロセスグループ
             found += out("pgrep", "-g", bare[1:]).split()
-        elif bare.isdigit():
-            found.append(bare)
+        elif re.fullmatch(r"\d+(\s+\d+)*", bare):
+            found += bare.split()
         else:
             ports += lsof_ports(text)
-    return found + listeners(ports)
+    return found + users(ports, not any("LISTEN" in x for x in texts))
 
 
 commands = sh.parse(command)
@@ -169,8 +193,8 @@ for line in out("lsof", "-a", "-d", "cwd", "-Fpn", "-p", ",".join(targets)).spli
     # サブモジュールの .git は、親のリポジトリの .git の下にある
     if not top or any(sh.under(top, [o]) or sh.under(o, [top]) for o in own):
         continue
-    env = out("ps", "eww", "-o", "command=", "-p", pid)
-    if " PATH=" not in env or "CLAUDE_CODE_SESSION_ID=%s" % payload.get("session_id") in env:
+    env = environ(pid, top)
+    if not env or "CLAUDE_CODE_SESSION_ID=%s" % payload.get("session_id") in env:
         continue
     others.append("PID %s（%s）" % (pid, where))
 if others:
@@ -178,6 +202,7 @@ if others:
          "（3001, 3002…）で起動してポートを報告する。どうしても止める必要があるなら、相手と理由を伝えて、オーナーに "
          "`! kill <PID>` と打ってもらう。言い換えて再実行しない。" % "、".join(others))
 PY
+[ -n "$PY_SRC" ] || tell "判定の本体を読めない"
 
 # 拒否の JSON は fd 3 で標準出力へ通し、標準エラーだけを受け取る
 { err="$(printf '%s' "$payload" | python3 -I -B -c "$PY_SRC" "$dir" 2>&1 >&3)"; } 3>&1
