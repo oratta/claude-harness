@@ -276,6 +276,36 @@ reason() {
   reason | grep -qF '1/3'
 }
 
+# 見送り・解除で通したときは、拒否回数を消さずに続きから数える（issue #1419）
+@test "counter: kept when the judgment is skipped, then a later refusal continues at 2/3" {
+  new_transcript; add_launch bushn690g
+  p="$(payload "$(bt_running bushn690g)")"
+  run_hook "$p"; assert_block
+  reason | grep -qF '1/3'
+
+  mv "$TRANSCRIPT" "${TRANSCRIPT}.saved"
+  run_hook "$p"
+  assert_silent
+  [ -n "$stderr" ]
+
+  mv "${TRANSCRIPT}.saved" "$TRANSCRIPT"
+  run_hook "$p"; assert_block
+  reason | grep -qF '2/3'
+}
+
+@test "counter: kept when DEV_WORKFLOW_STOP_GUARD=off passes, then a later refusal continues at 2/3" {
+  new_transcript; add_launch bushn690g
+  p="$(payload "$(bt_running bushn690g)")"
+  run_hook "$p"; assert_block
+  reason | grep -qF '1/3'
+
+  DEV_WORKFLOW_STOP_GUARD=off run_hook "$p"
+  assert_silent
+
+  run_hook "$p"; assert_block
+  reason | grep -qF '2/3'
+}
+
 @test "limit: another agent_id is counted separately" {
   new_transcript; add_launch bushn690g
   p="$(payload "$(bt_running bushn690g)")"
