@@ -415,7 +415,7 @@ PY
 
 @test "ask reason: a ronten line or a kinshi line lets the request through" {
   local l
-  for l in '論点: どこまで許せるか' '禁止事項: grant' '**論点**: どこまで許せるか' '**禁止事項：** grant' '- 論点：どこまで許せるか'; do
+  for l in '論点: どこまで許せるか' '禁止事項: grant' '**論点**: どこまで許せるか' '**禁止事項：** grant' '- 論点：どこまで許せるか' '+ 論点: どこまで許せるか'; do
     msg_of "$(nl '手順書をマージしてほしい' 'アクション: よければ『OK』と打つ' "$l")"
     run_hook
     silent || { echo "line=$l" >&2; return 1; }

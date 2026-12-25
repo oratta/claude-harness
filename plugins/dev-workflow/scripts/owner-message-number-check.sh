@@ -72,7 +72,7 @@ NUM_RE = re.compile(r"#[0-9]+")
 SEP_RE = re.compile(r"-{3,}")
 NO_ACTION_RE = re.compile(r"主がすること[:：]\s*なし")
 ACTION_LINE_RE = re.compile(r"\**アクション\**[:：]")
-ASK_REASON_RE = re.compile(r"[\s>*-]*(?:論点|禁止事項)\**[:：]")
+ASK_REASON_RE = re.compile(r"[\s>*+-]*(?:論点|禁止事項)\**[:：]")
 
 # 逆引用符のブロックを除き、空白だけでない行を並べる
 lines = []
