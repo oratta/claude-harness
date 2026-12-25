@@ -28,7 +28,8 @@ Bash のコマンド文字列から見つけ、その PR / issue の 1 本のコ
   `write_allow.allowed()` を、最初の gh の前（cwd の origin と、コマンドが名指ししたリポジトリ）と、
   対象の確認のあと（GitHub が返した名前）に通す。一覧に無ければ、そこから先の gh は呼ばない
 
-どの経路でも stdout・stderr に何も出さず終了コード 0。コマンドは評価も再実行もしない。
+stdout には何も出さない。裏の処理の失敗は無出力で終了コード 0、同期部分の失敗は例外のまま終了コード 1 で返し、
+`gate-report.sh` が 1 行で知らせる。コマンドは評価も再実行もしない。
 """
 import calendar, fcntl, json, os, re, stat, subprocess, sys, time
 
