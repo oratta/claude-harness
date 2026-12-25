@@ -28,7 +28,8 @@ Bash のコマンド文字列から見つけ、その PR / issue の 1 本のコ
   `write_allow.allowed()` を、最初の gh の前（cwd の origin と、コマンドが名指ししたリポジトリ）と、
   対象の確認のあと（GitHub が返した名前）に通す。一覧に無ければ、そこから先の gh は呼ばない
 
-どの経路でも stdout・stderr に何も出さず終了コード 0。コマンドは評価も再実行もしない。
+stdout には何も出さない。裏の処理の失敗は無出力で終了コード 0、同期部分の失敗は例外のまま終了コード 1 で返し、
+`gate-report.sh` が 1 行で知らせる。コマンドは評価も再実行もしない。
 """
 import calendar, fcntl, json, os, re, stat, subprocess, sys, time
 
@@ -592,9 +593,10 @@ def add_name(names, name):
 
 def build_job(payload):
     """hook の JSON から裏の処理へ渡す仕事を作る。対象が無ければ None。"""
-    command = (payload.get("tool_input") or {}).get("command")
+    tool_input = payload.get("tool_input") if isinstance(payload, dict) else None
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
-        return None
+        raise ValueError("入力から command を読めない")
     if os.environ.get("GH_HOST", "").lower() not in ("", "github.com"):
         return None  # 引き継いだ GH_HOST で gh の書き込み先が github.com 以外。積む対象は github.com だけ
     at = "%.3f" % time.time()  # 行の時刻・累計を切る時刻・並び順は、コマンドを実行したこの時刻で決める
@@ -609,12 +611,20 @@ def build_job(payload):
                         for (k, r, n, h), names in targets.items()]}
 
 
+def quiet_work(job):
+    """裏の処理。失敗しても何も出さない。"""
+    try:
+        work(job)
+    except BaseException:
+        pass
+
+
 def main():
     job = build_job(json.loads(sys.stdin.read()))
     if job is None:
         return
     if os.environ.get("COST_LEDGER_HOOK_FOREGROUND") == "1":
-        work(job)
+        quiet_work(job)
         return
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "--work", json.dumps(job)],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -1245,11 +1255,7 @@ def work(job):
 
 
 if __name__ == "__main__":
-    try:
-        if len(sys.argv) >= 3 and sys.argv[1] == "--work":
-            work(json.loads(sys.argv[2]))
-        else:
-            main()
-    except BaseException:
-        pass
-    sys.exit(0)
+    if len(sys.argv) >= 3 and sys.argv[1] == "--work":
+        quiet_work(json.loads(sys.argv[2]))
+    else:
+        main()  # ここまでの例外は終了コード 1 で返し、gate-report.sh が 1 行にして知らせる

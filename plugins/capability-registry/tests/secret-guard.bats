@@ -358,20 +358,20 @@ EOF'
   [ -z "$output" ]
 }
 
-@test "fail-open: no python3 on PATH passes" {
+@test "fail-open: no python3 on PATH passes and is told" {
   mkdir "${WORK}/empty"
   payload Bash 'echo "$GH_TOKEN"' >"${WORK}/payload.json"
   run bash -c "PATH='${WORK}/empty' /bin/bash '$SCRIPT' <'${WORK}/payload.json' 2>/dev/null"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]  # 1 は通したうえで知らせる。payload に session_id が無いので毎回
   [ -z "$output" ]
 }
 
-@test "fail-open: a missing body never exits 2 (exit 2 would block the tool call)" {
+@test "fail-open: a missing body never exits 2 (exit 2 would block the tool call) and is told" {
   mkdir "${WORK}/copy"
   cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
   payload Bash 'echo "$GH_TOKEN"' >"${WORK}/payload.json"
   run bash -c "'${WORK}/copy/secret-guard.sh' <'${WORK}/payload.json' 2>/dev/null"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]  # 1 は通したうえで知らせる。payload に session_id が無いので毎回
   [ -z "$output" ]
 }
 
