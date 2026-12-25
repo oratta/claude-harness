@@ -104,6 +104,8 @@ def lookup(m, names, here):
 
 def expand(w, names, here):
     """語の値の候補。読めないところがあれば、その手前までを値にして dyn を立てる。"""
+    # shell_words は波括弧の展開（{a,b}・{1..2}）を見分けない。読めない対象として、glob と同じに扱う
+    w = word(w, w.dyn, w.glob or bool(re.search(r"\{[^{}'\"]*(,|\.\.)[^{}'\"]*\}", w.raw)), w.raw)
     if not w.dyn:
         return [w]
     done, at, parts = False, 0, []
@@ -118,18 +120,21 @@ def expand(w, names, here):
     parts.append([word(rest, dyn=at + len(rest) < len(w))])
     out = []
     for combo in itertools.islice(itertools.product(*parts), 200):
-        value, dyn = "", False
+        value, dyn, glob = "", False, w.glob
         for part in combo:
-            value, dyn = value + part, part.dyn
+            value, dyn, glob = value + part, part.dyn, glob or part.glob
             if dyn:
                 break
-        out.append(word(value, dyn, w.glob, w.raw))
+        out.append(word(value, dyn, glob, w.raw))
     return out
 
 
 def assign(w, names, here):
+    """if や && の片方だけの代入かもしれないので、前の値も候補に残す。"""
     key, _, value = w.partition("=")
-    names[key] = expand(word(value, w.dyn, w.glob, w.raw), names, here)
+    old = names.get(key, [])
+    new = expand(word(value, w.dyn, w.glob, w.raw), names, here)
+    names[key] = [v for v in ([word("", dyn=True)] if old is None else old) if v not in new] + new
 
 
 def track(c, names, here):
@@ -211,17 +216,48 @@ def read_orca(args, here):
         yield Removal("orca", selector, here, force="--force" in options)
 
 
-def removals(command, cwd):
+def substitutions(raw):
+    """語の元の書き方から、$( ) と ` ` の中身を順に返す。単一引用符の中は読まない。"""
+    i, quoted = 0, False
+    while i < len(raw):
+        c, end = raw[i], i + 1
+        if c == "\\":
+            end = i + 2
+        elif c == '"':
+            quoted = not quoted
+        elif c == "'" and not quoted:
+            end = raw.index("'", i + 1) + 1
+        elif c in "$`":
+            end = sh._dollar(raw, i)
+            if c == "`":
+                yield re.sub(r"\\([\\$`])", r"\1", raw[i + 1:end - 1])
+            elif raw.startswith("$(", i) and not sh._arith(raw, i + 1):
+                yield raw[i + 2:end - 1]
+        i = end
+
+
+def removals(command, cwd, names=None):
     """(Removal, 前置きの確認番号) を順に返す。"""
-    names = {}
+    names = dict(names or {})
     for c, here in sh.with_cwd(sh.parse(command), cwd):
+        for w in c.words:
+            for inner in substitutions(w.raw) if w.dyn else ():
+                yield from removals(inner, here, names)
         track(c, names, here)
         wide = [expand(a, names, here) for a in c.args]
         # with_cwd は、この後で cd の行き先を c.args から読む
         c.args = [v[0] if len(v) == 1 else word(os.path.commonprefix(v), dyn=True) for v in wide]
         name, start, slot = c.name, 0, None
         if name in ("xargs", "find", "parallel"):  # 後ろに書かれたコマンドに、読めない対象が渡る
-            start = next((i for i, a in enumerate(c.args) if os.path.basename(a) in ("git", "orca")), None)
+            start, shown = None, False
+            for i, a in enumerate(c.args):
+                if a in (";", "+"):  # find の -exec の終わり
+                    shown = False
+                elif a in ("echo", "printf"):  # 後ろは表示するだけの文字
+                    shown = True
+                elif not shown and os.path.basename(a) in ("git", "orca"):
+                    start = i
+                    break
             if start is None:
                 continue
             name, slot = os.path.basename(c.args[start]), "{}"
@@ -252,7 +288,7 @@ def removals(command, cwd):
 def unreadable(what):
     deny("どのワークツリーを消すのか読み取れない: %s。作業中のものを消さないよう、消す前に対象を調べるため、"
          "1 回の Bash で 1 つだけ、絶対パスを文字で書いて打ち直す（`WT=/絶対パス` を同じコマンドの先頭に置くのでもよい）。"
-         "ループ・xargs・コマンドの出力から対象を渡さない。" % (what or "対象の書き方"))
+         "ループ・xargs・ワイルドカード・波括弧・コマンドの出力から対象を渡さない。" % (what or "対象の書き方"))
 
 
 def resolve(r):
@@ -269,7 +305,7 @@ def resolve(r):
     elif r.tool == "orca":
         target = word(target[len("path:"):], target.dyn, target.glob, target.raw)
     if target.dyn or target.glob:
-        known = join(r.base, re.split(r"[*?\[]", target)[0]) if target else None
+        known = join(r.base, re.split(r"[*?\[{]", target)[0]) if target else None
         # 先頭だけで一時領域の下と分かれば、残りは読めなくてよい
         if known and sh.is_temp(known if known.endswith("/") else os.path.dirname(known)):
             return None
@@ -347,7 +383,7 @@ class Processes:
     """端末の全部のプロセスと、この hook を起こしたセッションの補助プロセスの見分け。"""
 
     def __init__(self):
-        self.row, self.args = {}, {}
+        self.row, self.args, self.shown = {}, {}, {}
         code, out = run("ps", "-axo", "pid=,ppid=,pgid=,etime=,comm=")
         for line in out.decode("utf-8", "replace").splitlines():
             f = line.split(None, 4)
@@ -355,6 +391,8 @@ class Processes:
                 name = f[4].strip()
                 name = (name[1:] if name.startswith("-") else name).rsplit("/", 1)[-1]
                 self.row[int(f[0])] = (int(f[1]), int(f[2]), self.seconds(f[3]), name)
+                # 名前に引数を入れるプロセスがある。秘密の値を拒否の文に出さないよう、最初の語だけを見せる
+                self.shown[int(f[0])] = f[4].split()[0].lstrip("-").rsplit("/", 1)[-1]
         code, out = run("ps", "-axwwo", "pid=,args=")
         for line in out.decode("utf-8", "replace").splitlines():
             f = line.split(None, 1)
@@ -441,7 +479,7 @@ def running(path, own):
                     stale = False
             if stale:
                 continue
-        out.append((pid, table.row[pid][3]))
+        out.append((pid, table.shown[pid]))
     return out
 
 
@@ -545,7 +583,9 @@ def main():
         if len(targets) == 1 and all(c == number for c in confirms):
             continue
         what = "作業中かもしれないワークツリーは消さない: %s\n- %s\n" % (path, "\n- ".join(s[0] for s in found))
-        if any(confirms) and len(targets) == 1:
+        if number in confirms and len(targets) == 1:
+            what += "この対象の削除が同じコマンドに 2 つ以上あり、今の確認番号の付いていないものがある。削除は 1 つだけ書く。\n"
+        elif any(confirms) and len(targets) == 1:
             what += "付いていた確認番号は、この対象の今の状態のものではない（拒否のあとに状態が変わったか、別の番号）。上を見直す。\n"
         what += "使っている人がいるかもしれないので、まず残す。変更はコミットし、プロセスは持ち主が終える。\n"
         rule = ("作業が終わったと確かめた（記録先が閉じ、PR がマージ済みなど）か、オーナーがこの対象を消すと答えたときだけ。"

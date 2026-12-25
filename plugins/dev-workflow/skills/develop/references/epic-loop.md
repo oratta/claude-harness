@@ -110,7 +110,7 @@ unmanned（`--unmanned`）と channel は `route` を呼ばずサブエージェ
 
    `ambiguous` は対象不明なので確かめず残す。`state-unreadable` は記録が読めないので確かめず残し、`子 #N のワークツリーを残した（state-unreadable） — <reap の stderr に出た記録のパス>` を記録する。`close-failed` は 1 回閉じ直しても端末が閉じず子が動いている可能性があるので確かめず残し、`子 #N のワークツリーを残した（close-failed） — <reap の stderr の owner action の行>` を記録する（主に画面と操作を渡す）。
 
-   条件を満たせば `orca worktree rm --worktree path:<path>` か `epic-launch-tmux.sh remove <path>`（`--force` なし）で消し、`子 #N のワークツリーを確かめて消した（<理由>）` を記録して片付け待ちから外す。特定不能・条件不足・`rm` の失敗なら `子 #N のワークツリーを残した（<理由>） — <満たさなかったこと／rm 失敗／特定できない>` を記録して残す。
+   条件を満たせば `orca worktree rm --worktree path:<path>` か `epic-launch-tmux.sh remove <path>`（`--force` なし）で消し（worktree プラグインの hook に止められたら、しるしが終わった会話のログだけのときに限り、示された番号を付けて 1 回打ち直す）、`子 #N のワークツリーを確かめて消した（<理由>）` を記録して片付け待ちから外す。特定不能・条件不足・`rm` の失敗なら `子 #N のワークツリーを残した（<理由>） — <満たさなかったこと／rm 失敗／特定できない>` を記録して残す。
 
    後回しが残れば、2 に戻る前に起動条件を満たす子を最初と同じ `--note` で `launch` に渡し直す（後回しの子に注意書きは無い。起動済みは `skipped`、枠不足は `deferred`）。見張り対象があれば 2、空なら **clear の扱い** に従う。
 

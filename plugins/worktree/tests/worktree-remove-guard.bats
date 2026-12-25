@@ -52,8 +52,8 @@ passed() { run_hook "$@"; echo "[$1] $status $output"; [ "$status" -eq 0 ] && [ 
 number() { grep -o 'WORKTREE_REMOVE_CONFIRM=[0-9a-f]*' <<<"$output" | cut -d= -f2; }
 
 @test "deny: each sign of work stops git worktree remove and orca worktree rm" {
-  proc 501 1 501 10:00 node "node server.js"
-  denied "git worktree remove $A" "501(node)"
+  proc 501 1 501 10:00 "/opt/bin/node server.js --token=dummy/value" "node server.js"
+  denied "git worktree remove $A" "501(node)"   # 引数は出さない
   denied "orca worktree rm --worktree path:$A --json" "501(node)"
   reset_procs
   log_for "$A"
@@ -85,6 +85,13 @@ X"
   passed "git worktree remove $T/none; git worktree remove $R; git worktree remove; orca worktree rm --help"
   passed "orca worktree rm --environment office --worktree path:$A"
   passed "ls # git worktree remove $A"
+  passed "ls -d ../w/* | xargs -n1 echo git worktree remove"
+  passed "out=\$(git worktree remove '$B' 2>&1); out=\`git worktree remove '$B'\`"
+  passed "git commit -m \"\$(cat <<'EOF'
+\`git worktree remove $A\` と \$(git worktree remove $A) を止める
+EOF
+)\""
+  passed "echo '\$(git worktree remove $A)' \"\\\`git worktree remove $A\\\` \$HOME\""
 }
 
 @test "pass: a comparison tree in a temp area, even with signs" {
@@ -92,6 +99,7 @@ X"
   proc 501 1 501 10:00 node "node server.js" "$T/scratch/cmp"
   passed "git worktree remove --force $T/scratch/cmp"
   passed "S=$T/scratch; for i in \$(seq 3); do git worktree remove --force \"\$S/wt\$i\"; done"
+  passed "for d in $T/scratch/*; do git worktree remove \"\$d\"; done; git worktree remove $T/scratch/wt{1..2}"
   passed "cd $T/scratch && git -C $R worktree list && git worktree remove cmp"
   GUARD_TMP_ROOTS="$T/tmp" passed "T=\$(mktemp -d); git worktree add \"\$T/a\"; git worktree remove --force \"\$T/a\""
 }
@@ -157,6 +165,10 @@ git -C \"\$MAIN_REPO\" worktree remove \"\$WT\" --force" "$A"
   denied "git worktree remove $T/none; git worktree remove $A" "$A"
   denied "ls | xargs -I{} true; git worktree \\
  remove $A" "$A"
+  denied "if ! out=\"\$(git worktree remove $A 2>&1)\"; then echo \"\$out\"; fi" "$A"
+  denied "WT=$A; echo \"it's \`git worktree remove \$WT\`\"" "$A"
+  denied "if true; then WT=$A; else WT=$T/none; fi; git worktree remove \$WT" "$A"
+  denied "WT=$A; [ -d x ] && WT=$T/none; git worktree remove \$WT" "$A"
 }
 
 @test "targets: an unreadable target is denied with how to rewrite it, and no number" {
@@ -164,6 +176,10 @@ git -C \"\$MAIN_REPO\" worktree remove \"\$WT\" --force" "$A"
   for c in 'git worktree list | while read -r WT x; do git worktree remove "$WT"; done' \
     'ls ../w | xargs git worktree remove --force' 'ls | xargs -I% git worktree remove ../w/%' \
     'git worktree remove "$(cat list)"' 'orca worktree rm --worktree "path:$UNSET_VAR"' \
+    'for d in ../w/*; do git worktree remove "$d"; done' 'for i in {1..2}; do git worktree remove ../w/issue-$i; done' \
+    'git worktree remove ../w/issue-{1,2}' 'WT=../w/issue-*; git worktree remove $WT' \
+    'read -r WT; [ -n "$WT" ] || WT=/none; git worktree remove "$WT"' \
+    'find ../w -exec echo {} \; -exec git worktree remove {} \;' \
     'orca worktree rm --worktree name:unknown' 'cd "$UNSET_VAR"; git worktree remove issue-1'; do
     WT="$T/scratch/x" denied "$c" "絶対パスを文字で"
     [ -z "$(number)" ]
@@ -182,6 +198,8 @@ WORKTREE_REMOVE_CONFIRM=$n git -C $R worktree remove --force \"\$WT\""
   passed "WORKTREE_REMOVE_CONFIRM=$n orca worktree rm --worktree path:$A --force"
   denied "WORKTREE_REMOVE_CONFIRM=$n git worktree remove '$B'" "今の状態のものではない"
   denied "WORKTREE_REMOVE_CONFIRM=0000000000 git worktree remove $A" "$n"
+  denied "WORKTREE_REMOVE_CONFIRM=$n git worktree remove $A; git worktree remove $A" "削除は 1 つだけ書く"
+  [[ "$output" != *"今の状態のものではない"* ]] || false
   denied "echo WORKTREE_REMOVE_CONFIRM=$n; git worktree remove $A" "$n"
   denied "WORKTREE_REMOVE_CONFIRM=$n git worktree remove $A; WORKTREE_REMOVE_CONFIRM=$n git worktree remove '$B'" "1 つずつ"
   [ -z "$(number)" ]
