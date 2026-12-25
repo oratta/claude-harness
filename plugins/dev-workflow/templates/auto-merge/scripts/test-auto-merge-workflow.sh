@@ -754,7 +754,7 @@ else
     m="$4${5#,}"
     binding_blocks "${1}だけ無い PR" "${m%,}" "$2"
     binding_blocks "${1}が古い HEAD の PR" "$4$("$3" "$OLD")$5" "$2"
-    binding_blocks "HEAD が 2 行目に無い${1}の PR" "$4$(sc_comment owner "$T1" "$2\\n\\n対象 HEAD: $H7\\nリスクなし — 中身")$5" "$2"
+    binding_blocks "HEAD が 2 行目に無い宣言や証拠（${1}）の PR" "$4$(sc_comment owner "$T1" "$2\\n\\n対象 HEAD: $H7\\nリスクなし — 中身")$5" "$2"
     # 関係者（OWNER・MEMBER・COLLABORATOR）でない投稿者の分は、書式と HEAD が正しくても数えない
     for assoc_out in CONTRIBUTOR NONE missing; do
       binding_blocks "${1}だけ投稿者が関係者でない（${assoc_out}）PR" "$4$("$3" "$H7" "$assoc_out")$5" "$2"
@@ -769,9 +769,11 @@ else
   binding_blocks "宣言も証拠も投稿者が関係者でない PR" "$(sc_declared "$H7" NONE),$S7,$(sc_evidence "$H7" NONE),$G7" "${H_RISK}」「${H_EVID}"
 
   for assoc_in in OWNER MEMBER COLLABORATOR; do
-    records_pass "投稿者が ${assoc_in} の 4 つの記録がそろった PR" "$(sc_declared "$H7" "$assoc_in"),$(sc_spec "$H7" "$assoc_in"),$(sc_evidence "$H7" "$assoc_in"),$(sc_docs "$H7" "$assoc_in")"
+    records_pass "投稿者が ${assoc_in} の宣言と証拠は数えるので、4 つの記録がそろった PR" "$(sc_declared "$H7" "$assoc_in"),$(sc_spec "$H7" "$assoc_in"),$(sc_evidence "$H7" "$assoc_in"),$(sc_docs "$H7" "$assoc_in")"
   done
-  records_pass "関係者でない投稿者の同じ書式のコメントが混じっても、関係者の記録がそろった PR" "$(sc_declared "$H7" NONE),$D7,$R7,$(sc_evidence "$H7" CONTRIBUTOR)"
+  sc "照合: 関係者の宣言と証拠がそろっていれば、関係者でない投稿者の同じ書式のコメントが混じってもマージする" && {
+    sc_pr 7; sc_comments comments-7 "$(sc_declared "$H7" NONE),$D7,$R7,$(sc_evidence "$H7" CONTRIBUTOR)"
+    sc_go; want_merged 7; want_rc0; sc_end; }
 
   # --- リスク宣言の種類と、許容の記録 ---
   # 今の HEAD のリスク宣言を作る。引数は 3 行目からの行
