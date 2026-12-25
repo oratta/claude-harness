@@ -657,12 +657,12 @@ else
     sc_pr 7; sc_suites "suites-$H7" 50 "1:github-actions:completed"
     sc_go; want_unmerged 7; want_out "total_count"; sc_end; }
 
-  for k in runs suites; do
-    sc "CI: check-$k の途中のページで失敗したら、出力済みのページを使わない" && {
-      sc_pr 7; echo "1 999 partial" > "$SC/fail-$k-$H7"
+  for api in runs suites; do
+    sc "CI: check-$api の途中のページで失敗したら、出力済みのページを使わない" && {
+      sc_pr 7; echo "1 999 partial" > "$SC/fail-$api-$H7"
       sc_go; want_unmerged 7; want_failed; want_error_for 7; sc_end; }
-    sc "CI: マージ直前の check-$k の取得に失敗したらマージしない" && {
-      sc_pr 7; echo "2 999" > "$SC/fail-$k-$H7"
+    sc "CI: マージ直前の check-$api の取得に失敗したらマージしない" && {
+      sc_pr 7; echo "2 999" > "$SC/fail-$api-$H7"
       sc_go; want_unmerged 7; want_failed; want_error_for 7; sc_end; }
   done
 
@@ -862,7 +862,8 @@ else
   }
   unknown_diff_holds "compare が 3 回続けて失敗した" ""
   unknown_diff_holds "compare に files が無かった" '{"status":"ahead"}'
-  unknown_diff_holds "compare の files が 300 件あった" "$(awk 'BEGIN { printf "{\"files\":["; for (i = 0; i < 300; i++) printf "%s{\"filename\":\"src/%d.js\"}", (i ? "," : ""), i; printf "]}" }')"
+  awk 'BEGIN { printf "{\"files\":["; for (i = 0; i < 300; i++) printf "%s{\"filename\":\"src/%d.js\"}", (i ? "," : ""), i; printf "]}" }' > "$TMPD/files300.json"
+  unknown_diff_holds "compare の files が 300 件あった" "$(cat "$TMPD/files300.json")"
 
   sc "実差分: compare が 2 回失敗しても 3 回目で取れれば進む" && {
     sc_pr 7; echo "1 2" > "$SC/fail-compare-$H7"; sc_go; want_merged 7; want_rc0; sc_end; }
