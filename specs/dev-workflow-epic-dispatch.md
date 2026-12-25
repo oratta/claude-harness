@@ -14,6 +14,7 @@
 - 印の無い子のマージ済みの `Refs` の PR では、`gh pr` を呼ばず、issue が open のあいだ枠を使い続け `closed` を出さない。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「launch: a child whose split PR alone is merged keeps its slot while the issue is open」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait: a child whose split PR alone is merged is not reported closed while the issue is open」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait: the final PR closing the child issue reports closed exactly once」
 - 区切りの PR のマージを待つ子は `mark split-wait` で PR の URL を残し、マージされたら親の `wait` が `split-merged` で起きて `reply --as parent` で続きを送れる。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「mark split-wait: writes the PR URL and the current turn whoever sent the turn」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「wait split-merged: a merged split PR of the current turn wakes the parent and reply --as parent is sent」
 - `reply --as parent` は本文の頭を `親エピック #<エピック> の判断（主の承認ではない）: ` にする。親の指示で始まったターンが `状態: 主の返事待ち — …` で終われば止まりは `stopped` になり、`reply` で送れる。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「reply: the parent's decision is headed as not the owner's approval」 テスト: plugins/dev-workflow/tests/epic-dispatch.bats「parent-started waiting (#1953, #1998): a parent's reply or direct send ending in owner-wait is stopped and repliable」
+- 別のエピックの親も含め、子へ指示を送るときは頭の印が付く `reply` を使い、子の端末へ手で打ち込まない（頭の無い本文は、主が打ち込んだ入力と同じに扱われるため）。テスト: plugins/dev-workflow/tests/develop-skill.bats「parent direct send (#1998): a direct send to the child terminal starts with the parent judgement head」
 - 主が子のタブに打ち込んだターンの止まりは `stopped` にせず、`owner-away` で知らせるだけにする。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「owner-started waiting (#1998): a turn the owner typed in the child tab is not stopped」
 - 手順書は、主が子のタブで始めたターンの子を止まりとして扱わず・端末を閉じず・起動し直さないと書き、主が親のタブで答えた返事（`reply`）と `notify-closed` の完了の促しは、止まっていない子にも今の端末へ送ると書く。テスト: plugins/dev-workflow/tests/develop-skill.bats「epic-stop: step 8 takes the stop from the state record only and leaves owner-started turns alone (#1760)」 テスト: plugins/dev-workflow/tests/develop-skill.bats「reply-after-idle: the child table applies to recorded stops only and is read from the top (#1760)」
 - エピックの目的や原則が推奨を決める止まりは、主の側の情報が要らない条件を満たすと読む。テスト: plugins/dev-workflow/tests/epic-dispatch.bats「criteria: an epic's purpose or principle that decides the recommendation satisfies the no-owner-information condition」
@@ -35,7 +36,7 @@
 - 親が見張っていないあいだにマージされた PR・子が止まる前にマージされた PR・主が子のタブに打ち込んだターンの `split_wait` は、続きを送ってよい入力として通す
 - 親の範囲外の判定。入力は子の PR の変更ファイルの名前（`gh pr view --json files`）、ゲートの最新の仕分けのコメント（1 行目から先頭の `## ` を除いた文字列が `仕分け` で始まる最新の PR コメント）、子 issue の受け入れ条件と `## 触るファイル`（親が書いた本文）。拾いたい誤りは、範囲外のファイルの変更や範囲外の指摘の直しを子の PR に混ぜたまま進めること。触るファイルの中で起きる範囲外の変更（差分のコードを読まないため）、純粋な timeout か closed で起こされたときの広がり、まだ PR が無い子の広がり、触るファイルに無いが受け入れ条件を満たすのに要ると読めるファイル、1 行目が `仕分け` で始まらないゲートのコメントは通ることを許す。塞ぎ切ることを完了条件にしない
 - 穴が見つかるたびに塞ぎ切ることは完了条件にしない
-- 手順書の文だけが定める動き: 区切りの PR のマージ後に子のタブを放っておいてよいと主に伝えること、親が子へ手で打ち込まず `reply` を使うこと、エピックの目的や原則が推奨を決める止まりを「主の側の情報が要らない」と読むこと、親が範囲外の広がりを見つけたら `範囲外:` で始まる返事で切り出しを指示し `範囲外の指示:` の行を残すこと、作業待ち・停止中の子が違う種類の予約文を受けても今の状態を保つこと（テストを持たず、PR のレビューが見る）
+- 手順書の文だけが定める動き: 区切りの PR のマージ後に子のタブを放っておいてよいと主に伝えること、エピックの目的や原則が推奨を決める止まりを「主の側の情報が要らない」と読むこと、親が範囲外の広がりを見つけたら `範囲外:` で始まる返事で切り出しを指示し `範囲外の指示:` の行を残すこと、作業待ち・停止中の子が違う種類の予約文を受けても今の状態を保つこと（テストを持たず、PR のレビューが見る）
 
 ## 入口
 
