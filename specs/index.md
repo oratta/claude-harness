@@ -18,6 +18,7 @@
   - [dev-workflow の idle compaction の観測収集](dev-workflow-idle-compaction-observation.md)
   - [dev-workflow の破壊的 git 操作の hook が、ジョブに渡したリポジトリへの操作を通すこと](dev-workflow-git-destructive-guard.md)
   - [dev-workflow のエピックの子のメインの git ガード](dev-workflow-git-guard-epic-child.md)
+  - [dev-workflow の git ガードが、許可を書くスクリプトを読むだけのコマンドを止めないこと](dev-workflow-git-guard-permit-read.md)
   - [dev-workflow の auto-merge の聖域](dev-workflow-auto-merge.md)
   - [dev-workflow のエピックの子の見張りと返事](dev-workflow-epic-dispatch.md)
   - [dev-workflow の tmux の起動部品](dev-workflow-epic-launch.md)
