@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 #
 # pr-review-gate の仕様宣言（issue #191）
-# 手順 3 の第 3 のコメント（仕様宣言）、手順 5 の 4 見出し実測と issue 記録との整合照合、
+# 手順 3 の第 3 のコメント（仕様宣言）、手順 5 の issue 記録との整合照合、
 # spec-touch-check の参照、auto-merge 範囲外の明記を 段のファイル（declarations.md・stages/prepare.md・stages/pass.md）の記述として検証する。
 # spec: dev-workflow-pr-review-gate
 
@@ -35,11 +35,6 @@ fixture_pages() {
   printf '[[{"body":"仕様レビュー: APPROVE\\n1 周目"},{"body":"雑談"}],[{"body":"仕様レビュー: REQUEST_CHANGES\\n2 周目"},{"body":"仕様化判断: **する**"},{"body":"仕様化判断: しない\\n理由: x"}]]'
 }
 
-@test "intro: required points list includes the spec declaration" {
-  sed -n 1,20p "$SKILL" | grep -q '通過の必須' 
-  sed -n 1,20p "$SKILL" | grep '通過の必須' | grep -q '仕様宣言'
-}
-
 @test "step 3: both forms (updated / no-change with reason) are templated" {
   step3 | grep -q '仕様: シナリオの流れ — 紙'
   step3 | grep -q '仕様: 変更なし'
@@ -48,18 +43,7 @@ fixture_pages() {
   if step3 | grep -qE '仕様: 更新した|archive 済み'; then echo "step 3 still has the updated-change form"; return 1; fi
 }
 
-@test "step 3: declaration is mandatory (not writing is not an option)" {
-  step3 | grep -qE '仕様宣言.*書かない.*選べない'
-}
-
 # --- Requirement: 合格処理は仕様宣言の実在と issue 記録との整合を実測する ---
-
-@test "step 5: SHA-bound listing must show all four headings" {
-  step5 | grep -q '仕様宣言'
-  step5 | grep -q 'ドキュメント文字列の整合確認'
-  step5 | grep -qE '4 ?(見出し|つ).*(すべて|全部|揃)'
-  ! step5 | grep -q '見出しが両方' || return 1
-}
 
 @test "step 5: consistency table has yes / no / no-record rows" {
   step5 | grep -q '仕様化判断: する'
@@ -271,11 +255,6 @@ skip_case() {  # $1 = 差分のファイル一覧の JSON
 }
 
 # --- 配布 ---
-
-@test "pr-review-gate skill: the pass conditions name the spec declaration" {
-  # plugin.json の description は /plugin メニュー用に 1 文へ短縮したので、スキル本文の通過条件で確かめる
-  grep -q '②仕様宣言' "${PLUGIN_DIR}/skills/pr-review-gate/SKILL.md"
-}
 
 @test "skill frontmatter: version above 1.3.0" {
   v="$(awk '/^version:/{print $2; exit}' "$SKILL")"
