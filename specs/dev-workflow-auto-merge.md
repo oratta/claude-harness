@@ -4,7 +4,7 @@
 
 自動マージが、レビューと CI の済んでいない HEAD をマージせず、合格済みの PR も残さないための決まり。あわせて、エージェントが自分の縛り（権限の設定・ガードの hooks・マージの条件）を緩める変更を自分でマージに通さないよう、その場所に触れる PR だけを人のマージに回し、指示文・スキル・手順書だけの PR は自動でマージする。
 
-守備範囲: 入力は GitHub API の応答（PR・ラベル・コメント・差分・CI）、起動したイベント、手動実行の入力。PR の題名・本文・ブランチ名は判定に使わない。拾いたい誤りは、レビューしていない HEAD のマージ、CI の途中や読み切れていない一覧でのマージ、聖域の見落とし、判定や待ち行列のせいで合格済みの PR が残ること。すべての抜け道を塞ぐことは完了条件にしない。
+守備範囲: 入力は GitHub API の応答（PR・ラベル・コメント・差分・CI）、起動したイベント、手動実行の入力。PR の題名・本文・ブランチ名は判定に使わない。拾いたい誤りは、レビューしていない HEAD のマージ、合格の記録や主のリスク許容の記録の欠落・書きかけ・古い記録の流用、CI の途中や読み切れていない一覧でのマージ、聖域の見落とし、判定や待ち行列のせいで合格済みの PR が残ること。すべての抜け道を塞ぐことは完了条件にしない。
 
 ## 壊してはいけない決まり
 
@@ -17,8 +17,10 @@
 - 見送りラベルは、最初の判定でもマージ直前でも一覧の全ページから見る。見送りラベルかマージ条件の照合の grep が終了コード 2 以上なら、一致なしと見なさずその PR の失敗にする。 テスト: scripts/test-auto-merge-workflow.sh「見送りラベル: 一覧の 2 ページ目にあってもマージしない」 テスト: scripts/test-auto-merge-workflow.sh「見送りラベル: マージ直前に付いた分が一覧の 2 ページ目にあってもマージしない」 テスト: scripts/test-auto-merge-workflow.sh「の grep が終了コード 2 なら、一致なしと見なさず失敗で終える」
 - check-runs か check-suites の取得が途中のページを含めて失敗するか、読んだ件数が `total_count` より少なければマージしない。テスト: scripts/test-auto-merge-workflow.sh「の途中のページで失敗したら、出力済みのページを使わない」 テスト: scripts/test-auto-merge-workflow.sh「CI: check-runs の件数が total_count より少なければマージしない」 テスト: scripts/test-auto-merge-workflow.sh「CI: check-suites の件数が total_count より少なければマージしない」
 - 最初と同じ CI の判定を、PR の状態とラベルの再確認のあと、マージの呼び出しの直前にもう一度行う。テスト: scripts/test-auto-merge-workflow.sh「CI: 最初の判定のあとに CI のやり直しが始まったらマージしない」 テスト: scripts/test-auto-merge-workflow.sh「CI: 直前の見直しは、PR の状態とラベルの再確認のあと、マージの呼び出しの直前に行う」
-- 1 行目が `## リスク宣言` のコメントと 1 行目が `## 動作確認` の別のコメントの両方が、2 行目に `対象 HEAD: <今の HEAD>` を持つときだけ通す。コメントを取れなければ通さない。テスト: scripts/test-auto-merge-workflow.sh「宣言だけ」 テスト: scripts/test-auto-merge-workflow.sh「証拠だけ」 テスト: scripts/test-auto-merge-workflow.sh「1 つのコメントに両方の見出し」 テスト: scripts/test-auto-merge-workflow.sh「HEAD が 2 行目に無い宣言」 テスト: scripts/test-auto-merge-workflow.sh「照合: A で合格したあと B を push したらマージしない」 テスト: scripts/test-auto-merge-workflow.sh「照合: コメントの取得に失敗したらマージしない」
-- 宣言と証拠は、投稿者の `author_association` が OWNER・MEMBER・COLLABORATOR のコメントだけを数える。関係者でない投稿者のコメントが混じっていても、関係者の分がそろっていれば通す。テスト: scripts/test-auto-merge-workflow.sh「宣言も証拠も投稿者が関係者でない」 テスト: scripts/test-auto-merge-workflow.sh「の宣言と証拠は数える」 テスト: scripts/test-auto-merge-workflow.sh「照合: 関係者の宣言と証拠がそろっていれば、関係者でない投稿者の同じ書式のコメントが混じってもマージする」
+- 1 行目が `## リスク宣言`・`## 仕様宣言`・`## 動作確認`・`## ドキュメント文字列の整合確認` の別々のコメント（4 つの記録）が、どれも 2 行目に `対象 HEAD: <今の HEAD>` を持つときだけ通す。コメントを取れなければ通さない。テスト: scripts/test-auto-merge-workflow.sh「リスク宣言だけ無い PR」 テスト: scripts/test-auto-merge-workflow.sh「仕様宣言だけ無い PR」 テスト: scripts/test-auto-merge-workflow.sh「動作確認の証拠だけ無い PR」 テスト: scripts/test-auto-merge-workflow.sh「文書の整合の記録だけ無い PR」 テスト: scripts/test-auto-merge-workflow.sh「が古い HEAD の PR」 テスト: scripts/test-auto-merge-workflow.sh「HEAD が 2 行目に無い宣言や証拠」 テスト: scripts/test-auto-merge-workflow.sh「1 つのコメントに両方の見出しがある PR」 テスト: scripts/test-auto-merge-workflow.sh「照合: A で合格したあと B を push したらマージしない」 テスト: scripts/test-auto-merge-workflow.sh「照合: コメントの取得に失敗したらマージしない」
+- 4 つの記録・許容の記録・論点なしの確認は、投稿者の `author_association` が OWNER・MEMBER・COLLABORATOR のコメントだけを数える。関係者でない投稿者のコメントが混じっていても、関係者の分がそろっていれば通す。テスト: scripts/test-auto-merge-workflow.sh「だけ投稿者が関係者でない」 テスト: scripts/test-auto-merge-workflow.sh「の宣言と証拠は数えるので、4 つの記録がそろった PR」 テスト: scripts/test-auto-merge-workflow.sh「照合: 関係者の宣言と証拠がそろっていれば、関係者でない投稿者の同じ書式のコメントが混じってもマージする」 テスト: scripts/test-auto-merge-workflow.sh「許容の行を持つ宣言の投稿者が関係者でない PR」 テスト: scripts/test-auto-merge-workflow.sh「論点なしの確認の投稿者が関係者でない PR」 テスト: scripts/test-auto-merge-workflow.sh「関係者でない投稿者が「許容が必要」の宣言を足した PR」
+- 今の HEAD に「主のリスク許容が必要」の宣言があれば、その最新のものに許容の記録（主から直接・前の HEAD からの引き継ぎ・エピックの子の禁止の一覧・issue で承認済み・論点なしの確認のどれか 1 つの形）がそろうときだけ通す。あとから「リスクなし」の宣言を足しても外れない。最後のリスク宣言の種類を読めなければ通さない。テスト: scripts/test-auto-merge-workflow.sh「許容が要るのに許容の記録が無い PR」 テスト: scripts/test-auto-merge-workflow.sh「前の HEAD の宣言にだけ許容がある PR」 テスト: scripts/test-auto-merge-workflow.sh「主から直接の許容と真正性確認がある PR」 テスト: scripts/test-auto-merge-workflow.sh「前の HEAD から引き継いだ許容の 4 行がある PR」 テスト: scripts/test-auto-merge-workflow.sh「禁止の一覧の許容がある PR」 テスト: scripts/test-auto-merge-workflow.sh「禁止の一覧の許容が書きかけの PR」 テスト: scripts/test-auto-merge-workflow.sh「issue で承認済みの 4 行がある PR」 テスト: scripts/test-auto-merge-workflow.sh「論点なしの確認が通すの PR」 テスト: scripts/test-auto-merge-workflow.sh「論点なしの確認が別の宣言の URL の PR」 テスト: scripts/test-auto-merge-workflow.sh「許容の無い宣言のあとに「リスクなし」を投稿した PR」 テスト: scripts/test-auto-merge-workflow.sh「許容が要る宣言が 2 つあり、前の 1 つにだけ許容がある PR」 テスト: scripts/test-auto-merge-workflow.sh「読める宣言のあとに読めない宣言が続く PR」 テスト: plugins/dev-workflow/tests/automerge-templates.bats「mutation: disabling a risk acceptance condition is caught by the bundled checks」
+- 許容が要る宣言の最後の `主の回答:` の行が許容でなければ、ほかの許容の形がそろっていても通さない。回答の真正性確認は、その回答より後ろの行だけを数える。テスト: scripts/test-auto-merge-workflow.sh「許容のあとに不許容が続く PR」 テスト: scripts/test-auto-merge-workflow.sh「issue で承認済みの 4 行があっても最後の回答が不許容の PR」 テスト: scripts/test-auto-merge-workflow.sh「論点なしの確認が通すでも最後の回答が不許容の PR」 テスト: scripts/test-auto-merge-workflow.sh「主から直接の許容の真正性確認が回答より前にしか無い PR」 テスト: scripts/test-auto-merge-workflow.sh「不許容のあとの許容に新しい真正性確認が無い PR」 テスト: scripts/test-auto-merge-workflow.sh「不許容のあとの許容に新しい真正性確認がある PR」
 - 宣言と証拠の照合は、うしろに 64KB を超えるコメントが続いても成功する。テスト: scripts/test-auto-merge-workflow.sh「照合: 一致するコメントのうしろに 64KB を超えるコメントが続いてもマージする」
 - 共有の待ち行列（group `auto-merge`）に入るのは、合格済みの全 open PR を見る実行だけ。判定に関係ないラベル・`dry_run`・`pr` 指定の実行は入らず、待っている実行を取り消さない。テスト: scripts/test-auto-merge-workflow.sh「判定に関係ないラベルの実行は共有の group に入らない」 テスト: scripts/test-auto-merge-workflow.sh「dry_run の手動実行は共有の group に入らない」 テスト: scripts/test-auto-merge-workflow.sh「pr 指定の手動実行は共有の group に入らない」 テスト: scripts/test-auto-merge-workflow.sh「合格ラベルの実行は共有の group に入る」
 - ラベルの実行は、その PR を先に見てから、合格ラベルの付いた全 open PR を一覧の全ページから 1 回ずつ見る。テスト: scripts/test-auto-merge-workflow.sh「見直し: ラベルの実行は、その PR を先に見て、合格済みの全 open PR も 1 回ずつ見る」 テスト: scripts/test-auto-merge-workflow.sh「見直し: 置き換えられた実行の PR が一覧の 2 ページ目にあってもマージする」
@@ -33,7 +35,10 @@
 
 ## 守らないもの
 
-- 関係者のうち誰がレビュー担当か、宣言と証拠の中身が正しいか（関係者が書いたものなら数える）
+- 関係者のうち誰がレビュー担当か、4 つの記録の中身が正しいか（関係者が書いたものなら数える）
+- 許容の文意（主が本当に許したか・どのリスクへの返事か）と真正性。機械は記録の行とその順番だけを見て、中身は pr-review-gate の `stages/pass.md`・`stages/authenticity.md` の手順で確かめる。回答のリンク先が別のリスクへの返事だった記録や、実際には確かめずに `真正性確認: 済` と書いた記録は通る
+- コメントを取得したあと、マージまでの間に同じ HEAD の宣言が編集された場合
+- 不許容の付いた宣言のあとに、同じ HEAD で許容が要る宣言を出し直し、そちらに許容の記録が付いた場合（許容が要る宣言のうち最新のものだけを見るので通る）
 - 直前の再確認が終わってからマージの呼び出しまでの数秒に、同じ HEAD で始まった CI のやり直しやラベルの変更
 - CI のやり直しを始めてから新しい check-run が API に見えるまでの短い時間に、別の suite の古い success がそろって見えている場合
 - 自動マージのジョブと同じ名前を付けた、ほかの CI ジョブの未完了

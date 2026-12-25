@@ -18,7 +18,8 @@ setup() {
 }
 
 # epic-delegation.md の `## <見出し>` の節（次の `## ` の見出しの手前まで）
-deleg_sec() { awk -v h="## $1" '/^## /{f=($0 == h)} f' "$DELEG"; }
+# macOS の awk は UTF-8 のロケールだと日本語の見出しどうしを == で等しいと判定するので、バイトで比べる
+deleg_sec() { LC_ALL=C awk -v h="## $1" '/^## /{f=($0 == h)} f' "$DELEG"; }
 
 @test "denylist doc: one rule for parent, child and gate, with the list file, presets and script" {
   d="$(cat "$DELEG")"
@@ -36,6 +37,7 @@ deleg_sec() { awk -v h="## $1" '/^## /{f=($0 == h)} f' "$DELEG"; }
   done
   [ "$(grep -v '^#' "$PLUGIN_DIR/scripts/denylist-presets/delegate.txt" | cut -f1 | paste -sd ' ' -)" = 'production money external irreversible owner-only sanctuary grant' ]
   s="$(deleg_sec 'スクリプトの使い方')"
+  [ "$(grep -c '^## ' <<<"$s")" -eq 1 ] || { echo "more than one section was cut out"; return 1; }
   for op in init preset allow deny check show post; do
     grep -qE "^\| \`$op( |\`)" <<<"$s" || { echo "missing op $op"; return 1; }
   done
@@ -170,7 +172,7 @@ judge() { PATH="$STUB_BIN:/usr/bin:/bin" "$PLUGIN_DIR/scripts/stop-judge.sh" "$@
 
 # ---- parent-merge-inputs.sh のスタブ試験 ----
 
-@test "merge inputs: old delegation records are not read and the parent's denylist check lines are a section" {
+@test "merge inputs: the epic's denylist comment is not read and the parent's denylist check lines are a section" {
   CFG="$BATS_TEST_TMPDIR/mcfg"; mkdir -p "$CFG" "$BATS_TEST_TMPDIR/mbin" "$BATS_TEST_TMPDIR/mrepo"
   export CFG TOP="$BATS_TEST_TMPDIR/mrepo"
   cat > "$BATS_TEST_TMPDIR/mbin/gh" <<'STUB'
@@ -180,7 +182,7 @@ case "$*" in
   'pr diff '*) echo 'diff --git a/new.sh b/new.sh' ;;
   'api repos/{owner}/{repo}/issues/400') echo '{"body":"エピック本文","author_association":"OWNER"}' ;;
   'api repos/other/child/issues/11') echo '{"body":"子本文","author_association":"MEMBER"}' ;;
-  'api --paginate repos/{owner}/{repo}/issues/400/comments') cat "$CFG/epic-comments" ;;
+  'api --paginate repos/{owner}/{repo}/issues/400/comments') : > "$CFG/epic-comments-read"; cat "$CFG/epic-comments" ;;
   'api --paginate repos/other/child/issues/'*'/comments') echo '[]' ;;
   'api --paginate repos/other/child/pulls/99/files') echo '[{"filename":"new.sh","status":"modified"}]' ;;
   'api repos/other/child/contents/'*) printf '%s\n' 'parent-merge-approved' '# >>> sacred-paths' 'SACRED=secret' '# <<< sacred-paths' '# >>> merge-condition-paths' 'MERGE_CONDITION=wf' '# <<< merge-condition-paths' | base64 ;;
@@ -199,4 +201,5 @@ JSON
   [[ "$output" == *"## 禁止の一覧の確認"* ]] || return 1
   [[ "$output" == *"pr-merge: 許可（deny-url）"* ]] || return 1
   [[ "$output" != *old-record* ]] || return 1
+  [ ! -e "$CFG/epic-comments-read" ] || { echo "the epic comments were read"; return 1; }
 }

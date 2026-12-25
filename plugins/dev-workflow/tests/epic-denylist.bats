@@ -33,9 +33,10 @@ SH
   export OWNER_REPLY_PROJECTS_DIR="$T/projects"
   SID="0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
   mkdir -p "$OWNER_REPLY_PROJECTS_DIR/-Users-someone-repo"
+  # 新しい方の発言（u1）を先の行に置く。行の順ではなく timestamp で選ぶことを確かめるため
   printf '%s\n' \
-    '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"u0","timestamp":"2026-12-01T01:00:00.000Z","message":{"role":"user","content":"このエピックは任せる"}}' \
     '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"u1","timestamp":"2026-12-01T02:00:00.000Z","message":{"role":"user","content":"このエピックは任せる。進めて"}}' \
+    '{"type":"user","isSidechain":false,"origin":{"kind":"human"},"uuid":"u0","timestamp":"2026-12-01T01:00:00.000Z","message":{"role":"user","content":"このエピックは任せる"}}' \
     > "$OWNER_REPLY_PROJECTS_DIR/-Users-someone-repo/$SID.jsonl"
   SAID=(--said "このエピックは任せる" --session "$SID")
 }
@@ -62,13 +63,20 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
 }
 
 @test "init: lines are <id> only and lines starting with # are not read" {
+  export DEV_WORKFLOW_DENYLIST_PRESET_DIR="$T/presets"
+  mkdir -p "$T/presets"
+  printf '# preset-comment\npr-risk\npr-merge\n' > "$T/presets/default.txt"
+  children
   dl init --epic 9 --repo o/r
   if grep -v '^#' "$DL/epic.txt" | grep -qv '^[a-z-]*$'; then return 1; fi
-  printf '# pr-risk\tコメント\n' >> "$DL/epic.txt"
-  awk -F'\t' '$1 == "pr-risk"' "$DL/epic.txt" >/dev/null
-  dl allow pr-risk --epic 9 --repo o/r "${SAID[@]}"
-  run dl check pr-risk --epic 9 --repo o/r
-  [ "$status" -eq 0 ]
+  # プリセットの # の行は親の一覧に写らない
+  if grep -q 'preset-comment' "$DL/epic.txt"; then return 1; fi
+  # 親の一覧の # の行は、子のコピーにもコメントの `親の一覧:` にも出ない
+  printf '# parent-comment\n' >> "$DL/epic.txt"
+  dl allow pr-merge --epic 9 --repo o/r "${SAID[@]}"
+  grep -qx '親の一覧: pr-risk' "${POSTED}-9"
+  grep -qxF pr-risk "$DL/o.r-5.txt"
+  if grep -q 'parent-comment' "$DL/o.r-5.txt"; then return 1; fi
 }
 
 @test "preset delegate: the parent list becomes the seven items only and needs the owner's words" {
@@ -148,6 +156,22 @@ children() { mkdir -p "$EPIC_STATE_ROOT/o.r-9"; echo '{}' > "$EPIC_STATE_ROOT/o.
   EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check sanctuary
   [ "$status" -eq 1 ]
   EPIC_DENYLIST_FILE="$DL/o.r-6.txt" run bash "$SCRIPT" check sanctuary --target plugins/x/hooks.json
+  [ "$status" -eq 1 ]
+}
+
+@test "allow --target without --child: the parent and a child copy allow only the same target" {
+  children
+  dl init --epic 9 --repo o/r
+  dl allow policy --epic 9 --repo o/r --target x "${SAID[@]}"
+  run dl check policy --epic 9 --repo o/r --target x
+  [ "$status" -eq 0 ]
+  run dl check policy --epic 9 --repo o/r --target y
+  [ "$status" -eq 1 ]
+  run dl check policy --epic 9 --repo o/r
+  [ "$status" -eq 1 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check policy --target x
+  [ "$status" -eq 0 ]
+  EPIC_DENYLIST_FILE="$DL/o.r-5.txt" run bash "$SCRIPT" check policy --target y
   [ "$status" -eq 1 ]
 }
 
