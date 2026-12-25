@@ -2,14 +2,17 @@
 # PreToolUse hook（matcher: Agent|SendMessage）: サブエージェントを起こす・再開する前に、記録先の PR トークンを測る（#2076）。
 #
 # 本体が毎回手順書を読み直して pr-token-measure.sh を叩く代わりに、この hook が測る。
-#   - description（SendMessage は会話記録の、宛先と同じ name の最後の Agent 呼び出しの description）に `#N` が無い → 通す
+#   - description（SendMessage は会話記録の、宛先と同じ name の最後の Agent 呼び出しの description）に `#N` も issue / PR の URL も無い → 通す
+#   - description が `<owner>/<repo>#N` か GitHub の issue / PR の URL で名指ししていれば、作業ディレクトリによらず（git の外でも）
+#     そのリポジトリを測り、番号だけの `#N` もそのリポジトリのものとして扱う。入力ファイルは repo が同じものだけを使う。
+#     2 つ以上のリポジトリの名指しは測れない扱い（#2211）
 #   - 入力ファイルは <git common dir>/dev-workflow/pr-token-inputs/ から 2 段で探す。まず description の番号 N ごとに
 #     <N>.json を見て、中の record が N と一致する最初のものを使う。無ければ同じディレクトリの <数字>.json のうち、
 #     ファイル名と record が一致し、numbers に description のどれかの番号があるものを集め、記録先がちょうど 1 つなら
 #     それを使い、2 つ以上なら測れない扱いにする。使う入力ファイルの numbers を集計に、record を上限の読み先に、
-#     repo を取得先に、codex_homes・session_records を計測に使う。repo が `gh repo view` の値と違えば測れない扱いにする
+#     repo を取得先に、codex_homes・session_records を計測に使う。名指しが無く、repo が `gh repo view` の値と違えば測れない扱いにする
 #     （gh が失敗したら入力ファイルの値）
-#   - 無ければ repo は `gh repo view --json nameWithOwner --jq .nameWithOwner`、集計は description の全番号、
+#   - 無ければ repo は名指しのリポジトリ、名指しも無ければ `gh repo view --json nameWithOwner --jq .nameWithOwner`、集計は description の全番号、
 #     上限は `(#N)` の N、番号が 1 つならその番号、括弧なしで 2 つ以上なら上限のコメントのある番号の最新値の最小
 #   - 上限は読み先の記録先の、投稿者が OWNER・MEMBER・COLLABORATOR の最新の `PR トークン上限: <値>` を --cap で渡す
 #     （投稿者で絞る）。無ければ --cap を省く
@@ -103,14 +106,23 @@ else:
     if desc is None:
         out_context(f"PR トークンを測れなかった（SendMessage の宛先 {to}）: 会話記録 {tp} を読めない")
 
+# 名指し: `<owner>/<repo>#N` か GitHub の issue / PR の URL（pr-token-budget.sh と同じ形）
+NAMED = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:[/?#][\w/?#=&.%-]*)?"
+                   r"|(?<![\w./-])([\w.-]+/[\w.-]+)#(\d+)", re.ASCII)
+named = {(m.group(1) or m.group(3)).lower(): m.group(1) or m.group(3) for m in NAMED.finditer(desc)}
+refs = NAMED.sub(lambda m: "#" + (m.group(2) or m.group(4)), desc)
+
 nums = []
-for m in re.finditer(r"#(\d+)(?!\d)", desc):
+for m in re.finditer(r"#(\d+)(?!\d)", refs):
     n = int(m.group(1))
     if n not in nums:
         nums.append(n)
 if not nums:
     sys.exit(0)
-paren = re.search(r"\(#(\d+)\)", desc)
+paren = re.search(r"\(#(\d+)\)", refs)
+if len(named) >= 2:
+    out_context(f"PR トークンを測れなかった（{desc}）: description が 2 つ以上のリポジトリ（{'、'.join(sorted(named))}）を名指ししている")
+target = next(iter(named.values()), "")
 
 def run(cmd):
     try:
@@ -124,12 +136,16 @@ try:
     common = r.stdout.strip() if r.returncode == 0 else ""
 except Exception:
     common = ""
-if not common:
+if not common and not target:
     out_context(f"PR トークンを測れなかった（{desc}）: 作業ディレクトリ {cwd} が git リポジトリでない")
 
+def usable(cand):
+    # 名指しがあれば、同じリポジトリの入力ファイルだけを使う（別のリポジトリの同じ番号と混ぜない）
+    return not target or str(cand.get("repo")).lower() == target.lower()
+
 inputs = None
-d = os.path.join(common, "dev-workflow", "pr-token-inputs")
-for n in nums:
+d = os.path.join(common, "dev-workflow", "pr-token-inputs") if common else ""
+for n in nums if d else []:
     # description の番号の名前のファイルだけを読み、中の record がその番号と一致するものだけを使う
     try:
         with open(os.path.join(d, f"{n}.json"), encoding="utf-8") as f:
@@ -137,7 +153,7 @@ for n in nums:
     except Exception:
         continue
     if isinstance(cand, dict) and type(cand.get("record")) is int and cand["record"] == n \
-            and isinstance(cand.get("numbers"), list):
+            and isinstance(cand.get("numbers"), list) and usable(cand):
         inputs = cand
         break
 
@@ -148,7 +164,7 @@ if inputs is None:
     # 2 段目: ファイル名と record が一致し、numbers に description の番号がある入力ファイルを探す（PR 番号から記録先を引く）
     found = {}
     try:
-        names = os.listdir(d)
+        names = os.listdir(d) if d else []
     except Exception:
         names = []
     for name in sorted(names):
@@ -161,7 +177,7 @@ if inputs is None:
         except Exception:
             continue
         if not (isinstance(cand, dict) and type(cand.get("record")) is int and cand["record"] == int(m.group(1))
-                and isinstance(cand.get("numbers"), list)):
+                and isinstance(cand.get("numbers"), list) and usable(cand)):
             continue
         if any(type(x) is int and x in nums for x in cand["numbers"]):
             found[cand["record"]] = cand
@@ -185,14 +201,14 @@ if inputs is not None:
     if inputs["record"] not in measured:
         # 手で書き換えた入力ファイルでも、記録先そのものの消費は数え落とさない
         measured.append(inputs["record"])
-    r = run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
-    actual = r.stdout.strip() if r.returncode == 0 else ""
+    r = None if target else run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
+    actual = r.stdout.strip() if r and r.returncode == 0 else ""
     if actual and actual.lower() != repo.lower():
         fail(f"入力ファイルの repo（{repo}）が作業ディレクトリのリポジトリ（{actual}）と違う")
     pick_min = False
 else:
-    r = run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
-    repo = r.stdout.strip() if r.returncode == 0 else ""
+    r = None if target else run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
+    repo = target or (r.stdout.strip() if r.returncode == 0 else "")
     if not repo:
         fail("repo を解決できない（gh repo view が失敗）")
     measured = nums
