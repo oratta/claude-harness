@@ -277,3 +277,94 @@ once() {
   hook '{"session_id":"s9"}' "${WORK}/browser-guard.sh"
   told capability-registry browser-guard "RuntimeError: boom"
 }
+
+# ===== cost-ledger =====
+
+cost_env() {  # 台帳と書き込み先一覧を置き、台帳のプラグインの写しを CL に作る
+  unset CLAUDE_PLUGIN_OPTION_LEDGER_PATH COST_LEDGER_GATE_REPORT COST_LEDGER_BACKFILL CLAUDE_CONFIG_DIR GH_HOST || true
+  export COST_LEDGER_PATH="${WORK}/ledger.jsonl" COST_LEDGER_WRITE_REPOS_FILE="${WORK}/write-repos" COST_LEDGER_HOOK_FOREGROUND=1
+  echo example/none >"$COST_LEDGER_WRITE_REPOS_FILE"
+  CL="${WORK}/cl/scripts"
+  mkdir -p "$CL" "${WORK}/bin"
+  cp "${ROOT}"/plugins/cost-ledger/scripts/*.{sh,py} "$CL/"
+  cp "${ROOT}/plugins/cost-ledger/pricing.json" "${WORK}/cl/"
+  printf '#!/bin/sh\nexit 1\n' >"${WORK}/bin/gh"  # GitHub に問い合わせない
+  chmod +x "${WORK}/bin/gh"
+  PATH="${WORK}/bin:${PATH}"
+  START="{\"source\":\"startup\",\"cwd\":\"${WORK}\"}"
+  COMMENT='{"tool_name":"Bash","tool_input":{"command":"gh pr comment 3 --body x"}}'
+}
+
+@test "cost-ledger backfill and gate-report: a missing python3, gh or .py is told, and a disabled or unconfigured hook stays silent" {
+  cost_env
+  no_python
+  local h f input
+  for h in backfill gate-report; do
+    if [ "$h" = backfill ]; then input="$START"; else input="$COMMENT"; fi
+    hook "$input" "${CL}/${h}.sh"
+    silent || { echo "healthy $h"; return 1; }
+    hook "$input" env PATH="$NOPY" "${CL}/${h}.sh"
+    told cost-ledger "$h" python3
+    ln -sf "$(command -v python3)" "${WORK}/python3"
+    hook "$input" env PATH="${WORK}:${NOPY}" "${CL}/${h}.sh"
+    told cost-ledger "$h" gh
+    for f in write_allow cost_ledger gate_report; do
+      mv "${CL}/${f}.py" "${WORK}/${f}.off"
+      hook "$input" "${CL}/${h}.sh"
+      told cost-ledger "$h" "${f}.py"
+      mv "${WORK}/${f}.off" "${CL}/${f}.py"
+    done
+    hook "$input" env PATH="$NOPY" COST_LEDGER_GATE_REPORT=off "${CL}/${h}.sh"
+    silent || { echo "off $h"; return 1; }
+    hook "$input" env PATH="$NOPY" COST_LEDGER_WRITE_REPOS_FILE="${WORK}/none" "${CL}/${h}.sh"
+    silent || { echo "no list $h"; return 1; }
+  done
+  # 台帳が未設定で書き込み先一覧だけがあるときは、gate-report が知らせる
+  for h in backfill ledger-hook; do
+    hook "$START" env PATH="$NOPY" COST_LEDGER_PATH= "${CL}/${h}.sh"
+    silent || { echo "no ledger $h"; return 1; }
+  done
+  hook "$COMMENT" env PATH="$NOPY" COST_LEDGER_PATH= "${CL}/gate-report.sh"
+  told cost-ledger gate-report python3
+}
+
+@test "cost-ledger backfill and gate-report: unreadable input and exceptions are told, out-of-scope input and the background work stay silent" {
+  cost_env
+  local p
+  for p in '["gh pr comment 3"]' '{"tool_input":"gh pr comment 3"}' '{"tool_input":{"command":["gh pr comment 3"]}}'; do
+    hook "$p" "${CL}/gate-report.sh"
+    told cost-ledger gate-report command || { echo "input=$p"; return 1; }
+  done
+  hook 'not json' "${CL}/gate-report.sh"
+  silent
+  hook '[]' "${CL}/backfill.sh"
+  told cost-ledger backfill
+  hook '{"source":"clear","cwd":7}' "${CL}/backfill.sh"
+  silent
+  # 裏の処理が読む部品の故障は無言、入力を読む側の故障は知らせる
+  echo 'raise RuntimeError("boom")' >"${CL}/cost_ledger.py"
+  hook "$START" "${CL}/backfill.sh"
+  silent
+  hook "$COMMENT" "${CL}/gate-report.sh"
+  silent
+  echo 'raise RuntimeError("boom")' >"${CL}/write_allow.py"
+  hook "$START" "${CL}/backfill.sh"
+  told cost-ledger backfill "RuntimeError: boom"
+  hook "$COMMENT" "${CL}/gate-report.sh"
+  told cost-ledger gate-report "RuntimeError: boom"
+}
+
+@test "ledger-hook: a missing python3 or part and an unwritable ledger are told once per session" {
+  cost_env
+  no_python
+  hook '{"session_id":"s0"}' "${CL}/ledger-hook.sh"
+  silent
+  once cost-ledger ledger-hook python3 env PATH="$NOPY" "${CL}/ledger-hook.sh"
+  mkdir -p "${WORK}/tmp2" "${WORK}/tmp3"
+  : >"${WORK}/file"
+  TMPDIR="${WORK}/tmp2"
+  once cost-ledger ledger-hook "台帳" env COST_LEDGER_PATH="${WORK}/file/ledger.jsonl" "${CL}/ledger-hook.sh"
+  TMPDIR="${WORK}/tmp3"
+  rm "${CL}/cost_ledger.py"
+  once cost-ledger ledger-hook cost_ledger.py "${CL}/ledger-hook.sh"
+}
