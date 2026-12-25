@@ -32,6 +32,7 @@
   - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
   - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
+  - [hook が中で失敗したときの知らせ方](dev-workflow-hook-failure.md)
 - infra — plugins/infra/
   - 仕様書はまだない
 - product-handover — plugins/product-handover/
