@@ -92,7 +92,7 @@ parse_options "$@" || exit 1
 # この sync.sh がインストール先にあるかを確かめる。作業ツリーや開発用 clone のものが誤って走ると、
 # ~/.claude の配線がマージ前の中身を向くため（#2312）。正規の置き場は、下の 3 つの直下だけ。
 # 直下に限るのは、marketplace の clone の中に切った作業ツリーを通さないため。
-physical_dir() { (cd "$1" 2>/dev/null && pwd -P); }
+physical_dir() { (CDPATH= cd "$1" 2>/dev/null && pwd -P); } # CDPATH があると cd の出力が混ざる
 installed_location() {
   here="$(physical_dir "$HARNESS_DIR")" || return 1
   parent="$(dirname "$here")"
@@ -106,6 +106,9 @@ if [ "${HARNESS_SYNC_ALLOW_OUTSIDE:-}" != 1 ] && ! installed_location; then
   {
     echo "[harness-sync] インストール先でない場所の sync.sh なので、何もせず終わります: $HARNESS_DIR"
     echo "[harness-sync] 配線するなら ${MP_DIR}/<marketplace 名>/scripts/sync.sh を実行してください"
+    if [ "$MP_DIR" != "$HOME/.claude/plugins/marketplaces" ]; then
+      echo "[harness-sync] そこに無ければ ${HOME}/.claude/plugins/marketplaces/<marketplace 名>/scripts/sync.sh です"
+    fi
     echo "[harness-sync] ここの中身を配線すると分かって実行するときは HARNESS_SYNC_ALLOW_OUTSIDE=1 を付けます（手順: docs/worktree-recovery.md）"
   } >&2
   exit 1

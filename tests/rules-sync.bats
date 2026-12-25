@@ -596,7 +596,7 @@ copy_harness() {
 
 # ホームの中身とリンク先の一覧
 snapshot() {
-  find "$FAKE_CLAUDE/rules" "$FAKE_CLAUDE/output-styles" "$CODEX_HOME" 2>/dev/null | LC_ALL=C sort |
+  find "$FAKE_CLAUDE" "$CODEX_HOME" -path "$SYNC_PATH" -prune -o -print 2>/dev/null | LC_ALL=C sort |
     while IFS= read -r p; do
       if [ -L "$p" ]; then echo "$p -> $(readlink "$p")"
       elif [ -f "$p" ]; then echo "$p $(cksum < "$p")"
@@ -609,11 +609,13 @@ snapshot() {
   sh "$MP/installed/scripts/sync.sh" --no-pull
   [ -L "$PUB/example.md" ]
   copy_harness "$FAKE_CLAUDE/work/tree"
-  before="$(snapshot)"
-  printf '#!/bin/sh\necho called >> "%s"\n' "$FAKE_CLAUDE/git-calls" > "$FAKE_CLAUDE/git-stub"
-  chmod +x "$FAKE_CLAUDE/git-stub"
+  # git と codex の代役は呼ばれたら記録する。置き場は snapshot の比較の外
   rm "$SYNC_PATH/git"
-  ln -s "$FAKE_CLAUDE/git-stub" "$SYNC_PATH/git"
+  for tool in git codex; do
+    printf '#!/bin/sh\necho called >> "$(dirname "$0")/calls"\n' > "$SYNC_PATH/$tool"
+    chmod +x "$SYNC_PATH/$tool"
+  done
+  before="$(snapshot)"
   for args in "" "--no-pull" "--codex"; do
     unset HARNESS_SYNC_ALLOW_OUTSIDE
     run sh "$FAKE_CLAUDE/work/tree/scripts/sync.sh" $args
@@ -621,7 +623,7 @@ snapshot() {
     [[ "$output" == *"HARNESS_SYNC_ALLOW_OUTSIDE=1"* ]] || return 1
     [ "$(snapshot)" = "$before" ]
   done
-  [ ! -e "$FAKE_CLAUDE/git-calls" ]
+  [ ! -e "$SYNC_PATH/calls" ]
 }
 
 @test "permission value other than 1 is refused" {
@@ -634,6 +636,11 @@ snapshot() {
 @test "installed locations run without permission" {
   unset HARNESS_SYNC_ALLOW_OUTSIDE
   export CLAUDE_CONFIG_DIR="$FAKE_CLAUDE/other-config"
+  # 相対の設定先と CDPATH を組み合わせても判定が変わらない
+  copy_harness "$CLAUDE_CONFIG_DIR/plugins/marketplaces/r"
+  cd "$FAKE_CLAUDE"
+  CLAUDE_CONFIG_DIR=other-config CDPATH=. run sh "$CLAUDE_CONFIG_DIR/plugins/marketplaces/r/scripts/sync.sh" --no-pull
+  [ "$status" -eq 0 ]
   for d in "$CLAUDE_CONFIG_DIR/plugins/marketplaces/a" "$HOME/.claude/plugins/marketplaces/b" \
     "$HOME/.claude/flatmate-harness/pinned/c"; do
     copy_harness "$d"
