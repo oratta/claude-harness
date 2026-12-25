@@ -76,6 +76,10 @@
     "kind": "output"
   },
   {
+    "path": "hooks/bash-rule-guard.sh",
+    "kind": "output"
+  },
+  {
     "path": "scripts/git-destructive-guard.sh",
     "kind": "output"
   },

@@ -125,8 +125,12 @@ def pids_of(command, upstream):
     found, ports = [], []
     for text in texts:
         bare = text.strip("\"'")
-        if re.match(r"-?\d+$", bare):
-            found.append(bare.lstrip("-"))
+        if bare == "-1":
+            deny("`kill` の相手が -1 だと、ほかのプロジェクトも含めて自分の全部のプロセスが止まる。止めたい PID を名指しする。")
+        elif re.match(r"-\d+$", bare):  # プロセスグループ
+            found += out("pgrep", "-g", bare[1:]).split()
+        elif bare.isdigit():
+            found.append(bare)
         else:
             ports += lsof_ports(text)
     return found + listeners(ports)

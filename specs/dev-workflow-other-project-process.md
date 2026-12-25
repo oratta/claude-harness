@@ -9,6 +9,7 @@
 ## 壊してはいけない決まり
 
 - `kill <PID>`・`lsof` で調べたポートの相手への `kill`（変数・`for`・`xargs` を経たものを含む）・`pkill`・`killall`・`kill-port` の相手に、別の git リポジトリで動くプロセスがあれば拒否し、PID と場所を理由に書く。 テスト: plugins/dev-workflow/tests/bash-rule-guard.bats「deny: stopping a process of another project by pid, port, variable, xargs, pkill and kill-port」
+- プロセスグループへの `kill` は、グループの全部のプロセスで判定する。自分の全部のプロセスを止める `kill -9 -1` は拒否する。テスト: plugins/dev-workflow/tests/bash-rule-guard.bats「deny: a process group of another project, and every process at once」
 - プロセスの持ち主は、hook に渡る作業ディレクトリのリポジトリと比べる。同じコマンドの中の `cd` では変わらない。 テスト: plugins/dev-workflow/tests/bash-rule-guard.bats「deny: moving to the other project in the same command does not make its process ours」
 - 同じリポジトリ（別の worktree を含む）・git の外・一時領域で動くプロセスと、このセッションが起こしたプロセスは通す。セッションが git の外にあれば判定しない。 テスト: plugins/dev-workflow/tests/bash-rule-guard.bats「pass: processes of this project, its worktree, a non-repository, a temp area, or this session」
 - 生存を見るだけの `kill -0`・`pkill -0`、`kill -l`、相手を読み取れない `kill`、`kill` に触れるだけの文は通す。 テスト: plugins/dev-workflow/tests/bash-rule-guard.bats「pass: liveness checks, unreadable targets, and text that only mentions kill」

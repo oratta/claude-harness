@@ -49,10 +49,13 @@ passed() { run_hook "$@"; echo "[$1] $status $output"; [ "$status" -eq 0 ] && [ 
   denied "git add ." ".env.local"
   denied "git add -A && git commit -m x" ".mcp.json"
   denied "git add .mcp.json" ".gitignore"
+  touch "$T/app/.gitignore"
+  denied "git add .gitignore .mcp.json" ".mcp.json"
   denied "git -C $T/app add --all" ".env.local" "$T/plain"
   printf '.env.local\n.mcp.json\n' >"$T/app/.gitignore"
   denied "git add -f .env.local" "-f"
   denied "git add -f ." ".mcp.json"
+  denied "echo x >> .gitignore; git add -f .mcp.json" ".mcp.json"
   [ -z "$(git -C "$T/app" diff --cached --name-only)" ]   # 試すだけで、何も載せない
 }
 
@@ -62,6 +65,7 @@ passed() { run_hook "$@"; echo "[$1] $status $output"; [ "$status" -eq 0 ] && [ 
   passed "git add -A -- . ':(exclude).env.local' ':(exclude).mcp.json'"
   passed "git add -u"
   passed "git add -n ."
+  passed "git add -p"
   passed "printf '.env.local\n.mcp.json\n' >> .gitignore && git add ."
   passed "git add -A" "$T/plain"
   passed "git commit -m 'git add .'"

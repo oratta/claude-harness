@@ -64,6 +64,14 @@ passed() { run_hook "$@"; echo "[$1] $status $output"; [ "$status" -eq 0 ] && [ 
   denied "npx --yes kill-port $PORT"
 }
 
+@test "deny: a process group of another project, and every process at once" {
+  spawn "$T/other"
+  denied "kill -TERM -$(ps -o pgid= -p "$PID" | tr -d ' ')"
+  run_hook "kill -9 -1"
+  [[ "$output" == *'"permissionDecision": "deny"'* ]]
+  passed "kill -1 99999999"   # 先頭の -1 はシグナル
+}
+
 @test "deny: moving to the other project in the same command does not make its process ours" {
   spawn "$T/other"
   denied "cd $T/other && lsof -ti:$PORT | xargs kill"

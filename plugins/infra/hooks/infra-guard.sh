@@ -67,6 +67,7 @@ def out(*argv):
 
 
 SECRETS = (".env.local", ".mcp.json")
+SKIP = ("--dry-run", "--edit", "--interactive", "--patch")  # 試すだけか、対話で選ぶもの
 
 
 def read(path):
@@ -96,13 +97,17 @@ def check_start(args, here):
 
 
 def check_add(args, here):
-    if any(a.dyn or a.glob or a == "--dry-run" or re.match(r"-[a-zA-Z]*n", a) for a in args) or ".gitignore" in command:
+    if any(a.dyn or a.glob or a in SKIP or re.match(r"-[a-zA-Z]*[neip]", a) for a in args):
+        return
+    forced = any(a == "--force" or re.match(r"-[a-zA-Z]*f", a) for a in args)
+    # 同じコマンドの中で .gitignore に書き足しているなら、まだ反映前なので判定できない
+    if not forced and re.search(r"(?:>|\btee\b[^|;&\n]*?)\s*[\"']?[^\s\"'|;&]*\.gitignore", command):
         return
     root = infra_root(here)
     if not root:
         return
-    # 試すだけで、索引は変わらない。ファイル名の引用を避けるため core.quotePath を切る
-    listed = out("git", "-C", here, "-c", "core.quotePath=false", "add", "-n", *args).splitlines()
+    # 試すだけで、索引は変わらない。リポジトリの設定にある監視プログラムは起動させない
+    listed = out("git", "-C", here, "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "add", "-n", *args).splitlines()
     tracked = out("git", "-C", root, "ls-files", "--", *SECRETS).split()
     hit = [s for s in SECRETS if "add '%s'" % s in listed and s not in tracked]
     if hit:
