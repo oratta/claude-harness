@@ -41,6 +41,12 @@ worker_all() { cat "$WORKER" "$W_COMMON" "$W_SPEC" "$W_IMPL" "$W_FINISH" "$PRE";
 load lib/develop-docs
 section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "$1"; }
 
+@test "worker: records the spec decision with the exact first-line regex via gh, and does not proceed before" {
+  grep -qF '^仕様化判断: (する|しない)$' "$W_SPEC"
+  grep -qE 'gh (issue|pr) comment' "$W_SPEC"
+  grep -qE '記録(する|して)(前|まで)|記録せずに.*進(ま|んでは)' "$W_SPEC"
+}
+
 @test "worker: PR body carries acceptance criteria and no Closes/Fixes/Refs when the PR is the record target" {
   grep -qE '受け入れ条件.*PR 本文|PR 本文.*受け入れ条件' "$W_SPEC"
   grep -qE '(Closes|Fixes|Refs).*(書かない|書いてはならない)' "$W_SPEC"
@@ -51,6 +57,12 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '1 行目が `仕様シナリオ`' <<<"$s"
   grep -F '投稿したら本体に return し' <<<"$s" | grep -q '仕様レビュー'
   if grep -qF 'openspec CLI' "$W_SPEC"; then echo "worker/spec.md still has the openspec CLI path"; return 1; fi
+}
+
+@test "worker: spec path returns after openspec new change and does not apply before R1 APPROVE" {
+  grep -qF '1 行目が `仕様シナリオ`' "$W_SPEC"
+  grep -qF '投稿したら本体に return し' "$W_SPEC"
+  grep -qE 'APPROVE.*(まで|前).*(apply|実装).*(進まない|進んではならない|入らない)|(apply|実装).*APPROVE.*(まで|前)' "$W_SPEC"
 }
 
 @test "reviewer: default two rounds, fix-check continuation, needs-approval / AskUserQuestion / unmanned cycle end" {
@@ -66,6 +78,13 @@ section() { awk -v h="## $2" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next}
   grep -qF '^仕様レビュー: (APPROVE|REQUEST_CHANGES)$' "$REVIEWER"
   grep -qE 'gh (issue|pr) comment' "$REVIEWER"
   grep -qE '周回|周目' "$REVIEWER"
+}
+
+@test "reviewer: decision-record contract (latest one wins, Closes/Fixes/Refs, PR comments fallback)" {
+  section "$REVIEWER" '判断記録の契約' | grep -q '最新'
+  section "$REVIEWER" '判断記録の契約' | grep -qE 'Closes.*Fixes.*Refs|Refs.*Closes'
+  section "$REVIEWER" '判断記録の契約' | grep -q 'PR 自身のコメント'
+  section "$REVIEWER" '判断記録の契約' | grep -qF '^仕様化判断: (する|しない)$'
 }
 
 @test "gate-runner (#354): row-5 findings return as on-hold for split-off confirmation, not proposing a third round" {

@@ -46,6 +46,17 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
 
 # --- Requirement: 書いた仕様は実装前に別コンテキストがレビューする ---
 
+@test "worker: forbids proceeding before the record" {
+  decision_sec | grep -qE '記録(する|して)(前|まで)|記録せずに.*進(ま|んでは)'
+}
+
+@test "references: latest-one rule and PR->issue resolution rule with PR-comment fallback" {
+  [ -f "$REF" ]
+  grep -q '最新' "$REF"
+  grep -qE 'Closes.*Fixes.*Refs|Refs.*Closes' "$REF"
+  grep -q 'PR 自身のコメント' "$REF"
+}
+
 @test "loop: R1 review sits between W's openspec new change and W's apply" {
   loop_sec | grep -q '仕様シナリオを投稿'
   if loop_sec | grep -qF 'openspec new change'; then echo "loop still runs openspec new change"; return 1; fi
@@ -61,6 +72,24 @@ step2_sec() { loop_sec | awk '/^\(2\) /{f=1} /^\(3\) /{f=0} f'; }
   loop_sec | grep -q 'references/roles/spec-reviewer.md'
   loop_sec | grep -q 'APPROVE'
   loop_sec | grep -qE 'まで.*(apply|実装).*(進まない|進めない|進んではならない|入らない|再開しない)'
+}
+
+@test "loop: recovery paths re-apply the pre-class before waiting for R1" {
+  D="${PLUGIN_DIR}/skills"
+  check() {
+    local f="$1" marker="$2" line
+    line=$(grep -F -- "$marker" "$f")
+    [ -n "$line" ] || { echo "no line with '$marker' in $f"; return 1; }
+    printf '%s\n' "$line" | grep -qF '事前分類' || { echo "no 事前分類 in $f"; return 1; }
+    [ "${3:-}" = "no-skip" ] && return 0
+    printf '%s\n' "$line" | grep -qF '仕様レビュー: 省略' || { echo "no skip in $f"; return 1; }
+  }
+  check "$D/pr-review-gate/stages/prepare-scenario.md" '本体は W を `段: spec` で再開して `変えるテスト:` の行を足した'
+  check "$D/develop/references/roles/gate-runner.md" '本体は W を `段: spec` で再開して `変えるテスト:` の行を足した'
+  # #2077: 本文の (4) は 1 行に縮め、省略の中身は gate-runner.md（上で検査）にだけ残した
+  check "$SKILL" '`原因: 変えるテストの記録漏れ` は W を `段: spec` で再開' no-skip
+  check "$WORKER" 'ゲートが `原因: 変えるテストの記録漏れ` で戻したときは'
+  check "$D/develop/references/light-path.md" '関係がある、または無関係と判断できない場合は'
 }
 
 @test "loop: a yes-decision change outside the pre-classes skips R1 and records the skip with a reason" {
