@@ -21,8 +21,9 @@
 #   - 生死: 完了・失敗・TaskStop 後のタスクは background_tasks から消える。killed の通知は
 #     トランスクリプトに書かれないので、通知では判定しない
 #
-# fail-open: 判定できないときは stdout に何も出さず exit 0。この hook は install 先の全サブエージェントの
-# 停止で走るので、判定の失敗でサブエージェントを止め続けてはならない。
+# fail-open: 判定できないときは、終了コード 1 と stderr の 1 行で知らせて停止を通す（references/hook-failure.md。
+# 差し戻しも出すときは、同じ JSON の systemMessage）。この hook は install 先の全サブエージェントの停止で走るので、
+# 判定の失敗でサブエージェントを止め続けてはならない。python3 が無いことは team-mode-warning.sh が知らせる。
 set -uo pipefail
 
 [ "${DEV_WORKFLOW_STOP_GUARD:-on}" = "off" ] && exit 0
@@ -79,9 +80,41 @@ REPORT_REASON = (
 )
 
 
+failures = []            # 効いていないもの。最後に 1 行にまとめて知らせる
+notes = []               # 失敗ではない stderr の行（上限に達して通した）。知らせを 1 行目にするため最後に出す
+
+
+def failed(what, cause):
+    if isinstance(cause, BaseException):
+        cause = "%s: %s" % (type(cause).__name__, cause)
+    failures.append("%s（%s）" % (what, " ".join(str(cause).split())))
+
+
 def note(msg):
-    """判定を見送った理由を stderr に 1 行だけ残す。"""
-    sys.stderr.write("[dev-workflow subagent-stop-guard] %s\n" % msg)
+    notes.append("[dev-workflow subagent-stop-guard] %s" % msg)
+
+
+def finish(reason=None):
+    """結果を出して終わる。拒否するなら JSON、しないなら停止を通す。"""
+    notice = "[dev-workflow subagent-stop-guard] 効いていない: " + "／".join(failures) if failures else ""
+    if reason is not None:
+        out = {"decision": "block", "reason": reason}
+        if notice:
+            out["systemMessage"] = notice
+        print(json.dumps(out, ensure_ascii=False))
+    elif notice:
+        print(notice, file=sys.stderr)
+    for line in notes:
+        print(line, file=sys.stderr)
+    sys.exit(1 if notice and reason is None else 0)
+
+
+def crashed(kind, error, tb):
+    failed("サブエージェントの停止の検査が途中で落ちた", error)
+    finish()
+
+
+sys.excepthook = crashed
 
 
 def forget(path):
@@ -153,10 +186,12 @@ def launches(path):
 
 try:
     payload = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
+except Exception as error:
+    failed("サブエージェントの停止の検査。入力を読めない", error)
+    finish()
 if not isinstance(payload, dict):
-    sys.exit(0)
+    failed("サブエージェントの停止の検査。入力を読めない", "JSON のオブジェクトでない")
+    finish()
 
 agent_id = payload.get("agent_id")
 is_child = isinstance(agent_id, str) and bool(agent_id)
@@ -168,8 +203,8 @@ session_id = payload.get("session_id")
 transcript_path = payload.get("transcript_path")
 bad = lambda v: not isinstance(v, str) or not v or os.sep in v or v in (".", "..")
 if (is_child and bad(agent_id)) or bad(session_id):
-    note("agent_id / session_id が読めないので判定を見送る")
-    sys.exit(0)
+    failed("サブエージェントの停止の検査", "agent_id / session_id が読めないので判定を見送る")
+    finish()
 
 # 背景タスクの拒否回数（後詰め）の置き場
 counter_dir = os.path.join(os.environ.get("TMPDIR") or "/tmp", "dev-workflow-stop-guard")
@@ -185,7 +220,7 @@ def task_check():
     未完了が無いと分かったときは回数を消し（issue #561）、判定を見送ったときは残す（issue #1419）。"""
     tasks = payload.get("background_tasks")
     if not isinstance(tasks, list):
-        note("payload に background_tasks が無いので判定を見送る（Claude Code の版を確かめる）")
+        failed("背景タスクの検査", "payload に background_tasks が無いので判定を見送る（Claude Code の版を確かめる）")
         return None, False
 
     running = {t.get("id") for t in tasks
@@ -210,13 +245,13 @@ def task_check():
                 if not os.path.isfile(target):
                     target = find_transcript(root, fname)
     if not target:
-        note("サブエージェントのトランスクリプトが見つからないので判定を見送る")
+        failed("背景タスクの検査", "サブエージェントのトランスクリプトが見つからないので判定を見送る")
         return None, False
 
     try:
         mine = launches(target)
     except OSError:
-        note("サブエージェントのトランスクリプトが読めないので判定を見送る")
+        failed("背景タスクの検査", "サブエージェントのトランスクリプトが読めないので判定を見送る")
         return None, False
 
     pending = [(i, out) for i, out in mine.items() if i in running]
@@ -228,7 +263,7 @@ def task_check():
     try:
         os.makedirs(counter_dir, exist_ok=True)
     except OSError:
-        note("拒否回数のディレクトリ %s が作れないので判定を見送る" % counter_dir)
+        failed("背景タスクの検査", "拒否回数のディレクトリ %s が作れないので判定を見送る" % counter_dir)
         return None, False
     try:
         with open(counter) as f:
@@ -236,7 +271,7 @@ def task_check():
     except FileNotFoundError:
         n = 0
     except (OSError, ValueError):
-        note("拒否回数のファイル %s が読めないので判定を見送る" % counter)
+        failed("背景タスクの検査", "拒否回数のファイル %s が読めないので判定を見送る" % counter)
         return None, False
 
     if n >= MAX_BLOCKS:
@@ -248,7 +283,7 @@ def task_check():
         with open(counter, "w") as f:
             f.write(str(n + 1))
     except OSError:
-        note("拒否回数のファイル %s に書けないので判定を見送る" % counter)
+        failed("背景タスクの検査", "拒否回数のファイル %s に書けないので判定を見送る" % counter)
         return None, False
 
     listed = "、".join("%s（出力: %s）" % (i, out) if out else i for i, out in pending)
@@ -259,7 +294,7 @@ def task_check():
 def hard_stop_mark():
     """context-tripwire.sh が残した強制停止の印のパス。置き場の決め方は同スクリプトの own_state_dir と揃える。
     置き場が無い・自分の持ち物でない・印が無いなら None（強制停止を受けていないとみなす）。
-    あるかを確かめられないときも None だが、stderr に残す。"""
+    あるかを確かめられないときも None だが、失敗として知らせる。"""
     base = os.environ["TMPDIR"] if "TMPDIR" in os.environ else tempfile.gettempdir()
     if not base:
         return None
@@ -273,7 +308,7 @@ def hard_stop_mark():
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as error:
-        note("強制停止の印 %s を確かめられないので、報告の 1 行目を見ずに通す（%s）" % (mark, type(error).__name__))
+        failed("強制停止のあとの報告の検査", "強制停止の印 %s を確かめられないので、報告の 1 行目を見ずに通す（%s）" % (mark, type(error).__name__))
         return None
     return mark
 
@@ -285,7 +320,7 @@ def report_check():
         return None
     message = payload.get("last_assistant_message")
     if not isinstance(message, str):
-        note("payload に last_assistant_message が無いので報告の 1 行目を見ない（Claude Code の版を確かめる）")
+        failed("強制停止のあとの報告の検査", "payload に last_assistant_message が無いので報告の 1 行目を見ない（Claude Code の版を確かめる）")
         forget(mark)
         return None
     first = next((line for line in message.splitlines() if line.strip()), "")
@@ -304,7 +339,7 @@ def report_check():
                 f.truncate()
                 f.write(str(n + 1))
     except (OSError, ValueError):
-        note("差し戻しの回数のファイル %s を読み書きできないので、報告の 1 行目を見ずに通す" % mark)
+        failed("強制停止のあとの報告の検査", "差し戻しの回数のファイル %s を読み書きできないので、報告の 1 行目を見ずに通す" % mark)
         forget(mark)
         return None
     if n >= MAX_REPORT_BLOCKS:
@@ -321,9 +356,7 @@ if reason is None:
     # 差し戻しのあいだは背景タスクの拒否回数を上限のまま残す（消すと 1/3 から拒否し直してしまう）
     if reason is None and tasks_exhausted:
         forget(counter)
-if reason is not None:
-    print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
-sys.exit(0)
+finish(reason)
 PY
 if [ -z "$PY_SRC" ]; then
   # 本体を読めなかった（ヒアドキュメントの一時ファイルを作れない等）。空の本体を python3 に渡すと
@@ -331,4 +364,5 @@ if [ -z "$PY_SRC" ]; then
   echo "subagent-stop-guard: 判定の本体を読めなかったため、判定していない" >&2
   exit 1
 fi
-printf '%s' "$payload" | python3 -I -c "$PY_SRC"
+# 終了コード 2 は停止を止めるので、失敗はどれも 1 にする
+printf '%s' "$payload" | python3 -I -c "$PY_SRC" || exit 1
