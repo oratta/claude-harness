@@ -248,3 +248,94 @@ wt_assert_underscore_slug_detected() {
   sleep 1
   kill -0 "$pid"
 }
+
+# ログの置き場があるのに読めないときは「ログなし」に数えない（#2318）。
+# $1: 権限を変える場所（slug = ログの置き場 / projects = ~/.claude/projects / claude = ~/.claude）
+# $2: mode
+wt_assert_unreadable_log_dir_is_active() {
+  local where="$1" mode="$2" snippet dir fake_home slug locked sh out failed=0
+  [ "$(id -u)" -ne 0 ] || skip "root は権限に関係なく読めるため"
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/unreadable-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-$where-$mode"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects/$slug"
+  echo '{}' >"$fake_home/.claude/projects/$slug/session.jsonl"
+  case "$where" in
+    slug) locked="$fake_home/.claude/projects/$slug" ;;
+    projects) locked="$fake_home/.claude/projects" ;;
+    claude) locked="$fake_home/.claude" ;;
+  esac
+
+  chmod "$mode" "$locked"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'") || failed=1
+    [[ "$out" == *"検査不能"* ]] || { echo "$sh $where $mode: [$out]"; failed=1; }
+  done
+  # 一時フォルダを消せるように、判定の前に権限を戻す
+  chmod 700 "$locked"
+  [ "$failed" -eq 0 ]
+}
+
+@test "detect_recent_session_log: an unreadable log dir (000) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 000
+}
+
+@test "detect_recent_session_log: a log dir without read permission (300) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 300
+}
+
+@test "detect_recent_session_log: a log dir without search permission (600) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 600
+}
+
+@test "detect_recent_session_log: an unreadable projects dir (000) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active projects 000
+}
+
+@test "detect_recent_session_log: a projects dir without search permission (600) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active projects 600
+}
+
+@test "detect_recent_session_log: an unsearchable ~/.claude counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active claude 000
+}
+
+@test "detect_recent_session_log: reports nothing when the log dir for the worktree does not exist" {
+  local snippet dir fake_home sh out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/noslot"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-noslot"
+  mkdir -p "$fake_home/.claude/projects"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [ -z "$out" ] || { echo "$sh: [$out]"; return 1; }
+  done
+}
+
+@test "detect_recent_session_log: a symlinked projects dir whose target cannot be searched counts as uninspectable" {
+  [ "$(id -u)" -ne 0 ] || skip "root は権限に関係なく読めるため"
+  local snippet dir fake_home slug sh out failed=0
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/linked-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-linked"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude" "${BATS_TEST_TMPDIR}/store/projects/$slug"
+  echo '{}' >"${BATS_TEST_TMPDIR}/store/projects/$slug/session.jsonl"
+  ln -s "${BATS_TEST_TMPDIR}/store/projects" "$fake_home/.claude/projects"
+
+  chmod 600 "${BATS_TEST_TMPDIR}/store"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'") || failed=1
+    [[ "$out" == *"検査不能"* ]] || { echo "$sh: [$out]"; failed=1; }
+  done
+  chmod 700 "${BATS_TEST_TMPDIR}/store"
+  [ "$failed" -eq 0 ]
+}
