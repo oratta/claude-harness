@@ -118,11 +118,13 @@ sys.excepthook = crashed
 
 
 def forget(path):
-    """回数のファイルを消す。無ければ何もしない。"""
+    """回数のファイルを消す。無ければ何もしない。消せなければ、知らせて停止は通す（残ると次の停止で数え違える）。"""
     try:
         os.remove(path)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         pass
+    except OSError as error:
+        failed("サブエージェントの停止の検査。回数のファイル %s を消せない" % path, error)
 
 
 def find_transcript(root, fname):
@@ -273,6 +275,9 @@ def task_check():
     except (OSError, ValueError):
         failed("背景タスクの検査", "拒否回数のファイル %s が読めないので判定を見送る" % counter)
         return None, False
+    if n < 0:
+        failed("背景タスクの検査", "拒否回数のファイル %s の値が負なので 1 回目として数え直す" % counter)
+        n = 0
 
     if n >= MAX_BLOCKS:
         note("未完了の背景タスク %s が残っているが、拒否が上限 %d 回に達したのでこの検査は通す"

@@ -1391,6 +1391,18 @@ PYS
   assert_elapsed_only 25 resolver_unavailable
 }
 
+@test "elapsed: shown even when measuring the usage raises, with the reason in systemMessage" {
+  setup_elapsed
+  local usage f
+  for usage in 1e400 NaN; do
+    rm -rf "$TMPDIR/dev-workflow-context-tripwire"
+    f="$(make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530)"
+    printf '{"type":"assistant","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":%s}}}\n' "$usage" >> "$f"
+    elapsed_hook PostToolUse
+    assert_elapsed_only 25 途中で落ちた
+  done
+}
+
 @test "elapsed: an existing slot record that cannot be read or parsed suppresses the notice and is not overwritten" {
   setup_elapsed
   make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
@@ -1624,6 +1636,27 @@ PYL
   elapsed_run PostToolUse
   told 経過時間の通知
   [ -z "$(ls -A "$WORK/elsewhere")" ]
+}
+
+@test "elapsed fix: a slot record that is not a regular file is not a first time and is kept" {
+  setup_elapsed
+  make_timed_transcript "$SUBAGENTS" "agent-${AGENT_ID}.jsonl" 1530 "1000,0,0" >/dev/null
+  mkdir -p "$(dirname "$(elapsed_state)")"
+  printf '{"start": "2026-01-01T00:00:00Z", "slot": 1}' > "$WORK/record"
+  local to
+  # 切れたリンクと、中身を読めるリンク
+  for to in "$WORK/nowhere" "$WORK/record"; do
+    ln -s "$to" "$(elapsed_state)"
+    elapsed_run PostToolUse
+    told 経過時間の通知 || { echo "$to"; return 1; }
+    [ "$(readlink "$(elapsed_state)")" = "$to" ]
+    rm "$(elapsed_state)"
+  done
+  [ ! -e "$WORK/nowhere" ]
+  mkfifo "$(elapsed_state)"               # 開くと書き手を待ち続ける
+  elapsed_run PostToolUse
+  told 経過時間の通知
+  [ -p "$(elapsed_state)" ]
 }
 
 @test "elapsed fix: the state directory is created private to the owner" {

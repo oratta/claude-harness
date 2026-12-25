@@ -80,6 +80,31 @@ PY
   [[ "$output" == "[dev-workflow session-tripwires] 効いていない: "* ]] || return 1
 }
 
+@test "script: a table row whose context limits the hook cannot use is told at session start, unless the tripwire is off" {
+  local copy="${TMPDIR_EMPTY}/copy" row metric
+  mkdir -p "$copy"
+  cp -R "${PLUGIN_DIR}/scripts" "${PLUGIN_DIR}/references" "${PLUGIN_DIR}/templates" "$copy/"
+  notice_of() { python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("systemMessage", ""))' "$1"; }
+  for row in fallback $(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1]))["models"])' "${PLUGIN_DIR}/references/token-thresholds.json"); do
+    for metric in context_cap context_hard_cap; do
+      python3 - "${PLUGIN_DIR}/references/token-thresholds.json" "${copy}/references/token-thresholds.json" "$row" "$metric" <<'PY'
+import json, sys
+src, dest, row, metric = sys.argv[1:]
+d = json.load(open(src))
+(d["fallback"] if row == "fallback" else d["models"][row])[metric]["value"] = 0
+json.dump(d, open(dest, "w"))
+PY
+      # 環境変数の上書きは確かめに使わない（表の異常を隠さない）
+      run env CLAUDE_PLUGIN_ROOT="$copy" DEV_WORKFLOW_CONTEXT_CAP=150000 DEV_WORKFLOW_CONTEXT_HARD_CAP=220000 "${copy}/scripts/session-tripwires.sh"
+      [ "$status" -eq 0 ]
+      [[ "$(notice_of "$output")" == *コンテキストの上限の判定*"$row"*"$metric"* ]] || { echo "$row $metric: $output"; return 1; }
+    done
+  done
+  run env CLAUDE_PLUGIN_ROOT="$copy" DEV_WORKFLOW_CONTEXT_TRIPWIRE=off "${copy}/scripts/session-tripwires.sh"
+  [ "$status" -eq 0 ]
+  [ -z "$(notice_of "$output")" ]
+}
+
 # このスクリプトは毎セッション残量モードの「効果」文をコンテキストに注入するので、
 # 旧方針（Fable を事前分類の fable 行 / verify・checkpoint で使う）が残っていると、
 # ガード（scripts/agent-model-guard.sh）が deny する指示を全セッションに配り続けることになる。

@@ -909,6 +909,58 @@ PY
   same_denial_with_notice "$expected"
 }
 
+@test "report: a mark path blocked by something that is not a regular file is told in the denial" {
+  new_transcript
+  hard_stop; expected="$output"
+  local kind
+  for kind in directory link broken-link; do
+    rm -rf "$(marker)"
+    case "$kind" in
+      directory) mkdir "$(marker)" ;;
+      link) echo 2 > "${WORK}/count"; ln -s "${WORK}/count" "$(marker)" ;;
+      broken-link) ln -s "${WORK}/nowhere" "$(marker)" ;;
+    esac
+    hard_stop
+    same_denial_with_notice "$expected" || { echo "$kind"; return 1; }
+  done
+  [ "$(cat "${WORK}/count")" = 2 ]
+  [ ! -e "${WORK}/nowhere" ]
+  # 既にある通常ファイルは回数を保ち、知らせない
+  rm "$(marker)"; printf 2 > "$(marker)"
+  hard_stop
+  [ "$output" = "$expected" ]
+  [ "$(cat "$(marker)")" = 2 ]
+}
+
+@test "report: a mark that cannot be removed tells and passes" {
+  new_transcript
+  hard_stop
+  chmod 500 "$(dirname "$(marker)")"
+  report '工程中断: 正常報告'
+  chmod 700 "$(dirname "$(marker)")"
+  told 消せない PermissionError
+  [ -f "$(marker)" ]
+}
+
+@test "counter: a count that cannot be removed tells and passes" {
+  new_transcript; add_launch bushn690g
+  run_hook "$(payload "$(bt_running bushn690g)")"; assert_block
+  chmod 500 "$COUNTER_DIR"
+  run_hook "$(payload '[]')"
+  chmod 700 "$COUNTER_DIR"
+  told 消せない PermissionError
+}
+
+@test "counter: a negative count is told in the refusal and counted anew as the first one" {
+  new_transcript; add_launch bushn690g
+  mkdir -p "$COUNTER_DIR"
+  printf '%s' -1 > "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count"
+  run_hook "$(payload "$(bt_running bushn690g)")"
+  noticed "${SESS}-${AGENT_ID}.count"
+  [[ "$(reason)" == *'1/3'* ]] || return 1
+  [ "$(cat "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count")" = 1 ]
+}
+
 @test "report: an unreadable or unwritable count, or a payload without the message, tells and passes" {
   new_transcript
   for bad in garbage -1 ''; do

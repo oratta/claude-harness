@@ -2470,6 +2470,57 @@ PY
   done
 }
 
+@test "failure: a negative denial count is reported and counted anew as the first one" {
+  setup_permit
+  local cnt
+  cnt="$(GUARD_BASE)/$(count_name_of "$PERMIT_SID" a1)"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  printf '%s' -1 >|"$cnt"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ]
+  noticed '拒否の回数' ValueError
+  ! has_continue || return 1
+  [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
+  [ "$(cat "$cnt")" = 1 ]
+}
+
+@test "failure: a permit that exists but cannot be taken or read denies, is dropped and is reported" {
+  setup_permit
+  local dir f body
+  deny_then_permit 'git checkout -- .' "$REPO"
+  dir="$(GUARD_BASE)/permits"
+  f="$dir/$(key_of "$PERMIT_SID" a1 "$REPO" 'git checkout -- .').json"
+  # 取り出せない（ファイルが無い以外の理由）。許可は残る
+  chmod 500 "$dir"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  chmod 700 "$dir"
+  [ "$(decision)" = "deny" ]
+  noticed '親の許可' PermissionError
+  [ -f "$f" ]
+  # 壊れた JSON・空・オブジェクトでない・この操作の値が無い・期限が数でない
+  for body in '{' '' '[]' '{}' expires; do
+    if [ "$body" = expires ]; then
+      permit_json "$f" "$REPO" 'git checkout -- .'
+      python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["expires_at"] = "soon"; json.dump(d, open(sys.argv[1], "w"))' "$f"
+    else
+      printf '%s' "$body" >|"$f"
+    fi
+    call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = "deny" ] || { echo "[$body] $output"; return 1; }
+    noticed '親の許可' || { echo "[$body]"; return 1; }
+    permits_empty
+  done
+  # 無いだけ・期限切れは正常な場面なので知らせない
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+  permit_json "$f" "$REPO" 'git checkout -- .'
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["expires_at"] = 1; json.dump(d, open(sys.argv[1], "w"))' "$f"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+}
+
 @test "failure: a denied record that cannot be written is reported" {
   mkdir -p "$(GUARD_BASE)/denied"
   chmod 700 "$(GUARD_BASE)"

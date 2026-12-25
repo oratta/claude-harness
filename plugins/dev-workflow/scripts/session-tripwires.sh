@@ -173,8 +173,17 @@ if os.environ["FORMAT"] == "json":
                 raise RuntimeError("no script dir")
             import token_thresholds
             # 確かめるのは部品だけ。しきい値の環境変数の不正は context-tripwire.sh が動いたときに知らせる
-            limits = token_thresholds.resolve_thresholds(None, {})["thresholds"]
-            limits["context_cap"]["value"], limits["context_hard_cap"]["value"]
+            resolve = token_thresholds.resolve_thresholds
+            resolve(None, {})  # 表が無い・壊れているときは、ここで理由つきの例外になる
+            with open(token_thresholds.TABLE_PATH, encoding="utf-8") as fh:
+                rows = [None, *json.load(fh)["models"]]
+            # 共通処理は CLI のために 0 を許すが、context-tripwire.sh は両方の上限に正の整数を求める
+            for row in rows:
+                limits = resolve(row, {})["thresholds"]
+                for metric in ("context_cap", "context_hard_cap"):
+                    value = limits[metric]["value"]
+                    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                        raise ValueError(f"表の {row or 'fallback'} の {metric} が正の整数でない: {value!r}")
         except Exception as e:
             failed("サブエージェントのコンテキストの上限の判定（context-tripwire）", e)
 

@@ -253,14 +253,18 @@ def own_state_dir():
 
 
 def mark_hard_stop(key):
-    """強制停止の印（差し戻しの回数 0）を残す。既にあれば回数を戻さない。書けなくても拒否は変えない。"""
+    """強制停止の印（差し戻しの回数 0）を残す。既にあれば回数を戻さない。書けなくても拒否は変えない。
+    印のパスを通常のファイルでないものが塞いでいるときも、書けなかったものとして知らせる。"""
     try:
-        fd = os.open(os.path.join(own_state_dir(), "hard-stop-%s-%s.count" % (session_id, key)),
-                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        mark = os.path.join(own_state_dir(), "hard-stop-%s-%s.count" % (session_id, key))
+        try:
+            fd = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            if not stat.S_ISREG(os.lstat(mark).st_mode):
+                raise OSError(f"{mark} が通常のファイルでない")
+            return
         with os.fdopen(fd, "w") as f:
             f.write("0")
-    except FileExistsError:
-        pass
     except Exception as error:
         failed("強制停止のあとの報告の検査。印を書けない", error)
 
@@ -296,11 +300,14 @@ def elapsed_notice(path, key):
             return None
         shown = 0
         try:
-            with open(state, encoding="utf-8") as f:
-                rec = json.load(f)
+            mode = os.lstat(state).st_mode  # 切れたリンクを「記録が無い」と取り違えないよう、リンク自体を見る
         except FileNotFoundError:
             pass                            # 記録が無い = このセッションと agent で初めて
         else:
+            if not stat.S_ISREG(mode):
+                raise OSError(f"{state} が通常のファイルでない")
+            with open(state, encoding="utf-8") as f:
+                rec = json.load(f)
             # 読めた値は null も含めて必ず確かめる。初回扱いはファイルが無いときだけ（#2078 F3）。上書きもしない
             rec_slot = rec.get("slot") if isinstance(rec, dict) else None
             if isinstance(rec_slot, bool) or not isinstance(rec_slot, int) or rec_slot <= 0 \
@@ -378,6 +385,9 @@ try:
     measurement = measure(target)
 except OSError as error:
     failed("コンテキストの途中計測。会話記録を開けない", error)
+    done()
+except Exception as error:                  # 経過時間の区切りは記録し終えているので、ここで落とすと二度と見せない
+    failed("コンテキストの途中計測が途中で落ちた", error)
     done()
 if measurement is None:
     done()

@@ -1038,7 +1038,9 @@ def count_child_deny(common, base, agent_id):
         session_id = ""
     f = os.path.join(base, hashlib.sha256((session_id + "\0" + agent_id).encode("utf-8", "surrogatepass")).hexdigest())
     try:
-        n = max(common["read_int_nofollow"](f), 0)
+        n = common["read_int_nofollow"](f)
+        if n < 0:
+            raise ValueError("%s の回数が負（%d）" % (f, n))
     except FileNotFoundError:
         n = 0  # 1 回目
     except Exception as e:
@@ -1087,29 +1089,41 @@ def log_event(common, base, entry):
 
 def use_permit(common, base, key):
     """一致する許可があり、使う時点の一時領域の判定も満たせば "allow"。行き先を確かめられずに捨てたら
-    "unverified"。許可が無い・一致しない・期限切れなら None。取った許可は必ず消す。"""
+    "unverified"。許可が無い・一致しない・期限切れなら None。取った許可は必ず消す。許可のファイルがあるのに
+    取り出せない・中身が許可の形でないときは、知らせて None（無いことと期限切れは知らせない）。"""
+    what = "親の許可の確かめ。許可のファイルを使えないので、許可が無いものとして扱う"
     path = os.path.join(base, "permits", key + ".json")
     taken = "%s.taken.%d" % (path, os.getpid())
     try:
         os.rename(path, taken)  # rename に成功した 1 つの呼び出しだけが使える（並列で 2 回使われない）
-    except OSError:
+    except FileNotFoundError:
+        return None  # 親が許可を書いていない
+    except OSError as e:
+        failed(what, e)
         return None
     try:
         p = common["read_json_nofollow"](taken)  # symlink なら読めないものとして消す（先は読まない）
-    except Exception:
+        if not isinstance(p, dict):
+            raise ValueError("JSON のオブジェクトでない")
+    except Exception as e:
+        failed(what, e)
         p = None
     finally:
         try:
             os.unlink(taken)
         except OSError:
             pass
-    if not isinstance(p, dict):
+    if p is None:
         return None
     vals = {"session_id": session_id, "agent_id": rec_agent_id, "cwd": cwd, "command": command}
-    if any(p.get(k) != v for k, v in vals.items()):
+    differ = [k for k, v in vals.items() if p.get(k) != v]
+    if differ:  # ファイル名はこの 4 つの値から決まるので、違えば中身が壊れている
+        failed(what, "中身がこの操作の値と違う: " + "・".join(differ))
         return None
     exp = p.get("expires_at")
     entry = dict(vals, key=key)
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool):
+        failed(what, "期限（expires_at）が数でない")
     if not isinstance(exp, (int, float)) or isinstance(exp, bool) or exp <= time.time():
         log_event(common, base, dict(entry, event="expired", expires_at=exp))
         return None

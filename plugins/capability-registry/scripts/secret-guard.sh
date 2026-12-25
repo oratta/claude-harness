@@ -31,6 +31,8 @@ command -v python3 >/dev/null 2>&1 || tell "python3 が無い"
 
 d=${0%/*}; [ "$d" = "$0" ] && d=.
 [ -r "$d/secret-guard.py" ] || tell "secret-guard.py が無い"
+# 空の本体は python3 が終了コード 0・無出力で終え、検査しないまま黙って通す
+[ -s "$d/secret-guard.py" ] || tell "secret-guard.py が空"
 # 失敗したときの stderr は Traceback なので、原因のある最後の行だけを知らせる。拒否の JSON は fd 3 で stdout へ通す
 { err="$(python3 -I "$d/secret-guard.py" 2>&1 >&3)"; } 3>&1 || tell "${err##*$'\n'}"
 exit 0

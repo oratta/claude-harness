@@ -383,6 +383,13 @@ assert_told() {
   [ -z "$output" ]
 }
 
+@test "fail-open: an empty body passes and is told" {
+  mkdir "${WORK}/copy"
+  cp "$SCRIPT" "${WORK}/copy/secret-guard.sh"
+  : >"${WORK}/copy/secret-guard.py"
+  assert_told "${WORK}/copy/secret-guard.sh" '{"tool_name":"Bash","tool_input":{"command":"printenv"}}' 'secret-guard.py が空'
+}
+
 @test "fail-open: an unreadable command or file_path passes and is told; other tools stay silent" {
   local p
   for p in '{"tool_name":"Bash","tool_input":"x"}' '{"tool_name":"Bash"}' '{"tool_name":"Bash","tool_input":{}}' \
