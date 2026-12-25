@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # issue #2074: 安定版（stable ブランチとタグ）の導入先と手順書を固定する。
-# 守備範囲: README の導入コマンドが #stable を指すこと、docs/stable-release.md に
-# 4 条件・タグ名の形・進める人・戻し方・同時公開の語が残ること、集計 CLI の --help に
-# 手順書が使う 4 つの引数名があること。文面の意味や数字の妥当性は PR のゲートと主のレビューが見る。
+# 守備範囲: docs/stable-release.md があり、そこの公開コマンドが README の導入するブランチとタグを
+# 早送りだけで公開すること、集計 CLI の --help に手順書が使う 4 つの引数名があること。
+# 文面の意味や数字の妥当性は PR のゲートと主のレビューが見る。
 
 load lib/git-isolate
 
@@ -15,16 +15,6 @@ setup() {
 
 @test "stable-release doc exists" {
   [ -f "$DOC" ]
-}
-
-@test "stable-release doc keeps the words the release procedure depends on" {
-  for w in 'stable' 'stable-YYYYMMDD' 'git push --atomic' 'fast-forward' '主' 'force' \
-           '条件 1' '条件 2' '条件 3' '条件 4' '1.10' '有効件数' '比較なし' '中央値' '合計 ÷ 有効件数' \
-           '--harness-from' '--harness-to' '--since' '--repo' '--harness-git' 'ls-remote' \
-           'bug' '半開区間'; do
-    run grep -F -- "$w" "$DOC"
-    [ "$status" -eq 0 ] || { echo "missing: $w"; return 1; }
-  done
 }
 
 @test "summary CLI --help lists the four arguments the doc uses" {

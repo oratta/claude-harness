@@ -77,7 +77,7 @@ run_test_sh_isolated() {
   # 回すので、引き継ぐとスイートが 1 本しかない使い捨てリポでは 2 番以降の組が空になり、
   # 内側の test.sh が「no test suites in shard」で落ちる（issue #990）。
   cd "$REPO" && git add -A \
-    && env -u TEST_SHARD -u TEST_EXCLUDE TEST_RESIDUAL_GRACE="$INNER_GRACE" sh scripts/test.sh
+    && env -u TEST_SHARD -u TEST_EXCLUDE TEST_RESIDUAL_GRACE="$INNER_GRACE" sh scripts/test.sh "$@"
 }
 
 # 内側の .bats を stdin から書く。本文では @test を @@TEST と書く。
@@ -343,4 +343,55 @@ BATS
   [ "$status" -eq 0 ]
   [[ "$output" == *"bats: 全スイート pass"* ]] || return 1
   [[ "$output" != *"残っています"* ]] || return 1
+}
+
+# .bats でない実在のファイルを渡されたら何も実行しない（issue #2312）。
+write_marker_suite() {
+  export RAN_MARKER="${BATS_TEST_TMPDIR}/ran"
+  write_inner_suite marker <<'INNER'
+@@TEST "marker" { touch "$RAN_MARKER"; }
+INNER
+  mkdir -p "$REPO/d"
+  echo doc >"$REPO/d/note.md"
+}
+
+@test "an existing non-.bats file makes test.sh exit non-zero without running anything" {
+  write_marker_suite
+  run run_test_sh_isolated d/note.md
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".bats でないファイル"*"d/note.md"* ]] || return 1
+  [[ "$output" != *"bats suites"* ]] || return 1
+  [ ! -e "$RAN_MARKER" ]
+}
+
+@test "a non-.bats file next to a matching filter still runs nothing" {
+  write_marker_suite
+  run run_test_sh_isolated marker d/note.md
+  [ "$status" -ne 0 ]
+  [ ! -e "$RAN_MARKER" ]
+}
+
+@test "a repo-relative non-.bats file is rejected when called from another directory" {
+  write_marker_suite
+  ( cd "$REPO" && git add -A )
+  cd "$BATS_TEST_TMPDIR"
+  run env -u TEST_SHARD -u TEST_EXCLUDE sh "$REPO/scripts/test.sh" d/note.md
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".bats でないファイル"*"d/note.md"* ]] || return 1
+  [ ! -e "$RAN_MARKER" ]
+}
+
+@test "a .bats path and a directory-name filter still run" {
+  write_marker_suite
+  run run_test_sh_isolated t/marker.bats d
+  [ "$status" -eq 0 ]
+  [ -e "$RAN_MARKER" ]
+}
+
+@test "a filter starting with a slash is not read as a repo-relative file" {
+  write_marker_suite
+  echo doc >"$REPO/marker"
+  run run_test_sh_isolated /marker
+  [ "$status" -eq 0 ]
+  [ -e "$RAN_MARKER" ]
 }

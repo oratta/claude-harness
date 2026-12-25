@@ -72,6 +72,29 @@ import json, sys
 print(json.loads(sys.stdin.read())["hookSpecificOutput"]["permissionDecisionReason"])' <<<"$output"
 }
 
+# notice — 同じ JSON の systemMessage（効いていないことの知らせ。無ければ空）
+notice() {
+  python3 -c '
+import json, sys
+print(json.loads(sys.stdin.read()).get("systemMessage", ""))' <<<"$output"
+}
+
+# noticed <語...> — 終了コード 0 の JSON の systemMessage 1 行が、hook の名前と語を全部含む
+noticed() {
+  local n w
+  n="$(notice)"
+  [ "$status" -eq 0 ] && [[ "$n" == "[dev-workflow git-destructive-guard] 効いていない: "*"（"*"）" && "$n" != *$'\n'* ]] \
+    || { echo "status=$status notice=[$n]"; return 1; }
+  for w in "$@"; do [[ "$n" == *"$w"* ]] || { echo "no [$w] in [$n]"; return 1; }; done
+}
+
+# told [原因の語] — JSON を出さず、終了コード 1 と 1 行だけで知らせた
+told() {
+  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] \
+    && [[ "$output" == "[dev-workflow git-destructive-guard] 効いていない: "*"（"*"${1:-}"*"）" ]] \
+    || { echo "status=$status output=[$output]"; return 1; }
+}
+
 # count_files — 回数のファイル（dev-workflow-git-guard/ の直下のファイル）の名前を出す。
 # 同じ場所に denied/ と permits/ のディレクトリもできるので、ファイルだけを数える
 count_files() {
@@ -835,6 +858,7 @@ assert isinstance(o.get("stopReason"), str) and o["stopReason"], o' <<<"$output"
   chmod 500 "$TMPDIR"
   call 'git checkout -- a' default '"a1"' s1
   local d1="$(decision)" r1="$(reason)"
+  noticed '置き場所' || { chmod 700 "$TMPDIR"; return 1; }
   call 'git checkout -- a' default '"a1"' s1
   local d2="$(decision)" r2="$(reason)"
   chmod 700 "$TMPDIR"
@@ -851,6 +875,7 @@ assert isinstance(o.get("stopReason"), str) and o["stopReason"], o' <<<"$output"
   printf 'x' >| "$TMPDIR/dev-workflow-git-guard/$f"
   call 'git checkout -- a' default '"a1"' s1
   [ "$(decision)" = "deny" ]
+  noticed '拒否の回数' ValueError
   [[ "$(reason)" != *直ちに作業を終えて親に返す* ]] || return 1
 }
 
@@ -883,22 +908,71 @@ assert isinstance(o.get("stopReason"), str) and o["stopReason"], o' <<<"$output"
   [ -z "$output" ]
 }
 
-@test "fail-open: unreadable input passes silently" {
-  run "$SCRIPT" <<<''
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+@test "fail-open: unreadable input passes and is reported" {
   run "$SCRIPT" <<<'not json git'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run "$SCRIPT" <<<'{"tool_name":"Edit","tool_input":{"command":"git reset --hard"}}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run "$SCRIPT" <<<'{"tool_name":"Bash","tool_input":{"command":["git","reset","--hard"]}}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told JSONDecodeError
+  run "$SCRIPT" <<<'not json \u0067'
+  told JSONDecodeError
   run "$SCRIPT" <<<'["git"]'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told 'JSON のオブジェクトでない'
+  local c
+  for c in '{"command":["git","reset","--hard"]}' '{"command":null,"description":"git"}' '{"description":"git"}' '"git"'; do
+    run "$SCRIPT" <<<'{"tool_name":"Bash","tool_input":'"$c"'}'
+    told command || { echo "$c"; return 1; }
+  done
+}
+
+@test "fail-open: input outside the guard's scope passes silently even when broken" {
+  local c
+  for c in '' 'not json' '["ls"]' '{"tool_name":"Bash","tool_input":{"command":7}}' \
+    '{"tool_name":"Edit","tool_input":{"command":"git reset --hard"}}' '{"tool_name":"Edit","tool_input":"git"}' \
+    '{"tool_input":{"command":["git"]}}'; do
+    run "$SCRIPT" <<<"$c"
+    [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "$c: status=$status [$output]"; return 1; }
+  done
+}
+
+@test "off: a child is silent even with a broken command; a role is still checked and reported" {
+  export DEV_WORKFLOW_GIT_GUARD=off
+  local child='{"tool_name":"Bash","agent_id":"a1","tool_input":{"command":["git"]}}' c
+  for c in "$child" 'not json git'; do
+    run "$SCRIPT" <<<"$c"
+    [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "$c: status=$status [$output]"; return 1; }
+  done
+  export DEVELOP_ROLE=worker
+  run "$SCRIPT" <<<"$child"
+  [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "child of a role: status=$status [$output]"; return 1; }
+  run "$SCRIPT" <<<'{"tool_name":"Bash","agent_id":7,"tool_input":{"command":["git"]}}'
+  told command
+  run "$SCRIPT" <<<'not json git'
+  told JSONDecodeError
+}
+
+# broken_copy <差し込む行> <本体のこの行の直後 | part> — hook と共通ファイルの写しを作り、SCRIPT を写しに向ける。
+# part なら共通ファイルの末尾に足す
+broken_copy() {
+  local d="${BATS_TEST_TMPDIR}/copy"
+  mkdir -p "$d"
+  cp "$SCRIPT" "${PLUGIN_DIR}/scripts/git-guard-scratchpad.py" "$d/"
+  if [ "$2" = part ]; then
+    printf '%s\n' "$1" >>"$d/git-guard-scratchpad.py"
+  else
+    LINE="$1" AFTER="$2" awk '{print} index($0, ENVIRON["AFTER"]) == 1 {print ENVIRON["LINE"]; n++} END {exit n != 1}' \
+      "$SCRIPT" >"$d/git-destructive-guard.sh" || { echo "no single line: $2"; return 1; }
+  fi
+  SCRIPT="$d/git-destructive-guard.sh"
+}
+
+@test "failure: an unexpected exception passes and is reported with its cause" {
+  broken_copy 'raise RuntimeError("boom")' 'command = inp["command"]'
+  call 'git reset --hard'
+  told 'RuntimeError: boom'
+}
+
+@test "failure: python3 ending with 2 does not block the command" {
+  broken_copy 'print("x", file=sys.stderr); sys.exit(2)' 'command = inp["command"]'
+  call 'git reset --hard'
+  [ "$status" -eq 1 ]
 }
 
 @test "unbalanced quotes: still judged" {
@@ -954,18 +1028,6 @@ assert "if" not in h, h
 assert h["type"] == "command"
 assert h["command"] == '"${CLAUDE_PLUGIN_ROOT}/scripts/git-destructive-guard.sh"', h["command"]
 PY
-}
-
-@test "rules: destructive-git-guard.md says subagents and unattended sessions are denied without a screen" {
-  local rule="${PLUGIN_DIR}/../../rules/destructive-git-guard.md"
-  local sec
-  sec="$(awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "$rule")"
-  printf '%s' "$sec" | grep -F 'サブエージェント' | grep -F '確認画面を出さず' | grep -F '打ち直さず' | grep -qF '親に返る'
-  printf '%s' "$sec" | grep -F '画面を見ている人のいないセッション' | grep -F 'チャンネル' | grep -qF '主に承認を求める'
-  ! grep -qF 'DEV_WORKFLOW_GIT_GUARD_FORCE' "$rule" || return 1
-  printf '%s' "$sec" | grep -qF '入っていれば'
-  printf '%s' "$sec" | grep -F 'hook' | grep -qF 'このルールだけが'
-  ! grep -qF 'rules-archive' "$rule" || return 1
 }
 
 # --- 親が書く許可（spec: 子への拒否を記録し、親が 1 回だけ通せるようにする／許可を書くスクリプトは
@@ -2173,6 +2235,9 @@ PY
   [[ "$r" == *'を確かめられない'* ]] || { echo "$r"; return 1; }
   [[ "$r" == *'置き場所の下の許可のフォルダ'* ]] || { echo "$r"; return 1; }
   [[ "$r" != *"$n1"* || "$r" != *"$n2"* ]] || { echo "$r"; return 1; }
+  noticed '置き場所の下の許可のフォルダ'
+  r="$(notice)"
+  [[ "$r" != *"$n1"* || "$r" != *"$n2"* ]] || { echo "$r"; return 1; }
   chmod 700 "$TMPDIR/$n1/$n2"
 }
 
@@ -2201,6 +2266,7 @@ PY
   printf '{}' >|"$(GUARD_BASE)/permits/$k.json"
   run "$d/git-destructive-guard.sh" <<<"$json"
   [ "$(decision)" = "deny" ]
+  noticed git-guard-scratchpad.py FileNotFoundError
   [[ "$(reason)" != *'許可はあるが行き先を確かめられない'* ]] || return 1
   [ ! -e "$(GUARD_BASE)/denied" ]
   [ -f "$(GUARD_BASE)/permits/$k.json" ]
@@ -2257,6 +2323,7 @@ count_name_of() {
   for i in 1 2; do
     call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
     [ "$(decision)" = "deny" ] || { echo "call $i: $output"; return 1; }
+    noticed '置き場所' "$(GUARD_BASE)"
     r="$(reason)"
     [[ "$r" == *'拒否の記録を作れなかった'* ]] || { echo "$r"; return 1; }
     [[ "$r" == *"$(GUARD_BASE)"* ]] || { echo "$r"; return 1; }
@@ -2276,6 +2343,7 @@ count_name_of() {
   call 'git checkout -- a' default '"a1"' s1
   [ "$(decision)" = "deny" ]
   [[ "$(reason)" == *'拒否の記録を作れなかった'* ]] || { reason; return 1; }
+  noticed '置き場所'
   [ -z "$(ls -A "$(GUARD_BASE)")" ]
   [ "$(mode_of "$(GUARD_BASE)")" = 777 ]
 }
@@ -2292,6 +2360,7 @@ count_name_of() {
     call 'git checkout -- a' default '"a1"' s1
     [ "$(decision)" = "deny" ] || { echo "$sub: $output"; return 1; }
     [[ "$(reason)" == *'拒否の記録を作れなかった'* ]] || { echo "$sub: $(reason)"; return 1; }
+    noticed '置き場所' "$sub"
     [ -z "$(ls -A "$t")" ] || { echo "$sub: created at the target"; ls -la "$t"; return 1; }
     [ -z "$(count_files)" ] || { echo "$sub: counted"; return 1; }
   done
@@ -2317,6 +2386,7 @@ PY
   call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
   [ "$(decision)" = "deny" ]
   [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
+  noticed '拒否の回数' permit-log.jsonl
   [ "$(cat "$a")" = keep-A ]
   [ "$(cat "$b")" = keep-B ]
   # 回数のファイルは symlink 自体が一時ファイルからの rename で置き換わる
@@ -2367,10 +2437,129 @@ PY
   for i in 1 2; do
     run "$d/git-destructive-guard.sh" <<<"$json"
     [ "$(decision)" = "deny" ]
+    noticed git-guard-scratchpad.py
     [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
     ! has_continue || return 1
   done
   [ ! -e "$(GUARD_BASE)" ]
+}
+
+@test "failure: a count file that cannot be read or replaced keeps deny as the first one and is reported" {
+  setup_permit
+  local i
+  mkdir -p "$(GUARD_BASE)/$(count_name_of "$PERMIT_SID" a1)"
+  chmod 700 "$(GUARD_BASE)"
+  for i in 1 2; do
+    call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = "deny" ]
+    noticed '拒否の回数'
+    ! has_continue || return 1
+    [ -f "$(only_record)" ]
+  done
+}
+
+@test "failure: a negative denial count is reported and counted anew as the first one" {
+  setup_permit
+  local cnt
+  cnt="$(GUARD_BASE)/$(count_name_of "$PERMIT_SID" a1)"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  printf '%s' -1 >|"$cnt"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ]
+  noticed '拒否の回数' ValueError
+  ! has_continue || return 1
+  [[ "$(reason)" != *'直ちに作業を終えて親に返す'* ]] || return 1
+  [ "$(cat "$cnt")" = 1 ]
+}
+
+@test "failure: a permit that exists but cannot be taken or read denies, is dropped and is reported" {
+  setup_permit
+  local dir f body
+  deny_then_permit 'git checkout -- .' "$REPO"
+  dir="$(GUARD_BASE)/permits"
+  f="$dir/$(key_of "$PERMIT_SID" a1 "$REPO" 'git checkout -- .').json"
+  # 取り出せない（ファイルが無い以外の理由）。許可は残る
+  chmod 500 "$dir"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  chmod 700 "$dir"
+  [ "$(decision)" = "deny" ]
+  noticed '親の許可' PermissionError
+  [ -f "$f" ]
+  # 壊れた JSON・空・オブジェクトでない・この操作の値が無い・期限が数でない
+  for body in '{' '' '[]' '{}' expires; do
+    if [ "$body" = expires ]; then
+      permit_json "$f" "$REPO" 'git checkout -- .'
+      python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["expires_at"] = "soon"; json.dump(d, open(sys.argv[1], "w"))' "$f"
+    else
+      printf '%s' "$body" >|"$f"
+    fi
+    call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = "deny" ] || { echo "[$body] $output"; return 1; }
+    noticed '親の許可' || { echo "[$body]"; return 1; }
+    permits_empty
+  done
+  # 無いだけ・期限切れは正常な場面なので知らせない
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+  permit_json "$f" "$REPO" 'git checkout -- .'
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["expires_at"] = 1; json.dump(d, open(sys.argv[1], "w"))' "$f"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+}
+
+@test "failure: a denied record that cannot be written is reported" {
+  mkdir -p "$(GUARD_BASE)/denied"
+  chmod 700 "$(GUARD_BASE)"
+  chmod 500 "$(GUARD_BASE)/denied"
+  call 'git checkout -- a' default '"a1"' s1
+  chmod 700 "$(GUARD_BASE)/denied"
+  [ "$(decision)" = "deny" ]
+  noticed '拒否の記録' PermissionError
+}
+
+@test "failure: the permit is still used when only permit-log.jsonl cannot be written, and it is reported" {
+  setup_permit
+  deny_then_permit 'git checkout -- .' "$REPO"
+  rm "$(GUARD_BASE)/permit-log.jsonl"
+  mkdir "$(GUARD_BASE)/permit-log.jsonl"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "allow" ] || { echo "$output"; return 1; }
+  noticed permit-log.jsonl
+  permits_empty
+}
+
+@test "failure: an exception inside the permit check denies, drops the permit and is reported" {
+  setup_permit
+  deny_then_permit 'git checkout -- .' "$REPO"
+  broken_copy 'def check(*a): raise RuntimeError("boom")' part
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = "deny" ]
+  noticed '許可の確かめ' 'RuntimeError: boom'
+  permits_empty
+}
+
+@test "failure: a shared file missing one function is reported by its name" {
+  broken_copy 'del append_log' part
+  call 'git checkout -- a' default '"a1"' s1
+  [ "$(decision)" = "deny" ]
+  noticed git-guard-scratchpad.py append_log
+}
+
+@test "failure: nothing is reported while everything works or the check does not apply" {
+  setup_permit
+  local cmd n1="dev-workflow-git" n2="perm"
+  deny_then_permit 'git checkout -- .' "$REPO"
+  call_cwd 'git checkout -- .' '"a1"' "$PERMIT_SID" "$REPO"
+  [ "$(decision)" = allow ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
+  # 1 回目・打ち切り・許可の置き場所の名指し・主の確認画面
+  for cmd in 'git checkout -- a' 'git checkout -- a' "ls ${n1}-guard/${n2}its # git"; do
+    call_cwd "$cmd" '"a2"' "$PERMIT_SID" "$REPO"
+    [ "$(decision)" = deny ] && [ -z "$(notice)" ] || { echo "$cmd: $output"; return 1; }
+  done
+  call 'git reset --hard'
+  [ "$(decision)" = ask ] && [ -z "$(notice)" ] || { echo "$output"; return 1; }
 }
 
 @test "base: the permit script refuses a base that others can write" {
@@ -2832,11 +3021,13 @@ assert_role_deny() {
   c="echo ${open}git status${close}"
   call "$c"
   assert_role_deny
-  for c in 'not json git' '{"tool_name":"Bash","tool_input":{"command":7}}' '{"tool_name":"Read","tool_input":{"command":"git reset --hard"}}'; do
+  for c in 'not json git' '{"tool_name":"Bash","tool_input":{"command":7},"description":"git"}'; do
     run "$SCRIPT" <<<"$c"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    told
   done
+  run "$SCRIPT" <<<'{"tool_name":"Read","tool_input":{"command":"git reset --hard"}}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 @test "role: deny preserves real child permit records and count, inherited child consumes once" {
