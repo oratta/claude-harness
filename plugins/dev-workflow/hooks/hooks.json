@@ -109,6 +109,11 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/git-destructive-guard.sh\""
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/bash-rule-guard.sh\"",
+            "timeout": 30
           }
         ]
       }

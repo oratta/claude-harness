@@ -2,7 +2,7 @@
 
 ## 目的
 
-プラグインの hook が、部品の故障・読めない入力・想定外の例外で働けないとき、守りが効いていないことに主が気づけるようにする。書き方の正本は `plugins/dev-workflow/references/hook-failure.md`。hook を持つほかのプラグイン（capability-registry・cost-ledger・worktree・statusline）にも同じ決まりを当てる。
+プラグインの hook が、部品の故障・読めない入力・想定外の例外で働けないとき、守りが効いていないことに主が気づけるようにする。書き方の正本は `plugins/dev-workflow/references/hook-failure.md`。hook を持つほかのプラグイン（capability-registry・cost-ledger・infra・worktree・statusline）にも同じ決まりを当てる。
 
 入力の守備範囲: 出どころは Claude Code が hook の stdin に渡す JSON だけ。拾いたい誤りは、判定に使う値を取り出せず、判定しないまま黙って通すこと。
 
