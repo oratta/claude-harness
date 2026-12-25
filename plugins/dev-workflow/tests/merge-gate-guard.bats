@@ -32,10 +32,23 @@ SH
   LABELS='["needs-approval"]' pr 2
 }
 
-comment() { jq -nc --arg a "${3:-OWNER}" --arg b "$1"$'\n'"対象 HEAD: $2"$'\n\n本文' '{authorAssociation:$a,body:$b}'; }
+# comment <見出し> <HEAD> [投稿者の関係] [3 行目から後ろ]
+comment() { jq -nc --arg a "${3:-OWNER}" --arg b "$1"$'\n'"対象 HEAD: $2"$'\n'"${4-リスクなし — x}" '{authorAssociation:$a,url:"https://github.com/o/r/pull/1#issuecomment-1",body:$b}'; }
+HEADS=('## リスク宣言' '## 仕様宣言' '## 動作確認' '## ドキュメント文字列の整合確認')
+# records <HEAD> [投稿者の関係] — 合格に要る記録の全部。SKIP の見出しは除く。RISK でリスク宣言の 3 行目からを変える
+records() {
+  local h
+  for h in "${HEADS[@]}"; do
+    [ "$h" = "${SKIP:-}" ] && continue
+    if [ "$h" = '## リスク宣言' ]; then comment "$h" "$1" "${2:-OWNER}" "${RISK-リスクなし — x}"; else comment "$h" "$1" "${2:-OWNER}"; fi
+  done
+}
+NEED='主のリスク許容が必要。'
+ALLOWED="$NEED"$'\n- 主の回答: 許容 — 進めてよい\n- 真正性確認: 済'
+REFUSED="$NEED"$'\n- 主の回答: 許容 — 進めてよい\n- 真正性確認: 済\n- 主の回答: 不許容 — やめる'
 # pr <番号> [ファイル名] — LABELS と COMMENTS（1 行 1 件の JSON）で中身を変える。既定は合格した PR
 pr() {
-  local comments="${COMMENTS-$(comment '## リスク宣言' "$HEAD_SHA"; comment '## 動作確認' "$HEAD_SHA")}"
+  local comments="${COMMENTS-$(records "$HEAD_SHA")}"
   local name="${2:-$1}"
   jq -n --argjson n "$1" --arg h "$HEAD_SHA" --argjson l "${LABELS:-[\"agent-review:passed\"]}" --argjson c "$(jq -sc . <<<"$comments")" \
     '{number:$n,url:"https://github.com/o/r/pull/\($n)",headRefOid:$h,labels:[$l[]|{name:.}],comments:$c}' >"$FAKE/${name//\//_}"
@@ -71,9 +84,11 @@ untouched() { : >"$FAKE/calls"; passed "$1" && [ ! -s "$FAKE/calls" ]; }
 }
 
 @test "pass: a renewed gate passes even with old and outsider comments left" {
-  COMMENTS="$(comment '## リスク宣言' "$OLD_SHA"; comment '## 動作確認' "$OLD_SHA"; comment '## 動作確認' "$HEAD_SHA" NONE
+  COMMENTS="$(records "$OLD_SHA"; records "$HEAD_SHA" NONE
     for _ in $(seq 120); do comment 'x' "$OLD_SHA"; done
-    comment '## リスク宣言' "$HEAD_SHA" MEMBER; comment '## 動作確認' "$HEAD_SHA" COLLABORATOR)" pr 3
+    records "$HEAD_SHA" MEMBER)" pr 3
+  passed "gh pr merge 3"
+  COMMENTS="$(records "$OLD_SHA"; records "$HEAD_SHA" COLLABORATOR)" pr 3
   passed "gh pr merge 3"
 }
 
@@ -81,25 +96,94 @@ untouched() { : >"$FAKE/calls"; passed "$1" && [ ! -s "$FAKE/calls" ]; }
   stopped ask "gh pr merge 2" "https://github.com/o/r/pull/2" "agent-review:passed が無い" "needs-approval" "pr-review-gate"
   stopped ask "gh pr merge 2 --auto" "https://github.com/o/r/pull/2"
   stopped ask "gh api repos/o/r/pulls/2/merge -X PUT" "https://github.com/o/r/pull/2"
-  local l
+  local l h
   for l in agent-review:pending agent-review:failed needs-approval; do
     LABELS="[\"agent-review:passed\",\"$l\"]" pr 4
     stopped ask "gh pr merge 4" "$l"
   done
-  COMMENTS="$(comment '## リスク宣言' "$HEAD_SHA")" pr 4
-  stopped ask "gh pr merge 4" "## 動作確認"
-  COMMENTS="$(comment '## リスク宣言' "$HEAD_SHA" NONE; comment '## 動作確認' "$HEAD_SHA")" pr 4
-  stopped ask "gh pr merge 4" "## リスク宣言"
+  for h in "${HEADS[@]}"; do
+    COMMENTS="$(SKIP="$h" records "$HEAD_SHA")" pr 4
+    stopped ask "gh pr merge 4" "足りない記録: 「${h}」"
+    [[ "$REASON" != *"今の HEAD（"* ]] || false   # 古い HEAD の記録は無い
+    COMMENTS="$(SKIP="$h" records "$HEAD_SHA"; comment "$h" "$HEAD_SHA" NONE)" pr 4
+    stopped ask "gh pr merge 4" "足りない記録: 「${h}」"
+  done
   LABELS='[]' COMMENTS='' pr 4   # ゲートを使っていないリポジトリの PR
   stopped ask "gh pr merge 4" "agent-review:passed が無い"
 }
 
 @test "stop: commits pushed after the pass" {
-  COMMENTS="$(comment '## リスク宣言' "$OLD_SHA"; comment '## 動作確認' "$OLD_SHA")" pr 5
-  stopped ask "gh pr merge 5" "今の HEAD" "取り直"
+  COMMENTS="$(records "$OLD_SHA")" pr 5
+  stopped ask "gh pr merge 5" "合格が今の HEAD（${HEAD_SHA:0:9}）のものでない" "取り直"
+  COMMENTS="$(SKIP='## 仕様宣言' records "$HEAD_SHA"; comment '## 仕様宣言' "$OLD_SHA")" pr 5
+  stopped ask "gh pr merge 5" "のものでない" "「## 仕様宣言」"
+  COMMENTS="$(SKIP='## 仕様宣言' records "$HEAD_SHA"; comment '## 仕様宣言' "$OLD_SHA" NONE)" pr 5
+  stopped ask "gh pr merge 5" "「## 仕様宣言」"
+  [[ "$REASON" != *"のものでない"* ]] || false
   stopped ask "git push && gh pr merge 1" "git push" "分けて"
   stopped ask "git -C sub push origin HEAD; gh pr merge 1" "git push"
   passed "git -C push status; gh pr merge 1 && git push"
+}
+
+@test "stop: a declaration that needs the owner's acceptance without a valid one" {
+  local risk
+  for risk in "$NEED" "$REFUSED" "読めない種類"; do
+    COMMENTS="$(records "$OLD_SHA"; RISK="$risk" records "$HEAD_SHA")" pr 7
+    stopped ask "gh pr merge 7" "https://github.com/o/r/pull/1#issuecomment-1" || return 1
+    [[ "$REASON" != *"のものでない"* ]] || return 1   # 足りない記録ではないので、古い HEAD の話にしない
+  done
+  COMMENTS="$(RISK="$ALLOWED" records "$HEAD_SHA")" pr 7
+  passed "gh pr merge 7"
+}
+
+# judged — COMMENTS を、auto-merge.yml から切り出した判定そのもの（取得だけ偽の gh）に掛けた結果
+judged() {
+  local block
+  block="$(sed -n '/# >>> passed-head-binding/,/# <<< passed-head-binding/p' "$HOOKS/../templates/auto-merge/.github/workflows/auto-merge.yml")"
+  REST="$(jq -sc '[map({author_association:.authorAssociation,html_url:.url,body})]' <<<"$COMMENTS")" REPO=o/r N=1 HEAD_SHA="$HEAD_SHA" \
+    bash -c 'set -euo pipefail; gh() { printf "%s" "$REST"; }; judge() { '"$block"'
+      }; judge >/dev/null; printf "%s\n" "$BOUND"'
+}
+
+@test "records: the same comments get the same result as auto-merge, and every line of it is shown" {
+  local risk skip line verdict oks=0 stops=0
+  for risk in "リスクなし — x" "$NEED" "$ALLOWED" "$REFUSED" "読めない種類"; do
+    for skip in '' '## 仕様宣言' '## リスク宣言'; do
+      COMMENTS="$(RISK="$risk" SKIP="$skip" records "$HEAD_SHA")"
+      pr 8
+      verdict="$(judged)"; [ -n "$verdict" ] || return 1
+      if [ "$verdict" = ok ]; then
+        passed "gh pr merge 8" || return 1
+        oks=$((oks + 1))
+      else
+        while IFS= read -r line; do
+          stopped ask "gh pr merge 8" "$line" || return 1
+          AGENT=a1 stopped deny "gh pr merge 8" "$line" "打ち直さず" || return 1
+          [[ "$REASON" != *"直し方: "* ]] || return 1
+        done <<<"$verdict"
+        stops=$((stops + 1))
+      fi
+    done
+  done
+  [ "$oks" -eq 2 ] && [ "$stops" -eq 13 ]
+}
+
+# copied — hook と、記録の判定を読む auto-merge.yml だけの写しを作り、HOOKS をそこに向ける
+copied() {
+  local root="$T/copy" from="$HOOKS"
+  mkdir -p "$root/hooks" "$root/templates/auto-merge/.github/workflows"
+  cp "$from/merge-gate-guard.sh" "$from/shell_words.py" "$root/hooks/"
+  YML="$root/templates/auto-merge/.github/workflows/auto-merge.yml"
+  cp "$from/../templates/auto-merge/.github/workflows/auto-merge.yml" "$YML"
+  HOOKS="$root/hooks"
+}
+
+@test "records: a new condition in auto-merge.yml takes effect without touching the hook" {
+  copied
+  passed "gh pr merge 1"
+  sed -i.bak 's/^\( *\)"## 仕様宣言",/&\n\1"## 新しい記録",/' "$YML"
+  grep -q '新しい記録' "$YML"
+  stopped ask "gh pr merge 1" "「## 新しい記録」"
 }
 
 @test "stop: every merge in the command needs a pass" {
@@ -140,9 +224,9 @@ gh api -X PUT \"repos/\$R/pulls/\${N}/merge\""
   stopped ask "gh pr merge 6" "確かめられない" "応答"
   echo '{"number":6,"url":"u","headRefOid":"","labels":[],"comments":[]}' >"$FAKE/6"
   stopped ask "gh pr merge 6" "確かめられない" "応答"
-  sed 's/^BUDGET = .*/BUDGET = 1/' "$HOOKS/merge-gate-guard.sh" >"$T/tmp/merge-gate-guard.sh"
-  chmod +x "$T/tmp/merge-gate-guard.sh"; cp "$HOOKS/shell_words.py" "$T/tmp/"
-  FAKE_SLEEP=20 HOOKS="$T/tmp" stopped ask "gh pr merge 1" "確かめられない" "時間切れ"
+  copied
+  sed -i.bak 's/^BUDGET = .*/BUDGET = 1/' "$HOOKS/merge-gate-guard.sh"
+  FAKE_SLEEP=20 stopped ask "gh pr merge 1" "確かめられない" "時間切れ"
 }
 
 @test "stop: an internal failure after the merge is recognized is also told" {
@@ -157,9 +241,9 @@ gh api -X PUT \"repos/\$R/pulls/\${N}/merge\""
     [[ "$output" == *"確かめられない"* ]] || false
   done
   [[ "$output" == *"https://github.com/o/r/pull/1"* ]] || false
-  sed 's/^def view(.*/&\n    raise RuntimeError("boom")/' "$HOOKS/merge-gate-guard.sh" >"$T/tmp/merge-gate-guard.sh"
-  chmod +x "$T/tmp/merge-gate-guard.sh"; cp "$HOOKS/shell_words.py" "$T/tmp/"
-  HOOKS="$T/tmp" stopped ask "gh pr merge 1" "RuntimeError: boom"
+  copied
+  sed -i.bak 's/^def view(.*/&\n    raise RuntimeError("boom")/' "$HOOKS/merge-gate-guard.sh"
+  stopped ask "gh pr merge 1" "RuntimeError: boom"
   [[ "$(jq -r .systemMessage <<<"$output")" == *"効いていない"*"RuntimeError: boom"* ]] || false
 }
 
@@ -185,6 +269,31 @@ gh api -X PUT \"repos/\$R/pulls/\${N}/merge\""
   run env PATH="$T/nopy" /bin/bash -c 'echo "gh pr merge 2" | /bin/bash "$1/merge-gate-guard.sh"' _ "$HOOKS"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "stop: the record check cannot run, which is also told" {
+  local p how
+  broken_check() { # <理由に含む文>
+    stopped ask "gh pr merge 1" "確かめられない" "$1" || return 1
+    [[ "$(jq -r .systemMessage <<<"$output")" == "[dev-workflow merge-gate-guard] 効いていない: "*"$1"* ]]
+  }
+  mkdir "$T/nojq"
+  for p in bash cat python3; do ln -s "$(command -v $p)" "$T/nojq/$p"; done
+  ln -s "$T/bin/gh" "$T/nojq/gh"
+  for p in default dontAsk; do
+    run env PATH="$T/nojq" bash -c 'printf "%s" "$1" | "$2/merge-gate-guard.sh"' _ "$(MODE=$p payload "gh pr merge 1")" "$HOOKS"
+    [ "$status" -eq 0 ]
+    [[ "$(jq -r .systemMessage <<<"$output")" == *"効いていない"*"jq を起動できない"* ]] || false
+    [[ "$(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$output")" == *"確かめられない"* ]] || false
+  done
+  copied
+  cp "$YML" "$T/yml"
+  rm "$YML"; broken_check "auto-merge.yml"
+  for how in 's/# >>> passed-head-binding//' 's/jq -r --arg head/jq -r --arg sha/'; do
+    sed "$how" "$T/yml" >"$YML"; broken_check "取り出せない" || return 1
+  done
+  sed 's/def has(/def has(((/' "$T/yml" >"$YML"; broken_check "記録の判定に失敗"
+  sed 's/if length == 0 then "ok"/if length == 0 then empty/' "$T/yml" >"$YML"; broken_check "記録の判定に失敗"
 }
 
 @test "decision: ask for the owner's session, deny with a handover elsewhere" {

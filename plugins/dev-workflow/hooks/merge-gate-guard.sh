@@ -2,12 +2,12 @@
 # PreToolUse hook（matcher: Bash）: レビューゲートに合格していない PR の直接マージを、実行の前に止める（#2329）。
 #
 # 直接マージは gh pr merge・gh api での pulls/<番号>/merge への PUT・graphql の mergePullRequest と
-# enablePullRequestAutoMerge。合格は .github/workflows/auto-merge.yml の passed-head-binding と同じく、ラベルと、
-# 今の HEAD に一致する関係者の「## リスク宣言」「## 動作確認」のコメントで読む。確認画面を出せる主の対話では ask、
-# ほかでは deny。
+# enablePullRequestAutoMerge。合格は、ラベルと、今の HEAD の合格の記録（PR のコメント）で読む。記録の条件は
+# ここに書かず、同梱の自動マージ（templates/auto-merge/.github/workflows/auto-merge.yml の passed-head-binding）から
+# jq のプログラムを読み出して掛ける。確認画面を出せる主の対話では ask、ほかでは deny。
 #
 # 失敗の扱い（references/hook-failure.md）: 直接マージだと見分ける前は、知らせて通す（マージは revert の PR で戻せる）。
-# 見分けたあとは、gh の欠落や想定外の例外も「合格を確かめられない」として止め、systemMessage で知らせる。
+# 見分けたあとは、gh・jq・auto-merge.yml の欠落や想定外の例外も「合格を確かめられない」として止め、systemMessage で知らせる。
 # python3 が無いことは team-mode-warning.sh が知らせる。
 # 切るときは、セッションの起動時の環境に DEV_WORKFLOW_MERGE_GUARD=off を入れる（コマンドの前置きでは効かない）。
 set -uo pipefail
@@ -190,37 +190,65 @@ def merges(found):
 class Unconfirmed(Exception):
     """合格を確かめられない。broken は、hook の中の故障が原因であること。"""
 
-    broken = False
+    def __init__(self, why, broken=False):
+        super().__init__(why)
+        self.broken = broken
+
+
+def call(argv, what, where="/", data=None):
+    """argv を残り時間のうちに動かす。(終了コード, 標準出力, 標準エラー)。"""
+    try:
+        child = subprocess.Popen(argv, cwd=where, stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 env=dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1"))
+    except OSError as error:
+        raise Unconfirmed("%s を起動できない（%s）" % (argv[0], cause(error)), broken=True)
+    try:
+        out, err = child.communicate(data, timeout=max(0.1, DEADLINE - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        child.kill()
+        raise Unconfirmed("%sが時間切れ" % what, broken=data is not None)
+    return child.returncode, out.decode("utf-8", "replace"), " ".join(err.decode("utf-8", "replace").split())[:300]
 
 
 def view(merge):
-    """PR の今の HEAD・ラベル・コメント（gh が全ページ分を集める）。"""
+    """PR の今の HEAD・ラベル・コメント（gh が全ページ分を集める）。コメントは REST の応答と同じ形にする。"""
     argv = ["gh", "pr", "view"] + (["-R", merge["repo"]] if merge["repo"] else [])
     argv += ["--json", "number,url,headRefOid,labels,comments"] + (["--", merge["sel"]] if merge["sel"] else [])
     where = merge["where"] if merge["where"] and os.path.isdir(merge["where"]) else "/"
+    code, out, err = call(argv, "GitHub への照会", where)
+    if code:
+        raise Unconfirmed("gh の失敗: %s" % (err or code))
     try:
-        child = subprocess.Popen(argv, cwd=where, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 env=dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1"))
-    except OSError as error:
-        failure = Unconfirmed("gh を起動できない（%s）" % cause(error))
-        failure.broken = True
-        raise failure
-    try:
-        out, err = child.communicate(timeout=max(0.1, DEADLINE - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        child.kill()
-        raise Unconfirmed("GitHub への照会が時間切れ")
-    if child.returncode:
-        raise Unconfirmed("gh の失敗: %s" % (" ".join(err.decode("utf-8", "replace").split())[:300] or child.returncode))
-    try:
-        pr = json.loads(out.decode("utf-8", "replace"))
+        pr = json.loads(out)
         if not re.fullmatch(r"[0-9a-f]{40}", pr["headRefOid"]):
             raise ValueError("headRefOid が無い")
         labels = {x["name"] for x in pr["labels"]}
-        comments = [(x["authorAssociation"], (x["body"] or "").replace("\r", "").split("\n")) for x in pr["comments"]]
+        comments = [{"author_association": x["authorAssociation"], "html_url": x["url"], "body": x["body"] or ""}
+                    for x in pr["comments"]]
         return pr["url"], pr["headRefOid"], labels, comments
     except (ValueError, KeyError, TypeError) as error:
         raise Unconfirmed("gh の応答を読めない（%s）" % cause(error))
+
+
+AUTO_MERGE = os.path.join(sys.argv[1], "../templates/auto-merge/.github/workflows/auto-merge.yml")
+
+
+def records(head, comments):
+    """自動マージの記録の判定が出した、通らない理由の行。通れば空。"""
+    try:
+        with open(AUTO_MERGE, encoding="utf-8") as f:
+            block = re.search(r"# >>> passed-head-binding\n(.*?)# <<< passed-head-binding", f.read(), re.S)
+    except (OSError, ValueError) as error:
+        raise Unconfirmed("記録の判定（auto-merge.yml）を読めない（%s）" % cause(error), broken=True)
+    programs = re.findall(r"""jq -r --arg head "\$HEAD_SHA" '([^']*)'""", block.group(1)) if block else []
+    if len(programs) != 1:
+        raise Unconfirmed("auto-merge.yml から記録の判定を取り出せない", broken=True)
+    data = json.dumps([comments]).encode()  # gh api --paginate --slurp と同じ、ページの配列
+    code, out, err = call(["jq", "-r", "--arg", "head", head, programs[0]], "記録の判定", data=data)
+    if code or not out.strip():
+        raise Unconfirmed("記録の判定に失敗: jq の終了コード %s %s" % (code, err), broken=True)
+    return [] if out.strip() == "ok" else out.strip().split("\n")
 
 
 def lacking(head, labels, comments):
@@ -228,14 +256,15 @@ def lacking(head, labels, comments):
     found = [] if "agent-review:passed" in labels else ["ラベル agent-review:passed が無い"]
     bad = [x for x in ("agent-review:pending", "agent-review:failed", "needs-approval") if x in labels]
     found += ["ラベル %s が付いている" % "・".join(bad)] if bad else []
-    known = [lines for who, lines in comments if who in ("OWNER", "MEMBER", "COLLABORATOR")]
-    missing = [h for h in ("## リスク宣言", "## 動作確認") if [h, "対象 HEAD: " + head] not in [x[:2] for x in known]]
-    if missing:
-        found.append("今の HEAD（%s）に一致する関係者のコメント「%s」が無い" % (head[:9], "」「".join(missing)))
-    stale = any(x[0] in missing and x[1:2] and x[1].startswith("対象 HEAD: ") for x in known)
+    verdict = records(head, comments)
+    # stale は理由の文面だけに使う。通すかどうかは verdict で決まる
+    stale = any(v.startswith("足りない記録") for v in verdict) and any(
+        line.startswith("対象 HEAD:") and line != "対象 HEAD: " + head
+        for c in comments if c["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR")
+        for line in c["body"].replace("\r", "").split("\n"))
     if stale:
-        found.append("古い HEAD のものしか無い。合格が今の HEAD のものでない")
-    return found, "ゲート（pr-review-gate）を取り直す" if stale else "ゲート（pr-review-gate）に合格させる"
+        found.append("合格が今の HEAD（%s）のものでない" % head[:9])
+    return found + verdict, "ゲート（pr-review-gate）を取り直す" if stale else "ゲート（pr-review-gate）に合格させる"
 
 
 def stop(problems, broken=None):
@@ -278,13 +307,13 @@ def judge(found):
         name, url = merge["sel"] or "今のブランチの PR", link(merge)
         try:
             url, head, labels, comments = view(merge)
+            missing, fix = lacking(head, labels, comments)
         except Unconfirmed as error:
             problems.append(("%s の合格を確かめられない（%s）" % (name, error), "原因を直して打ち直す", url))
             broken = broken or (str(error) if error.broken else None)
         else:
-            missing, fix = lacking(head, labels, comments)
             if missing:
-                problems.append(("%s: %s" % (url, "、".join(missing)), fix, url))
+                problems.append(("%s: %s" % (url, "\n".join(missing)), fix, url))
         if merge["pushed"]:
             problems.append(("%s: 同じコマンドの前の方に git push があり、確かめた HEAD とマージされる HEAD が違いうる" % url,
                              "push とマージを分けて打ち直す", url))
