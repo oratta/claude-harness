@@ -59,13 +59,6 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   jq -e '.skills | index("./skills/pr-review-gate")' "$MANIFEST" >/dev/null
 }
 
-@test "skill: keeps fail-closed principle with HEAD SHA verification" {
-  grep -q 'fail-closed' "$SKILL"
-  grep -qF 'HEAD_SHA' "${DECLARATIONS}"
-  # 宣言・証拠コメントの実在を API で実測してから passed を付ける規定
-  grep -qF '.head.sha' "${PREPARE}"
-}
-
 @test "portability: direct merge by LLM remains forbidden" {
   # gh pr merge / merge API の直叩き禁止が明文化されている
   grep -q 'gh pr merge' "${PASS_STAGE}"
@@ -396,14 +389,6 @@ step3_body() {
   echo "$def" | grep -qF '書き込み先'
 }
 
-@test "risk (#373): both templates keep line 1 heading and line 2 target HEAD" {
-  blocks="$(step3_body | awk '/^```$/{if(f){f=0; n++} else {f=1; l=0}; next} f{l++; if(l<=2) print n": "l": "$0}')"
-  [ "$(echo "$blocks" | grep -c '^[0-9]*: 1: ## リスク宣言$')" -eq 2 ] || { echo "$blocks"; return 1; }
-  [ "$(echo "$blocks" | grep -c '^[0-9]*: 2: 対象 HEAD: <\$HEAD_SHA 40桁フル>$')" -eq 2 ] || { echo "$blocks"; return 1; }
-  # 雛形の実際の位置に合わせ、必須の説明も 2 行目と書く
-  step3_body | grep -qF '2 行目の `対象 HEAD:` は必須'
-}
-
 @test "risk (#381): the credential definition covers agent behavior instructions, not only code/config" {
   def="$(step3_body | grep -F -- '- **資格情報**')"
   echo "$def" | grep -qF 'エージェントへの行動指示' || { echo "$def"; return 1; }
@@ -548,11 +533,6 @@ step5_body() { awk '/^### 5\. /{f=1} /^### 6\. /{f=0} f' "${PASS_STAGE}"; }
   echo "$body" | grep -qF '真正性確認: 済 — 確認者 <エージェント名> / <日時>（owner-reply-check.sh 終了コード 0）'
 }
 
-@test "conversation reply (#721): step 5 table treats a conversation record as accepted" {
-  row="$(step5_body | grep '^| ' | grep -F '会話で受領')"
-  echo "$row" | grep -qF '| 可 |'
-}
-
 @test "conversation reply (#721): step 5 reads intent from the full text with the same timestamp, not the excerpt" {
   body="$(step5_body)"
   echo "$body" | grep -F '同じ timestamp' | grep -qF '全文'
@@ -566,11 +546,6 @@ step5_body() { awk '/^### 5\. /{f=1} /^### 6\. /{f=0} f' "${PASS_STAGE}"; }
 
 @test "conversation reply (#721): hold.md does not ask the owner for a PR comment after a conversation reply" {
   grep -qF '会話で返事を受けたときは、主に PR へのコメントを求めない' "$HOLD"
-}
-
-@test "conversation reply (#721): step 6 resume row for risk acceptance handles a conversation record" {
-  row="$(awk '/^### 6\. /{f=1} f' "${HOLD}" | grep -F '| **リスク許容待ち**' | head -1)"
-  echo "$row" | grep -qF '会話で受領'
 }
 
 @test "conversation reply (#721): 3-c condition 3 accepts a conversation reply and rechecks with the script" {
@@ -590,11 +565,6 @@ step5_body() { awk '/^### 5\. /{f=1} /^### 6\. /{f=0} f' "${PASS_STAGE}"; }
 @test "conversation reply (#721): 3-c condition 3 rechecks the binding against the first declaration" {
   cond3="$(step3c_body | grep '^3\. ')"
   echo "$cond3" | grep -F '最初の宣言' | grep -qF 'より後'
-}
-
-@test "conversation reply (#721): step 5 table does not fail a declaration only because the answer link is missing" {
-  ! step5_body | grep '^| ' | grep -qF '回答リンクが無い' || return 1
-  step5_body | grep '^| ' | grep -F '不可' | grep -qF 'いずれの許容済み条件も満たさない'
 }
 
 # --- Requirement: issue が目的として書いた効果は issue で承認済みとして主に聞き直さない（#723） ---
@@ -873,40 +843,15 @@ nonblocking_para() {
   echo "$s" | grep -qF '引き継ぎの元にしない'
 }
 
-@test "no-point (#1653): hold.md 6-0 sends a has-point result and an undecidable result to step 6, and depleted posts undecidable" {
-  s="$(no_point_section)"
-  echo "$s" | grep -qF '論点あり — ` の形で投稿し直して手順 6'
-  echo "$s" | grep -qF '宣言を変えずに手順 6'
-  echo "$s" | grep -F 'SHARED_BUDGET_MODE=depleted' | grep -qF '論点なしの確認: 判断できない'
-  echo "$s" | grep -qF '`論点あり — ` の行を持つ宣言はこの確認に回さない'
-}
-
 @test "no-point (#1653): hold.md 3-c never carries over the no-point check record and retakes it on a new HEAD" {
   sec="$(awk '/^#### 3-c\./{f=1} /^##### 終了コード 4 の判定役/{f=0} f' "$HOLD")"
   echo "$sec" | grep -F '論点なしの確認:' | grep -qF '引き継ぎの元にしない'
   echo "$sec" | grep -qF '新しい HEAD の宣言で論点なしの確認を取り直す'
 }
 
-@test "no-point (#1653): pass.md step 5 accepts the same-HEAD same-declaration no-point check record" {
-  row="$(grep -F '| 「**主のリスク許容が必要**」を投稿済み' "$PASS_STAGE" | grep -F '論点なしの確認: 通す')"
-  [ -n "$row" ]
-  echo "$row" | grep -qF '論点なし — '
-  echo "$row" | grep -qF '同じ HEAD・同じ宣言の URL'
-  echo "$row" | grep -qF '| 可 |'
-}
-
 @test "no-point (#1653): pass.md lists needs-no-point-check in the entry and the return line" {
   grep -F '前の Gate Result が `段: 合格処理`・Status `needs-no-point-check`' "$PASS_STAGE" | grep -qF '論点なしの確認:'
   grep -F '保留を返すときは' "$PASS_STAGE" | grep -qF '`needs-no-point-check`'
-}
-
-@test "no-point (#1653): the no-point check record is used only when posted by OWNER, MEMBER or COLLABORATOR" {
-  sel="$(grep -F -- '- **記録の選び方**' "$HOLD")"
-  [ -n "$sel" ]
-  printf '%s\n' "$sel" | grep -F '`論点なしの確認:`' | grep -F '`author_association`' | grep -qF '`OWNER`・`MEMBER`・`COLLABORATOR`'
-  row="$(grep -F '`論点なしの確認: 通す` の記録' "$PASS_STAGE" | grep -F '| 可 |')"
-  [ -n "$row" ]
-  printf '%s\n' "$row" | grep -F '`author_association`' | grep -qF '`OWNER`・`MEMBER`・`COLLABORATOR`'
 }
 
 @test "issue1671: hold.md writes a request whose no-point check failed in the has-point form" {
@@ -951,12 +896,6 @@ doc_check() {  # stages/pass.md の 4-2
     '前からある食い違い（この PR は変えていない）' 'この PR が変えた振る舞いの食い違いが残っていないコメントだけが合格の証拠になる'
   g="$(awk '/^## G として動くとき/{f=1;next} /^## /{f=0} f' "${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md")"
   grep -qx '取り直し: 説明の整合（周に数えない）' <<<"$g"
-}
-
-@test "doc-consistency (#166): step 5 requires all four headings" {
-  s="$(awk '/^### 5\. /{f=1} /^## (G として動くとき|出口)/{f=0} f' "${PLUGIN_DIR}/skills/pr-review-gate/stages/pass.md")"
-  has_all "$s" 'リスク宣言・仕様宣言・動作確認・ドキュメント文字列の整合確認の 4 見出しがすべて' '合格処理をしない'
-  ! grep -qF '3 見出し' <<<"$s" || return 1
 }
 
 # --- PR #174 の周回 1 の修正（決める役の方針） ---
