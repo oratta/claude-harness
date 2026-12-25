@@ -55,26 +55,29 @@ def git(*args):
         return r.stdout[:-1] if r.returncode == 0 else ""  # 末尾の空白はパスの一部なので、区切りの改行だけを除く
     raise OSError(r.stderr.strip() or f"git {args[0]} の終了コード {r.returncode}")
 
-def local_root():
-    """Claude Code が settings.local.json を置く場所。リポジトリの直下（worktree では main の checkout の直下）。"""
+def roots():
+    """(作業ツリーの直下, Claude Code が settings.local.json を置く場所)。後者は、worktree では main の checkout の直下。"""
     try:
+        top = git("rev-parse", "--show-toplevel") or project
         common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
-        root = os.path.dirname(common) if os.path.basename(common) == ".git" else git("rev-parse", "--show-toplevel")
     except OSError:
-        root = ""  # git を読めないことは push のガードの確かめが知らせる
-    return root if root and os.path.realpath(root) != os.path.realpath(os.path.expanduser("~")) else project
+        return project, project  # git を読めないことは push のガードの確かめが知らせる
+    local = os.path.dirname(common) if os.path.basename(common) == ".git" else top
+    return top, project if os.path.realpath(local) == os.path.realpath(os.path.expanduser("~")) else local
 
 def plugins():
     enabled = {}
+    top, local_root = roots()
+    places = {os.path.realpath(p) for p in (project, top, local_root)}  # このプロジェクトに入れたとみなす場所
     for path in (f"{config}/settings.json", f"{project}/.claude/settings.json", f"{project}/.claude/settings.local.json",
-                 f"{local_root()}/.claude/settings.local.json"):
+                 f"{local_root}/.claude/settings.local.json"):
         try:
             enabled.update(load(path).get("enabledPlugins") or {})  # 後ろほど優先される
         except (OSError, ValueError, TypeError) as error:
             raise ValueError(f"{path}: {cause(error)}")
     for key, installs in (load(f"{config}/plugins/installed_plugins.json").get("plugins") or {}).items():
         here = [i for i in installs if i.get("scope") == "user"
-                or os.path.realpath(i.get("projectPath") or "/") == os.path.realpath(project)]
+                or os.path.realpath(i.get("projectPath") or "/") in places]
         if key.endswith(MARKET) and not enabled.get(key) \
                 and any(os.path.isfile(os.path.join(i.get("installPath") or "", "hooks/hooks.json")) for i in here):
             found.append(f"プラグイン {key.split('@')[0]} の hook（無効になっている。戻すなら claude plugin enable {key}）")

@@ -94,6 +94,26 @@ assert not missing, (missing, m)' "${words[@]}"
   told "プラグイン infra の hook" -- CLAUDE_PROJECT_DIR="$T/wt"
 }
 
+@test "plugin: an install in this project (project or local scope) is matched from a subdirectory and a worktree" {
+  local scope dir
+  mkdir -p "$T/repo/sub"
+  git -C "$T/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init
+  git -C "$T/repo" worktree add -q "$T/wt"
+  for scope in project local; do
+    for dir in "$T/repo" "$T/repo/sub" "$T/wt"; do
+      plugin statusline@oratta-claude-harness "$scope" hooks "$T/repo"
+      settings "$T/repo/.claude/settings.local.json" statusline@oratta-claude-harness=false
+      told "プラグイン statusline の hook" -- CLAUDE_PROJECT_DIR="$dir" || { echo "$scope $dir"; return 1; }
+      settings "$T/repo/.claude/settings.local.json" statusline@oratta-claude-harness=true
+      silent env CLAUDE_PROJECT_DIR="$dir" || { echo "$scope $dir"; return 1; }
+      # 別のプロジェクトに入れたものは、無効でも知らせない
+      plugin statusline@oratta-claude-harness "$scope" hooks "$T/elsewhere"
+      settings "$T/repo/.claude/settings.local.json" statusline@oratta-claude-harness=false
+      silent env CLAUDE_PROJECT_DIR="$dir" || { echo "$scope $dir"; return 1; }
+    done
+  done
+}
+
 @test "plugin: no hooks, another marketplace, another project and not installed stay silent" {
   plugin casting@oratta-claude-harness user none
   plugin other@somewhere user hooks
@@ -195,7 +215,7 @@ assert not missing, (missing, m)' "${words[@]}"
   settings "$HOME/.claude/settings.json" worktree@oratta-claude-harness=true infra@oratta-claude-harness=false
   echo '[broken' >>"$T/repo/.git/config"
   told "push のガードの確かめ（OSError: fatal: bad config" "プラグイン infra の hook" --
-  [[ "$output" != *未導入* ]]
+  [[ "$output" != *未導入* ]] || return 1
   mkdir -p "$T/bin"
   ln -s "$(command -v bash)" "$T/bin/bash"
   silent env PATH="$T/bin" INFRA_GUARD=off

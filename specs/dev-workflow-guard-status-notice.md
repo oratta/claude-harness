@@ -8,7 +8,7 @@
 
 ## 壊してはいけない決まり
 
-- `hooks/hooks.json` を持つこのハーネスのプラグインが、利用者かこのプロジェクトに入っていて有効になっていなければ知らせる。設定はローカル・プロジェクト・利用者の順に優先する。 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「plugin: a disabled plugin with hooks is told, in user, project and local settings」 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「plugin: the local settings are read at the repository root, from a subdirectory and a worktree」
+- `hooks/hooks.json` を持つこのハーネスのプラグインが、利用者かこのプロジェクトに入っていて有効になっていなければ知らせる。設定はローカル・プロジェクト・利用者の順に優先する。 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「plugin: a disabled plugin with hooks is told, in user, project and local settings」 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「plugin: the local settings are read at the repository root, from a subdirectory and a worktree」 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「plugin: an install in this project (project or local scope) is matched from a subdirectory and a worktree」
 - hook の無いプラグイン・別の marketplace・別のプロジェクトにだけ入れたもの・入れていないものは知らせない。 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「plugin: no hooks, another marketplace, another project and not installed stay silent」
 - 守りを切る環境変数が入っていれば、変数の名前と守りを知らせる。守りの hook に切る変数を足したら、この知らせにも足す。 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「switch: each guard turned off by an environment variable is told; other values are not」
 - 役ごとのモデルが置き換わる `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` を知らせる。役ごとの指定が優先される `CLAUDE_CODE_SUBAGENT_MODEL` だけなら知らせない。 テスト: plugins/dev-workflow/tests/guard-status-notice.bats「model: only the forced replacement is told」
