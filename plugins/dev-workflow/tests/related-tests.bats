@@ -130,6 +130,61 @@ all_bats() { printf 't/a.bats\nt/b.bats\nt/c.bats\n'; }
   [ "$status" -eq 1 ]
 }
 
+# 同名のファイルが複数ある名前（issue #1840）
+dup_setup() {
+  mkdir -p plugins/p/skills/a plugins/p/tests plugins/q/skills/a plugins/q/tests rules
+  echo x > plugins/p/skills/a/SKILL.md
+  echo x > plugins/q/skills/a/SKILL.md
+  echo x > plugins/p/README.md
+  echo x > README.md
+  echo x > rules/README.md
+  echo 'mentions SKILL.md and README.md only in rules/README.md' > t/name-only.bats
+  echo 'cat plugins/p/skills/a/SKILL.md' > t/full.bats
+  echo 'cat "$PLUGIN_DIR/skills/a/SKILL.md"' > plugins/p/tests/rel.bats
+  echo 'cat "$PLUGIN_DIR/skills/a/SKILL.md"' > plugins/q/tests/rel.bats
+  echo 'cat "${PLUGIN_DIR}/README.md"' > plugins/p/tests/readme.bats
+  echo 'cat "$REPO_ROOT/README.md"' > t/root-readme.bats
+  git add -A
+}
+
+@test "a duplicated name selects by path, not by the file name" {
+  dup_setup
+  run --separate-stderr sh "$SCRIPT" plugins/p/skills/a/SKILL.md
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'plugins/p/tests/rel.bats\nt/full.bats')" ]
+}
+
+@test "a duplicated name at the plugin root is selected through the plugin dir variable" {
+  dup_setup
+  run --separate-stderr sh "$SCRIPT" plugins/p/README.md
+  [ "$output" = "plugins/p/tests/readme.bats" ]
+}
+
+@test "a duplicated name at the repository root ignores the same name in other directories" {
+  dup_setup
+  echo 'echo y > README.txt; cat rules/README.md' > t/other-readme.bats
+  echo 'nothing' > t/name-only.bats
+  git add -A
+  run --separate-stderr sh "$SCRIPT" README.md
+  [ "$output" = "t/root-readme.bats" ]
+}
+
+@test "a duplicated name that no bats names by path falls back to all bats" {
+  dup_setup
+  git rm -qf plugins/q/tests/rel.bats
+  run --separate-stderr sh "$SCRIPT" plugins/q/skills/a/SKILL.md
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *'全件'* && "$stderr" == *'plugins/q/skills/a/SKILL.md'* ]] || return 1
+  [[ "$output" == *'t/name-only.bats'* ]] || return 1
+}
+
+@test "a deleted file whose name another file still has is selected by path" {
+  dup_setup
+  git rm -qf plugins/p/skills/a/SKILL.md
+  run --separate-stderr sh "$SCRIPT" plugins/p/skills/a/SKILL.md
+  [ "$output" = "$(printf 'plugins/p/tests/rel.bats\nt/full.bats')" ]
+}
+
 @test "every common-path pattern matches a tracked file in this repository" {
   cd "$REPO_ROOT"
   while IFS= read -r pat; do
