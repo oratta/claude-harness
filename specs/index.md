@@ -49,3 +49,4 @@
   - 仕様書はまだない
 - worktree — plugins/worktree/
   - [worktree の `.claude` を丸ごと消す操作を止める hook](worktree-claude-dir-guard.md)
+  - [作業中のワークツリーの削除を止める hook](worktree-remove-guard.md)

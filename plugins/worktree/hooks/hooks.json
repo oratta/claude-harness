@@ -52,6 +52,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/claude-dir-guard.sh\"",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/worktree-remove-guard.sh\"",
+            "timeout": 30
           }
         ]
       }
