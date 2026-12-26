@@ -30,8 +30,9 @@ Claude Code が既に書いている会話ログ（`${CLAUDE_CONFIG_DIR:-$HOME/.
 
 1. **ブランチ**（`gitBranch`）。サブエージェント（`isSidechain: true`）の行にも入るので、
    サブエージェントの消費も同じブランチへ寄る。
-2. **（リポジトリ識別子, issue 番号）の組**。issue 番号は `gh issue view/comment/edit/close/develop`
-   に渡された番号をツール呼び出しから拾う。issue 番号はリポジトリ内でしか一意でないので、
+2. **（リポジトリ識別子, issue 番号）の組**。issue 番号は `gh issue view/comment/edit/close/reopen/develop`
+   に渡された番号と、コマンドの位置にある `gh api repos/<owner>/<repo>/issues/<番号>` の番号
+   （作業ディレクトリのリポジトリを指すものだけ）を、ツール呼び出しから拾う。issue 番号はリポジトリ内でしか一意でないので、
    番号だけを鍵にはしない。
 
 出せる合計は 2 つある。1 つ目は **issue の合計** =「その issue を閉じた PR のブランチの分」+「issue に帰属した
@@ -245,10 +246,10 @@ endpoint の `{owner}/{repo}` は、前置きの `GH_REPO`、無ければコマ�
 - **やらないこと**: `gh api` の直叩きのうち、`gh api graphql` の mutation、`--input` で渡した JSON の中の `state`（`--input` の PATCH）、
   完全な URL（`https://api.github.com/...`）や問い合わせ文字列付きで書いた endpoint、コメントの編集
   （`issues/comments/<id>` への PATCH）、`state` を変えない PATCH でも積まない
-- **PR でない issue を `gh api` で操作したときの累計**: `gh api .../issues/<番号>/...` でのコメント投稿・クローズ・
-  再オープンは、行は積まれるが、その行の累計が 0 か実際より小さく出ることがある。issue への帰属は
-  `gh issue view/comment/edit/close/develop <番号>` の文字列で決まり、`gh api` の endpoint は帰属の鍵にならないため。
-  PR の行はブランチで帰属するので影響しない
+- **PR でない issue を `gh api` で操作したときの累計**: コマンドの位置（行頭、または `;` `&&` `||` `|` `(` の直後）の
+  `gh api .../issues/<番号>` は、作業ディレクトリのリポジトリを指していれば帰属の鍵になる。別のリポジトリの issue と、
+  `xargs`・`time`・`if` の後ろなど読み落とす形だけで操作した issue は、
+  その区間は issue に寄らず、行が積まれた場合でも累計が 0 か実際より小さく出ることがある。PR の行はブランチで帰属するので影響しない
 
 ### 書き込みを許可するリポジトリ（write-repos）
 
