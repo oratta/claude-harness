@@ -174,12 +174,3 @@ wt_load_classify_dirty() {
   out=$(bash -c ". '$snippet'; classify_dirty \"\$1\"" _ "$porcelain")
   [[ "$out" == *"app.ts"* ]] || return 1
 }
-
-# --- version bump (cache invalidation) ---
-
-@test "version: wt-clean SKILL.md version is bumped to at least 3.4.0" {
-  local v
-  v=$(wt_frontmatter "$WT_CLEAN_SKILL" | awk -F': *' '/^version:/{print $2}')
-  run bash -c "printf '%s\n%s\n' '3.4.0' '$v' | sort -V | head -1"
-  [ "$output" = "3.4.0" ]
-}

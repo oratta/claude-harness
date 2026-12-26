@@ -10,18 +10,20 @@
 #       それ以外のパスに一致しないことを実際に grep で確かめる（文字列の目視ではなく挙動）。
 #       claude-harness では、全 plugins/*/hooks/hooks.json が呼ぶスクリプトが聖域に一致するかも確かめる
 #   (2) ci.yml の全ジョブが、必須チェック（REQUIRED_CHECKS）か、必須チェックのジョブが
-#       needs: で直接待つジョブである。確かめるのは次の 3 つ:
+#       needs: で直接待つジョブである。確かめるのは次の 4 つ:
 #         a. 必須チェック名それぞれが、ci.yml のちょうど 1 つのジョブの name: に一致する
 #         b. ci.yml の全ジョブに name: がある
 #         c. name: が必須チェックに無いジョブは、必須チェックのジョブの needs: に
 #            ジョブ ID が直接挙がっている（推移的な依存は認めない）
+#         d. needs: と if: を持つ必須チェックは、if: always() で必ず走り、全依存の結果を読み、
+#            空や success 以外を失敗にする
 #       （名前がズレると auto-merge が原因不明の停滞に見え、足したジョブを必須チェックにも
 #       needs: にも入れ忘れると、そのジョブが落ちてもマージされる。どちらも CI で落とす。
 #       見るのは ci.yml と REQUIRED_CHECKS だけで、main の branch protection の一覧は検査しない）
 #       読む形は 1 つだけ: jobs: 直下のインデント 2 のキーがジョブ ID、インデント 4 の
 #       name: / needs: がジョブ名と依存、needs: は 1 行（needs: a か needs: [a, b]）。
 #       それ以外の形は読めないものとして失敗にする。name: の値は式を展開せず文字列のまま
-#       比べ、必須チェックのジョブに付いた if: は見ない
+#       比べる。依存の結果判定は test-result と同じ env と run の形を読む
 #   (3) 5条件（agent-review:passed / 合格の HEAD 束縛 / CI green / 聖域 /
 #       AUTOMERGE_PAUSED）と PAT 未設定時の fail-closed が workflow に存在する
 #   (4) revert workflow は revert PR を作るだけでマージしない
@@ -1291,23 +1293,109 @@ extract_block "$WF" "required-checks" \
   | sed "s/^ *//; s/^REQUIRED_CHECKS='//; s/'\$//" \
   | grep -v '^$' | LC_ALL=C sort > "$TMPD/required.txt"
 
-# ci.yml を 1 行 1 件のタブ区切りに読む（ubuntu の mawk でも動くよう [ \t] で書く）。
-#   job <id> / name <id> <名前> / needs <id> <待つジョブの id> /
-#   badneeds <id>（1 行の形でない needs:） / badkey <行>（ジョブ ID として読めないキー）
-# トップレベルの `name: CI` やステップの name:（インデント 6 以上）は拾わない。
+# 現行のインデントと裸のキーで、必須チェックの識別・依存・判定に必要な階層を読む。
+# 読めない構造や対象キーの重複は行番号を付けて後段へ渡す。判定に使わない値の中身は読まない。
+# step-error は結果判定を要求するジョブ、required-error は必須ジョブに対して照合する。
 awk '
-  /^jobs:[ \t]*$/ { j = 1; next }
-  j && /^[^ \t#]/ { j = 0 }
-  !j { next }
-  /^  [A-Za-z_][A-Za-z0-9_-]*:[ \t]*$/ {
-    id = $0; sub(/^  /, "", id); sub(/:[ \t]*$/, "", id)
-    print "job\t" id
+  function diagnostic(kind, message) {
+    print kind "\t" id "\t" "ci.yml:" NR ": " (id != "" ? "ジョブ " id " の " : "") message
+  }
+  # 現行のマッピングキーを読む。値との区切りには空白か行末が必要。
+  function key(line) {
+    if (!match(line, /^[A-Za-z_][A-Za-z0-9_-]*:([ \t]|$)/)) return ""
+    return substr(line, 1, index(line, ":") - 1)
+  }
+  # ステップの env と run を組で読む。任意のシェルや GitHub 式は解釈しない。
+  function finish_step() {
+    if (!guard_disabled && env_line && run_body == guard_body) print "guard\t" id
+    step = env_line = in_run = in_env = guard_disabled = env_seen = 0
+    for (k in step_keys) delete step_keys[k]
+    run_body = ""
+  }
+  function finish_job() {
+    finish_step()
+    for (k in job_keys) delete job_keys[k]
+    id = ""
+    in_steps = in_name = 0
+  }
+  function step_field(line, field) {
+    in_run = in_env = 0
+    field = key(line)
+    if (field == "") {
+      diagnostic("step-error", "ステップのキーを読めない")
+      guard_disabled = 1
+    } else if (field ~ /^(if|continue-on-error|env|run)$/ && step_keys[field]++) {
+      diagnostic("step-error", "ステップの " field ": が重複している")
+      guard_disabled = 1
+    } else if (field == "if" || field == "continue-on-error") {
+      guard_disabled = 1
+    } else if (field == "env") {
+      in_env = line ~ /^env:[ \t]*$/
+    } else if (field == "run") {
+      in_run = line == "run: |"
+    }
+  }
+  BEGIN {
+    guard_body = "          if [ -z \"$NEEDS_RESULTS\" ]; then\n" \
+                 "            exit 1\n          fi\n" \
+                 "          for r in $NEEDS_RESULTS; do\n" \
+                 "            if [ \"$r\" != \"success\" ]; then\n" \
+                 "              exit 1\n            fi\n          done\n"
+  }
+  /^[[:space:]]*#/ { next }
+  /^[^ \t]/ {
+    finish_job()
+    j = 0
+    field = key($0)
+    if (field == "") diagnostic("error", "トップレベルのキーを読めない")
+    if (field == "jobs") {
+      if (jobs_seen++) diagnostic("error", "jobs: が重複している")
+      j = $0 ~ /^jobs:[ \t]*$/
+      if (!j) diagnostic("error", "jobs: のブロックを読めない")
+    }
     next
   }
-  /^  [^ \t#]/ { id = ""; print "badkey\t" $0; next }
+  !j { next }
+  /^  [^ \t]/ {
+    finish_job()
+    if ($0 !~ /^  [A-Za-z_][A-Za-z0-9_-]*:[ \t]*$/) {
+      diagnostic("error", "jobs: 直下にジョブ ID として読めないキーがある")
+      next
+    }
+    id = key(substr($0, 3))
+    if (job_ids[id]++) diagnostic("error", "ジョブ ID が重複している")
+    print "job\t" id "\t" NR
+    next
+  }
   id == "" { next }
-  /^    name: / { print "name\t" id "\t" substr($0, 11); next }
-  /^    needs:/ {
+  /^    [^ \t]/ {
+    finish_step()
+    in_steps = in_name = 0
+    field = key(substr($0, 5))
+    if (field == "") {
+      diagnostic("error", "ジョブ直下のキーを読めない")
+      next
+    }
+    if (field ~ /^(name|needs|if|continue-on-error|steps)$/ && job_keys[field]++) {
+      diagnostic(field == "steps" || field == "continue-on-error" || field == "if" ? "required-error" : "error",
+                 field ": が重複している")
+    }
+    if (field == "steps") {
+      in_steps = $0 ~ /^    steps:[ \t]*$/
+      if (!in_steps) diagnostic("required-error", "steps: のブロックを読めない")
+    }
+    if (field == "if") {
+      print "if\t" id
+      if ($0 !~ /^    if:[ \t]+always\(\)[ \t]*$/) print "if-not-always\t" id
+    }
+    if (field == "continue-on-error") diagnostic("required-error", "continue-on-error: がある（ジョブの失敗を伝える）")
+    if (field == "name") {
+      in_name = 1
+      v = $0; sub(/^    name:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+      if (v !~ /^[A-Za-z0-9_]/ || v ~ /[\t#]/) diagnostic("error", "name: の名前を読めない")
+      else print "name\t" id "\t" v
+    }
+    if (field != "needs") next
     v = $0; sub(/^    needs:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
     if (v ~ /^[A-Za-z_][A-Za-z0-9_-]*$/) {
       print "needs\t" id "\t" v
@@ -1316,39 +1404,73 @@ awk '
       n = split(v, a, ",")
       for (i = 1; i <= n; i++) print "needs\t" id "\t" a[i]
     } else {
-      print "badneeds\t" id
+      diagnostic("error", "needs: を読めない（needs: a か needs: [a, b] の 1 行の形で書く）")
     }
+    next
   }
+  in_name && /^     +[^ \t]/ { diagnostic("error", "name: の続きの行を読めない"); next }
+  !in_steps { next }
+  /^      [^ \t]/ {
+    finish_step()
+    if ($0 !~ /^      - /) {
+      diagnostic("step-error", "steps: 直下のステップを読めない")
+      next
+    }
+    step = 1
+    step_field(substr($0, 9))
+    next
+  }
+  step && /^        [^ \t]/ { step_field(substr($0, 9)); next }
+  in_env && /^          [^ \t]/ {
+    field = key(substr($0, 11))
+    if (field == "" || (field == "NEEDS_RESULTS" && env_seen++)) {
+      diagnostic("step-error", "env: のキーを読めないか NEEDS_RESULTS: が重複している")
+      guard_disabled = 1
+    }
+    if (field == "NEEDS_RESULTS") env_line = $0 == "          NEEDS_RESULTS: ${{ join(needs.*.result, \047 \047) }}"
+    next
+  }
+  in_run && /^          / {
+    # 診断の echo は判定に含めない。制御と exit は実際の行を読む。
+    if ($0 !~ /^ +echo "[^"\\]*"$/) run_body = run_body $0 "\n"
+  }
+  END { finish_step() }
 ' "$CI" > "$TMPD/ci-jobs.txt"
 
 if [ ! -s "$TMPD/required.txt" ]; then
   ng "REQUIRED_CHECKS を auto-merge.yml から抽出できない（# >>> required-checks マーカーを確認）"
-elif ! grep -q '^job	' "$TMPD/ci-jobs.txt"; then
-  ng "ci.yml からジョブを抽出できない（jobs: 直下のインデント 2 のキーをジョブ ID として読む）"
 else
-  # 満たしていない条件を 1 行 1 件で出す（空なら 3 条件とも満たしている）
+  # 満たしていない条件を 1 行 1 件で出す（空なら全条件を満たしている）
   awk -F '\t' -v req="$TMPD/required.txt" '
     FILENAME == req { if ($0 != "") { R[$0] = 1; rorder[++nr] = $0 }; next }
-    $1 == "job" { ids[++nj] = $2; next }
+    $1 == "job" { ids[++nj] = $2; job_line[$2] = $3; next }
     $1 == "name" { if (!($2 in name)) name[$2] = $3; next }
-    $1 == "needs" { needs[$2 "\t" $3] = 1; next }
-    $1 == "badneeds" {
-      print "ci.yml のジョブ " $2 " の needs: を読めない（needs: a か needs: [a, b] の 1 行の形で書く）"
-      next
-    }
-    $1 == "badkey" {
-      print "ci.yml の jobs: 直下にジョブ ID として読めないキーがある: " $2
-      next
-    }
+    $1 == "needs" { needs[$2 "\t" $3] = has_needs[$2] = 1; next }
+    $1 == "if" { conditional[$2] = 1; next }
+    $1 == "if-not-always" { not_always[$2] = 1; next }
+    $1 == "guard" { guard[$2] = 1; next }
+    $1 == "error" { print $3; next }
+    $1 == "required-error" || $1 == "step-error" { kind[++nd] = $1; job[nd] = $2; message[nd] = $3; next }
     END {
+      if (!nj) print "ci.yml からジョブを抽出できない（jobs: 直下のインデント 2 のキーをジョブ ID として読む）"
       for (i = 1; i <= nj; i++) {
         id = ids[i]
         if (!(id in name)) {
-          print "ci.yml のジョブ " id " に name: が無い（必須チェックかどうかを判定できない）"
+          print "ci.yml:" job_line[id] ": ジョブ " id " に name: が無い（必須チェックかどうかを判定できない）"
         } else if (name[id] in R) {
           cnt[name[id]]++
           reqjob[id] = 1
+          if (has_needs[id] && conditional[id] && !guard[id]) {
+            print "ci.yml:" job_line[id] ": 必須ジョブ " id " に needs.*.result の全結果判定が無い（判定ステップに if: や continue-on-error: を付けず、空か success 以外なら失敗にする）"
+          }
+          if (has_needs[id] && not_always[id]) {
+            print "ci.yml:" job_line[id] ": 必須ジョブ " id " の if: は if: always() と書く（ほかの条件では依存の失敗でジョブごと飛ばされ、必須チェックを満たした扱いになる）"
+          }
         }
+      }
+      for (i = 1; i <= nd; i++) {
+        id = job[i]
+        if (reqjob[id] && (kind[i] == "required-error" || (has_needs[id] && conditional[id]))) print message[i]
       }
       for (i = 1; i <= nr; i++) {
         c = cnt[rorder[i]] + 0

@@ -3,9 +3,8 @@
 #
 # ubuntu ランナーを使う理由:
 #   プラグインの実行環境は macOS だが、macOS ランナーは分課金が 10 倍で、
-#   PR ごとに回すゲートとしては無料枠を圧迫する。bats スイートは全 134 スイート・
-#   約 3,100 件（2026-10-12 時点）が Linux でそのまま動く（BSD date / stat -f 等の
-#   macOS 固有コマンドへの依存は grep で 0 件）ため、ubuntu で全件を回す。
+#   PR ごとに回すゲートとしては無料枠を圧迫するため、ubuntu を使う。
+#   scripts/test.sh は Git の追跡下から対象の Bats スイートを動的に列挙する。
 #
 #   将来 macOS 固有スイートが増えたら scripts/test.sh の TEST_EXCLUDE に
 #   パス片を並べて明示スキップする（下の env を有効化する）。除外は
@@ -40,7 +39,7 @@
 #   origin/main を要さず actions/checkout の既定（fetch-depth: 1）でも常に走る。
 #   版を上げていた古い PR が後からマージされて version が戻るのを CI で落とす。
 #   変更記録の形と CHANGELOG.md の凍結（tests/plugin-release-convention.bats）も
-#   同じく常に走る。CI を「常に取れる決定論的な検査」に限定し、fetch-depth: 0 にはしない。
+#   同じく常に走る。statusline の出力比較にだけ main の先端が要るため、分割ジョブで浅く取得する。
 #   （S132 も同じく、issue #140 でトップレベル version を廃止して以降は
 #   「フィールドが存在しないこと」の決定論的検査として常時走る）
 # ─────────────────────────────────────────────────────────────
@@ -104,7 +103,7 @@ jobs:
 
   test:
     # bats suites とは別の名前にする（bats suites は下の test-result ジョブが名乗る必須チェック名）
-    name: bats shard ${{ matrix.shard }}/4
+    name: bats shard ${{ matrix.shard }}
     # ubuntu-latest にしない。下の bats=<版> はこのランナーの apt にある版で、ランナーの版と
     # bats の版は組で固定する（理由は install bats の手順のコメント。issue #1659）
     runs-on: ubuntu-24.04
@@ -124,6 +123,12 @@ jobs:
     steps:
       # actions/checkout は GitHub 公式 action なので SHA 固定の対象外（方針は上記コメント参照）
       - uses: actions/checkout@v4
+      # statusline の出力を main と比べる。手元では origin/main が無い clone でも
+      # 比較以外のテストを回せるよう、比較だけを明示的に skip する。
+      - name: fetch main for statusline comparisons
+        run: |
+          git fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git show origin/main:plugins/statusline/scripts/statusline.sh >/dev/null
       # バージョンを固定する。無指定だとランナーのイメージ更新で bats が
       # 黙って上がり、テストの落ち方が変わったときに「自分の変更か bats か」を
       # 切り分けられなくなる。1.10.0-1 は ubuntu-24.04 の universe が提供する版。
@@ -134,6 +139,7 @@ jobs:
       # （そろっていることは tests/ci-bats-shards.bats が確かめる）。GitHub が
       # ubuntu-24.04 のランナーを外したらこのジョブは走らずに落ちるので、そのときに選び直す。
       - name: install bats (1.10.0-1)
+        timeout-minutes: 3
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bats=1.10.0-1

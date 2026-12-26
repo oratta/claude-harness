@@ -235,8 +235,13 @@ JSON
   # 比べる元は origin/main の statusline.sh（固定の SHA は CI の checkout に無いことがあるので書かない）。
   # マージ後に origin/main がこの版になっても、Codex の行の出力は同じはずなので比較の意味は変わらない
   mkdir -p "$WORK/old"
-  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$WORK/old/statusline.sh" 2>/dev/null \
-    || skip "origin/main is not available"
+  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$WORK/old/statusline.sh" || {
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+      echo "origin/main:plugins/statusline/scripts/statusline.sh is not available" >&2
+      return 1
+    fi
+    skip "origin/main is not available"
+  }
   cp "${PLUGIN_DIR}/scripts/statusline-codex.py" "$WORK/old/"
   local key delta cnt exp
   key="$(python3 -c "
