@@ -15,7 +15,8 @@
 #         b. ci.yml の全ジョブに name: がある
 #         c. name: が必須チェックに無いジョブは、必須チェックのジョブの needs: に
 #            ジョブ ID が直接挙がっている（推移的な依存は認めない）
-#         d. needs: と if: を持つ必須チェックは、全依存の結果を読み、空や success 以外を失敗にする
+#         d. needs: と if: を持つ必須チェックは、if: always() で必ず走り、全依存の結果を読み、
+#            空や success 以外を失敗にする
 #       （名前がズレると auto-merge が原因不明の停滞に見え、足したジョブを必須チェックにも
 #       needs: にも入れ忘れると、そのジョブが落ちてもマージされる。どちらも CI で落とす。
 #       見るのは ci.yml と REQUIRED_CHECKS だけで、main の branch protection の一覧は検査しない）
@@ -1383,7 +1384,10 @@ awk '
       in_steps = $0 ~ /^    steps:[ \t]*$/
       if (!in_steps) diagnostic("required-error", "steps: のブロックを読めない")
     }
-    if (field == "if") print "if\t" id
+    if (field == "if") {
+      print "if\t" id
+      if ($0 !~ /^    if:[ \t]+always\(\)[ \t]*$/) print "if-not-always\t" id
+    }
     if (field == "continue-on-error") diagnostic("required-error", "continue-on-error: がある（ジョブの失敗を伝える）")
     if (field == "name") {
       in_name = 1
@@ -1443,6 +1447,7 @@ else
     $1 == "name" { if (!($2 in name)) name[$2] = $3; next }
     $1 == "needs" { needs[$2 "\t" $3] = has_needs[$2] = 1; next }
     $1 == "if" { conditional[$2] = 1; next }
+    $1 == "if-not-always" { not_always[$2] = 1; next }
     $1 == "guard" { guard[$2] = 1; next }
     $1 == "error" { print $3; next }
     $1 == "required-error" || $1 == "step-error" { kind[++nd] = $1; job[nd] = $2; message[nd] = $3; next }
@@ -1457,6 +1462,9 @@ else
           reqjob[id] = 1
           if (has_needs[id] && conditional[id] && !guard[id]) {
             print "ci.yml:" job_line[id] ": 必須ジョブ " id " に needs.*.result の全結果判定が無い（判定ステップに if: や continue-on-error: を付けず、空か success 以外なら失敗にする）"
+          }
+          if (has_needs[id] && not_always[id]) {
+            print "ci.yml:" job_line[id] ": 必須ジョブ " id " の if: は if: always() と書く（ほかの条件では依存の失敗でジョブごと飛ばされ、必須チェックを満たした扱いになる）"
           }
         }
       }

@@ -867,6 +867,20 @@ check_shard_execution() {
       }
     fi
   done
+  # 全件判定を残しても、依存の失敗でジョブごと飛ばされる条件は拒否する。
+  for setting in 'success()' "github.event_name == 'push'" '${{ always() }}'; do
+    cp "$CI_YML" "$TREE_CI"
+    rewrite_ci "$TREE_CI" -v setting="$setting" '
+      $0 == "    if: always()" { print "    if: " setting; next }
+      { print }'
+    run_invariants
+    if [ "$status" -eq 1 ] &&
+      printf '%s\n' "$output" | grep -E '^FAIL  ci.yml:[0-9]+:.*test-result' | grep -qF 'if: always()'; then
+      continue
+    fi
+    echo "if: always() 以外を拒否しない: $setting (exit $status)"
+    missed=1
+  done
   [ "$missed" -eq 0 ]
 }
 
