@@ -767,7 +767,7 @@ detect_recent_session_log() {
   # 各ベースパスについて 候補A: `/` と空白のみ `-` に置換（旧形式・`.` を残す）
   #                   候補B: 候補A に加えて `.` も `-` に置換
   #                   候補C: 候補B に加えて `_` も `-` に置換（現行版）
-  local base slug_a slug_b slug_c slugs=""
+  local base slug_a slug_b slug_c slugs="" uninspected=""
   for base in "$abs" "$logical"; do
     [ -n "$base" ] || continue
     slug_a=$(printf '%s' "$base" | sed 's/[/ ]/-/g')
@@ -791,23 +791,28 @@ $slug_c
   # 重複を除いて順に探す
   for slug in $(printf '%s' "$slugs" | awk 'NF && !seen[$0]++'); do
     dir="$HOME/.claude/projects/$slug"
-    [ -d "$dir" ] || continue
+    # 置き場がリンクでリンク先を辿れないと `-d` が偽になるので、`-L` も見て下の「検査不能」に落とす
+    { [ -d "$dir" ] || [ -L "$dir" ]; } || continue
+    # 置き場に入ってから探す。起点がリンクのまま find に渡すとリンク先を探さず、
+    # 確かめた後にリンク先が消えた場合も出力なし・終了 0 になる（`find -H` も同じ）
     # -mtime -1 = 24時間以内（BSD/GNU find 共通）
     # find の終了コードを取るため、head へのパイプは使わない
     if [ -r "$dir" ] && [ -x "$dir" ] &&
-       hits=$(find "$dir" -maxdepth 1 -name '*.jsonl' -mtime -1 2>/dev/null); then
+       hits=$(cd -P "$dir" 2>/dev/null && find . -mindepth 1 -maxdepth 1 -name '*.jsonl' -mtime -1 2>/dev/null); then
       hit=$(printf '%s\n' "$hits" | head -1)
+      [ -n "$hit" ] && hit="$dir/${hit#./}"
     else
-      # 置き場はあるのに検査できない。「最近のログなし」に数えない
-      echo "セッションログ検査不能: $dir を読めない（安全のため稼働扱い）"
-      return 0
+      # 置き場はあるのに検査できない。「最近のログなし」に数えない。
+      # 後ろの候補に新しいログがあればパスを返したいので、控えて探し続ける
+      uninspected="セッションログ検査不能: $dir を読めない（安全のため稼働扱い）"
+      continue
     fi
     if [ -n "$hit" ]; then
       echo "$hit ($(date -r "$hit" '+%Y-%m-%d %H:%M' 2>/dev/null))"
       return 0
     fi
   done
-  echo ""
+  echo "$uninspected"
 }
 
 # worktree が git worktree lock されているかを返す（ロック理由 + ロックファイルの更新時刻）。

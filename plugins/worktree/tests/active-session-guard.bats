@@ -342,3 +342,86 @@ wt_assert_unreadable_log_dir_is_active() {
   chmod 700 "${BATS_TEST_TMPDIR}/store"
   [ "$failed" -eq 0 ]
 }
+
+# ログの置き場そのものがシンボリックリンクでも、リンク先のログを数える（#2320）。
+@test "detect_recent_session_log: finds a recent log when the log dir itself is a symlink, under bash and zsh" {
+  local snippet dir fake_home slug sh out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/slot-linked-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-slot-linked"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects" "${BATS_TEST_TMPDIR}/slot-store"
+  echo '{}' >"${BATS_TEST_TMPDIR}/slot-store/linked.jsonl"
+  ln -s "${BATS_TEST_TMPDIR}/slot-store" "$fake_home/.claude/projects/$slug"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [[ "$out" == *"linked.jsonl"* ]] || { echo "$sh: not detected: [$out]"; return 1; }
+  done
+}
+
+@test "detect_recent_session_log: a symlinked log dir whose target cannot be reached counts as uninspectable" {
+  [ "$(id -u)" -ne 0 ] || skip "root は権限に関係なく読めるため"
+  local snippet dir fake_home slug sh out failed=0
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/slot-blocked-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-slot-blocked"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects" "${BATS_TEST_TMPDIR}/blocked-store/slot"
+  echo '{}' >"${BATS_TEST_TMPDIR}/blocked-store/slot/linked.jsonl"
+  ln -s "${BATS_TEST_TMPDIR}/blocked-store/slot" "$fake_home/.claude/projects/$slug"
+
+  chmod 600 "${BATS_TEST_TMPDIR}/blocked-store"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'") || failed=1
+    [[ "$out" == *"検査不能"* ]] || { echo "$sh: [$out]"; failed=1; }
+  done
+  chmod 700 "${BATS_TEST_TMPDIR}/blocked-store"
+  [ "$failed" -eq 0 ]
+}
+
+# 検査できない置き場が先にあっても、後ろの候補の新しいログを返す（#2320）。
+@test "detect_recent_session_log: an uninspectable candidate does not hide a recent log in a later one, under bash and zsh" {
+  local snippet dir fake_home slug_old slug_new sh out
+  snippet="$(wt_load_detect_helpers)"
+  mkdir -p "${BATS_TEST_TMPDIR}/two_slots"
+  dir="$(cd "${BATS_TEST_TMPDIR}/two_slots" && pwd -P)"
+  fake_home="${BATS_TEST_TMPDIR}/home-two-slots"
+  slug_old=$(printf '%s' "$dir" | sed 's/[/ ]/-/g')
+  slug_new=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects" "${BATS_TEST_TMPDIR}/later-store"
+  echo '{}' >"${BATS_TEST_TMPDIR}/later-store/later.jsonl"
+  ln -s "${BATS_TEST_TMPDIR}/no-such-target" "$fake_home/.claude/projects/$slug_old"
+  ln -s "${BATS_TEST_TMPDIR}/later-store" "$fake_home/.claude/projects/$slug_new"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [[ "$out" == *"$slug_new/later.jsonl"* ]] || { echo "$sh: [$out]"; return 1; }
+  done
+}
+
+# 権限を確かめたあと、探す前にリンク先が動いても「ログなし」に数えない（#2320）。
+@test "detect_recent_session_log: a link target moved just before the search is not reported as no log" {
+  local snippet dir fake_home slug sh out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/moved-wt"
+  mkdir -p "$dir"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    fake_home="${BATS_TEST_TMPDIR}/home-moved-$sh"
+    mkdir -p "$fake_home/.claude/projects" "${BATS_TEST_TMPDIR}/move-$sh"
+    echo '{}' >"${BATS_TEST_TMPDIR}/move-$sh/moved.jsonl"
+    ln -s "${BATS_TEST_TMPDIR}/move-$sh" "$fake_home/.claude/projects/$slug"
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'
+      find() { mv '${BATS_TEST_TMPDIR}/move-$sh' '${BATS_TEST_TMPDIR}/moved-away-$sh'; command find \"\$@\"; }
+      detect_recent_session_log '$dir'")
+    [[ "$out" == *"moved.jsonl"* || "$out" == *"検査不能"* ]] || { echo "$sh: [$out]"; return 1; }
+  done
+}
