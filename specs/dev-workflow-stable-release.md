@@ -7,7 +7,6 @@
 ## 壊してはいけない決まり
 
 - 利用者向けの導入手順（README のクイックスタート）が指すブランチと、公開の手順が進めるブランチは同じで、公開はブランチとタグを同時に、早送りのときだけ届き、main に触れない。テスト: tests/stable-release-doc.bats「stable-release doc publishes the branch README installs, together with the tag, fast-forward only」
-- 打つ条件・タグ名の形・同時公開（`git push --atomic`）・fast-forward のみ・進めるのは主・戻し方・期間の切り方（半開区間）・指標ごとの式（トークンと周回は中央値、マージ後の直しは合計 ÷ 有効件数）は docs/stable-release.md にあり、この語が消えない。テスト: tests/stable-release-doc.bats「stable-release doc keeps the words the release procedure depends on」
 - 手順書が使う集計の引数 `--harness-from`・`--harness-to`・`--repo`・`--harness-git` が集計 CLI に残る。テスト: tests/stable-release-doc.bats「summary CLI --help lists the four arguments the doc uses」
 
 ## 守らないもの

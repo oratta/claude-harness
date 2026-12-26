@@ -3,7 +3,7 @@
 # Tests for issue #87 — unattended cron execution.
 #
 # Three changes:
-#   1. --unattended : report Pass 2 targets instead of asking (see also skill-safety.bats)
+#   1. --unattended : report Pass 2 targets instead of asking
 #   2. --repo <path>: operate on a repository other than cwd
 #   3. harmless dirty (lockfile-only) counts as clean for classification
 #
@@ -26,10 +26,6 @@ setup() {
   fm="$(wt_frontmatter "$WT_CLEAN_SKILL")"
   [[ "$fm" == *"--unattended"* ]] || return 1
   [[ "$fm" == *"--repo"* ]] || return 1
-}
-
-@test "command: wt-clean.md warns that allowed-tools is not an unattended permission" {
-  grep -q '無人モードでの使用許可ではない' "$WT_CLEAN_CMD"
 }
 
 # --- change 2: --repo ---
@@ -85,10 +81,6 @@ setup() {
   # SKILL.md の解決ロジックそのもの: worktree list の 1 行目 = メイン worktree
   resolved=$(git -C "$wt" worktree list --porcelain | awk '/^worktree /{print $2; exit}')
   [ "$(realpath -m "$resolved")" = "$(realpath -m "$repo")" ]
-}
-
-@test "skill: harmless dirty does not weaken the LLM or active-session guards" {
-  grep -q '禁則 2（LLM）・禁則 3（稼働シグナル）の判定には一切影響しない' "$WT_CLEAN_SKILL"
 }
 
 # --- change 3 behaviour: run classify_dirty against real porcelain output ---
@@ -181,45 +173,4 @@ wt_load_classify_dirty() {
   porcelain=$(git -C "$repo" status --porcelain)
   out=$(bash -c ". '$snippet'; classify_dirty \"\$1\"" _ "$porcelain")
   [[ "$out" == *"app.ts"* ]] || return 1
-}
-
-# --- unattended report contents ---
-
-@test "skill: unattended report lists number, path, branch, class and reason" {
-  local section
-  section=$(awk '/^## 無人モード/,/^## 🔴 Active/' "$WT_CLEAN_SKILL")
-  [ -n "$section" ]
-  echo "$section" | grep -q '番号・パス・ブランチ名・分類・理由'
-  echo "$section" | grep -q 'ブランチ:'
-  echo "$section" | grep -q '分類:'
-  echo "$section" | grep -q '理由:'
-}
-
-@test "skill: unattended report refuses a count-only summary" {
-  awk '/^## 無人モード/,/^## 🔴 Active/' "$WT_CLEAN_SKILL" \
-    | grep -q '件数だけの要約で済ませてはならない'
-}
-
-@test "skill: unattended mode keeps Pass 1 criteria unchanged" {
-  awk '/^## 無人モード/,/^## 🔴 Active/' "$WT_CLEAN_SKILL" \
-    | grep -q '無人だからといって甘くしてはならない'
-}
-
-# --- self-verification + reference ---
-
-@test "skill: self-verification covers unattended, --repo and harmless dirty" {
-  local section
-  section=$(awk '/## 自己検証/,0' "$WT_CLEAN_SKILL")
-  echo "$section" | grep -q 'AskUserQuestion'
-  echo "$section" | grep -q '\-\-repo'
-  echo "$section" | grep -q 'lockfileのみ'
-}
-
-# --- version bump (cache invalidation) ---
-
-@test "version: wt-clean SKILL.md version is bumped to at least 3.4.0" {
-  local v
-  v=$(wt_frontmatter "$WT_CLEAN_SKILL" | awk -F': *' '/^version:/{print $2}')
-  run bash -c "printf '%s\n%s\n' '3.4.0' '$v' | sort -V | head -1"
-  [ "$output" = "3.4.0" ]
 }

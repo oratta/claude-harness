@@ -18,7 +18,8 @@
 #
 # 契約:
 #   - 毎発言で走るので、生の入力に grep を当て、語にも \u の逃がしにも当たらなければ python3 を起動しない
-#   - 全経路 fail-soft（無出力・exit 0・標準エラーなし）。発言の送信は絶対に止めない
+#   - 発言の送信は絶対に止めない。python3 を起動したあとに発言を読めない・想定外の例外では、終了コード 1 と stderr の
+#     1 行で知らせる（references/hook-failure.md）。python3 が無いことは team-mode-warning.sh が知らせる
 set -uo pipefail
 
 WORDS='意味わから
@@ -52,15 +53,28 @@ command -v python3 >/dev/null 2>&1 || exit 0
 PY_CODE='
 import json, os, sys
 
+def tell(what, cause):
+    if isinstance(cause, BaseException):
+        cause = f"{type(cause).__name__}: {cause}"
+    cause = " ".join(str(cause).split())
+    print(f"[dev-workflow unclear-reply-rephrase] 効いていない: {what}（{cause}）", file=sys.stderr)
+    sys.exit(1)
+
+def unexpected(kind, error, tb):
+    try:
+        tell("伝わらなかった説明の言い直しの案内が途中で落ちた", error)
+    except SystemExit:
+        pass  # この受け口を通ると終了コードは 1 になる
+
+sys.excepthook = unexpected
+
 try:
     d = json.loads(sys.stdin.read())
-except Exception:
-    raise SystemExit(0)
-if not isinstance(d, dict):
-    raise SystemExit(0)
-prompt = d.get("prompt")
-if not isinstance(prompt, str) or not prompt:
-    raise SystemExit(0)
+except Exception as e:
+    tell("伝わらなかった説明の言い直しの案内。入力を読めない", e)
+prompt = d.get("prompt") if isinstance(d, dict) else None
+if not isinstance(prompt, str):
+    tell("伝わらなかった説明の言い直しの案内。入力を読めない", "prompt の文字列が無い")
 
 words = [w for w in os.environ.get("UNCLEAR_WORDS", "").split("\n") if w]
 
@@ -96,5 +110,5 @@ print(json.dumps({
 }, ensure_ascii=False))
 '
 
-printf '%s' "$INPUT" | UNCLEAR_WORDS="$WORDS" python3 -I -c "$PY_CODE" 2>/dev/null || true
+printf '%s' "$INPUT" | UNCLEAR_WORDS="$WORDS" python3 -I -c "$PY_CODE" || exit 1  # exit 2 は送信を止めるので、失敗はどれも 1 にする
 exit 0

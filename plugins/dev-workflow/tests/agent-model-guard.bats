@@ -170,15 +170,21 @@ def budget_mode_details(slot, now, environ=None):
   echo "$output" | grep -q '共有枠モードが foo のあいだ'
 }
 
-@test "fork: without a loadable usage_view.py the explicit env is not read and fork is allowed" {
+# 通したうえで、終了コード 1 と、hook の名前から始まる stderr の 1 行で知らせた（#1641）
+told() { [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] && [[ "$output" == "[dev-workflow agent-model-guard] 効いていない: "* ]]; }
+
+# 拒否した JSON の systemMessage を出す
+system_message() { echo "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("systemMessage", ""))'; }
+
+@test "fork: without a loadable usage_view.py the explicit env is not read, fork is allowed and the failure is told" {
   fake_scripts ''
   run env SHARED_BUDGET_MODE=depleted USAGE_SNAPSHOT="${WORK}/none.json" "$FAKE_SCRIPT" <<<'{"tool_name":"Agent","tool_input":{"subagent_type":"fork","prompt":"x"}}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
+  [[ "$output" == *共有枠モード*usage_view* ]] || return 1
   fake_scripts 'raise ImportError("broken")'
   run env SHARED_BUDGET_MODE=depleted USAGE_SNAPSHOT="${WORK}/none.json" "$FAKE_SCRIPT" <<<'{"tool_name":"Agent","tool_input":{"subagent_type":"fork","prompt":"x"}}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
+  [[ "$output" == *共有枠モード*"broken"* ]] || return 1
 }
 
 @test "fork: the guard has no formula of the shared budget mode (week seconds, the 90 threshold)" {
@@ -216,10 +222,26 @@ JSON
   [ -z "$output" ]
 }
 
-@test "malformed stdin: fail-open (exit 0, no output)" {
-  run "$SCRIPT" <<<'not json'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+@test "input whose tool_input cannot be read: passes as before and the failure is told" {
+  for payload in 'not json' '' '[]' '{"tool_name":"Agent","tool_input":"x"}' '{"tool_name":"Agent","tool_input":true}' \
+    '{"tool_name":"Agent","tool_input":3}' '{"tool_name":"Agent","tool_input":["x"]}'; do
+    call "$payload"
+    told || { echo "[$payload] status=$status output=$output"; return 1; }
+  done
+}
+
+@test "input denied as model-less although tool_input is falsy: still denied, and the unread tool_input is told" {
+  for value in null false 0 '""' '[]'; do
+    call "{\"tool_name\":\"Agent\",\"tool_input\":$value}"
+    [ "$status" -eq 0 ]
+    denied
+    [[ "$(system_message)" == "[dev-workflow agent-model-guard] 効いていない: "*tool_input* ]] || { echo "[$value] $output"; return 1; }
+  done
+  for payload in '{"tool_name":"Agent"}' '{"tool_name":"Agent","tool_input":{}}'; do
+    call "$payload"
+    denied
+    [ -z "$(system_message)" ]
+  done
 }
 
 # ===== Fable は決める役の種別でだけ spawn できる（issue #250） =====
@@ -324,7 +346,7 @@ copy_plugin() {  # $1 = destination; copies scripts and references, the table th
   cp -R "${PLUGIN_DIR}/scripts" "${PLUGIN_DIR}/references" "$1/"
 }
 
-@test "role cap: a broken table skips the cap check, so worker fable is still denied by the Fable check and opus passes" {
+@test "role cap: a broken table skips the cap check, so worker fable is still denied by the Fable check, opus passes, and both tell it" {
   copy_plugin "${WORK}/copy"
   echo '{not json' > "${WORK}/copy/references/model-tier-map.json"
   run env USAGE_SNAPSHOT="${WORK}/none.json" "${WORK}/copy/scripts/agent-model-guard.sh" \
@@ -332,10 +354,48 @@ copy_plugin() {  # $1 = destination; copies scripts and references, the table th
   denied
   ! echo "$output" | grep -q 'role_caps' || return 1
   echo "$output" | grep -q 'dev-workflow:decider'
+  [[ "$(system_message)" == "[dev-workflow agent-model-guard] 効いていない: "*上限* ]] || return 1
   run env USAGE_SNAPSHOT="${WORK}/none.json" "${WORK}/copy/scripts/agent-model-guard.sh" \
     <<<'{"tool_name":"Agent","tool_input":{"subagent_type":"dev-workflow:worker","model":"opus","prompt":"x"}}'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
+  rm "${WORK}/copy/scripts/tier_caps.py"
+  run env USAGE_SNAPSHOT="${WORK}/none.json" "${WORK}/copy/scripts/agent-model-guard.sh" \
+    <<<'{"tool_name":"Agent","tool_input":{"subagent_type":"dev-workflow:worker","model":"opus","prompt":"x"}}'
+  told
+  [[ "$output" == *tier_caps* ]] || return 1
+}
+
+@test "role cap: a table missing part of the claude column or a role's cap is told, and the caps it still has are applied" {
+  copy_plugin "${WORK}/copy"
+  local table="${WORK}/copy/references/model-tier-map.json" change
+  spawn() {
+    run env USAGE_SNAPSHOT="${WORK}/none.json" "${WORK}/copy/scripts/agent-model-guard.sh" \
+      <<<"{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"dev-workflow:worker\",\"model\":\"$1\",\"prompt\":\"x\"}}"
+  }
+  edit_table() {
+    python3 - "${PLUGIN_DIR}/references/model-tier-map.json" "$table" "$1" <<'PY'
+import json, sys
+table = json.load(open(sys.argv[1], encoding='utf-8'))
+claude, caps = table['executors']['claude'], table['role_caps']
+exec(sys.argv[3])
+json.dump(table, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)
+PY
+  }
+  for change in 'claude.clear()' 'del claude["上位"]' 'claude["上位"] = " "' 'claude["上位"] = 3' \
+    'del caps["spec-write"]' 'caps["implement"] = "無い格"' 'caps.clear()'; do
+    edit_table "$change"
+    spawn opus
+    told || { echo "change=$change"; return 1; }
+    [[ "$output" == *上限*model-tier-map.json* ]] || { echo "change=$change"; return 1; }
+    spawn fable
+    denied || { echo "change=$change"; return 1; }
+    [[ "$(system_message)" == *model-tier-map.json* ]] || { echo "change=$change"; return 1; }
+  done
+  # 片方の役の上限が欠けても、残った上限を超える起動は止める
+  edit_table 'del caps["spec-write"]; caps["implement"] = "中位"'
+  spawn opus
+  denied
+  [[ "$(system_message)" == *spec-write* ]] || return 1
 }
 
 @test "role cap: lowering the cap in one table changes both the guard and codex-develop.py request" {
@@ -377,4 +437,89 @@ PY
   for word in 'implement' '上位' '中位'; do
     echo "$output" | grep -q -- "$word"
   done
+}
+
+@test "role cap: the guard refuses a worker over the cap on Python 3.9" {
+  # tier_caps.py が 3.9 で読めないと guard は上限の判定を黙って飛ばすので、3.9 で拒否を確かめる。
+  local py="" c p
+  for c in /usr/bin/python3 python3.9 python3; do
+    p="$(command -v "$c" 2>/dev/null)" || continue
+    if [ "$("$p" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" = "3.9" ]; then
+      py="$p"
+      break
+    fi
+  done
+  [ -n "$py" ] || skip "Python 3.9 が無い（/usr/bin/python3・python3.9・python3 のどれも 3.9 でない）"
+  mkdir -p "${WORK}/bin39"
+  ln -s "$py" "${WORK}/bin39/python3"
+  run env PATH="${WORK}/bin39:/usr/bin:/bin" USAGE_SNAPSHOT="${WORK}/none.json" /bin/bash "$SCRIPT" \
+    <<<'{"tool_name":"Agent","tool_input":{"subagent_type":"dev-workflow:worker","model":"fable","prompt":"x"}}'
+  [ "$status" -eq 0 ]
+  denied
+  echo "$output" | grep -q 'role_caps' # Fable の拒否ではなく、役の上限の拒否であること
+}
+
+# --- Workflow のスクリプトの中の Fable（#2329）---
+
+workflow() { call "$(jq -nc --arg s "$1" '{tool_name:"Workflow",cwd:"/",tool_input:{script:$s}}')"; }
+
+@test "workflow: a literal fable model in the script is denied" {
+  local s
+  for s in "agent('x', {model: 'fable'})" 'agent("x", {"model":"fable"})' 'agent(`x`, { model : `Fable` })' \
+    "agent('x', {phase: 'b', model: 'claude-fable-5-20261001'})" "opts.model = 'fable'" \
+    "agent('x', {agentType: 'dev-workflow:decider', model: 'fable'})" \
+    "agent('例: model: \"fable\"')" '// model: "fable"' 'agent("model: \"fable\"")'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    denied || { echo "通った: $s"; return 1; }
+  done
+  [[ "$output" == *"dev-workflow:decider"* && "$output" == *"sonnet"* ]] || false
+}
+
+@test "workflow: a fable model behind a comment or a bracketed key is denied; other models there pass" {
+  local s
+  for s in 'agent("x", {model: /* reviewer */ "fable"})' 'agent("x", {model /* a * b */ : "fable"})' \
+    $'agent("x", {model: // "sonnet"\n  "claude-fable-5"})' 'opts["model"]="fable"' "opts[ 'model' ] = 'fable'" 'x = {["model"]: "fable"}'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    denied || { echo "通った: $s"; return 1; }
+  done
+  for s in 'agent("x", {model: /* not "fable" */ "opus"})' $'agent("x", {model: "sonnet" // "fable"\n})' \
+    'opts["model"]="sonnet"' 'if (opts["model"] === "fable") throw 1' '/* model */ "fable"'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] || { echo "止まった: $s"; return 1; }
+  done
+}
+
+@test "workflow: other models, the decider type and prose about Fable pass" {
+  local s
+  for s in "agent('x', {model: 'sonnet'}); agent('y', {model: 'opus'}); agent('z', {model: 'haiku'})" "agent('x')" \
+    "agent('x', {agentType: 'dev-workflow:decider'})" "agent('Fable の枠を調べる。model は fable を使わない')" \
+    "if (opts.model === 'fable') throw 1"; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] || { echo "止まった: $s"; return 1; }
+  done
+}
+
+@test "workflow: scriptPath is read; an unreadable one passes with a notice" {
+  echo "agent('x', {model: 'fable'})" >"$WORK/w.js"
+  call "$(jq -nc --arg d "$WORK" '{tool_name:"Workflow",cwd:$d,tool_input:{scriptPath:"w.js"}}')"
+  denied
+  call "$(jq -nc --arg p "$WORK/none.js" '{tool_name:"Workflow",tool_input:{scriptPath:$p}}')"
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == "[dev-workflow agent-model-guard] 効いていない: "*Workflow* ]] || false
+  call '{"tool_name":"Workflow","tool_input":{"name":"saved"}}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  DEV_WORKFLOW_MODEL_GUARD=off call "$(jq -nc --arg p "$WORK/w.js" '{tool_name:"Workflow",tool_input:{scriptPath:$p}}')"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "workflow: registered in hooks.json" {
+  jq -e '.hooks.PreToolUse[] | select(.matcher | split("|") | index("Workflow")) | .hooks[] | select(.command | test("agent-model-guard"))' \
+    "$PLUGIN_DIR/hooks/hooks.json"
 }

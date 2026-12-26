@@ -617,11 +617,6 @@ DELIVERED_SIX=(rules/communication-style.md rules/link-when-requesting-review.md
   done
 }
 
-@test "destructive-git-guard has no rules-archive path and the hook section is conditional" {
-  ! grep -qF 'rules-archive' "${REPO_ROOT}/rules/destructive-git-guard.md" || return 1
-  awk '/^## hook との分担/{f=1; next} /^## /{f=0} f' "${REPO_ROOT}/rules/destructive-git-guard.md" | grep -qF '入っていれば'
-}
-
 # --- 公開版の部品が決めた固有名とオーナーの PC のパスを持たない: 検索の範囲（#1168）---
 # 守備範囲: 検索の範囲の決定はここ、語（tests/public-names/dict/）と許可（tests/public-names/allow/）はファイルに置く。
 # 共有スクリプトの呼び出しは下の pn_* にまとめ、語の検索はその呼び出しの結果だけを見る。

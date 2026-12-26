@@ -316,10 +316,19 @@ PY
 # 決定論にしているのは setup() の date シャドウで、new/old の `date +%s` を同じ $NOW に
 # 固定している（#332）。残り秒を 60 で割った余りが 30 になるオフセットは、シャドウが
 # 効かなくなった場合に分の境界まで約 30 秒の余裕を残す保険。
+load_main_statusline() {
+  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$1" || {
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+      echo "origin/main:plugins/statusline/scripts/statusline.sh is not available" >&2
+      return 1
+    fi
+    skip "origin/main is not available"
+  }
+}
+
 @test "single: no registry keeps the output byte-identical to the previous version" {
   old="${WORK}/statusline-old.sh"
-  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$old" 2>/dev/null \
-    || skip "origin/main is not available"
+  load_main_statusline "$old" || return 1
   cat > "$SNAP" <<JSON
 {"schema":1,"fetched_at":$NOW,"fable_weekly_pct":7,"fable_active":true}
 JSON
@@ -330,8 +339,7 @@ JSON
 
 @test "single: a schema 2 snapshot without a registry renders like the old one" {
   old="${WORK}/statusline-old.sh"
-  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$old" 2>/dev/null \
-    || skip "origin/main is not available"
+  load_main_statusline "$old" || return 1
   cat > "$WORK/old-snap.json" <<JSON
 {"schema":1,"fetched_at":$NOW,"fable_weekly_pct":7,"fable_active":true}
 JSON
@@ -770,8 +778,7 @@ JSON
 # #233: 生の ANSI・空白も比較する（1スロットの schema 1 / schema 2）。
 assert_single_registry_identical() {
   local schema="$1" old="${WORK}/statusline-old.sh"
-  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$old" 2>/dev/null \
-    || skip "origin/main is not available"
+  load_main_statusline "$old" || return 1
   printf '{"schema":1,"accounts":[{"id":"a","label":"仕事","securestorage":null}]}' > "$ACCOUNTS"
   python3 - "$SNAP" "$schema" "$NOW" <<'SNAPSHOT'
 import json, sys
@@ -807,8 +814,7 @@ SNAPSHOT
 
 @test "startup: single-slot missing limits remain byte-identical" {
   old="${WORK}/statusline-old.sh"
-  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$old" 2>/dev/null \
-    || skip "origin/main is not available"
+  load_main_statusline "$old" || return 1
   for registry in absent present; do
     if [ "$registry" = present ]; then
       printf '{"accounts":[{"id":"a","label":"A","securestorage":null}]}' > "$ACCOUNTS"
@@ -822,8 +828,7 @@ SNAPSHOT
 
 @test "normal: multi-slot live output is unchanged apart from the Claude prefix" {
   old="${WORK}/statusline-old.sh"
-  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$old" 2>/dev/null \
-    || skip "origin/main is not available"
+  load_main_statusline "$old" || return 1
   write_two_slot_registry
   write_two_slot_snapshot "$((NOW - 30))" "$((NOW - 7230))" "$((NOW + 172830))"
   mk_input 3 25 14010 172830 | bash "$SL" > "$WORK/new.txt"
@@ -1194,8 +1199,7 @@ JSON
 
 @test "enabled: a single-slot registry with its slot off renders the same bytes as origin/main" {
   old="${WORK}/statusline-old.sh"
-  git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$old" 2>/dev/null \
-    || skip "origin/main is not available"
+  load_main_statusline "$old" || return 1
   printf '{"schema":1,"accounts":[{"id":"a","label":"A","securestorage":null,"enabled":false}]}' > "$ACCOUNTS"
   mk_input 3 25 14010 172830 | bash "$SL" > "$WORK/off.txt"
   mk_input 3 25 14010 172830 | bash "$old" > "$WORK/old.txt"
