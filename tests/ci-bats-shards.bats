@@ -147,17 +147,35 @@ check_main_baseline() {
 # 組の番号がちょうど 1〜N で、TEST_SHARD の分母が N に等しいことを確かめ、N を出す。
 # 読めない形（複数行の matrix・式を経由した分母など）は失敗にする。
 check_shard_matrix() { # <ci.yml>
-  local line nums n denom_line denom expect
-  if grep -qE '^ +(include|exclude):' "$1"; then
-    echo "ci.yml の shard matrix に include: または exclude: がある" >&2
+  local id line nums n denom_line denom expect
+  id=$(shard_job_ids "$1")
+  if [ -z "$id" ] || [[ "$id" == *$'\n'* ]]; then
+    echo "ci.yml の shard ジョブがちょうど 1 つではない" >&2
     return 1
   fi
-  if [ "$(grep -cE '^ +shard:' "$1")" -ne 1 ]; then
-    echo "ci.yml の matrix の shard: の行がちょうど 1 つではない" >&2
-    return 1
-  fi
-  line=$(grep -E '^ +shard: \[[1-9][0-9]*(, *[1-9][0-9]*)*\]$' "$1") || {
-    echo "ci.yml の matrix の shard: を読めない（shard: [1, 2, 3, 4] の 1 行の形で書く）" >&2
+  line=$(job_block "$1" "$id" | awk '
+    /^[[:space:]]*($|#)/ { next }
+    /^    [^ ]/ {
+      in_strategy = /^    strategy:[ \t]*$/
+      strategies += in_strategy
+      in_matrix = 0
+    }
+    in_strategy && /^      [^ ]/ {
+      in_matrix = /^      matrix:[ \t]*$/
+      matrices += in_matrix
+      next
+    }
+    in_matrix {
+      if ($0 !~ /^        shard: \[[1-9][0-9]*(, *[1-9][0-9]*)*\]$/) invalid = 1
+      shard = $0
+      rows++
+    }
+    END {
+      if (invalid || strategies != 1 || matrices != 1 || rows != 1) exit 1
+      print shard
+    }
+  ') || {
+    echo "ci.yml のジョブ $id の strategy.matrix を読めない（shard: [1, 2, 3, 4] の 1 行の形で書く）" >&2
     return 1
   }
   nums=$(printf '%s\n' "$line" | sed 's/^.*\[//; s/\]$//' | tr ',' '\n' | tr -d ' ')
@@ -321,7 +339,9 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
 # コマンド位置にある sh / bash / 直接実行を拾う。テストデータ中のパスは対象外。
 calls_inner_test() {
   local path='("[^"]*/scripts/test\.sh"|[^[:space:]"<>;|&]*/scripts/test\.sh|scripts/test\.sh)'
-  local command="((sh|bash)[[:space:]]+)?${path}([[:space:]]|$)"
+  # -o はオプション名も消費する。-c のコマンド文字列は読まない。
+  local shell_options='(-([aefhkmnptuvx]+|[aefhkmnptuvx]*o[[:space:]]+[[:alnum:]_-]+)[[:space:]]+)*(--[[:space:]]+)?'
+  local command="((sh|bash)[[:space:]]+${shell_options})?${path}([[:space:]]|$)"
   local env_prefix='(env[[:space:]]+(-u[[:space:]]+[A-Z_]+[[:space:]]+)*)?'
   local assignments='([A-Z_]+=[^[:space:]]+[[:space:]]+)*'
   grep -vE '^[[:space:]]*#' "$1" | grep -qE \
@@ -566,16 +586,31 @@ check_shard_execution() {
   run check_shard_matrix "${BATS_TEST_TMPDIR}/expr.yml"
   [ "$status" -ne 0 ]
 
-  local key copy
-  for key in include exclude; do
-    copy="${BATS_TEST_TMPDIR}/$key.yml"
+  local key added copy mutation failures=
+  copy="${BATS_TEST_TMPDIR}/matrix.yml"
+  for key in include '"include"' "'include'" exclude '"exclude"' "'exclude'"; do
+    printf -v added '        %s: [{shard: 1}]' "$key"
     cp "$CI_YML" "$copy"
-    rewrite_ci "$copy" -v key="$key" '
+    rewrite_ci "$copy" -v added="$added" '
       { print }
-      /^        shard:/ { print "        " key ":"; print "          - shard: 1" }'
+      /^        shard:/ { print added }'
     run check_shard_matrix "$copy"
-    [ "$status" -ne 0 ] || { echo "accepted matrix $key"; return 1; }
+    [ "$status" -ne 0 ] || failures="$failures"$'\n'"$added"
   done
+  for mutation in \
+    '/^        shard:/ { print "        ? exclude"; print "        : [{shard: 1}]" } { print }' \
+    '/^      matrix:$/ { next } /^        shard:/ { print "      matrix: {" substr($0, 9) "}"; next } { print }' \
+    '{ sub(/^      matrix:$/, "      \"matrix\":"); print }' \
+    '{ sub(/^    strategy:$/, "    \"strategy\":"); print }' \
+    "{ sub(/^      matrix:$/, \"      'matrix':\"); print }" \
+    "{ sub(/^    strategy:$/, \"    'strategy':\"); print }"; do
+    cp "$CI_YML" "$copy"
+    rewrite_ci "$copy" "$mutation"
+    ! diff -q "$CI_YML" "$copy" >/dev/null || return 1
+    run check_shard_matrix "$copy"
+    [ "$status" -ne 0 ] || failures="$failures"$'\n'"$mutation"
+  done
+  [ -z "$failures" ] || { printf 'accepted matrix forms:%s\n' "$failures"; return 1; }
 }
 
 @test "ci.yml: the shards of the real repository cover every tracked suite exactly once" {
@@ -921,21 +956,27 @@ check_shard_execution() {
 }
 
 @test "shard: inner sh, bash and direct invocations require isolation, while path mentions do not" {
-  local copy="${BATS_TEST_TMPDIR}/inner.bats" command
+  local copy="${BATS_TEST_TMPDIR}/inner.bats" command shell options failures=
   local mentions="${BATS_TEST_TMPDIR}/mentions.bats"
   printf '%s\n' '  cp "$ROOT/scripts/test.sh" "$REPO/scripts/test.sh"' \
     '  printf "%s\n" "bash scripts/test.sh"' >"$mentions"
   inner_test_isolated "$mentions"
-  for command in 'sh "$REPO/scripts/test.sh"' 'bash "$REPO/scripts/test.sh"' './scripts/test.sh'; do
+  local commands=('sh "$REPO/scripts/test.sh"' 'bash "$REPO/scripts/test.sh"' './scripts/test.sh')
+  for shell in sh bash; do
+    for options in '-e' '-eu' '-e -u' '-o pipefail' '--'; do
+      commands+=("$shell $options scripts/test.sh")
+    done
+  done
+  for command in "${commands[@]}"; do
     cp "$mentions" "$copy"
     printf '\t# %s\n' "$command" >>"$copy"
     inner_test_isolated "$copy" || { echo "comment: $command"; return 1; }
     printf '\t%s\n' "$command" >"$copy"
     if inner_test_isolated "$copy"; then
-      echo "accepted: $command"
-      return 1
+      failures="$failures"$'\n'"$command"
     fi
     printf '  env -u TEST_SHARD -u TEST_EXCLUDE %s\n' "$command" >"$copy"
     inner_test_isolated "$copy"
   done
+  [ -z "$failures" ] || { printf 'accepted without isolation:%s\n' "$failures"; return 1; }
 }
