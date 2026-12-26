@@ -16,9 +16,10 @@
 #
 # 守備範囲（仕様: specs/ci-bats-shards.md）:
 #   ci.yml を読む検査は、`shard: [1, 2, 3, 4]` の 1 行リスト・
-#   `TEST_SHARD: ${{ matrix.shard }}/4` の数字の分母・1 行の `needs:`・インデント 4 の
-#   `if: always()` の形だけを読む。それ以外の書き方は「読めない」として失敗に倒す
-#   （読めないまま通すと、確かめないまま CI が緑になる）。
+#   `TEST_SHARD: ${{ matrix.shard }}/4` の数字の分母と、集約ジョブの `if: always()` を読む。
+#   必須チェックの検査はジョブの識別・依存関係・結果判定を現行のインデントと裸のキーで読み、
+#   対象キーの重複や読めない構造を行番号つきで拒否する。ステップの先頭と後続のキーは同じ階層。
+#   式とシェルの意味は解釈せず、判定本体の空白行の扱いは #2381 で追う。
 #   分けたジョブの固定（issue #1659）は `runs-on: ubuntu-<数字>.<数字>`・`bats=<版>`・
 #   ステップ名 `install bats (<版>)` の形を読み、版がそろっていることだけを見る
 #   （その版がランナーの apt に実在するかは CI の install bats の手順が確かめる）。
@@ -298,7 +299,9 @@ make_tree() {
 }
 
 run_invariants() {
-  run env AUTOMERGE_TEST_ROOT="$TREE" sh "$TREE/scripts/test-auto-merge-workflow.sh"
+  # 写しごとに検査 (2) を通す。自動マージの振る舞いは CI の単独実行で全場面を確かめる。
+  run env AUTOMERGE_TEST_ONLY='dry_run でない実行' AUTOMERGE_TEST_ROOT="$TREE" \
+    sh "$TREE/scripts/test-auto-merge-workflow.sh"
 }
 
 # 必須チェックでも、必須チェックの needs でもないジョブを写しの ci.yml の末尾に足す
@@ -726,12 +729,29 @@ check_shard_execution() {
 
 # ══ 3. 必須チェックと ci.yml のジョブの対応の検査 ═════════════
 
-@test "invariants: this repository's ci.yml passes (an if: on a required job is allowed)" {
+@test "invariants: ci.yml passes with a guard at the first step key and unrelated dependency settings" {
   make_tree
   grep -qxF '    if: always()' "$TREE_CI"
   run_invariants
   [ "$status" -eq 0 ] || { echo "$output" | grep -v '^PASS'; return 1; }
   [[ "$output" == *"PASS  ci.yml の全ジョブが必須チェックか"* ]] || return 1
+  local first
+  for first in env run; do
+    cp "$CI_YML" "$TREE_CI"
+    rewrite_ci "$TREE_CI" -v first="$first" '
+      /^  [^ ]/ { in_shards = $0 == "  test:"; in_result = $0 == "  test-result:" }
+      in_shards && $0 == "    steps:" { print "    steps: &shard_steps"; next }
+      $0 == "      - name: all shards succeeded" { next }
+      first == "env" && $0 == "        env:" && in_result { sub(/^        /, "      - ") }
+      first == "run" && in_result && /^        env:/ { save_env = 1 }
+      save_env && /^          / { saved_env = saved_env "\n" $0; next }
+      save_env && /^        env:/ { saved_env = $0; next }
+      first == "run" && in_result && /^        run:/ { save_env = 0; sub(/^        /, "      - ") }
+      { print }
+      END { if (first == "run") print saved_env }'
+    run_invariants
+    [ "$status" -eq 0 ] || { echo "$output" | grep -v '^PASS'; return 1; }
+  done
 }
 
 @test "invariants: a job that is neither required nor needed by a required job is detected" {
@@ -802,7 +822,7 @@ check_shard_execution() {
       echo "expected exit 1, got $status: $setting"
       missed=1
     else
-      printf '%s\n' "$output" | grep '^FAIL' | grep -qF 'test-result' || {
+      printf '%s\n' "$output" | grep -E '^FAIL  ci.yml:[0-9]+:.*test-result' >/dev/null || {
         echo "$output"
         return 1
       }
@@ -814,12 +834,16 @@ check_shard_execution() {
 @test "invariants: unsupported job ids are rejected" {
   make_tree
   local key
-  for key in '"test":' 'test: # shard job'; do
+  for key in '"test":' 'test: # shard job' duplicate; do
     cp "$CI_YML" "$TREE_CI"
-    rewrite_ci "$TREE_CI" -v key="$key" '$0 == "  test:" { $0 = "  " key } { print }'
+    if [ "$key" = duplicate ]; then
+      append_job test "duplicate shard job"
+    else
+      rewrite_ci "$TREE_CI" -v key="$key" '$0 == "  test:" { $0 = "  " key } { print }'
+    fi
     run_invariants
     [ "$status" -ne 0 ]
-    printf '%s\n' "$output" | grep '^FAIL' | grep -qF 'ジョブ ID として読めないキー'
+    printf '%s\n' "$output" | grep -E '^FAIL  ci.yml:[0-9]+:.*(ジョブ ID として読めないキー|ジョブ ID が重複)' >/dev/null
   done
 }
 

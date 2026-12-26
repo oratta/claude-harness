@@ -7,7 +7,7 @@
 ## 壊してはいけない決まり
 
 - 必須チェックのジョブが直下に `needs:` と `if:` を持つ場合、判定ステップで `needs.*.result` から直接依存すべての結果を取り、空または `success` 以外を失敗にする。コメントだけの参照、判定の欠落、判定ステップ直下の `if:` と `continue-on-error:` を拒否する。必須チェックのジョブ直下の `continue-on-error:` も拒否する。テスト: tests/ci-bats-shards.bats「invariants: a conditional required job must judge all of its direct needs and propagate failure」
-- `jobs:` 直下で読めないジョブ ID（引用符付き、行末コメント付きなど）は、不変条件の検査が理由を出して失敗する。テスト: tests/ci-bats-shards.bats「invariants: unsupported job ids are rejected」
+- 検査は `jobs:`、ジョブ ID、ジョブ直下の `name:`・`needs:`・`if:`・`continue-on-error:`・`steps:` と、判定ステップの `if:`・`continue-on-error:`・`env:`・`run:`、`env:` 直下の `NEEDS_RESULTS:` を、現行のインデントと裸のキーで読む。ステップの先頭と後続のキーを同じ階層として扱う。必須ジョブの識別や依存・判定の確認に必要な構造を読めない場合や、対象キーが重複する場合は、行番号を出して失敗する。テスト: tests/ci-bats-shards.bats「invariants: unsupported job ids are rejected」「invariants: a conditional required job must judge all of its direct needs and propagate failure」「invariants: ci.yml passes with a guard at the first step key and unrelated dependency settings」
 - 分割番号は 1 から N までで、`TEST_SHARD` の分母と一致する。matrix の `include:`・`exclude:` や、構造検査で読めない matrix または分母を拒否する。テスト: tests/ci-bats-shards.bats「ci.yml: shard numbers are exactly 1..N and the TEST_SHARD denominator is N」 テスト: tests/ci-bats-shards.bats「ci.yml: a matrix or a denominator in a form the check cannot read fails」
 - 分割ジョブは一組の失敗で残りを取り消さず、`scripts/test.sh` を引数なしで直接実行し、Bats 自体の並列実行を使わない。分割の検査はタブを含む空白で始まるコメントを実行行から除く。テスト: tests/ci-bats-shards.bats「ci.yml: shards keep running when one fails, and never use bats' own parallel jobs」 テスト: tests/ci-bats-shards.bats「ci.yml: a tab-indented parallelism comment is ignored but a parallel invocation is rejected」
 - 必須チェック `bats suites` は `if: always()` で分割ジョブの結果を集約する。結果の固定、コメントだけの参照、個別ジョブ ID の結果への参照を拒否する。テスト: tests/ci-bats-shards.bats「ci.yml: the bats suites job waits for the shards and judges every needs result」 テスト: tests/ci-bats-shards.bats「ci.yml: a judgement that names a job id, or a missing if: always(), is detected」
@@ -18,7 +18,7 @@
 
 ## 守らないもの
 
-- 構造検査はリポジトリで使う YAML と結果判定の形を対象とする。任意の YAML や式の解釈、内側の呼び出しごとの環境変数の追跡は対象外。
+- 構造検査はリポジトリで使う YAML と結果判定の形を対象とする。必須でないジョブのステップの中身、任意の式やシェルの意味、内側の呼び出しごとの環境変数の追跡は検査しない。判定本体の空白行は #2381 で追う。
 - 分割ジョブの表示名と冒頭の説明はレビューで確認する。表示名や説明文の固定文字列はテストで縛らない。
 
 ## 入口
