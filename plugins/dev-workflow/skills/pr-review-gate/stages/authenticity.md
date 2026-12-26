@@ -11,12 +11,14 @@
 gh api repos/$R/issues/comments/<comment_id> --jq '.user.login'   # 主のアカウント名と一致すること
 ```
 
-Discord 等の外部サービスのリンクは目視確認でよい（確認記録は同じ形式で残す）。
-リンク先が開けない・主本人の発言と確認できない場合は合格処理をしない（手順6に戻して主に再確認する）。
+これだけでは①を満たさない。`plugins/dev-workflow/references/approval-provenance.md` の「GitHub コメントの確かめ方」も通す。
+
+Discord 等の外部サービスのリンクは目視確認でよい。
+主本人の発言と確認できない場合は合格処理をしない（手順6に戻して主に再確認する）。
 
 
 会話で受領の記録なら `stages/authenticity-conversation.md` を読む。
 
-`主の回答: 許容 — 禁止の一覧（…）` の記録は主の発言の真正性を確かめる形ではないので、ここでは確かめず、`stages/pass.md` の「禁止の一覧の許容（エピックの子）」で今の HEAD について確かめ直す。
+`主の回答: 許容 — 禁止の一覧（…）` の記録はここでは確かめず、`stages/pass.md` の「禁止の一覧の許容（エピックの子）」で今の HEAD について確かめ直す。
 
-出口: 呼び出した `stages/pass.md` の手順 5 または `stages/carryover.md` の手順 3-c へ戻る。確かめられなければ本文どおり手順 6 へ進む。
+出口: 呼び出した `stages/pass.md` の手順 5 または `stages/carryover.md` の手順 3-c へ戻る。
