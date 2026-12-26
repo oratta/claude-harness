@@ -31,6 +31,7 @@ SWITCHES = {
     "DEV_WORKFLOW_CONTEXT_TRIPWIRE": "サブエージェントのコンテキスト上限",
     "DEV_WORKFLOW_OWNER_NUMBER_CHECK": "主への依頼の文面の検査",
     "WORKTREE_CLAUDE_DIR_GUARD": ".claude を丸ごと消す操作の拒否",
+    "WORKTREE_REMOVE_GUARD": "作業中のワークツリーの削除の拒否",
     "INFRA_GUARD": "infra の禁止操作の拒否",
     "CAPABILITY_REGISTRY_SECRET_GUARD": "秘密の値の表示の拒否",
 }
