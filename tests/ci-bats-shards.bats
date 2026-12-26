@@ -784,7 +784,7 @@ check_shard_execution() {
     "      - 'continue-on-error': true" '    "continue-on-error": true' \
     '        if : false' '      - {name: all shards succeeded}' \
     '    "if": always()' '    steps: &steps' '        env: &env' \
-    '          NEEDS_RESULTS: success' '        run: |' '    name: bats suites' \
+    '          NEEDS_RESULTS: success' '        run: |' '    name: bats suites' '      continued name' \
     '    needs: [test]' '    if: always()'; do
     cp "$CI_YML" "$TREE_CI"
     rewrite_ci "$TREE_CI" -v setting="$setting" '
@@ -811,7 +811,8 @@ check_shard_execution() {
       { print }
       $0 == "    name: bats suites" {
         in_result = 1
-        if (setting ~ /^    [^ ]/ && setting !~ /^    ("if"|steps):/) print setting
+        if (setting == "      continued name" ||
+            (setting ~ /^    [^ ]/ && setting !~ /^    ("if"|steps):/)) print setting
       }
       $0 == "      - name: all shards succeeded" && setting ~ /^        / &&
         setting !~ /^        (env|run):/ { print setting }

@@ -1306,7 +1306,7 @@ awk '
     finish_step()
     for (k in job_keys) delete job_keys[k]
     id = ""
-    in_steps = 0
+    in_steps = in_name = 0
   }
   function step_field(line, field) {
     in_run = in_env = 0
@@ -1360,7 +1360,7 @@ awk '
   id == "" { next }
   /^    [^ \t]/ {
     finish_step()
-    in_steps = 0
+    in_steps = in_name = 0
     field = key(substr($0, 5))
     if (field == "") {
       diagnostic("error", "ジョブ直下のキーを読めない")
@@ -1377,6 +1377,7 @@ awk '
     if (field == "if") print "if\t" id
     if (field == "continue-on-error") diagnostic("required-error", "continue-on-error: がある（ジョブの失敗を伝える）")
     if (field == "name") {
+      in_name = 1
       v = $0; sub(/^    name:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
       if (v !~ /^[A-Za-z0-9_]/ || v ~ /[\t#]/) diagnostic("error", "name: の名前を読めない")
       else print "name\t" id "\t" v
@@ -1394,6 +1395,7 @@ awk '
     }
     next
   }
+  in_name && /^     +[^ \t]/ { diagnostic("error", "name: の続きの行を読めない"); next }
   !in_steps { next }
   /^      [^ \t]/ {
     finish_step()
