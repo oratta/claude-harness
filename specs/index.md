@@ -39,6 +39,8 @@
   - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
   - [毎回読み込まれる文の量と禁止句の検査](dev-workflow-injection-budget.md)
   - [dev-workflow の別プロジェクトのプロセスの停止を止める hook](dev-workflow-other-project-process.md)
+  - [レビューゲートに合格していない PR の直接マージを止める hook](dev-workflow-merge-gate-guard.md)
+  - [Workflow に直接書かれた Fable の指定を止める hook](dev-workflow-workflow-fable.md)
   - [守りが設定で切れていることの、開始時の知らせ](dev-workflow-guard-status-notice.md)
 - infra — plugins/infra/
   - [infra の `supabase start` と鍵の載る `git add` を止める hook](infra-command-guard.md)

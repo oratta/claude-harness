@@ -80,6 +80,10 @@
     "kind": "output"
   },
   {
+    "path": "hooks/merge-gate-guard.sh",
+    "kind": "output"
+  },
+  {
     "path": "hooks/guard-status-notice.sh",
     "kind": "output"
   },

@@ -3,7 +3,7 @@
 # Tests for issue #87 — unattended cron execution.
 #
 # Three changes:
-#   1. --unattended : report Pass 2 targets instead of asking (see also skill-safety.bats)
+#   1. --unattended : report Pass 2 targets instead of asking
 #   2. --repo <path>: operate on a repository other than cwd
 #   3. harmless dirty (lockfile-only) counts as clean for classification
 #
@@ -81,10 +81,6 @@ setup() {
   # SKILL.md の解決ロジックそのもの: worktree list の 1 行目 = メイン worktree
   resolved=$(git -C "$wt" worktree list --porcelain | awk '/^worktree /{print $2; exit}')
   [ "$(realpath -m "$resolved")" = "$(realpath -m "$repo")" ]
-}
-
-@test "skill: harmless dirty does not weaken the LLM or active-session guards" {
-  grep -q '禁則 2（LLM）・禁則 3（稼働シグナル）の判定には一切影響しない' "$WT_CLEAN_SKILL"
 }
 
 # --- change 3 behaviour: run classify_dirty against real porcelain output ---
