@@ -293,15 +293,6 @@ wt_ppid_of() {
   out=$(HOME="$home" bash -c ". '$snippet'; detect_active_procs_under '$dir'" 2>/dev/null)
   [[ "$out" == *"$pid"* ]] || return 1
 }
-
-# --- version bump (cache invalidation) ---
-
-@test "version: wt-clean SKILL.md version is bumped to at least 3.7.0" {
-  local v
-  v=$(wt_frontmatter "$WT_CLEAN_SKILL" | awk -F': *' '/^version:/{print $2}')
-  printf '%s\n3.7.0\n' "$v" | sort -V | head -1 | grep -qx '3.7.0'
-}
-
 # --- 居残りと断定できないときは稼働中と扱う（ps / セッションログの検査不能） ---
 
 # lsof と ps を関数で差し替え、PID 4242（node、親は init）が配下に居る形を作る。

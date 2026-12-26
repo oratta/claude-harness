@@ -14,11 +14,12 @@
 # このスイート自身が CI では TEST_SHARD 付きで実行されるので、内側の test.sh には
 # TEST_SHARD / TEST_EXCLUDE を必ず明示して渡す（外側の値を引き継がせない）。
 #
-# 守備範囲（仕様: openspec/specs/ci-bats-shards/spec.md）:
+# 守備範囲（仕様: specs/ci-bats-shards.md）:
 #   ci.yml を読む検査は、`shard: [1, 2, 3, 4]` の 1 行リスト・
-#   `TEST_SHARD: ${{ matrix.shard }}/4` の数字の分母・1 行の `needs:`・インデント 4 の
-#   `if: always()` の形だけを読む。それ以外の書き方は「読めない」として失敗に倒す
-#   （読めないまま通すと、確かめないまま CI が緑になる）。
+#   `TEST_SHARD: ${{ matrix.shard }}/4` の数字の分母と、集約ジョブの `if: always()` を読む。
+#   必須チェックの検査はジョブの識別・依存関係・結果判定を現行のインデントと裸のキーで読み、
+#   対象キーの重複や読めない構造を行番号つきで拒否する。ステップの先頭と後続のキーは同じ階層。
+#   式とシェルの意味は解釈せず、判定本体の空白行の扱いは #2381 で追う。
 #   分けたジョブの固定（issue #1659）は `runs-on: ubuntu-<数字>.<数字>`・`bats=<版>`・
 #   ステップ名 `install bats (<版>)` の形を読み、版がそろっていることだけを見る
 #   （その版がランナーの apt に実在するかは CI の install bats の手順が確かめる）。
@@ -123,16 +124,58 @@ shard_job_ids() { # <ci.yml>
   done
 }
 
+# ジョブブロックから、指定したステップ直下とその run の行を出す。
+step_block() { # <step name>, stdin: job block
+  awk -v name="$1" '
+    /^      - / { on = ($0 == "      - name: " name); next }
+    on && !/^[[:space:]]*#/ { print }
+  '
+}
+
+check_main_baseline() {
+  local id step
+  id=$(shard_job_ids "$1")
+  step=$(job_block "$1" "$id" | step_block 'fetch main for statusline comparisons')
+  if [ "$step" != '        run: |
+          git fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git show origin/main:plugins/statusline/scripts/statusline.sh >/dev/null' ]; then
+    echo "ジョブ $id は専用ステップで origin/main を浅く取得し、比較元を読む" >&2
+    return 1
+  fi
+}
+
 # 組の番号がちょうど 1〜N で、TEST_SHARD の分母が N に等しいことを確かめ、N を出す。
 # 読めない形（複数行の matrix・式を経由した分母など）は失敗にする。
 check_shard_matrix() { # <ci.yml>
-  local line nums n denom_line denom expect
-  if [ "$(grep -cE '^ +shard:' "$1")" -ne 1 ]; then
-    echo "ci.yml の matrix の shard: の行がちょうど 1 つではない" >&2
+  local id line nums n denom_line denom expect
+  id=$(shard_job_ids "$1")
+  if [ -z "$id" ] || [[ "$id" == *$'\n'* ]]; then
+    echo "ci.yml の shard ジョブがちょうど 1 つではない" >&2
     return 1
   fi
-  line=$(grep -E '^ +shard: \[[1-9][0-9]*(, *[1-9][0-9]*)*\]$' "$1") || {
-    echo "ci.yml の matrix の shard: を読めない（shard: [1, 2, 3, 4] の 1 行の形で書く）" >&2
+  line=$(job_block "$1" "$id" | awk '
+    /^[[:space:]]*($|#)/ { next }
+    /^    [^ ]/ {
+      in_strategy = /^    strategy:[ \t]*$/
+      strategies += in_strategy
+      in_matrix = 0
+    }
+    in_strategy && /^      [^ ]/ {
+      in_matrix = /^      matrix:[ \t]*$/
+      matrices += in_matrix
+      next
+    }
+    in_matrix {
+      if ($0 !~ /^        shard: \[[1-9][0-9]*(, *[1-9][0-9]*)*\]$/) invalid = 1
+      shard = $0
+      rows++
+    }
+    END {
+      if (invalid || strategies != 1 || matrices != 1 || rows != 1) exit 1
+      print shard
+    }
+  ') || {
+    echo "ci.yml のジョブ $id の strategy.matrix を読めない（shard: [1, 2, 3, 4] の 1 行の形で書く）" >&2
     return 1
   }
   nums=$(printf '%s\n' "$line" | sed 's/^.*\[//; s/\]$//' | tr ',' '\n' | tr -d ' ')
@@ -191,7 +234,8 @@ check_result_job() { # <ci.yml>
     echo "ジョブ $id に if: always() が無い" >&2
     return 1
   }
-  printf '%s\n' "$block" | grep -qF 'needs.*.result' || {
+  block=$(printf '%s\n' "$block" | grep -vE '^[[:space:]]*#')
+  printf '%s\n' "$block" | grep -qxF "          NEEDS_RESULTS: \${{ join(needs.*.result, ' ') }}" || {
     echo "ジョブ $id の判定が needs.*.result を参照していない" >&2
     return 1
   }
@@ -225,7 +269,7 @@ check_bats_pin() { # <ci.yml>
     return 1
   }
   # コメント以外の行で、apt-get install で bats を入れている行
-  installs=$(printf '%s\n' "$block" | grep -vE '^[ \t]*#' \
+  installs=$(printf '%s\n' "$block" | grep -vE '^[[:space:]]*#' \
     | grep -E 'apt-get install' | grep -E '(^|[ \t])bats(=|[ \t]|$)')
   if [ "$(printf '%s\n' "$installs" | grep -c .)" -ne 1 ]; then
     echo "ジョブ $id で bats を apt-get install する行がちょうど 1 つではない" >&2
@@ -245,6 +289,10 @@ check_bats_pin() { # <ci.yml>
     echo "ジョブ $id のステップ名の版（${named}）が bats=${pinned} と違う" >&2
     return 1
   fi
+  printf '%s\n' "$block" | step_block "install bats ($named)" | grep -qxF '        timeout-minutes: 3' || {
+    echo "ジョブ $id の install bats ステップに timeout-minutes: 3 が無い" >&2
+    return 1
+  }
   return 0
 }
 
@@ -269,7 +317,9 @@ make_tree() {
 }
 
 run_invariants() {
-  run env AUTOMERGE_TEST_ROOT="$TREE" sh "$TREE/scripts/test-auto-merge-workflow.sh"
+  # 写しごとに検査 (2) を通す。自動マージの振る舞いは CI の単独実行で全場面を確かめる。
+  run env AUTOMERGE_TEST_ONLY='dry_run でない実行' AUTOMERGE_TEST_ROOT="$TREE" \
+    sh "$TREE/scripts/test-auto-merge-workflow.sh"
 }
 
 # 必須チェックでも、必須チェックの needs でもないジョブを写しの ci.yml の末尾に足す
@@ -284,6 +334,41 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
   shift
   awk "$@" "$f" >"$f.new"
   mv -f "$f.new" "$f"
+}
+
+# パスに触れるだけで、ランナー全体を起動しない追跡下の Bats。
+INNER_TEST_PATH_EXCEPTIONS=(
+  # ランナーを読み、切り出した関数だけを代役の Bats で確かめる。
+  tests/test-runner-role-env.bats
+)
+
+inner_test_isolated() { # <読むファイル> <リポジトリ相対パス>
+  local exception lines
+  for exception in "${INNER_TEST_PATH_EXCEPTIONS[@]}"; do
+    if [ "$2" = "$exception" ]; then
+      return 0
+    fi
+  done
+  lines=$(sed '/^[[:space:]]*#/d' "$1") || return 1
+  if ! grep -qF -- 'scripts/test.sh' <<<"$lines"; then
+    return 0
+  fi
+  grep -qF -- '-u TEST_SHARD' <<<"$lines"
+}
+
+check_shard_execution() {
+  local id block
+  id=$(shard_job_ids "$1")
+  [ "$(printf '%s\n' "$id" | grep -c .)" -eq 1 ] || return 1
+  block=$(job_block "$1" "$id")
+  printf '%s\n' "$block" | grep -qxE ' +fail-fast: false' || return 1
+  printf '%s\n' "$block" | grep -qE '^    name: ' || return 1
+  ! printf '%s\n' "$block" | grep -qxF '    name: bats suites' || return 1
+  printf '%s\n' "$block" | grep -qxF '        run: scripts/test.sh' || {
+    echo "ジョブ $id は scripts/test.sh を引数なしで直接実行する" >&2
+    return 1
+  }
+  ! grep -vE '^[[:space:]]*#' "$1" "$2" | grep -qE -- '(--jobs|bats +-j)' || return 1
 }
 
 # ══ 1. scripts/test.sh の分割指定 ═════════════════════════════
@@ -422,6 +507,18 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
   done
 }
 
+@test "shard: operands longer than nine digits are rejected before suite discovery" {
+  make_repo 0
+  local v
+  for v in 1/1000000000 1000000000/1000000000; do
+    run shard_run "$REPO" "$v" ""
+    [ "$status" -ne 0 ]
+    grep -qF 'TEST_SHARD は k/N' "$ERR"
+    grep -qF "'$v'" "$ERR"
+    [ ! -e "$STUB_ARGS" ]
+  done
+}
+
 @test "shard: a shard with no suites fails instead of passing with nothing run" {
   make_repo 2
   run shard_run "$REPO" "3/3" ""
@@ -489,6 +586,32 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
   ! diff -q "$CI_YML" "${BATS_TEST_TMPDIR}/expr.yml" >/dev/null || return 1
   run check_shard_matrix "${BATS_TEST_TMPDIR}/expr.yml"
   [ "$status" -ne 0 ]
+
+  local key added copy mutation failures=
+  copy="${BATS_TEST_TMPDIR}/matrix.yml"
+  for key in include '"include"' "'include'" exclude '"exclude"' "'exclude'"; do
+    printf -v added '        %s: [{shard: 1}]' "$key"
+    cp "$CI_YML" "$copy"
+    rewrite_ci "$copy" -v added="$added" '
+      { print }
+      /^        shard:/ { print added }'
+    run check_shard_matrix "$copy"
+    [ "$status" -ne 0 ] || failures="$failures"$'\n'"$added"
+  done
+  for mutation in \
+    '/^        shard:/ { print "        ? exclude"; print "        : [{shard: 1}]" } { print }' \
+    '/^      matrix:$/ { next } /^        shard:/ { print "      matrix: {" substr($0, 9) "}"; next } { print }' \
+    '{ sub(/^      matrix:$/, "      \"matrix\":"); print }' \
+    '{ sub(/^    strategy:$/, "    \"strategy\":"); print }' \
+    "{ sub(/^      matrix:$/, \"      'matrix':\"); print }" \
+    "{ sub(/^    strategy:$/, \"    'strategy':\"); print }"; do
+    cp "$CI_YML" "$copy"
+    rewrite_ci "$copy" "$mutation"
+    ! diff -q "$CI_YML" "$copy" >/dev/null || return 1
+    run check_shard_matrix "$copy"
+    [ "$status" -ne 0 ] || failures="$failures"$'\n'"$mutation"
+  done
+  [ -z "$failures" ] || { printf 'accepted matrix forms:%s\n' "$failures"; return 1; }
 }
 
 @test "ci.yml: the shards of the real repository cover every tracked suite exactly once" {
@@ -510,16 +633,21 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
 }
 
 @test "ci.yml: shards keep running when one fails, and never use bats' own parallel jobs" {
-  local id
-  id=$(shard_job_ids "$CI_YML")
-  [ "$(printf '%s\n' "$id" | grep -c .)" -eq 1 ]
-  job_block "$CI_YML" "$id" | grep -qxE ' +fail-fast: false'
-  # 分けたジョブの名前は bats suites と異なる
-  job_block "$CI_YML" "$id" | grep -qE '^    name: '
-  ! job_block "$CI_YML" "$id" | grep -qxF '    name: bats suites' || return 1
-  # コメント以外の行に --jobs / -j が無い
-  ! grep -vE '^[ \t]*#' "$CI_YML" | grep -qE -- '(--jobs|bats +-j)' || return 1
-  ! grep -vE '^[ \t]*#' "$ROOT/scripts/test.sh" | grep -qE -- '(--jobs|bats +-j)' || return 1
+  check_shard_execution "$CI_YML" "$ROOT/scripts/test.sh"
+  local copy="${BATS_TEST_TMPDIR}/filtered.yml"
+  cp "$CI_YML" "$copy"
+  rewrite_ci "$copy" '/^        run: scripts\/test\.sh$/ { $0 = $0 " plugins" } { print }'
+  run check_shard_execution "$copy" "$ROOT/scripts/test.sh"
+  [ "$status" -ne 0 ]
+}
+
+@test "ci.yml: a tab-indented parallelism comment is ignored but a parallel invocation is rejected" {
+  local copy="${BATS_TEST_TMPDIR}/test.sh"
+  printf '\t# bats --jobs 2\n' >"$copy"
+  check_shard_execution "$CI_YML" "$copy"
+  printf '\tbats --jobs 2\n' >>"$copy"
+  run check_shard_execution "$CI_YML" "$copy"
+  [ "$status" -ne 0 ]
 }
 
 @test "ci.yml: the bats suites job waits for the shards and judges every needs result" {
@@ -536,10 +664,16 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
 
   cp "$CI_YML" "${BATS_TEST_TMPDIR}/named.yml"
   rewrite_ci "${BATS_TEST_TMPDIR}/named.yml" -v id="$shard_id" \
-    '{ while ((i = index($0, "needs.*.result")) > 0) $0 = substr($0, 1, i - 1) "needs." id ".result" substr($0, i + 14); print }'
-  ! diff -q "$CI_YML" "${BATS_TEST_TMPDIR}/named.yml" >/dev/null || return 1
+    '{ print } /^ +NEEDS_RESULTS:/ { print "          ONE_RESULT: ${{ needs." id ".result }}" }'
   run check_result_job "${BATS_TEST_TMPDIR}/named.yml"
   [ "$status" -ne 0 ]
+  [[ "$output" == *"判定がジョブ ID を列挙している"* ]] || { echo "$output"; return 1; }
+
+  cp "$CI_YML" "${BATS_TEST_TMPDIR}/fixed.yml"
+  rewrite_ci "${BATS_TEST_TMPDIR}/fixed.yml" '/^ +NEEDS_RESULTS:/ { $0 = "          NEEDS_RESULTS: success" } { print }'
+  run check_result_job "${BATS_TEST_TMPDIR}/fixed.yml"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"判定が needs.*.result を参照していない"* ]] || { echo "$output"; return 1; }
 
   cp "$CI_YML" "${BATS_TEST_TMPDIR}/noalways.yml"
   rewrite_ci "${BATS_TEST_TMPDIR}/noalways.yml" '$0 != "    if: always()" { print }'
@@ -555,6 +689,18 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
   [ "$(printf '%s\n' "$id" | grep -c .)" -eq 1 ]
   job_block "$CI_YML" "$id" | grep -qE '^ +run: scripts/test-auto-merge-workflow\.sh$'
   ! job_block "$CI_YML" "$id" | grep -qE '^ +shard:' || return 1
+}
+
+@test "ci.yml: each shard fetches and verifies the statusline baseline in a dedicated step" {
+  run check_main_baseline "$CI_YML"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local copy="${BATS_TEST_TMPDIR}/no-baseline.yml" command
+  for command in 'git fetch' 'git show'; do
+    cp "$CI_YML" "$copy"
+    rewrite_ci "$copy" -v command="$command" 'index($0, "          " command " ") != 1 { print }'
+    run check_main_baseline "$copy"
+    [ "$status" -ne 0 ] || { echo "accepted missing $command"; return 1; }
+  done
 }
 
 @test "ci.yml: the shard job pins both the runner image and the bats version, and the step name matches" {
@@ -590,7 +736,7 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
 @test "ci.yml: an unpinned bats, or a step name whose version differs from bats=, is detected" {
   cp "$CI_YML" "${BATS_TEST_TMPDIR}/nover.yml"
   rewrite_ci "${BATS_TEST_TMPDIR}/nover.yml" \
-    '/apt-get install/ && !/^[ \t]*#/ { sub(/bats=[^ \t]+/, "bats") } { print }'
+    '/apt-get install/ && !/^[[:space:]]*#/ { sub(/bats=[^ \t]+/, "bats") } { print }'
   ! diff -q "$CI_YML" "${BATS_TEST_TMPDIR}/nover.yml" >/dev/null || return 1
   run check_bats_pin "${BATS_TEST_TMPDIR}/nover.yml"
   [ "$status" -ne 0 ]
@@ -598,7 +744,7 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
 
   cp "$CI_YML" "${BATS_TEST_TMPDIR}/mismatch.yml"
   rewrite_ci "${BATS_TEST_TMPDIR}/mismatch.yml" \
-    '/apt-get install/ && !/^[ \t]*#/ { sub(/bats=[^ \t]+/, "bats=9.9.9-1") } { print }'
+    '/apt-get install/ && !/^[[:space:]]*#/ { sub(/bats=[^ \t]+/, "bats=9.9.9-1") } { print }'
   grep -qF 'bats=9.9.9-1' "${BATS_TEST_TMPDIR}/mismatch.yml"
   ! grep -qF 'install bats (9.9.9-1)' "${BATS_TEST_TMPDIR}/mismatch.yml" || return 1
   run check_bats_pin "${BATS_TEST_TMPDIR}/mismatch.yml"
@@ -606,14 +752,42 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
   [[ "$output" == *"ステップ名の版（1.10.0-1）が bats=9.9.9-1 と違う"* ]] || { echo "$output"; return 1; }
 }
 
+@test "ci.yml: the three-minute limit belongs to the bats install step" {
+  local copy="${BATS_TEST_TMPDIR}/job-timeout.yml"
+  cp "$CI_YML" "$copy"
+  rewrite_ci "$copy" '
+    /^    name: bats shard / { print; print "    timeout-minutes: 3"; next }
+    $0 != "        timeout-minutes: 3" { print }'
+  run check_bats_pin "$copy"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"install bats ステップに timeout-minutes: 3 が無い"* ]] || { echo "$output"; return 1; }
+}
+
 # ══ 3. 必須チェックと ci.yml のジョブの対応の検査 ═════════════
 
-@test "invariants: this repository's ci.yml passes (an if: on a required job is allowed)" {
+@test "invariants: ci.yml passes with a guard at the first step key and unrelated dependency settings" {
   make_tree
   grep -qxF '    if: always()' "$TREE_CI"
   run_invariants
   [ "$status" -eq 0 ] || { echo "$output" | grep -v '^PASS'; return 1; }
   [[ "$output" == *"PASS  ci.yml の全ジョブが必須チェックか"* ]] || return 1
+  local first
+  for first in env run; do
+    cp "$CI_YML" "$TREE_CI"
+    rewrite_ci "$TREE_CI" -v first="$first" '
+      /^  [^ ]/ { in_shards = $0 == "  test:"; in_result = $0 == "  test-result:" }
+      in_shards && $0 == "    steps:" { print "    steps: &shard_steps"; next }
+      $0 == "      - name: all shards succeeded" { next }
+      first == "env" && $0 == "        env:" && in_result { sub(/^        /, "      - ") }
+      first == "run" && in_result && /^        env:/ { save_env = 1 }
+      save_env && /^          / { saved_env = saved_env "\n" $0; next }
+      save_env && /^        env:/ { saved_env = $0; next }
+      first == "run" && in_result && /^        run:/ { save_env = 0; sub(/^        /, "      - ") }
+      { print }
+      END { if (first == "run") print saved_env }'
+    run_invariants
+    [ "$status" -eq 0 ] || { echo "$output" | grep -v '^PASS'; return 1; }
+  done
 }
 
 @test "invariants: a job that is neither required nor needed by a required job is detected" {
@@ -622,6 +796,92 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
   run_invariants
   [ "$status" -ne 0 ]
   printf '%s\n' "$output" | grep '^FAIL' | grep -qF 'extra'
+}
+
+@test "invariants: a conditional required job must judge all of its direct needs and propagate failure" {
+  make_tree
+  local comment setting missed=0
+  for comment in '' '      # NEEDS_RESULTS: ${{ join(needs.*.result, '\'' '\'') }}'; do
+    cp "$CI_YML" "$TREE_CI"
+    append_job extra "extra job"
+    rewrite_ci "$TREE_CI" -v comment="$comment" '
+      { print }
+      $0 == "    name: shellcheck" {
+        print "    needs: [extra]"
+        print "    if: always()"
+        if (comment != "") print comment
+      }'
+    run_invariants
+    [ "$status" -ne 0 ]
+    printf '%s\n' "$output" | grep '^FAIL' | grep -F 'lint' | grep -qF 'needs.*.result'
+  done
+  for setting in '        if: false' '        continue-on-error: true' '    continue-on-error: true' \
+    '      - "if": false' "        'if': false" '        "continue-on-error": true' \
+    "      - 'continue-on-error': true" '    "continue-on-error": true' \
+    '        if : false' '      - {name: all shards succeeded}' \
+    '    "if": always()' '    steps: &steps' '        env: &env' \
+    '          NEEDS_RESULTS: success' '        run: |' '    name: bats suites' '      continued name' \
+    '    needs: [test]' '    if: always()'; do
+    cp "$CI_YML" "$TREE_CI"
+    rewrite_ci "$TREE_CI" -v setting="$setting" '
+      $0 == "    if: always()" && setting == "    \"if\": always()" {
+        print setting
+        print "    steps:"
+        print "      - run: true"
+        exit
+      }
+      $0 == "    steps:" && in_result && setting == "    steps: &steps" {
+        print setting
+        next
+      }
+      $0 == "        env:" && in_result && setting == "        env: &env" {
+        print setting
+        next
+      }
+      $0 == "      - name: all shards succeeded" && setting ~ /^      - / {
+        print setting
+        if (setting !~ /^      - \{/) print "        name: all shards succeeded"
+        next
+      }
+      $0 == "        run: |" && in_result && setting == "        run: |" { print }
+      { print }
+      $0 == "    name: bats suites" {
+        in_result = 1
+        if (setting == "      continued name" ||
+            (setting ~ /^    [^ ]/ && setting !~ /^    ("if"|steps):/)) print setting
+      }
+      $0 == "      - name: all shards succeeded" && setting ~ /^        / &&
+        setting !~ /^        (env|run):/ { print setting }
+      in_result && /^          NEEDS_RESULTS:/ && setting ~ /^          / { print setting }
+    '
+    run_invariants
+    if [ "$status" -ne 1 ]; then
+      echo "expected exit 1, got $status: $setting"
+      missed=1
+    else
+      printf '%s\n' "$output" | grep -E '^FAIL  ci.yml:[0-9]+:.*test-result' >/dev/null || {
+        echo "$output"
+        return 1
+      }
+    fi
+  done
+  [ "$missed" -eq 0 ]
+}
+
+@test "invariants: unsupported job ids are rejected" {
+  make_tree
+  local key
+  for key in '"test":' 'test: # shard job' duplicate; do
+    cp "$CI_YML" "$TREE_CI"
+    if [ "$key" = duplicate ]; then
+      append_job test "duplicate shard job"
+    else
+      rewrite_ci "$TREE_CI" -v key="$key" '$0 == "  test:" { $0 = "  " key } { print }'
+    fi
+    run_invariants
+    [ "$status" -ne 0 ]
+    printf '%s\n' "$output" | grep -E '^FAIL  ci.yml:[0-9]+:.*(ジョブ ID として読めないキー|ジョブ ID が重複)' >/dev/null
+  done
 }
 
 @test "invariants: a job needed only transitively is detected" {
@@ -684,17 +944,39 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
 # CI は全スイートを TEST_SHARD=k/N 付きで回す。使い捨てリポジトリの中で test.sh を呼ぶ
 # スイートが外側の値を引き継ぐと、内側では空の組になって落ちる。1 番の組に入っている
 # あいだは通ってしまい、スイートの増減で組がずれたときに初めて落ちるので、書き方で確かめる。
-# 見るのは「sh で scripts/test.sh を実行する行を持つ追跡下の .bats は、ファイルのどこかに
-# `-u TEST_SHARD` を持つ」ことだけ（呼び出しごとに付いているかまでは見ない）。
-@test "shard: suites that run test.sh inside do not inherit the outer TEST_SHARD" {
-  local f bad=""
-  for f in $(git -C "$ROOT" ls-files -- '*.bats' ':(exclude)_longruns/'); do
-    if grep -vE '^[ \t]*#' "$ROOT/$f" | grep -qE '(^|[ \t])sh [^#]*scripts/test\.sh'; then
-      grep -qF -- '-u TEST_SHARD' "$ROOT/$f" || bad="$bad $f"
-    fi
+# コメントだけの行を除き、パスの文字列がある追跡下の Bats に分割解除のマーカーを求める。
+# ファイル単位で確認し、パスに触れるだけのファイルは理由つきの例外に載せる。
+@test "shard: tracked Bats with the runner path require the marker or a named exception" {
+  local f bad="" tracked
+  for f in "${INNER_TEST_PATH_EXCEPTIONS[@]}"; do
+    git -C "$ROOT" ls-files --error-unmatch -- "$f" >/dev/null || {
+      echo "追跡下にない Bats が例外一覧にある: $f"
+      return 1
+    }
   done
-  [ -z "$bad" ] || { echo "env -u TEST_SHARD を付けずに test.sh を内側で回している:$bad"; return 1; }
-  # この検査が対象を 1 つも見つけられなくなっていないこと
-  grep -vE '^[ \t]*#' "$ROOT/tests/test-sh-residual-guard.bats" \
-    | grep -qE '(^|[ \t])sh [^#]*scripts/test\.sh'
+  tracked=$(git -C "$ROOT" ls-files -- '*.bats') || return 1
+  while IFS= read -r f; do
+    inner_test_isolated "$ROOT/$f" "$f" || bad="$bad $f"
+  done <<<"$tracked"
+  [ -z "$bad" ] || { echo "scripts/test.sh の記述に env -u TEST_SHARD または例外が必要:$bad"; return 1; }
+}
+
+@test "shard: runner path and marker checks ignore comment-only lines" {
+  local copy="${BATS_TEST_TMPDIR}/inner.bats"
+  printf '%s\n' "run --separate-stderr bash './scripts/test.sh'" >"$copy"
+  ! inner_test_isolated "$copy" inner.bats || return 1
+  printf '\t# %s\n' 'env -u TEST_SHARD' >>"$copy"
+  ! inner_test_isolated "$copy" inner.bats || return 1
+
+  printf '%s\n' "run env -u TEST_SHARD -u TEST_EXCLUDE bash './scripts/test.sh'" >"$copy"
+  inner_test_isolated "$copy" inner.bats || return 1
+  printf '\t# %s\n' 'bash scripts/test.sh' >"$copy"
+  inner_test_isolated "$copy" inner.bats
+}
+
+@test "shard: only named exceptions may mention the runner path without a marker" {
+  local copy="${BATS_TEST_TMPDIR}/path-only.bats"
+  printf '%s\n' 'python3 - "$ROOT/scripts/test.sh"' >"$copy"
+  ! inner_test_isolated "$copy" path-only.bats || return 1
+  inner_test_isolated "$copy" tests/test-runner-role-env.bats
 }
