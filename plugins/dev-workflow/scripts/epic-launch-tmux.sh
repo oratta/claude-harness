@@ -118,8 +118,9 @@ pane_ready() {
 # 入力欄の枠の罫線は行頭から始まり、入力欄の中の行は「❯ 」か 2 文字の字下げで始まる（実機 2.1.356）。そのため、文の中に罫線・
 # 「❯」・確認画面や実行中の印と同じ言葉があっても、枠や状態行と取り違えない。画面の高さを超える文では、上の罫線が画面の外に出る
 # （実機 2.1.354）か「─── ↑ 44 more ───」になり（実機 2.1.356）、先頭が見えない。
-# held は空白と幅の無い文字を除いて比べる。INPUT_MATCH は消してよいかの判断に使うので、行の中の空白も比べ、
-# 折り返しで変わりうる行の境目の空白とタブの幅だけを無視する
+# 送った文は NFC に正規化して比べる（実機 2.1.358 の入力欄は「か」+ 結合濁点を合成済みの「が」で出す）。held は空白・結合文字・
+# 幅の無い文字を除いて比べる。INPUT_MATCH は消してよいかの判断に使うので、文の先頭の空白と改行、行の中の空白、結合文字も比べ、
+# 折り返しで変わりうる行の境目の空白、行の中の空白がタブに替わった幅、幅の無い文字と制御文字だけを無視する
 INPUT_STATE=other
 INPUT_MATCH=no
 INPUT_LEFT=""
@@ -131,10 +132,10 @@ read_input_state() {
 import os, re, unicodedata
 lines = os.environ["SCREEN"].split("\n")
 dialog = re.compile(os.environ["DIALOG"].replace("[[:space:]]", r"\s"), re.M)
-def visible(s):
-    return "".join(c for c in s if c.isspace() or unicodedata.category(c) not in ("Cf", "Mn", "Me", "Cc"))
+def visible(s, drop=("Cf", "Mn", "Me", "Cc")):
+    return "".join(c for c in s if c.isspace() or unicodedata.category(c) not in drop)
 def squeeze(s):
-    return "".join(visible(s).split())
+    return "".join(visible(unicodedata.normalize("NFC", s)).split())
 def as_pattern(row):
     return "".join(re.escape(p) if p.strip(" ") else r"(?: {%d}|[ ]*\t[ \t]*)" % len(p)
                    for p in re.findall(r" +|[^ ]+", row) )
@@ -163,10 +164,18 @@ else:
         shown = shown[1:]
     text = squeeze(os.environ["TEXT"])
     if text and shown:
-        sent = visible(os.environ["TEXT"]).strip()
-        rows = [visible(l[2:]).replace("\u00a0", " ").rstrip() for l in body]
+        keep = ("Cf", "Cc")
+        sent = visible(unicodedata.normalize("NFC", os.environ["TEXT"]), keep).rstrip()
+        rows = [visible(l[2:], keep).replace("\u00a0", " ").rstrip() for l in body]
         pattern = r"\s*".join(as_pattern(r) for r in rows if r.strip())
-        found = re.compile(r"\s*(%s)" % pattern if whole_visible else r"(?s:.*)(%s)" % pattern).match(sent.replace("\u00a0", " "))
+        # 上の端が見えていれば、文の先頭から合わせる。先頭の改行は、入力欄の頭の空の行の数と同じだけ認める
+        blank = next((i for i, r in enumerate(rows) if r.strip()), 0)
+        # 先頭の空白と最初の語が 1 行に収まらない長さなら、Claude Code は空白だけの行を残して語を次の行へ送る。空の行を空白とも読む
+        lead = re.match(r"[^\S\n]*(\S*)", sent)
+        need = len(lead.group()) + sum(unicodedata.east_asian_width(c) in "WF" for c in lead.group())
+        wrap = r"|[ \u3000]+" if top is not None and need > len(lines[top].rstrip()) - 4 else ""
+        head = r"(?:[^\S\n]*\n%s){%d}" % (wrap, blank)
+        found = re.compile("(%s%s)" % (head, pattern) if whole_visible else r"(?s:.*)(%s)" % pattern).match(sent.replace("\u00a0", " "))
         if found:
             match = "whole" if found.end(1) == len(sent) else "part"
             if top is None:
