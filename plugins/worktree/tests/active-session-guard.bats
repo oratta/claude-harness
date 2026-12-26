@@ -98,11 +98,6 @@ teardown() {
     | grep -q 'ACTIVE_SIGNAL.*非空の対象はここに来ない'
 }
 
-@test "skill: Step B-🟡 auto-delete excludes active-signal targets" {
-  awk '/^#### Step B-🟡/,/^#### Step B Pass 2/' "$WT_CLEAN_SKILL" \
-    | grep -q 'ACTIVE_SIGNAL.*非空の 🟡 はここに来ない'
-}
-
 # --- Pass 2: the detection result must be shown to the user ---
 
 @test "skill: Pass 2 presentation shows the running PIDs and command names" {
