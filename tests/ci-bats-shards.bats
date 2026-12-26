@@ -759,13 +759,43 @@ check_shard_execution() {
     [ "$status" -ne 0 ]
     printf '%s\n' "$output" | grep '^FAIL' | grep -F 'lint' | grep -qF 'needs.*.result'
   done
-  for setting in "        if: github.event_name == 'push'" \
-    '        continue-on-error: true' '    continue-on-error: true'; do
+  for setting in '        if: false' '        continue-on-error: true' '    continue-on-error: true' \
+    '      - "if": false' "        'if': false" '        "continue-on-error": true' \
+    "      - 'continue-on-error': true" '    "continue-on-error": true' \
+    '        if : false' '      - {name: all shards succeeded}' \
+    '    "if": always()' '    steps: &steps' '        env: &env' \
+    '          NEEDS_RESULTS: success' '        run: |' '    name: bats suites' \
+    '    needs: [test]' '    if: always()'; do
     cp "$CI_YML" "$TREE_CI"
     rewrite_ci "$TREE_CI" -v setting="$setting" '
+      $0 == "    if: always()" && setting == "    \"if\": always()" {
+        print setting
+        print "    steps:"
+        print "      - run: true"
+        exit
+      }
+      $0 == "    steps:" && in_result && setting == "    steps: &steps" {
+        print setting
+        next
+      }
+      $0 == "        env:" && in_result && setting == "        env: &env" {
+        print setting
+        next
+      }
+      $0 == "      - name: all shards succeeded" && setting ~ /^      - / {
+        print setting
+        if (setting !~ /^      - \{/) print "        name: all shards succeeded"
+        next
+      }
+      $0 == "        run: |" && in_result && setting == "        run: |" { print }
       { print }
-      $0 == "      - name: all shards succeeded" && setting ~ /^        / { print setting }
-      $0 == "    name: bats suites" && setting ~ /^    [^ ]/ { print setting }
+      $0 == "    name: bats suites" {
+        in_result = 1
+        if (setting ~ /^    [^ ]/ && setting !~ /^    ("if"|steps):/) print setting
+      }
+      $0 == "      - name: all shards succeeded" && setting ~ /^        / &&
+        setting !~ /^        (env|run):/ { print setting }
+      in_result && /^          NEEDS_RESULTS:/ && setting ~ /^          / { print setting }
     '
     run_invariants
     if [ "$status" -ne 1 ]; then
