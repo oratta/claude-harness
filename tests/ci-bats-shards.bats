@@ -340,6 +340,8 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
 INNER_TEST_PATH_EXCEPTIONS=(
   # ランナーを読み、切り出した関数だけを代役の Bats で確かめる。
   tests/test-runner-role-env.bats
+  # パスをテストデータと related-tests.sh への入力に使うだけで、ランナーは起動しない。
+  plugins/dev-workflow/tests/related-tests.bats
 )
 
 inner_test_isolated() { # <読むファイル> <リポジトリ相対パス>
@@ -978,5 +980,6 @@ check_shard_execution() {
   local copy="${BATS_TEST_TMPDIR}/path-only.bats"
   printf '%s\n' 'python3 - "$ROOT/scripts/test.sh"' >"$copy"
   ! inner_test_isolated "$copy" path-only.bats || return 1
-  inner_test_isolated "$copy" tests/test-runner-role-env.bats
+  inner_test_isolated "$copy" tests/test-runner-role-env.bats || return 1
+  inner_test_isolated "$copy" plugins/dev-workflow/tests/related-tests.bats
 }
