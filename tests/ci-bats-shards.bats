@@ -342,10 +342,13 @@ calls_inner_test() {
   # -o はオプション名も消費する。-c のコマンド文字列は読まない。
   local shell_options='(-([aefhkmnptuvx]+|[aefhkmnptuvx]*o[[:space:]]+[[:alnum:]_-]+)[[:space:]]+)*(--[[:space:]]+)?'
   local command="((sh|bash)[[:space:]]+${shell_options})?${path}([[:space:]]|$)"
+  # Bats 1.10 / 1.14 の run は -- までオプションを繰り返し読める。
+  # -N の値の検証は Bats に任せ、ここでは数字の字面を読み飛ばす。
+  local run_options='((!|-[0-9]+|--keep-empty-lines|--separate-stderr)[[:space:]]+)*(--[[:space:]]+)?'
   local env_prefix='(env[[:space:]]+(-u[[:space:]]+[A-Z_]+[[:space:]]+)*)?'
   local assignments='([A-Z_]+=[^[:space:]]+[[:space:]]+)*'
   grep -vE '^[[:space:]]*#' "$1" | grep -qE \
-    "(^|&&|\\|\\|)[[:space:]]*(run[[:space:]]+)?${env_prefix}${assignments}${command}"
+    "(^|&&|\\|\\|)[[:space:]]*(run[[:space:]]+${run_options})?${env_prefix}${assignments}${command}"
 }
 
 inner_test_isolated() {
@@ -956,10 +959,12 @@ check_shard_execution() {
 }
 
 @test "shard: inner sh, bash and direct invocations require isolation, while path mentions do not" {
-  local copy="${BATS_TEST_TMPDIR}/inner.bats" command shell options failures=
+  local copy="${BATS_TEST_TMPDIR}/inner.bats" command shell options prefix failures=
   local mentions="${BATS_TEST_TMPDIR}/mentions.bats"
   printf '%s\n' '  cp "$ROOT/scripts/test.sh" "$REPO/scripts/test.sh"' \
-    '  printf "%s\n" "bash scripts/test.sh"' >"$mentions"
+    '  printf "%s\n" "bash scripts/test.sh"' \
+    '  run --separate-stderr env -u TEST_EXCLUDE sh "$SCRIPT" scripts/test.sh' \
+    '  run --separate-stderr python3 - "$ROOT/scripts/test.sh" "$BATS_TEST_TMPDIR"' >"$mentions"
   inner_test_isolated "$mentions"
   local commands=('sh "$REPO/scripts/test.sh"' 'bash "$REPO/scripts/test.sh"' './scripts/test.sh')
   for shell in sh bash; do
@@ -967,15 +972,31 @@ check_shard_execution() {
       commands+=("$shell $options scripts/test.sh")
     done
   done
+  # | は run のオプションと分割解除を挿入する位置の区切り。
+  commands+=(
+    'run|sh scripts/test.sh'
+    'run --separate-stderr|sh scripts/test.sh'
+    'run !|sh scripts/test.sh'
+    'run -1|bash scripts/test.sh'
+    'run --keep-empty-lines|bash scripts/test.sh'
+    'run --|./scripts/test.sh'
+    'run --keep-empty-lines --separate-stderr --|./scripts/test.sh'
+    'run --separate-stderr -255 ! --keep-empty-lines --separate-stderr -0|bash -e scripts/test.sh'
+  )
   for command in "${commands[@]}"; do
-    cp "$mentions" "$copy"
-    printf '\t# %s\n' "$command" >>"$copy"
-    inner_test_isolated "$copy" || { echo "comment: $command"; return 1; }
-    printf '\t%s\n' "$command" >"$copy"
-    if inner_test_isolated "$copy"; then
-      failures="$failures"$'\n'"$command"
+    prefix=
+    if [[ "$command" == *'|'* ]]; then
+      prefix="${command%%|*} "
+      command=${command#*|}
     fi
-    printf '  env -u TEST_SHARD -u TEST_EXCLUDE %s\n' "$command" >"$copy"
+    cp "$mentions" "$copy"
+    printf '\t# %s%s\n' "$prefix" "$command" >>"$copy"
+    inner_test_isolated "$copy" || { echo "comment: $prefix$command"; return 1; }
+    printf '\t%s%s\n' "$prefix" "$command" >"$copy"
+    if inner_test_isolated "$copy"; then
+      failures="$failures"$'\n'"$prefix$command"
+    fi
+    printf '  %senv -u TEST_SHARD -u TEST_EXCLUDE %s\n' "$prefix" "$command" >"$copy"
     inner_test_isolated "$copy"
   done
   [ -z "$failures" ] || { printf 'accepted without isolation:%s\n' "$failures"; return 1; }
