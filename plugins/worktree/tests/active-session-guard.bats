@@ -8,6 +8,8 @@
 # was classified 🟢 Safe and auto-deleted, and kill_devserver_under stopped the
 # claude session running under it. Such sessions leave no commits and no LLM/,
 # so neither the git diagnosis nor prohibition 2 could catch it.
+# The deletion itself is stopped by hooks/worktree-remove-guard.sh
+# (worktree-remove-guard.bats); this file keeps what that hook does not see.
 
 load "$(dirname "$BATS_TEST_FILENAME")/helper.bash"
 
@@ -19,13 +21,7 @@ teardown() {
   wt_kill_tracked_pids
 }
 
-# --- the absolute prohibition itself ---
-
-@test "skill: wt-clean SKILL.md declares the active-signal absolute prohibition" {
-  grep -q '稼働シグナル' "$WT_CLEAN_SKILL"
-  # 禁則 3 は「プロセス / セッションログ / worktree ロック」の 3 シグナルを覆う
-  grep -Eq '^3\. \*\*配下にプロセスが稼働中／当日のセッションログがある／worktree がロックされている場合は自動処理しない' "$WT_CLEAN_SKILL"
-}
+# --- what the hook does not see: locks, side effects of the diagnosis ---
 
 @test "skill: worktree lock is one of the active signals" {
   grep -q 'detect_worktree_lock' "$WT_CLEAN_SKILL"
@@ -68,34 +64,11 @@ teardown() {
   grep -q 'プロセスの停止・ロック解除・ファイルの変更は一切行わない' "$WT_CLEAN_SKILL"
 }
 
-# --- classification: active signal blocks 🟢 ---
-
-@test "skill: classification table requires no active signal for 🟢 Safe" {
-  grep -q '稼働シグナルなし（`ACTIVE_SIGNAL` が空）' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: classification table routes an active signal to 🟡 Recoverable" {
-  grep -Eq '^\| 🟡 Recoverable \|.*稼働シグナルあり' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: an active signal never downgrades 🔴 to 🟡" {
-  grep -q '削除しない方向にのみ働く' "$WT_CLEAN_SKILL"
-}
-
-# --- Pass 1: active signal must be DEFERRED, never auto-processed ---
-
-@test "skill: Pass 1 defers worktrees with an active signal" {
-  grep -q '🟡 で稼働シグナルあり' "$WT_CLEAN_SKILL"
-}
+# --- reuse (--keep): the hook only stops deletions ---
 
 @test "skill: --keep reuse is blocked by an active signal too" {
   # 再利用化も元ブランチを消すため、作業中セッションには等しく破壊的。
   grep -q '`--keep` 指定時も同様' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: Step B-🟢 states that active-signal targets never reach it" {
-  awk '/^#### Step B-🟢/,/^#### Step B-🟡/' "$WT_CLEAN_SKILL" \
-    | grep -q 'ACTIVE_SIGNAL.*非空の対象はここに来ない'
 }
 
 # --- Pass 2: the detection result must be shown to the user ---
@@ -113,11 +86,6 @@ teardown() {
 @test "skill: Pass 2 offers skip as the recommended choice for an active signal" {
   awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
     | grep -q 'スキップ（推奨）'
-}
-
-@test "skill: deleting an active-signal worktree requires the Pass 2 answer" {
-  # 稼働シグナルありの削除は Pass 2 の分岐にのみ存在し、承認後に kill する
-  grep -q '🟡 稼働シグナルあり→ユーザー承認で削除' "$WT_CLEAN_SKILL"
 }
 
 # --- report + verification checklist ---
