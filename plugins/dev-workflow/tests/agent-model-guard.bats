@@ -458,3 +458,68 @@ PY
   denied
   echo "$output" | grep -q 'role_caps' # Fable の拒否ではなく、役の上限の拒否であること
 }
+
+# --- Workflow のスクリプトの中の Fable（#2329）---
+
+workflow() { call "$(jq -nc --arg s "$1" '{tool_name:"Workflow",cwd:"/",tool_input:{script:$s}}')"; }
+
+@test "workflow: a literal fable model in the script is denied" {
+  local s
+  for s in "agent('x', {model: 'fable'})" 'agent("x", {"model":"fable"})' 'agent(`x`, { model : `Fable` })' \
+    "agent('x', {phase: 'b', model: 'claude-fable-5-20261001'})" "opts.model = 'fable'" \
+    "agent('x', {agentType: 'dev-workflow:decider', model: 'fable'})" \
+    "agent('例: model: \"fable\"')" '// model: "fable"' 'agent("model: \"fable\"")'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    denied || { echo "通った: $s"; return 1; }
+  done
+  [[ "$output" == *"dev-workflow:decider"* && "$output" == *"sonnet"* ]] || false
+}
+
+@test "workflow: a fable model behind a comment or a bracketed key is denied; other models there pass" {
+  local s
+  for s in 'agent("x", {model: /* reviewer */ "fable"})' 'agent("x", {model /* a * b */ : "fable"})' \
+    $'agent("x", {model: // "sonnet"\n  "claude-fable-5"})' 'opts["model"]="fable"' "opts[ 'model' ] = 'fable'" 'x = {["model"]: "fable"}'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    denied || { echo "通った: $s"; return 1; }
+  done
+  for s in 'agent("x", {model: /* not "fable" */ "opus"})' $'agent("x", {model: "sonnet" // "fable"\n})' \
+    'opts["model"]="sonnet"' 'if (opts["model"] === "fable") throw 1' '/* model */ "fable"'; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] || { echo "止まった: $s"; return 1; }
+  done
+}
+
+@test "workflow: other models, the decider type and prose about Fable pass" {
+  local s
+  for s in "agent('x', {model: 'sonnet'}); agent('y', {model: 'opus'}); agent('z', {model: 'haiku'})" "agent('x')" \
+    "agent('x', {agentType: 'dev-workflow:decider'})" "agent('Fable の枠を調べる。model は fable を使わない')" \
+    "if (opts.model === 'fable') throw 1"; do
+    workflow "$s"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] || { echo "止まった: $s"; return 1; }
+  done
+}
+
+@test "workflow: scriptPath is read; an unreadable one passes with a notice" {
+  echo "agent('x', {model: 'fable'})" >"$WORK/w.js"
+  call "$(jq -nc --arg d "$WORK" '{tool_name:"Workflow",cwd:$d,tool_input:{scriptPath:"w.js"}}')"
+  denied
+  call "$(jq -nc --arg p "$WORK/none.js" '{tool_name:"Workflow",tool_input:{scriptPath:$p}}')"
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == "[dev-workflow agent-model-guard] 効いていない: "*Workflow* ]] || false
+  call '{"tool_name":"Workflow","tool_input":{"name":"saved"}}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  DEV_WORKFLOW_MODEL_GUARD=off call "$(jq -nc --arg p "$WORK/w.js" '{tool_name:"Workflow",tool_input:{scriptPath:$p}}')"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "workflow: registered in hooks.json" {
+  jq -e '.hooks.PreToolUse[] | select(.matcher | split("|") | index("Workflow")) | .hooks[] | select(.command | test("agent-model-guard"))' \
+    "$PLUGIN_DIR/hooks/hooks.json"
+}

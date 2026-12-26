@@ -8,13 +8,13 @@ Workflow ツールのスクリプトで `agent(prompt, opts)` に渡す `opts.mo
 
 ## ティア → `opts.model` に渡す値
 
-`opts.model` は **agent 定義 frontmatter の `model:` 指定より優先される**。渡す値は**エイリアス**（`'haiku'` / `'sonnet'` / `'opus'` / `'fable'`）で、フル ID（`claude-…-2026…`）を直書きしない。エイリアスは世代交代に追従するため、この表の値は通常変更不要。
+`opts.model` は **agent 定義 frontmatter の `model:` 指定より優先される**。渡す値は**エイリアス**（`'haiku'` / `'sonnet'` / `'opus'`）で、フル ID（`claude-…-2026…`）を直書きしない。エイリアスは世代交代に追従するため、この表の値は通常変更不要。
 
-| ティア | 用途の目安（ロール） | `opts.model` に渡す値 |
+| ティア | 用途の目安（ロール） | モデル（`opts.model` に渡す値。`fable` は渡さない） |
 |--------|---------------------|----------------------|
 | `haiku`   | 定型的な検証・要約・ファイル探索など、結果がモデルの賢さでほぼ変わらない仕事 | `'haiku'` |
 | `sonnet`  | リサーチ・ブラウザ操作・中規模実装。**builder の出発点** | `'sonnet'` |
-| `fable`   | 判断が一点に集中する場所——checkpoint の再ランク・verify の最終判定・Build Contract レビュー・アーキテクチャ判断 | `'fable'` |
+| `fable`   | 判断が一点に集中する場所——checkpoint の再ランク・verify の最終判定・Build Contract レビュー・アーキテクチャ判断。**`model` は書かず、`agentType: 'dev-workflow:decider'` にする**（モデルは定義が持つ。書くと hook が拒否する） | `'fable'` |
 | `inherit` | 分類に迷うタスクの保守的デフォルト | （**渡さない**。下記） |
 
 ## develop role の provider-neutral profile
@@ -33,8 +33,8 @@ Claude entry は account=`current` と非空の effort を要求する。別 Cla
 
 残量モード `FABLE_BUDGET_MODE` の定義と導出の正本は `plugins/dev-workflow/skills/develop/references/decision-criteria.md`。Agent の起動では残量モードと共有枠モードの適用は `codex-develop.py request` が行う。優先順位の表は `skills/develop/references/decision-criteria.md`。ワークフロー側の適用は次の 2 行に閉じる:
 
-- `reserve` の**自動実行**（unmanned / cron / loop 経由）では、`fable` ティアを `'opus'` として渡す（interactive では降格しない）
-- `exhausted` では **全経路**で `fable` ティアを `'opus'` として渡す（枠が実際に無いため）
+- `reserve` の**自動実行**（unmanned / cron / loop 経由）では、`fable` ティアの呼び出しに `model: 'opus'` を添える（`agentType` は変えない。interactive では降格しない）
+- `exhausted` では **全経路**で `fable` ティアの呼び出しに `model: 'opus'` を添える（枠が実際に無いため）
 
 `haiku` / `sonnet` / `inherit` は残量モードの影響を受けない。降格したときはスクリプトの return 値や PR コメントに 1 行残す（記録形式の正本は pr-review-gate の「決める役モデル: opus（fable レート制限のためフォールバック。subagent_type は dev-workflow:decider のまま）」）。
 
@@ -73,7 +73,7 @@ effort は親セッションの値を継ぐだけだと、答えの型が決ま�
 - **中位ティア** — 通常の実装・複数ファイルにまたがる調査・通常のコードレビュー。**迷ったらここ**
 - **最上位ティア** — 判断が一点に集中する仕事だけ（最終 verify・マージ可否・アーキテクチャ判断）。手を動かす仕事（実装・修正ループ）は聖域パスでも中位ティア止まり。枠残量（`FABLE_BUDGET_MODE`。正本は dev-workflow の `scripts/session-tripwires.sh`、未設定なら使用量の記録から自動で導き、読めないときは `conserve`）を確認してから使う
 
-**最上位ティアは決める役の種別（`dev-workflow:decider`）でだけ spawn する**（`general-purpose` / `Explore` / `Plan` / 他種別に `model: fable` を付けない）。強制層は `plugins/dev-workflow/scripts/agent-model-guard.sh`（`Agent` の PreToolUse。全解除は `DEV_WORKFLOW_MODEL_GUARD=off`）。実行役の上限は `plugins/dev-workflow/references/model-tier-map.json` の `role_caps` にあり、guard（`dev-workflow:worker` → spec-write・implement、`dev-workflow:gate-runner` → implement）と `codex-develop.py request` が同じ表から判定し、上限を超える格を下げずに拒否する（model 名から格を引く規則と拒否の文面は `scripts/tier_caps.py` で共有）。
+**最上位ティアは決める役の種別（`dev-workflow:decider`）でだけ spawn する**（`general-purpose` / `Explore` / `Plan` / 他種別に `model: fable` を付けない）。強制層は `plugins/dev-workflow/scripts/agent-model-guard.sh`（`Agent` と `Workflow` の PreToolUse。全解除は `DEV_WORKFLOW_MODEL_GUARD=off`）。Workflow では、スクリプトの本文に `model` の値として `fable` か `claude-fable-…` が文字のまま書いてあれば、decider と並べて書いたものも含めて拒否する。変数や式を経た指定と、名前だけで呼ぶ保存済みの Workflow の本文は拾えないので、レビューで見る。文字の検査なので、プロンプトやコメントの中の `model: "fable"` というコード例も止まる。`scriptPath` で渡したファイルも読むが、hook の入力にこの欄が届くことは実機で未確認。実行役の上限は `plugins/dev-workflow/references/model-tier-map.json` の `role_caps` にあり、guard（`dev-workflow:worker` → spec-write・implement、`dev-workflow:gate-runner` → implement）と `codex-develop.py request` が同じ表から判定し、上限を超える格を下げずに拒否する（model 名から格を引く規則と拒否の文面は `scripts/tier_caps.py` で共有）。
 
 ### 対応表の保守
 
