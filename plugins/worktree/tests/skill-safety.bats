@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 #
-# worktree の SKILL.md の検査。無人モードの稼働シグナルのガード（#77）と、
-# wt-setup の frontmatter の context / background（#707）。
+# worktree の SKILL.md の検査。wt-setup の frontmatter の context / background（#707）。
 
 load "$(dirname "$BATS_TEST_FILENAME")/helper.bash"
 
