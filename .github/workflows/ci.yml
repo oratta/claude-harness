@@ -3,9 +3,8 @@
 #
 # ubuntu ランナーを使う理由:
 #   プラグインの実行環境は macOS だが、macOS ランナーは分課金が 10 倍で、
-#   PR ごとに回すゲートとしては無料枠を圧迫する。bats スイートは全 134 スイート・
-#   約 3,100 件（2026-10-12 時点）が Linux でそのまま動く（BSD date / stat -f 等の
-#   macOS 固有コマンドへの依存は grep で 0 件）ため、ubuntu で全件を回す。
+#   PR ごとに回すゲートとしては無料枠を圧迫するため、ubuntu を使う。
+#   scripts/test.sh は Git の追跡下から対象の Bats スイートを動的に列挙する。
 #
 #   将来 macOS 固有スイートが増えたら scripts/test.sh の TEST_EXCLUDE に
 #   パス片を並べて明示スキップする（下の env を有効化する）。除外は
@@ -104,7 +103,7 @@ jobs:
 
   test:
     # bats suites とは別の名前にする（bats suites は下の test-result ジョブが名乗る必須チェック名）
-    name: bats shard ${{ matrix.shard }}/4
+    name: bats shard ${{ matrix.shard }}
     # ubuntu-latest にしない。下の bats=<版> はこのランナーの apt にある版で、ランナーの版と
     # bats の版は組で固定する（理由は install bats の手順のコメント。issue #1659）
     runs-on: ubuntu-24.04

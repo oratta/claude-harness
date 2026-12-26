@@ -10,18 +10,19 @@
 #       それ以外のパスに一致しないことを実際に grep で確かめる（文字列の目視ではなく挙動）。
 #       claude-harness では、全 plugins/*/hooks/hooks.json が呼ぶスクリプトが聖域に一致するかも確かめる
 #   (2) ci.yml の全ジョブが、必須チェック（REQUIRED_CHECKS）か、必須チェックのジョブが
-#       needs: で直接待つジョブである。確かめるのは次の 3 つ:
+#       needs: で直接待つジョブである。確かめるのは次の 4 つ:
 #         a. 必須チェック名それぞれが、ci.yml のちょうど 1 つのジョブの name: に一致する
 #         b. ci.yml の全ジョブに name: がある
 #         c. name: が必須チェックに無いジョブは、必須チェックのジョブの needs: に
 #            ジョブ ID が直接挙がっている（推移的な依存は認めない）
+#         d. needs: と if: を持つ必須チェックは、全依存の結果を読み、空や success 以外を失敗にする
 #       （名前がズレると auto-merge が原因不明の停滞に見え、足したジョブを必須チェックにも
 #       needs: にも入れ忘れると、そのジョブが落ちてもマージされる。どちらも CI で落とす。
 #       見るのは ci.yml と REQUIRED_CHECKS だけで、main の branch protection の一覧は検査しない）
 #       読む形は 1 つだけ: jobs: 直下のインデント 2 のキーがジョブ ID、インデント 4 の
 #       name: / needs: がジョブ名と依存、needs: は 1 行（needs: a か needs: [a, b]）。
 #       それ以外の形は読めないものとして失敗にする。name: の値は式を展開せず文字列のまま
-#       比べ、必須チェックのジョブに付いた if: は見ない
+#       比べる。依存の結果判定は test-result と同じ env と run の形を読む
 #   (3) 5条件（agent-review:passed / 合格の HEAD 束縛 / CI green / 聖域 /
 #       AUTOMERGE_PAUSED）と PAT 未設定時の fail-closed が workflow に存在する
 #   (4) revert workflow は revert PR を作るだけでマージしない
@@ -1283,20 +1284,47 @@ extract_block "$WF" "required-checks" \
   | grep -v '^$' | LC_ALL=C sort > "$TMPD/required.txt"
 
 # ci.yml を 1 行 1 件のタブ区切りに読む（ubuntu の mawk でも動くよう [ \t] で書く）。
-#   job <id> / name <id> <名前> / needs <id> <待つジョブの id> /
+#   job <id> / name <id> <名前> / needs <id> <待つジョブの id> / if <id> / guard <id> /
 #   badneeds <id>（1 行の形でない needs:） / badkey <行>（ジョブ ID として読めないキー）
 # トップレベルの `name: CI` やステップの name:（インデント 6 以上）は拾わない。
 awk '
+  # ステップの env と run を組で読む。任意のシェルや GitHub 式は解釈しない。
+  function finish_step() {
+    if (env_line && run_body == guard_body) print "guard\t" id
+    step = env_line = in_run = in_env = 0
+    run_body = ""
+  }
+  BEGIN {
+    guard_body = "          if [ -z \"$NEEDS_RESULTS\" ]; then\n" \
+                 "            exit 1\n          fi\n" \
+                 "          for r in $NEEDS_RESULTS; do\n" \
+                 "            if [ \"$r\" != \"success\" ]; then\n" \
+                 "              exit 1\n            fi\n          done\n"
+  }
   /^jobs:[ \t]*$/ { j = 1; next }
-  j && /^[^ \t#]/ { j = 0 }
-  !j { next }
+  j && /^[^ \t#]/ { finish_step(); j = 0 }
+  !j || /^[[:space:]]*#/ { next }
   /^  [A-Za-z_][A-Za-z0-9_-]*:[ \t]*$/ {
+    finish_step()
     id = $0; sub(/^  /, "", id); sub(/:[ \t]*$/, "", id)
     print "job\t" id
     next
   }
-  /^  [^ \t#]/ { id = ""; print "badkey\t" $0; next }
+  /^  [^ \t#]/ { finish_step(); id = ""; print "badkey\t" $0; next }
   id == "" { next }
+  /^    if:/ { print "if\t" id; next }
+  /^      - / { finish_step(); step = 1; next }
+  step && /^        [^ ]/ { in_run = in_env = 0 }
+  step && $0 == "        env:" { in_env = 1; next }
+  in_env && $0 == "          NEEDS_RESULTS: ${{ join(needs.*.result, \047 \047) }}" {
+    env_line = 1
+    next
+  }
+  step && $0 == "        run: |" { in_run = 1; next }
+  in_run && /^          / {
+    # 診断の echo は判定に含めない。制御と exit は実際の行を読む。
+    if ($0 !~ /^ +echo "[^"\\]*"$/) run_body = run_body $0 "\n"
+  }
   /^    name: / { print "name\t" id "\t" substr($0, 11); next }
   /^    needs:/ {
     v = $0; sub(/^    needs:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
@@ -1310,6 +1338,7 @@ awk '
       print "badneeds\t" id
     }
   }
+  END { finish_step() }
 ' "$CI" > "$TMPD/ci-jobs.txt"
 
 if [ ! -s "$TMPD/required.txt" ]; then
@@ -1317,12 +1346,14 @@ if [ ! -s "$TMPD/required.txt" ]; then
 elif ! grep -q '^job	' "$TMPD/ci-jobs.txt"; then
   ng "ci.yml からジョブを抽出できない（jobs: 直下のインデント 2 のキーをジョブ ID として読む）"
 else
-  # 満たしていない条件を 1 行 1 件で出す（空なら 3 条件とも満たしている）
+  # 満たしていない条件を 1 行 1 件で出す（空なら全条件を満たしている）
   awk -F '\t' -v req="$TMPD/required.txt" '
     FILENAME == req { if ($0 != "") { R[$0] = 1; rorder[++nr] = $0 }; next }
     $1 == "job" { ids[++nj] = $2; next }
     $1 == "name" { if (!($2 in name)) name[$2] = $3; next }
-    $1 == "needs" { needs[$2 "\t" $3] = 1; next }
+    $1 == "needs" { needs[$2 "\t" $3] = has_needs[$2] = 1; next }
+    $1 == "if" { conditional[$2] = 1; next }
+    $1 == "guard" { guard[$2] = 1; next }
     $1 == "badneeds" {
       print "ci.yml のジョブ " $2 " の needs: を読めない（needs: a か needs: [a, b] の 1 行の形で書く）"
       next
@@ -1339,6 +1370,9 @@ else
         } else if (name[id] in R) {
           cnt[name[id]]++
           reqjob[id] = 1
+          if (has_needs[id] && conditional[id] && !guard[id]) {
+            print "ci.yml の必須ジョブ " id " に needs.*.result の全結果判定が無い（空か success 以外なら失敗にする）"
+          }
         }
       }
       for (i = 1; i <= nr; i++) {
