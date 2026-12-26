@@ -1284,14 +1284,14 @@ extract_block "$WF" "required-checks" \
   | grep -v '^$' | LC_ALL=C sort > "$TMPD/required.txt"
 
 # ci.yml を 1 行 1 件のタブ区切りに読む（ubuntu の mawk でも動くよう [ \t] で書く）。
-#   job <id> / name <id> <名前> / needs <id> <待つジョブの id> / if <id> / guard <id> /
+#   job <id> / name <id> <名前> / needs <id> <待つジョブの id> / if <id> / guard <id> / allowerror <id> /
 #   badneeds <id>（1 行の形でない needs:） / badkey <行>（ジョブ ID として読めないキー）
 # トップレベルの `name: CI` やステップの name:（インデント 6 以上）は拾わない。
 awk '
   # ステップの env と run を組で読む。任意のシェルや GitHub 式は解釈しない。
   function finish_step() {
-    if (env_line && run_body == guard_body) print "guard\t" id
-    step = env_line = in_run = in_env = 0
+    if (!guard_disabled && env_line && run_body == guard_body) print "guard\t" id
+    step = env_line = in_run = in_env = guard_disabled = 0
     run_body = ""
   }
   BEGIN {
@@ -1313,8 +1313,15 @@ awk '
   /^  [^ \t#]/ { finish_step(); id = ""; print "badkey\t" $0; next }
   id == "" { next }
   /^    if:/ { print "if\t" id; next }
-  /^      - / { finish_step(); step = 1; next }
+  /^    continue-on-error[ \t]*:/ { print "allowerror\t" id; next }
+  /^      - / {
+    finish_step()
+    step = 1
+    guard_disabled = /^      - (if|continue-on-error)[ \t]*:/
+    next
+  }
   step && /^        [^ ]/ { in_run = in_env = 0 }
+  step && /^        (if|continue-on-error)[ \t]*:/ { guard_disabled = 1; next }
   step && $0 == "        env:" { in_env = 1; next }
   in_env && $0 == "          NEEDS_RESULTS: ${{ join(needs.*.result, \047 \047) }}" {
     env_line = 1
@@ -1354,6 +1361,7 @@ else
     $1 == "needs" { needs[$2 "\t" $3] = has_needs[$2] = 1; next }
     $1 == "if" { conditional[$2] = 1; next }
     $1 == "guard" { guard[$2] = 1; next }
+    $1 == "allowerror" { allowerror[$2] = 1; next }
     $1 == "badneeds" {
       print "ci.yml のジョブ " $2 " の needs: を読めない（needs: a か needs: [a, b] の 1 行の形で書く）"
       next
@@ -1370,8 +1378,11 @@ else
         } else if (name[id] in R) {
           cnt[name[id]]++
           reqjob[id] = 1
+          if (allowerror[id]) {
+            print "ci.yml の必須ジョブ " id " に continue-on-error: がある（ジョブの失敗を伝える）"
+          }
           if (has_needs[id] && conditional[id] && !guard[id]) {
-            print "ci.yml の必須ジョブ " id " に needs.*.result の全結果判定が無い（空か success 以外なら失敗にする）"
+            print "ci.yml の必須ジョブ " id " に needs.*.result の全結果判定が無い（判定ステップに if: や continue-on-error: を付けず、空か success 以外なら失敗にする）"
           }
         }
       }

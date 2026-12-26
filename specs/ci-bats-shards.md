@@ -6,7 +6,7 @@
 
 ## 壊してはいけない決まり
 
-- 必須チェックのジョブが直下に `needs:` と `if:` を持つ場合、実行される判定で `needs.*.result` から直接依存すべての結果を取り、空または `success` 以外を失敗にする。コメントだけの参照や判定の欠落は検査で落とす。テスト: tests/ci-bats-shards.bats「invariants: a conditional required job must judge all of its direct needs」
+- 必須チェックのジョブが直下に `needs:` と `if:` を持つ場合、判定ステップで `needs.*.result` から直接依存すべての結果を取り、空または `success` 以外を失敗にする。コメントだけの参照、判定の欠落、判定ステップ直下の `if:` と `continue-on-error:` を拒否する。必須チェックのジョブ直下の `continue-on-error:` も拒否する。テスト: tests/ci-bats-shards.bats「invariants: a conditional required job must judge all of its direct needs and propagate failure」
 - `jobs:` 直下で読めないジョブ ID（引用符付き、行末コメント付きなど）は、不変条件の検査が理由を出して失敗する。テスト: tests/ci-bats-shards.bats「invariants: unsupported job ids are rejected」
 - 分割番号は 1 から N までで、`TEST_SHARD` の分母と一致する。matrix の `include:`・`exclude:` や、構造検査で読めない matrix または分母を拒否する。テスト: tests/ci-bats-shards.bats「ci.yml: shard numbers are exactly 1..N and the TEST_SHARD denominator is N」 テスト: tests/ci-bats-shards.bats「ci.yml: a matrix or a denominator in a form the check cannot read fails」
 - 分割ジョブは一組の失敗で残りを取り消さず、`scripts/test.sh` を引数なしで直接実行し、Bats 自体の並列実行を使わない。分割の検査はタブを含む空白で始まるコメントを実行行から除く。テスト: tests/ci-bats-shards.bats「ci.yml: shards keep running when one fails, and never use bats' own parallel jobs」 テスト: tests/ci-bats-shards.bats「ci.yml: a tab-indented parallelism comment is ignored but a parallel invocation is rejected」

@@ -14,7 +14,7 @@
 # このスイート自身が CI では TEST_SHARD 付きで実行されるので、内側の test.sh には
 # TEST_SHARD / TEST_EXCLUDE を必ず明示して渡す（外側の値を引き継がせない）。
 #
-# 守備範囲（仕様: openspec/specs/ci-bats-shards/spec.md）:
+# 守備範囲（仕様: specs/ci-bats-shards.md）:
 #   ci.yml を読む検査は、`shard: [1, 2, 3, 4]` の 1 行リスト・
 #   `TEST_SHARD: ${{ matrix.shard }}/4` の数字の分母・1 行の `needs:`・インデント 4 の
 #   `if: always()` の形だけを読む。それ以外の書き方は「読めない」として失敗に倒す
@@ -326,7 +326,10 @@ calls_inner_test() {
 }
 
 inner_test_isolated() {
-  ! calls_inner_test "$1" || grep -qF -- '-u TEST_SHARD' "$1"
+  if ! calls_inner_test "$1"; then
+    return 0
+  fi
+  grep -qF -- '-u TEST_SHARD' "$1"
 }
 
 check_shard_execution() {
@@ -625,13 +628,13 @@ check_shard_execution() {
     '{ print } /^ +NEEDS_RESULTS:/ { print "          ONE_RESULT: ${{ needs." id ".result }}" }'
   run check_result_job "${BATS_TEST_TMPDIR}/named.yml"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"判定がジョブ ID を列挙している"* ]]
+  [[ "$output" == *"判定がジョブ ID を列挙している"* ]] || { echo "$output"; return 1; }
 
   cp "$CI_YML" "${BATS_TEST_TMPDIR}/fixed.yml"
   rewrite_ci "${BATS_TEST_TMPDIR}/fixed.yml" '/^ +NEEDS_RESULTS:/ { $0 = "          NEEDS_RESULTS: success" } { print }'
   run check_result_job "${BATS_TEST_TMPDIR}/fixed.yml"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"判定が needs.*.result を参照していない"* ]]
+  [[ "$output" == *"判定が needs.*.result を参照していない"* ]] || { echo "$output"; return 1; }
 
   cp "$CI_YML" "${BATS_TEST_TMPDIR}/noalways.yml"
   rewrite_ci "${BATS_TEST_TMPDIR}/noalways.yml" '$0 != "    if: always()" { print }'
@@ -718,7 +721,7 @@ check_shard_execution() {
     $0 != "        timeout-minutes: 3" { print }'
   run check_bats_pin "$copy"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"install bats ステップに timeout-minutes: 3 が無い"* ]]
+  [[ "$output" == *"install bats ステップに timeout-minutes: 3 が無い"* ]] || { echo "$output"; return 1; }
 }
 
 # ══ 3. 必須チェックと ci.yml のジョブの対応の検査 ═════════════
@@ -739,9 +742,9 @@ check_shard_execution() {
   printf '%s\n' "$output" | grep '^FAIL' | grep -qF 'extra'
 }
 
-@test "invariants: a conditional required job must judge all of its direct needs" {
+@test "invariants: a conditional required job must judge all of its direct needs and propagate failure" {
   make_tree
-  local comment
+  local comment setting missed=0
   for comment in '' '      # NEEDS_RESULTS: ${{ join(needs.*.result, '\'' '\'') }}'; do
     cp "$CI_YML" "$TREE_CI"
     append_job extra "extra job"
@@ -756,6 +759,26 @@ check_shard_execution() {
     [ "$status" -ne 0 ]
     printf '%s\n' "$output" | grep '^FAIL' | grep -F 'lint' | grep -qF 'needs.*.result'
   done
+  for setting in "        if: github.event_name == 'push'" \
+    '        continue-on-error: true' '    continue-on-error: true'; do
+    cp "$CI_YML" "$TREE_CI"
+    rewrite_ci "$TREE_CI" -v setting="$setting" '
+      { print }
+      $0 == "      - name: all shards succeeded" && setting ~ /^        / { print setting }
+      $0 == "    name: bats suites" && setting ~ /^    [^ ]/ { print setting }
+    '
+    run_invariants
+    if [ "$status" -ne 1 ]; then
+      echo "expected exit 1, got $status: $setting"
+      missed=1
+    else
+      printf '%s\n' "$output" | grep '^FAIL' | grep -qF 'test-result' || {
+        echo "$output"
+        return 1
+      }
+    fi
+  done
+  [ "$missed" -eq 0 ]
 }
 
 @test "invariants: unsupported job ids are rejected" {
@@ -853,7 +876,10 @@ check_shard_execution() {
     printf '\t# %s\n' "$command" >>"$copy"
     inner_test_isolated "$copy" || { echo "comment: $command"; return 1; }
     printf '\t%s\n' "$command" >"$copy"
-    ! inner_test_isolated "$copy" || { echo "accepted: $command"; return 1; }
+    if inner_test_isolated "$copy"; then
+      echo "accepted: $command"
+      return 1
+    fi
     printf '  env -u TEST_SHARD -u TEST_EXCLUDE %s\n' "$command" >"$copy"
     inner_test_isolated "$copy"
   done
