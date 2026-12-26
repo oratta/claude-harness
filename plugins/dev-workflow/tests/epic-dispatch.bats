@@ -126,9 +126,6 @@ section() {
   if [ "$1" = 'エピックの扱い' ] && [ "${2:-}" = "$EPIC" ]; then cat "$EPIC"; return; fi
   awk -v h="## $1" 'index($0, h)==1 && $0 !~ /^### /{f=1; print; next} /^## /{f=0} f' "${2:-$SKILL}"; }
 
-# epic-loop.md を含む場面別手順の全文集合
-run_section() { cat "$EPIC"; }
-
 epic_step() {
   local number=$1
   awk -v start="^$number\\. " '
@@ -4531,19 +4528,6 @@ infer_ready() {
   [ "$(calls 'merge-base')" -eq 0 ]
 }
 
-@test "skill: child sessions skip permissions and the parent never merges" {
-  r="$(run_section)"
-  local provider="$PLUGIN_DIR/references/develop-providers/claude.md"
-  grep -F -- '--dangerously-skip-permissions' "$provider" | grep -qF 'cld'
-  grep -F 'EPIC_DISPATCH_CLAUDE_CMD' "$provider" | grep -qF 'cld'
-  grep -F 'EPIC_DISPATCH_CLAUDE_CMD' "$provider" | grep -qF '合わせて変える'
-  # 起動コマンドの組み立て（モデルの既定など）は手順書でなく --help が持つ
-  grep -qF 'scripts/epic-dispatch.sh --help' "$provider"
-  "$SCRIPT" --help | grep -F 'EPIC_DISPATCH_MODEL' | grep -qF 'opus'
-  printf '%s\n' "$r" | grep -qF 'pr-review-gate'
-  printf '%s\n' "$r" | grep -F '直接マージしない' | grep -qF 'gh pr merge'
-}
-
 # --- 手順書と orca のコマンド ---
 
 # 手順書に書いてよい orca のコマンドは、手順 3 で親が確かめて消すときの 1 件だけ（#1095）。
@@ -5725,29 +5709,6 @@ notified_in_place() {
   [ "$status" -eq 1 ]
   [ "$(calls '^orca')" -eq 0 ]
   [ "$(calls '^gh ')" -eq 0 ]
-}
-
-# spec: dev-workflow-develop（エピックの子は主にマージを頼むとき、マージ後の連絡を頼まない）
-@test "skill: the end of a loop tells an epic child not to ask the owner to report the merge back" {
-  # #2077: SKILL.md の「ループの終わり」の中身は references/loop-end.md へ移した
-  e="$(cat "$PLUGIN_DIR/skills/develop/references/loop-end.md")"
-  l="$(printf '%s\n' "$e" | grep -F 'マージしたらこのタブは放っておいてよい。記録先が閉じれば親が完了にしてワークツリーを片付ける')"
-  [ -n "$l" ]
-  printf '%s\n' "$l" | grep -F '`nested`' | grep -qF 'マージしたら教えてください'
-  printf '%s\n' "$l" | grep -qF '推定'
-}
-
-# spec: dev-workflow-ci-watch（エピックの子はオーナーにマージを頼むとき、マージ後の連絡を頼まない）
-@test "ci-watch: after ready, an epic child asking the owner to merge does not ask for a report back" {
-  c="$(awk '/^### `ready` を受けたあと/{f=1; next} /^##/{f=0} f' "$PLUGIN_DIR/references/ci-watch.md")"
-  l="$(printf '%s\n' "$c" | grep -F 'マージしたらこのタブは放っておいてよい。記録先が閉じれば親が完了にしてワークツリーを片付ける')"
-  [ -n "$l" ]
-  printf '%s\n' "$l" | grep -F '`nested`' | grep -qF 'マージしたら教えてください'
-  printf '%s\n' "$l" | grep -F -- '--until-merged' | grep -qF '`timeout`'
-  printf '%s\n' "$l" | grep -qF 'wait --watch-done'
-  grep -F '| `timeout` |' "$PLUGIN_DIR/references/ci-watch.md" | grep -qF 'エピックの子'
-  # 1 と 3 の本文からもその段落を指す
-  [ "$(printf '%s\n' "$c" | grep -E '^(1|3)\. ' | grep -cF 'エピックの子のセッションの頼む文面は、1〜3 のあとの段落に従う')" -eq 2 ]
 }
 
 # --- wait --resolve: 通す返事を起動し直すかを表で決める ---

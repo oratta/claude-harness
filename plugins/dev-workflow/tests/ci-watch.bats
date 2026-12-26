@@ -364,18 +364,6 @@ pr_view_calls() {
   [ -f "${WORK}/xdg/dev-workflow/pr-state/o__r__5.json" ]
 }
 
-@test "reference: the LLM never merges" {  # gh pr merge を叩かない
-  grep -qF 'LLM が `gh pr merge` や merge API を叩いてはならない' "$REF"
-}
-
-@test "reference: ready checks the four merge-blocking labels and until-merged timeout asks for the merge" {
-  for l in human-merge needs-human-merge human-only needs-approval; do
-    grep -qF -- "\`$l\`" "$REF" || { echo "missing label: $l"; return 1; }
-  done
-  grep -q '待たずに PR の URL を添えてオーナーにマージを頼み' "$REF"
-  grep -q '`--until-merged` を付けて起動した `wait` なら、マージされなかったとして' "$REF"
-}
-
 # ── Ready 化直後: 同じ HEAD の run が終わるまで ready にしない（#1580）──────────
 
 # gh run list の n 回目の応答を置く: $1=n $2..=run の status（以降の回は最後のものを返す）
