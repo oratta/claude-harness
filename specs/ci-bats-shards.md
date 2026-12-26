@@ -12,13 +12,14 @@
 - 分割ジョブは一組の失敗で残りを取り消さず、`scripts/test.sh` を引数なしで直接実行し、Bats 自体の並列実行を使わない。分割の検査はタブを含む空白で始まるコメントを実行行から除く。テスト: tests/ci-bats-shards.bats「ci.yml: shards keep running when one fails, and never use bats' own parallel jobs」 テスト: tests/ci-bats-shards.bats「ci.yml: a tab-indented parallelism comment is ignored but a parallel invocation is rejected」
 - 必須チェック `bats suites` は `if: always()` で分割ジョブの結果を集約する。結果の固定、コメントだけの参照、個別ジョブ ID の結果への参照を拒否する。テスト: tests/ci-bats-shards.bats「ci.yml: the bats suites job waits for the shards and judges every needs result」 テスト: tests/ci-bats-shards.bats「ci.yml: a judgement that names a job id, or a missing if: always(), is detected」
 - `TEST_SHARD=k/N` の k と N は各 9 桁までとし、10 桁以上はスイートの探索前に不正値として失敗する。テスト: tests/ci-bats-shards.bats「shard: operands longer than nine digits are rejected before suite discovery」
-- 追跡下の Bats が `sh`、`bash`、直接実行で内側の `scripts/test.sh` を起動するときは、外側の `TEST_SHARD` と `TEST_EXCLUDE` を渡さない。構造検査はファイル内に `-u TEST_SHARD` があることを確かめる。コメントやコピー、テストデータのパスへの言及は起動と数えない。テスト: tests/ci-bats-shards.bats「shard: suites that run test.sh inside do not inherit the outer TEST_SHARD」 テスト: tests/ci-bats-shards.bats「shard: inner sh, bash and direct invocations require isolation, while path mentions do not」
+- 追跡下の Bats が内側の `scripts/test.sh` を起動するときは、外側の `TEST_SHARD` と `TEST_EXCLUDE` を渡さない。構造検査はコメントだけの行を除き、`scripts/test.sh` の文字列があるファイルに `-u TEST_SHARD` の文字列を求める。起動せずパスに触れるだけのファイルは、理由つきのリポジトリ相対パスで例外一覧に載せる。例外のファイルが追跡下にあることも確かめる。テスト: tests/ci-bats-shards.bats「shard: tracked Bats with the runner path require the marker or a named exception」 テスト: tests/ci-bats-shards.bats「shard: runner path and marker checks ignore comment-only lines」 テスト: tests/ci-bats-shards.bats「shard: only named exceptions may mention the runner path without a marker」
 - CI の分割ジョブは checkout 後の専用ステップで main の先端を `refs/remotes/origin/main` に浅く取得し、比較元の statusline を読めることを確認する。取得や読み取りに失敗すればステップを失敗にする。出力比較を直接実行しても、GitHub Actions で比較元が読めなければ失敗する。手元の比較元が無い場合は明示 skip を許す。テスト: tests/ci-bats-shards.bats「ci.yml: each shard fetches and verifies the statusline baseline in a dedicated step」 テスト: plugins/statusline/tests/statusline-multi-account.bats「enabled: a single-slot registry with its slot off renders the same bytes as origin/main」 テスト: plugins/statusline/tests/statusline-reset-grants.bats「reset grants: the Codex row output is the same as before the shared formatter」
 - Bats の導入ステップには 3 分の上限を付ける。テスト: tests/ci-bats-shards.bats「ci.yml: the three-minute limit belongs to the bats install step」
 
 ## 守らないもの
 
-- 構造検査はリポジトリで使う YAML と結果判定の形を対象とする。必須でないジョブのステップの中身、任意の式やシェルの意味、内側の呼び出しごとの環境変数の追跡は検査しない。判定本体の空白行は #2381 で追う。
+- 構造検査はリポジトリで使う YAML と結果判定の形を対象とする。必須でないジョブのステップの中身、任意の式やシェルの意味は検査しない。判定本体の空白行は #2381 で追う。
+- 内側のランナーのパスを変数で組み立てる起動と、同じファイルの一部の起動だけで分割解除を忘れた場合は、文字列の検査では拾わない。
 - 分割ジョブの表示名と冒頭の説明はレビューで確認する。表示名や説明文の固定文字列はテストで縛らない。
 
 ## 入口

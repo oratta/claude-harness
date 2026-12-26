@@ -336,26 +336,24 @@ rewrite_ci() { # <ci.yml> <awk の -v 代入...> <awk program>
   mv -f "$f.new" "$f"
 }
 
-# コマンド位置にある sh / bash / 直接実行を拾う。テストデータ中のパスは対象外。
-calls_inner_test() {
-  local path='("[^"]*/scripts/test\.sh"|[^[:space:]"<>;|&]*/scripts/test\.sh|scripts/test\.sh)'
-  # -o はオプション名も消費する。-c のコマンド文字列は読まない。
-  local shell_options='(-([aefhkmnptuvx]+|[aefhkmnptuvx]*o[[:space:]]+[[:alnum:]_-]+)[[:space:]]+)*(--[[:space:]]+)?'
-  local command="((sh|bash)[[:space:]]+${shell_options})?${path}([[:space:]]|$)"
-  # Bats 1.10 / 1.14 の run は -- までオプションを繰り返し読める。
-  # -N の値の検証は Bats に任せ、ここでは数字の字面を読み飛ばす。
-  local run_options='((!|-[0-9]+|--keep-empty-lines|--separate-stderr)[[:space:]]+)*(--[[:space:]]+)?'
-  local env_prefix='(env[[:space:]]+(-u[[:space:]]+[A-Z_]+[[:space:]]+)*)?'
-  local assignments='([A-Z_]+=[^[:space:]]+[[:space:]]+)*'
-  grep -vE '^[[:space:]]*#' "$1" | grep -qE \
-    "(^|&&|\\|\\|)[[:space:]]*(run[[:space:]]+${run_options})?${env_prefix}${assignments}${command}"
-}
+# パスに触れるだけで、ランナー全体を起動しない追跡下の Bats。
+INNER_TEST_PATH_EXCEPTIONS=(
+  # ランナーを読み、切り出した関数だけを代役の Bats で確かめる。
+  tests/test-runner-role-env.bats
+)
 
-inner_test_isolated() {
-  if ! calls_inner_test "$1"; then
+inner_test_isolated() { # <読むファイル> <リポジトリ相対パス>
+  local exception lines
+  for exception in "${INNER_TEST_PATH_EXCEPTIONS[@]}"; do
+    if [ "$2" = "$exception" ]; then
+      return 0
+    fi
+  done
+  lines=$(sed '/^[[:space:]]*#/d' "$1") || return 1
+  if ! grep -qF -- 'scripts/test.sh' <<<"$lines"; then
     return 0
   fi
-  grep -qF -- '-u TEST_SHARD' "$1"
+  grep -qF -- '-u TEST_SHARD' <<<"$lines"
 }
 
 check_shard_execution() {
@@ -946,58 +944,39 @@ check_shard_execution() {
 # CI は全スイートを TEST_SHARD=k/N 付きで回す。使い捨てリポジトリの中で test.sh を呼ぶ
 # スイートが外側の値を引き継ぐと、内側では空の組になって落ちる。1 番の組に入っている
 # あいだは通ってしまい、スイートの増減で組がずれたときに初めて落ちるので、書き方で確かめる。
-# 見るのは「sh、bash、または直接 scripts/test.sh を実行する行を持つ追跡下の .bats は、ファイルのどこかに
-# `-u TEST_SHARD` を持つ」ことだけ（呼び出しごとに付いているかまでは見ない）。
-@test "shard: suites that run test.sh inside do not inherit the outer TEST_SHARD" {
-  local f bad=""
-  for f in $(git -C "$ROOT" ls-files -- '*.bats' ':(exclude)_longruns/'); do
-    inner_test_isolated "$ROOT/$f" || bad="$bad $f"
+# コメントだけの行を除き、パスの文字列がある追跡下の Bats に分割解除のマーカーを求める。
+# ファイル単位で確認し、パスに触れるだけのファイルは理由つきの例外に載せる。
+@test "shard: tracked Bats with the runner path require the marker or a named exception" {
+  local f bad="" tracked
+  for f in "${INNER_TEST_PATH_EXCEPTIONS[@]}"; do
+    git -C "$ROOT" ls-files --error-unmatch -- "$f" >/dev/null || {
+      echo "追跡下にない Bats が例外一覧にある: $f"
+      return 1
+    }
   done
-  [ -z "$bad" ] || { echo "env -u TEST_SHARD を付けずに test.sh を内側で回している:$bad"; return 1; }
-  # この検査が対象を 1 つも見つけられなくなっていないこと
-  calls_inner_test "$ROOT/tests/test-sh-residual-guard.bats"
+  tracked=$(git -C "$ROOT" ls-files -- '*.bats') || return 1
+  while IFS= read -r f; do
+    inner_test_isolated "$ROOT/$f" "$f" || bad="$bad $f"
+  done <<<"$tracked"
+  [ -z "$bad" ] || { echo "scripts/test.sh の記述に env -u TEST_SHARD または例外が必要:$bad"; return 1; }
 }
 
-@test "shard: inner sh, bash and direct invocations require isolation, while path mentions do not" {
-  local copy="${BATS_TEST_TMPDIR}/inner.bats" command shell options prefix failures=
-  local mentions="${BATS_TEST_TMPDIR}/mentions.bats"
-  printf '%s\n' '  cp "$ROOT/scripts/test.sh" "$REPO/scripts/test.sh"' \
-    '  printf "%s\n" "bash scripts/test.sh"' \
-    '  run --separate-stderr env -u TEST_EXCLUDE sh "$SCRIPT" scripts/test.sh' \
-    '  run --separate-stderr python3 - "$ROOT/scripts/test.sh" "$BATS_TEST_TMPDIR"' >"$mentions"
-  inner_test_isolated "$mentions"
-  local commands=('sh "$REPO/scripts/test.sh"' 'bash "$REPO/scripts/test.sh"' './scripts/test.sh')
-  for shell in sh bash; do
-    for options in '-e' '-eu' '-e -u' '-o pipefail' '--'; do
-      commands+=("$shell $options scripts/test.sh")
-    done
-  done
-  # | は run のオプションと分割解除を挿入する位置の区切り。
-  commands+=(
-    'run|sh scripts/test.sh'
-    'run --separate-stderr|sh scripts/test.sh'
-    'run !|sh scripts/test.sh'
-    'run -1|bash scripts/test.sh'
-    'run --keep-empty-lines|bash scripts/test.sh'
-    'run --|./scripts/test.sh'
-    'run --keep-empty-lines --separate-stderr --|./scripts/test.sh'
-    'run --separate-stderr -255 ! --keep-empty-lines --separate-stderr -0|bash -e scripts/test.sh'
-  )
-  for command in "${commands[@]}"; do
-    prefix=
-    if [[ "$command" == *'|'* ]]; then
-      prefix="${command%%|*} "
-      command=${command#*|}
-    fi
-    cp "$mentions" "$copy"
-    printf '\t# %s%s\n' "$prefix" "$command" >>"$copy"
-    inner_test_isolated "$copy" || { echo "comment: $prefix$command"; return 1; }
-    printf '\t%s%s\n' "$prefix" "$command" >"$copy"
-    if inner_test_isolated "$copy"; then
-      failures="$failures"$'\n'"$prefix$command"
-    fi
-    printf '  %senv -u TEST_SHARD -u TEST_EXCLUDE %s\n' "$prefix" "$command" >"$copy"
-    inner_test_isolated "$copy"
-  done
-  [ -z "$failures" ] || { printf 'accepted without isolation:%s\n' "$failures"; return 1; }
+@test "shard: runner path and marker checks ignore comment-only lines" {
+  local copy="${BATS_TEST_TMPDIR}/inner.bats"
+  printf '%s\n' "run --separate-stderr bash './scripts/test.sh'" >"$copy"
+  ! inner_test_isolated "$copy" inner.bats || return 1
+  printf '\t# %s\n' 'env -u TEST_SHARD' >>"$copy"
+  ! inner_test_isolated "$copy" inner.bats || return 1
+
+  printf '%s\n' "run env -u TEST_SHARD -u TEST_EXCLUDE bash './scripts/test.sh'" >"$copy"
+  inner_test_isolated "$copy" inner.bats || return 1
+  printf '\t# %s\n' 'bash scripts/test.sh' >"$copy"
+  inner_test_isolated "$copy" inner.bats
+}
+
+@test "shard: only named exceptions may mention the runner path without a marker" {
+  local copy="${BATS_TEST_TMPDIR}/path-only.bats"
+  printf '%s\n' 'python3 - "$ROOT/scripts/test.sh"' >"$copy"
+  ! inner_test_isolated "$copy" path-only.bats || return 1
+  inner_test_isolated "$copy" tests/test-runner-role-env.bats
 }
