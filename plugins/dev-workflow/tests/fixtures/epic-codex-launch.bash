@@ -173,6 +173,7 @@ codex_wrapped_screen() {
     missing-footer) footer='' ;;
     titled-single) status+="trial · 実装の題名"; continuation='' ;;
     titled) continuation+=' · 実装の題名' ;;
+    titled-unindented) continuation+=$' · fix the\nesc to cancel' ;;
     titled-long) continuation+=$' · 実装の題名\n  折り返した 日本語の続き' ;;
   esac
   if [ "$state" != closed ] && [ -n "$footer" ]; then

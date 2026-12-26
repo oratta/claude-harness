@@ -1473,7 +1473,7 @@ print(screen("orca", sys.stdin.read(), sys.argv[2]))' \
 }
 
 stuck_codex_screen() {
-  codex_wrapped_screen titled | sed '1d' > "$STUB_CFG/status_rows"
+  codex_wrapped_screen "${2:-titled}" | sed '1d' > "$STUB_CFG/status_rows"
   { printf '› %s\n' "$1"; cat "$STUB_CFG/status_rows"; } > "$STUB_CFG/screen2"
   touch "$STUB_CFG/stuck_codex_input"
 }
@@ -1486,6 +1486,16 @@ stuck_codex_screen() {
   [ "$(calls 'send-keys.*fixture.*prompt')" -eq 1 ]
   [ "$(calls '^tmux send-keys.*C-m$')" -eq 3 ]
   [ "$(calls '^tmux capture-pane -p -e -J ')" -ge 1 ]
+  jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
+}
+
+@test "Codex pane: adds one Enter below an unindented wrapped title" {
+  codex_pane
+  stuck_codex_screen reply titled-unindented
+  run tm deliver "$WT" 0 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls 'send-keys.*reply')" -eq 1 ]
+  [ "$(calls '^tmux send-keys.*C-m$')" -eq 2 ]
   jq -es '[.[] | select(.payload.item.type == "UserMessage")] | length == 1' "$CODEX_FIXTURE_HOME"/sessions/*.jsonl
 }
 
@@ -1578,20 +1588,20 @@ stuck_codex_screen() {
   codex_pane
   touch "$STUB_CFG/record_codex_input"
   export CODEX_PROCESS_CASE=coexist
-  for screen in titled-single titled titled-long; do
+  for screen in titled-single titled titled-long titled-unindented; do
     codex_wrapped_screen "$screen" > "$STUB_CFG/screen"
     run tm keepalive "$WT" reserved
     [ "$status" -eq 0 ]; [ "$output" = sent ]
   done
-  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  [ "$(calls '^tmux send-keys')" -eq 8 ]
   for CODEX_PROCESS_CASE in unknown multiple; do
     run tm keepalive "$WT" reserved
     [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
   done
-  [ "$(calls '^tmux send-keys')" -eq 6 ]
+  [ "$(calls '^tmux send-keys')" -eq 8 ]
   CODEX_PROCESS_CASE=changed run tm deliver "$WT" 0 reply cdx launch
   [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
-  [ "$(calls '^tmux send-keys')" -eq 8 ]
+  [ "$(calls '^tmux send-keys')" -eq 10 ]
 }
 
 @test "Codex pane: expired keepalive deadline after terminal observation prevents typing" {
