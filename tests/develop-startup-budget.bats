@@ -3,7 +3,7 @@
 #
 # SKILL.md は 2026-09-06 の約 1.1 万字から 2026-10-22 の約 8.1 万字まで、誰も気づかないまま
 # 増えた。常時注入の固定分は tests/injection-budget.bats が見ているが、/develop の起動時に
-# 読むファイルは対象外だった。ここで編集時に止めて「削るか、予算を動かすか」を PR の diff に出す。
+# 読むファイルは対象外だった。ここで編集時に予算超過を検知し、予算の上げ方をメッセージで示す。
 #
 # 測るもの（plugins/dev-workflow/ からの相対パス。バイト数は wc -c。文字数はロケール依存で
 # CI と手元で値が変わるため使わない）:
@@ -62,7 +62,7 @@ check_budget() {
     fi
     actual=$(wc -c < "$root/$path" | tr -d '[:space:]')
     if [ "$actual" -gt "$budget" ]; then
-      printf '予算超過: %s 実測 %s > 予算 %s バイト（削るか、予算ファイルを動かして理由を PR に書く）\n' \
+      printf '予算超過: %s 実測 %s > 予算 %s バイト（近くの文を詰めずに予算を上げる。上げる幅は足した分まで。PR の本文に理由（何を足したか・何バイトか）を書き、develop の手順書の重複を整理して予算を下げる整理用の issue をリンクする（無ければ起票する））\n' \
         "$path" "$actual" "$budget" >&2
       rc=1
     elif [ $((budget * 10)) -gt $((actual * 11)) ]; then
@@ -118,6 +118,10 @@ mk_root() {
   run check_budget "$BATS_TEST_TMPDIR/r" "$BATS_TEST_TMPDIR/b.txt"
   [ "$status" -eq 1 ]
   [[ "$output" == *"予算超過: a/one.md"* ]] || return 1
+  # 超えたときの直し方の 3 点（issue #1586）。落ちた人が読むのはこのメッセージ
+  [[ "$output" == *"近くの文を詰めずに予算を上げる"* ]] || return 1
+  [[ "$output" == *"上げる幅は足した分まで"* ]] || return 1
+  [[ "$output" == *"整理用の issue をリンクする（無ければ起票する）"* ]] || return 1
 }
 
 @test "regress: shrinking another file does not hide growth (per-file, not sum)" {
