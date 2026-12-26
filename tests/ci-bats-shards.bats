@@ -270,6 +270,10 @@ check_bats_pin() { # <ci.yml>
     echo "ジョブ $id のステップ名の版（${named}）が bats=${pinned} と違う" >&2
     return 1
   fi
+  printf '%s\n' "$block" | step_block "install bats ($named)" | grep -qxF '        timeout-minutes: 3' || {
+    echo "ジョブ $id の install bats ステップに timeout-minutes: 3 が無い" >&2
+    return 1
+  }
   return 0
 }
 
@@ -704,6 +708,17 @@ check_shard_execution() {
   run check_bats_pin "${BATS_TEST_TMPDIR}/mismatch.yml"
   [ "$status" -ne 0 ]
   [[ "$output" == *"ステップ名の版（1.10.0-1）が bats=9.9.9-1 と違う"* ]] || { echo "$output"; return 1; }
+}
+
+@test "ci.yml: the three-minute limit belongs to the bats install step" {
+  local copy="${BATS_TEST_TMPDIR}/job-timeout.yml"
+  cp "$CI_YML" "$copy"
+  rewrite_ci "$copy" '
+    /^    name: bats shard / { print; print "    timeout-minutes: 3"; next }
+    $0 != "        timeout-minutes: 3" { print }'
+  run check_bats_pin "$copy"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"install bats ステップに timeout-minutes: 3 が無い"* ]]
 }
 
 # ══ 3. 必須チェックと ci.yml のジョブの対応の検査 ═════════════

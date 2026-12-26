@@ -139,6 +139,7 @@ jobs:
       # （そろっていることは tests/ci-bats-shards.bats が確かめる）。GitHub が
       # ubuntu-24.04 のランナーを外したらこのジョブは走らずに落ちるので、そのときに選び直す。
       - name: install bats (1.10.0-1)
+        timeout-minutes: 3
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bats=1.10.0-1
