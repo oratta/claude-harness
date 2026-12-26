@@ -99,6 +99,9 @@ else
     ".claude/Settings.json" \
     ".Claude/hooks/x.sh" \
     ".claude/hooks/guard.sh" \
+    ".claude-plugin/marketplace.json" \
+    "plugins/dev-workflow/.claude-plugin/plugin.json" \
+    ".mcp.json" \
     "plugins/worktree/hooks/post-checkout.sh" \
     "plugins/dev-workflow/hooks/hooks.json" \
     "plugins/dev-workflow/skills/pr-review-gate/SKILL.md" \
@@ -130,6 +133,12 @@ else
     "workspace/example/CLAUDE.md" \
     ".claude/skills/cron-triggers/SKILL.md" \
     ".claude/commands/deploy.md" \
+    "examples/.claude-plugin/marketplace.json" \
+    "examples/plugins/dev-workflow/.claude-plugin/plugin.json" \
+    "plugins/team/dev-workflow/.claude-plugin/plugin.json" \
+    "examples/.mcp.json" \
+    "plugins/dev-workflow/.claude-plugin/plugin.json.bak" \
+    ".mcp.json.example" \
     "docs/agent-loop.md" \
     "docs/agent-loop-steps.md" \
     "docs/agent-loop/steps.md" \
