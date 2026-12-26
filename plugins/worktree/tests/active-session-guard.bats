@@ -2,12 +2,15 @@
 #
 # Tests for issue #77 — active-session guard.
 #
-# Guards that a worktree with a live session under it is never auto-deleted,
-# even when git says it is perfectly clean (merged / no dirty / no LLM/).
+# Runs the helpers embedded in wt-clean's SKILL.md that detect a live session
+# under a worktree, even when git says it is perfectly clean (merged / no dirty /
+# no LLM/).
 # Regression source: 2026-08-01, flatmate repo — a design-discussion worktree
 # was classified 🟢 Safe and auto-deleted, and kill_devserver_under stopped the
 # claude session running under it. Such sessions leave no commits and no LLM/,
 # so neither the git diagnosis nor prohibition 2 could catch it.
+# The deletion itself is stopped by hooks/worktree-remove-guard.sh
+# (worktree-remove-guard.bats).
 
 load "$(dirname "$BATS_TEST_FILENAME")/helper.bash"
 
@@ -19,36 +22,7 @@ teardown() {
   wt_kill_tracked_pids
 }
 
-# --- the absolute prohibition itself ---
-
-@test "skill: wt-clean SKILL.md declares the active-signal absolute prohibition" {
-  grep -q '稼働シグナル' "$WT_CLEAN_SKILL"
-  # 禁則 3 は「プロセス / セッションログ / worktree ロック」の 3 シグナルを覆う
-  grep -Eq '^3\. \*\*配下にプロセスが稼働中／当日のセッションログがある／worktree がロックされている場合は自動処理しない' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: worktree lock is one of the active signals" {
-  grep -q 'detect_worktree_lock' "$WT_CLEAN_SKILL"
-  # ロックは ACTIVE_SIGNAL に合流し、Pass 1 の自動処理を止める
-  grep -q 'WT_LOCKED=$(detect_worktree_lock' "$WT_CLEAN_SKILL"
-  grep -q 'worktree ロック: \$WT_LOCKED' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: lock is never auto-unlocked in Pass 1" {
-  # 解除は Pass 2 でユーザーが削除を選んだ対象のみ
-  grep -q 'Pass 1 での自動 unlock は禁止' "$WT_CLEAN_SKILL"
-  # 解除失敗・状態不明なら remove に進まない
-  grep -q 'unlock_if_locked "$WT" || exit 1' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md keeps the later prohibitions renumbered (branch name, LLM escrow)" {
-  grep -Eq '^4\. \*\*削除判定は実ブランチ名で行う' "$WT_CLEAN_SKILL"
-  grep -Eq '^5\. \*\*破壊操作の前に LLM 保全を済ませ' "$WT_CLEAN_SKILL"
-  # 本文中の参照も 5 に揃っていること（LLM 保全を禁則 4 と呼ぶ古い参照が残っていない）
-  grep -q '退避検証（禁則 5）' "$WT_CLEAN_SKILL"
-  run grep -qE '退避検証（(絶対)?禁則 4' "$WT_CLEAN_SKILL"
-  [ "$status" -ne 0 ]
-}
+# --- the detecting side and the killing side share one exclusion list ---
 
 @test "skill: process detection reuses the kill_devserver_under exclusion list" {
   # 除外リストが 2 箇所（kill 側と検出側）に同一で存在すること。
@@ -61,74 +35,6 @@ teardown() {
     [ -z "$first" ] || [ "$list" = "$first" ]
     first=$list
   done
-}
-
-@test "skill: detection is documented as non-destructive (no kill during diagnosis)" {
-  # 診断中はプロセス停止もロック解除もファイル変更もしない
-  grep -q 'プロセスの停止・ロック解除・ファイルの変更は一切行わない' "$WT_CLEAN_SKILL"
-}
-
-# --- classification: active signal blocks 🟢 ---
-
-@test "skill: classification table requires no active signal for 🟢 Safe" {
-  grep -q '稼働シグナルなし（`ACTIVE_SIGNAL` が空）' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: classification table routes an active signal to 🟡 Recoverable" {
-  grep -Eq '^\| 🟡 Recoverable \|.*稼働シグナルあり' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: an active signal never downgrades 🔴 to 🟡" {
-  grep -q '削除しない方向にのみ働く' "$WT_CLEAN_SKILL"
-}
-
-# --- Pass 1: active signal must be DEFERRED, never auto-processed ---
-
-@test "skill: Pass 1 defers worktrees with an active signal" {
-  grep -q '🟡 で稼働シグナルあり' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: --keep reuse is blocked by an active signal too" {
-  # 再利用化も元ブランチを消すため、作業中セッションには等しく破壊的。
-  grep -q '`--keep` 指定時も同様' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: Step B-🟢 states that active-signal targets never reach it" {
-  awk '/^#### Step B-🟢/,/^#### Step B-🟡/' "$WT_CLEAN_SKILL" \
-    | grep -q 'ACTIVE_SIGNAL.*非空の対象はここに来ない'
-}
-
-@test "skill: Step B-🟡 auto-delete excludes active-signal targets" {
-  awk '/^#### Step B-🟡/,/^#### Step B Pass 2/' "$WT_CLEAN_SKILL" \
-    | grep -q 'ACTIVE_SIGNAL.*非空の 🟡 はここに来ない'
-}
-
-# --- Pass 2: the detection result must be shown to the user ---
-
-@test "skill: Pass 2 presentation shows the running PIDs and command names" {
-  awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
-    | grep -q '⚠️ 稼働中プロセスあり: '
-}
-
-@test "skill: Pass 2 presentation shows the recent session-log timestamp" {
-  awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
-    | grep -q '⚠️ 直近セッションログ: '
-}
-
-@test "skill: Pass 2 offers skip as the recommended choice for an active signal" {
-  awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
-    | grep -q 'スキップ（推奨）'
-}
-
-@test "skill: deleting an active-signal worktree requires the Pass 2 answer" {
-  # 稼働シグナルありの削除は Pass 2 の分岐にのみ存在し、承認後に kill する
-  grep -q '🟡 稼働シグナルあり→ユーザー承認で削除' "$WT_CLEAN_SKILL"
-}
-
-# --- report + verification checklist ---
-
-@test "skill: Step C report keeps a line for active-signal holds" {
-  grep -q '⚠️ 稼働シグナルで自動処理を保留' "$WT_CLEAN_SKILL"
 }
 
 # --- PID iteration must survive zsh (the Bash tool's actual shell) ---

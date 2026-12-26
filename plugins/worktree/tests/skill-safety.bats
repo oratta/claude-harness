@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 #
-# worktree の SKILL.md の検査。無人モードの稼働シグナルのガード（#77）と、
-# wt-setup の frontmatter の context / background（#707）。
+# worktree の SKILL.md の検査。wt-setup の frontmatter の context / background（#707）。
 
 load "$(dirname "$BATS_TEST_FILENAME")/helper.bash"
 
@@ -14,13 +13,6 @@ setup() {
 
 wt_setup_frontmatter() {
   awk 'NR==1 && $0=="---" {in_fm=1; next} in_fm && $0=="---" {exit} in_fm {print}' "$WT_SETUP_SKILL"
-}
-
-# --- issue #87: unattended mode must not enter the Pass 2 interactive branch ---
-
-@test "skill: unattended mode still honours the active-session guard (#77)" {
-  # #87 は #77 をブロッカーとして待っていた。無人モードでガードが緩むと意味がない。
-  grep -q '禁則 3（稼働シグナル）のガードを\*\*無人だからといって緩めてはならない\*\*' "$WT_CLEAN_SKILL"
 }
 
 @test "skill: wt-setup frontmatter specifies background when context is fork (#707)" {
