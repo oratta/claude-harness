@@ -39,7 +39,7 @@
 #   origin/main を要さず actions/checkout の既定（fetch-depth: 1）でも常に走る。
 #   版を上げていた古い PR が後からマージされて version が戻るのを CI で落とす。
 #   変更記録の形と CHANGELOG.md の凍結（tests/plugin-release-convention.bats）も
-#   同じく常に走る。CI を「常に取れる決定論的な検査」に限定し、fetch-depth: 0 にはしない。
+#   同じく常に走る。statusline の出力比較にだけ main の先端が要るため、分割ジョブで浅く取得する。
 #   （S132 も同じく、issue #140 でトップレベル version を廃止して以降は
 #   「フィールドが存在しないこと」の決定論的検査として常時走る）
 # ─────────────────────────────────────────────────────────────
@@ -123,6 +123,12 @@ jobs:
     steps:
       # actions/checkout は GitHub 公式 action なので SHA 固定の対象外（方針は上記コメント参照）
       - uses: actions/checkout@v4
+      # statusline の出力を main と比べる。手元では origin/main が無い clone でも
+      # 比較以外のテストを回せるよう、比較だけを明示的に skip する。
+      - name: fetch main for statusline comparisons
+        run: |
+          git fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git show origin/main:plugins/statusline/scripts/statusline.sh >/dev/null
       # バージョンを固定する。無指定だとランナーのイメージ更新で bats が
       # 黙って上がり、テストの落ち方が変わったときに「自分の変更か bats か」を
       # 切り分けられなくなる。1.10.0-1 は ubuntu-24.04 の universe が提供する版。

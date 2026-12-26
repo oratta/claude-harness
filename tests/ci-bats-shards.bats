@@ -123,6 +123,26 @@ shard_job_ids() { # <ci.yml>
   done
 }
 
+# ジョブブロックから、指定したステップ直下とその run の行を出す。
+step_block() { # <step name>, stdin: job block
+  awk -v name="$1" '
+    /^      - / { on = ($0 == "      - name: " name); next }
+    on && !/^[[:space:]]*#/ { print }
+  '
+}
+
+check_main_baseline() {
+  local id step
+  id=$(shard_job_ids "$1")
+  step=$(job_block "$1" "$id" | step_block 'fetch main for statusline comparisons')
+  if [ "$step" != '        run: |
+          git fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git show origin/main:plugins/statusline/scripts/statusline.sh >/dev/null' ]; then
+    echo "ジョブ $id は専用ステップで origin/main を浅く取得し、比較元を読む" >&2
+    return 1
+  fi
+}
+
 # 組の番号がちょうど 1〜N で、TEST_SHARD の分母が N に等しいことを確かめ、N を出す。
 # 読めない形（複数行の matrix・式を経由した分母など）は失敗にする。
 check_shard_matrix() { # <ci.yml>
@@ -623,6 +643,18 @@ check_shard_execution() {
   [ "$(printf '%s\n' "$id" | grep -c .)" -eq 1 ]
   job_block "$CI_YML" "$id" | grep -qE '^ +run: scripts/test-auto-merge-workflow\.sh$'
   ! job_block "$CI_YML" "$id" | grep -qE '^ +shard:' || return 1
+}
+
+@test "ci.yml: each shard fetches and verifies the statusline baseline in a dedicated step" {
+  run check_main_baseline "$CI_YML"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local copy="${BATS_TEST_TMPDIR}/no-baseline.yml" command
+  for command in 'git fetch' 'git show'; do
+    cp "$CI_YML" "$copy"
+    rewrite_ci "$copy" -v command="$command" 'index($0, "          " command " ") != 1 { print }'
+    run check_main_baseline "$copy"
+    [ "$status" -ne 0 ] || { echo "accepted missing $command"; return 1; }
+  done
 }
 
 @test "ci.yml: the shard job pins both the runner image and the bats version, and the step name matches" {
