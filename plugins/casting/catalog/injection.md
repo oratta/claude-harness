@@ -17,7 +17,7 @@ catalog_version: 1
 | タイミング | 意味 | 実装機構 |
 |---|---|---|
 | 常時 | rules / CLAUDE.md / hook で毎ターン（毎ツール呼び出し）効く | `rules/`・hooks |
-| 毎ターンの配役判定 | 注入ではなく担い手の振り分け（casting 5手順）。未移譲観点は主へ。移譲済み観点で主に上げたくなった論点は論点相談へ回す | `rules/perspective-casting.md` |
+| 毎ターンの配役判定 | 注入ではなく担い手の振り分け（casting 4手順）。未移譲観点は主へ。移譲済み観点で主に上げたくなった論点は論点相談へ回す | `rules/perspective-casting.md` |
 | 論点相談 | 主に上げたくなった瞬間（エスカレーション直前）。移譲済み観点の論点をメインが独断せず、観点スペシャリストに相談して決める。意見が割れたら仲裁エージェント（フェーズ宣言文と主張リストだけを受け取る新品コンテキスト）が裁定し、主へは事後報告 | 観点スペシャリスト＋仲裁エージェント（#127） |
 | PR 時レンズ | pr-review-gate のレビューに観点付きレンズを追加する | pr-review-gate（汎用化は #125） |
 | アクション直前ゲート | 外に出る・不可逆・課金になる直前に専任サブエージェントを挟む | sns-safety-reviewer 型（汎用化は #126） |
@@ -38,7 +38,7 @@ catalog_version: 1
 | 情報セキュリティ・プライバシー | 常時 | secret-guard hook（`plugins/capability-registry/` の PreToolUse。transcript へのシークレット露出検査のみの部分実装・fail-open）。個人情報の移動・外部送信・保持は未配線（#126 の設計論点に含める） | — |
 | 資産・回復可能性 | 常時＋PR 時レンズ | destructive-git-guard rule＋auto-merge の SACRED 判定＋レビューでの聖域接触確認（脅威モデルの明文化は #119） | 聖域リスト（正本は auto-merge workflow の SACRED 定義） |
 | 報告の正確性 | 常時 | 報告系 rules＋pr-review-gate の証拠必須（exit code・実測） | — |
-| 事業方向性・戦略整合 | 毎ターンの配役判定 | casting 5手順。フェーズ宣言文の整備後の注入先は設計時 | `policies/phase.md`（既存 PHASE.md がある repo は stub 参照） |
+| 事業方向性・戦略整合 | 毎ターンの配役判定 | casting 4手順。フェーズ宣言文の整備後の注入先は設計時 | `policies/phase.md`（既存 PHASE.md がある repo は stub 参照） |
 | 優先順位・資源配分 | 起票・選定時 | 導入先の起票・選定ゲート（burn-select など）・issueify の受け入れ条件強制 | `policies/priority.md` |
 | 開発スピード・機会損失 | 注入しない | —（担い手・移譲方針は catalog.md） | — |
 | 運用工数・維持 | PR 時レンズ | 維持コスト観点のレビューレンズ（#125） | `policies/maintenance.md` |
@@ -55,7 +55,7 @@ catalog_version: 1
 
 観点の移譲に必要な注入文書は `<repo>/.claude/casting/policies/<slug>.md` に置く。配役表（`project.md`）の「移譲に必要な文書」列からはこのファイル名で参照する。既存の別置き文書（repo ルートの PHASE.md 等）がある repo は、実体の移動を強制せず policies/ からの参照 stub でよい。注入文書の生成・更新の入口は `/casting:policy-interview <観点>`（`commands/policy-interview.md`。主と 1 問ずつやり取りして雛形 `templates/policy.md` から作る）。ツール側の許可と束ねた「委任」の定義は `delegation.md` が正本。
 
-**人格規約**: 各 policy 文書は判断基準に加えて**人格ブロック**（スペシャリストの名前・スタンス・口調を数行）を持つ。観点スペシャリストはこれをシステムプロンプトとして纏い、仲裁報告と判例台帳は人格名で発言を帰属する（「誰が何と言い、どう裁定されたか」が読める監査ログにするため）。人格は判断基準の入れ物であって代替ではない — 正はあくまで判断基準本文で、人格は数行に留める。スペシャリスト起動時には同観点の過去判例を渡し、セッションを跨ぐ一貫性は判例台帳経由で作る（形式の正本は #127 で確定）。
+**人格規約**: 各 policy 文書は判断基準に加えて**人格ブロック**（スペシャリストの名前・スタンス・口調を数行）を持つ。観点スペシャリストはこれをシステムプロンプトとして纏い、主への事後報告は人格名で発言を帰属する（「誰が何と言い、どう裁定されたか」が読める監査ログにするため）。人格は判断基準の入れ物であって代替ではない — 正はあくまで判断基準本文で、人格は数行に留める。スペシャリスト起動時には同観点の過去判例を渡し、セッションを跨ぐ一貫性は判例台帳経由で作る（形式の正本は #127 で確定）。
 
 | 観点 | slug |
 |---|---|
@@ -70,7 +70,7 @@ catalog_version: 1
 
 | 配線 | タイミング | 実在場所 |
 |---|---|---|
-| 返信前チェック5手順 | 毎ターンの配役判定 | `rules/perspective-casting.md` |
+| 返信前チェック4手順 | 毎ターンの配役判定 | `rules/perspective-casting.md` |
 | secret-guard hook | 常時 | capability-registry プラグインの hook（`plugins/capability-registry/hooks/hooks.json` の PreToolUse → `plugins/capability-registry/scripts/secret-guard.sh`）。Bash/Read 系の transcript 露出検査のみの部分実装（fail-open） |
 | destructive-git-guard | 常時 | `rules/destructive-git-guard.md` |
 | 聖域（SACRED）判定 | 常時（マージ時に機械判定） | `.github/workflows/auto-merge.yml` の SACRED 定義（テンプレ正本: `plugins/dev-workflow/templates/auto-merge/`） |

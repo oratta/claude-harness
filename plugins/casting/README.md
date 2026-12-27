@@ -20,7 +20,7 @@
 | `scripts/casting-check.sh` | 壊れた表行・コメント/コードフェンスの閉じ忘れ・語彙 lint ＋起案シグナル検出＋相談判例の事後報告5要素チェック（8項目）と `resolve`（有効配役表の合成。詳細は SKILL.md） |
 | `tests/` | bats テスト一式（`casting-check.bats` / `casting-init.bats` / `casting-delegation.bats` ほか） |
 
-毎ターン効くべき返信前チェック5手順だけは、このプラグインの外の `rules/perspective-casting.md`（常時ロード層）に置く。カタログ本文の複製はしない。
+毎ターン効くべき返信前チェック4手順だけは、このプラグインの外の `rules/perspective-casting.md`（常時ロード層）に置く。カタログ本文の複製はしない。
 
 ## 使い方
 
