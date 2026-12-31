@@ -4,9 +4,7 @@ description: 手順書の見直しを計画する（procedure-diet スキルを�
 allowed-tools: Read, Bash, Grep, Glob, Agent, SendMessage
 ---
 
-`procedure-diet` スキルの薄いラッパー。手順の正本は **`skills/procedure-diet/SKILL.md` の 1 箇所にのみ存在する**。このコマンドはそれを Read tool で読み込み、その指示に従ってメインセッションでそのまま実行する。引数 `$ARGUMENTS` は見直しの対象（ディレクトリかファイルの並び）。引数なしなら対象は develop の手順書。
-
-**Skill tool は使わないこと。** この command は既に「ユーザーが起動した slash command」なので、Read tool で SKILL.md を読み込み、この command の frontmatter（`allowed-tools`）の範囲でインライン実行する。
+`procedure-diet` スキルの薄いラッパー。手順の正本は `skills/procedure-diet/SKILL.md`。引数 `$ARGUMENTS` は見直しの対象。この command はユーザーがすでに起動した slash command なので、Skill tool を重ねて呼ばず、SKILL.md を Read して frontmatter（`allowed-tools`）の範囲でそのまま実行する。
 
 ## ファイル特定
 
@@ -24,4 +22,4 @@ if [ -n "$DW_NG" ]; then unsetopt nullglob; fi
 unset DW_NG
 ```
 
-見つかった SKILL.md を Read で読み、手順 1 から始める。エピックと子 issue の作成は、手順 7 で主の OK を受けてからにする。
+見つかった SKILL.md を読み、手順 1 から始める。
