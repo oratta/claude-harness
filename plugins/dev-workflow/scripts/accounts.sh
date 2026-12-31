@@ -155,30 +155,34 @@ def err(msg, code):
     sys.stderr.write(msg + "\n")
     raise SystemExit(code)
 
-doc = {"schema": 1, "accounts": []}
-exists = os.path.exists(path)
-if exists:
-    try:
-        with open(path, encoding="utf-8") as fh:
-            loaded = json.load(fh)
-    except Exception:
-        err("registry is not valid JSON (nothing written): %s" % path, 1)
-    if not isinstance(loaded, dict) or not isinstance(loaded.get("accounts"), list):
-        err('registry is not an object with an "accounts" array (nothing written): %s' % path, 1)
-    doc = loaded
-elif cmd in ("on", "off"):
-    err("no such id in registry: %s (%s does not exist)" % (sid, path), 2)
+def load():
+    doc = {"schema": 1, "accounts": []}
+    exists = os.path.exists(path)
+    if exists:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                loaded = json.load(fh)
+        except Exception:
+            err("registry is not valid JSON (nothing written): %s" % path, 1)
+        if not isinstance(loaded, dict) or not isinstance(loaded.get("accounts"), list):
+            err('registry is not an object with an "accounts" array (nothing written): %s' % path, 1)
+        doc = loaded
+    elif cmd in ("on", "off"):
+        err("no such id in registry: %s (%s does not exist)" % (sid, path), 2)
 
-provider = os.environ["PROVIDER"]
-if provider == "codex":
-    codex = doc.get("codex", {})
-    if not isinstance(codex, dict) or not isinstance(codex.get("accounts", []), list):
-        err("invalid codex registry (nothing written)", 1)
-    accounts = codex.get("accounts", [])
-    doc["codex"] = codex
-    codex["accounts"] = accounts
-else:
-    accounts = doc["accounts"]
+    provider = os.environ["PROVIDER"]
+    if provider == "codex":
+        codex = doc.get("codex", {})
+        if not isinstance(codex, dict) or not isinstance(codex.get("accounts", []), list):
+            err("invalid codex registry (nothing written)", 1)
+        accounts = codex.get("accounts", [])
+        doc["codex"] = codex
+        codex["accounts"] = accounts
+    else:
+        accounts = doc["accounts"]
+    return doc, exists, provider, accounts
+
+doc, exists, provider, accounts = load()
 
 def find(i, valid_only=False):
     for idx, s in enumerate(accounts):
@@ -246,6 +250,7 @@ def earliest_ticket(now):
     return min(expires)
 
 if cmd == "prefer":
+    codex = doc["codex"]
     now = int(time.time())
     enabled = read_codex_enabled(path)
     off_note = "Codex is off (codex.enabled is false): the preference has no effect\n"
@@ -270,6 +275,10 @@ if cmd == "prefer":
         until = parse_until(text) if text else earliest_ticket(now)
         if until <= now:
             err("--until is not in the future (nothing written): %s" % local(until), 2)
+        # Reading the tickets can take a while: read the registry again so that a change made
+        # meanwhile (add, on, off) is not written over.
+        doc, exists, _, _ = load()
+        codex = doc["codex"]
         codex["prefer_until"] = until
         write(doc)
         print("codex prefer: on until %s" % local(until))

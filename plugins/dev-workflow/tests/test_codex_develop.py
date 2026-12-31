@@ -2008,7 +2008,7 @@ class CodexPreference(RequestFixture, unittest.TestCase):
                 self.assertNotEqual(self.prefer(*args).returncode, 0)
                 self.assertEqual(path.read_text(), before)
 
-    def on_without_until(self, resets):
+    def on_without_until(self, resets, during=lambda path: None):
         # The command's Python is run in-process so that the Codex probe can be replaced.
         path = self.registry({'accounts': [{'id': name, 'home': str(self.root / name)}
                                            for name in ('a', 'b')]})
@@ -2022,7 +2022,7 @@ class CodexPreference(RequestFixture, unittest.TestCase):
         def load(found):
             module = loader(found)
             found.loader.exec_module(module)
-            module.read_codex_usages = lambda *a, **k: values
+            module.read_codex_usages = lambda *a, **k: during(path) or values
             found.loader = type('Loaded', (), {'exec_module': staticmethod(lambda _: None)})
             return module
         code = 0
@@ -2040,6 +2040,18 @@ class CodexPreference(RequestFixture, unittest.TestCase):
         code, path, _ = self.on_without_until(
             ({'expires_at': [far + 5, None, 60]}, {'expires_at': [far]}))
         self.assertEqual((code, self.stored(path)), (0, far))
+
+    def test_command_keeps_a_change_made_while_reading_the_tickets(self):
+        def add(path):
+            document = json.loads(path.read_text())
+            document['accounts'].append({'id': 'added', 'securestorage': '/added'})
+            path.write_text(json.dumps(document))
+        far = 32_000_000_000
+        code, path, _ = self.on_without_until(
+            ({'expires_at': [far]}, {'expires_at': []}), during=add)
+        self.assertEqual((code, self.stored(path)), (0, far))
+        self.assertEqual([a['id'] for a in json.loads(path.read_text())['accounts']],
+                         ['default', 'added'])
 
     def test_command_without_a_readable_ticket_leaves_the_registry(self):
         empty = {'available_count': 0, 'expires_at': []}
