@@ -19,6 +19,7 @@ import sys
 
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+BINARY_RE = re.compile(r"Binary file [0-9a-fA-F]{40}:(.+) matches")
 HEADER = ("ファイル", "行（修正前 SHA）", "ヒットした行の本文", "扱い")
 REWRITTEN_HEADING = "### 書き換えた該当しない行"
 HIT_ROW_MESSAGE = "hit rows require path, numeric line, and body"
@@ -291,12 +292,17 @@ def repository_root(repo):
     return root
 
 
-def actual_hits(repo, command):
+def actual_hits(repo, command, violations):
     result = subprocess.run(command, cwd=repo, text=True, capture_output=True)
     if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr.strip() or "git grep failed")
     hits = set()
     for line in result.stdout.splitlines():
+        binary = BINARY_RE.fullmatch(line)
+        if binary:
+            violations.append("binary file hit cannot be listed "
+                              f"(add --text to the search command): {binary[1]}")
+            continue
         parts = line.split(":", 3)
         if len(parts) == 4 and SHA_RE.fullmatch(parts[0]):
             _revision, path, number, body = parts
@@ -410,13 +416,13 @@ def main():
         violations += rewritten_violations
     expected = {(path, number, body) for path, number, body, _handling in rows}
     repo = repository_root(args.repo)
-    actual = actual_hits(repo, command)
+    actual = actual_hits(repo, command, violations)
     report = [f"missing: {path}:{number}" for path, number, _body in sorted(actual - expected)]
     report += [f"extra: {path}:{number}" for path, number, _body in sorted(expected - actual)]
     # A row-level contract violation makes the not-applicable/rewritten bookkeeping
     # unreliable, so the second stage (unmatched:/not-removed:) only runs when clean.
     if args.head is not None and not violations:
-        head_hits = actual_hits(repo, parse_command(search, args.head))
+        head_hits = actual_hits(repo, parse_command(search, args.head), violations)
         report += second_stage(repo, rows, rewritten, head_hits, sha, args.head)
     report += [f"contract: {message}" for message in violations]
     for line in report:

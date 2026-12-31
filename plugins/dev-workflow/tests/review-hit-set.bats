@@ -146,6 +146,17 @@ write_table() {
   [ "$status" -eq 0 ]
 }
 
+@test "review hit set (#1711): a Binary file line is a named contract violation, not a crash" {
+  printf 'needle \0four\n' > "$REPO/other/blob.js"
+  git -C "$REPO" add .
+  git -C "$REPO" commit -qm binary
+  SHA="$(git -C "$REPO" rev-parse HEAD)"
+  write_table
+  run python3 "$CHECKER" --repo "$REPO" "$REPO/table.md"
+  [ "$status" -eq 1 ]
+  [ "$output" = 'contract: binary file hit cannot be listed (add --text to the search command): other/blob.js' ]
+}
+
 @test "review hit set (#355): repo must be the repository root" {
   write_table
   run python3 "$CHECKER" --repo "$REPO/changed" "$REPO/table.md"
