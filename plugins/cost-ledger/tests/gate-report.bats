@@ -300,7 +300,7 @@ use_stub_python() {
   cat > "$WORK/pybin/python3" <<SH
 #!/usr/bin/env bash
 echo "python3 started" >> "$WORK/log/python.log"
-exit 3
+exit 0
 SH
   chmod +x "$WORK/pybin/python3"
   export PATH="$WORK/pybin:$PATH"
@@ -1073,7 +1073,12 @@ PY
   no_write
 }
 
-@test "gate-report: silent exit 0 when gh or python3 is missing from PATH" {  # PATH に gh が無い・python3 が無いときも無出力で 0
+told() {  # 終了コード 1 と、失敗を知らせる 1 行だけ（#1641）
+  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] && [[ "$output" == "[cost-ledger gate-report] 効いていない: "* ]] \
+    || { echo "status=$status output=[$output]"; return 1; }
+}
+
+@test "gate-report: a missing gh or python3 is told" {  # PATH に gh が無い・python3 が無いときは 1 行で知らせる
   hook_json "$GRANT_LITERAL" > "$WORK/payload.json"
   mkdir -p "$WORK/nogh" "$WORK/nopy"
   for t in cat dirname; do ln -s "$(command -v "$t")" "$WORK/nogh/$t"; ln -s "$(command -v "$t")" "$WORK/nopy/$t"; done
@@ -1081,19 +1086,16 @@ PY
   ln -s "$WORK/bin/gh" "$WORK/nopy/gh"
   local bash_bin; bash_bin="$(command -v bash)"
   run env PATH="$WORK/nogh" "$bash_bin" "$SCRIPT" < "$WORK/payload.json"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
   run env PATH="$WORK/nopy" "$bash_bin" "$SCRIPT" < "$WORK/payload.json"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
   no_write
 }
 
-@test "gate-report: silent exit 0 on broken JSON" {  # 壊れた JSON でも無出力で 0
+@test "gate-report: broken JSON with a trigger is told" {  # きっかけの文字列がある壊れた JSON は 1 行で知らせる
   printf '%s' '{"tool_input": {"command": "gh api -X POST repos/o/r/issues/1/labels -f labels[]=agent-review:passed' > "$WORK/payload.json"
   run bash "$SCRIPT" < "$WORK/payload.json"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  told
   no_gh_call
 }
 

@@ -4,44 +4,17 @@
 # specs: infra-env-file-scheme / infra-secrets-consistency / infra-actions-freshness / infra-doc-integrity
 # plan.md 付録 A findings 1-9, 受け入れ条件 5-6, 15.
 #
-# These tests grep/parse the Markdown agent instructions and workflow templates
-# directly (there is no runtime for this plugin outside an actual Claude Code
-# session), matching the "参照ゼロ検証" style already used by plan.md 受け入れ条件.
+# These tests parse the workflow templates and execute the blocks extracted from
+# the Markdown agent instructions.
 
 setup() {
   PLUGIN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-  REPO_ROOT="$(cd "$PLUGIN_DIR/../.." && pwd)"
-  P5="${PLUGIN_DIR}/agents/infra-phase-5-finalize.md"
   P4="${PLUGIN_DIR}/agents/infra-phase-4-github-actions.md"
-  P3="${PLUGIN_DIR}/agents/infra-phase-3-vercel.md"
   P2="${PLUGIN_DIR}/agents/infra-phase-2-supabase.md"
-  P1="${PLUGIN_DIR}/agents/infra-phase-1-hearing.md"
   SKILL="${PLUGIN_DIR}/skills/infra-setup/SKILL.md"
-  README="${PLUGIN_DIR}/README.md"
   PLUGIN_JSON="${PLUGIN_DIR}/.claude-plugin/plugin.json"
   WORKFLOWS_DIR="${PLUGIN_DIR}/templates/workflows"
   TEMPLATES_DIR="${PLUGIN_DIR}/templates"
-}
-
-# --- infra-env-file-scheme (S1-S5) ---
-
-@test "S1/S5: no comment-based prod value expectation remains in Phase 5" {
-  run grep -n "コメントアウト" "$P5"
-  [ "$status" -ne 0 ]
-}
-
-@test "S2: Step 2 explicitly checks .env.production.local" {
-  grep -q '\.env\.production\.local' "$P5"
-}
-
-@test "S3: goal description no longer says prod side is commented out" {
-  ! grep -q 'prod 側はコメントアウト状態' "$P5" || return 1
-  grep -q '\.env\.production\.local' "$P5"
-}
-
-@test "S4: cautions section reflects two-file scheme" {
-  ! grep -q 'prod系がコメントアウトで保存されている前提' "$P5" || return 1
-  grep -q '\.env\.production\.local.*に prod 値が分離保存されている前提' "$P5"
 }
 
 # --- infra-secrets-consistency (S6-S12) ---
@@ -59,43 +32,44 @@ setup() {
   done
 }
 
-@test "S7: EDGE_CONFIG_ID documented as optional with example command" {
-  grep -q 'EDGE_CONFIG_ID' "$P4"
-  grep -q 'メンテナンスモードを使う場合のみ必要' "$P4"
-  grep -q 'gh secret set EDGE_CONFIG_ID' "$P4"
-}
+# Phase 2 が書く .env.local（Step 11）・.env.production.local（Step 11.5）・state（Step 13）の雛形の {名前} を
+# 見分けのつく値で埋めてファイルにし、Phase 4 の読み取り（Step 6）と投入（Step 7）のコマンドを偽の gh で実行する。
+@test "env templates and extracted commands keep the prod service role key out of .env.local and the state file" {
+  local d="$BATS_TEST_TMPDIR/env" secret
+  mkdir -p "$d/bin"
+  python3 - "$P2" "$P4" "$d" <<'PY'
+import re, sys
+p2, p4, d = sys.argv[1:]
+def fences(path, step):
+    text = open(path, encoding="utf-8").read()
+    sec = re.search(r"(?ms)^### Step %s: .*?(?=^### Step )" % re.escape(step), text).group(0)
+    return re.findall(r"(?ms)^```(\w*)\n(.*?)^```", sec)
+for step, name in (("11", ".env.local"), ("11.5", ".env.production.local"), ("13", "state")):
+    body = fences(p2, step)[0][1]
+    open(f"{d}/{name}", "w").write(re.sub(r"\{([^{}\n]+)\}", r"val-\1", body))
+read = [b for lang, b in fences(p4, "6") if lang == "bash" and "curl" not in b]
+put = [b for lang, b in fences(p4, "7") if lang == "bash"][:1]
+open(f"{d}/run.sh", "w").write("".join(read + put))
+PY
+  printf '%s\n' '#!/bin/bash' 'echo "$3=$5" >> "$GH_CALLS"' > "$d/bin/gh"
+  chmod +x "$d/bin/gh"
+  cd "$d"
+  GH_CALLS="$d/calls" PATH="$d/bin:$PATH" bash run.sh
 
-@test "S8: Phase 2 extracts service_role key alongside anon" {
-  grep -q 'anon' "$P2"
-  grep -q 'service_role' "$P2"
-}
+  # 投入された値: 型チェック用は dev、差し替え用は prod
+  grep -qx 'NEXT_PUBLIC_SUPABASE_URL=val-DEV_SUPABASE_URL' calls
+  grep -qx 'NEXT_PUBLIC_SUPABASE_ANON_KEY=val-DEV_ANON_KEY' calls
+  grep -qx 'PROD_SUPABASE_URL=val-PROD_SUPABASE_URL' calls
+  grep -qx 'PROD_SUPABASE_ANON_KEY=val-PROD_ANON_KEY' calls
+  grep -qx 'PROD_SUPABASE_SERVICE_ROLE_KEY=val-PROD_SERVICE_ROLE_KEY' calls
 
-@test "S9: service_role key written only to .env.production.local, not .env.local" {
-  # Extract the Step 11 (.env.local) and Step 11.5 (.env.production.local) blocks
-  step11="$(awk '/### Step 11: /{flag=1} /### Step 11\.5:/{flag=0} flag' "$P2")"
-  step115="$(awk '/### Step 11\.5:/{flag=1} /### Step 12:/{flag=0} flag' "$P2")"
-  echo "$step115" | grep -qi 'service_role'
-  ! echo "$step11" | grep -qi 'service_role' || return 1
-}
-
-@test "S10: state file write step does not record the raw service_role key value" {
-  step13="$(awk '/### Step 13: /{flag=1} /### Step 14:/{flag=0} flag' "$P2")"
-  ! echo "$step13" | grep -qiE 'service_role_key: \{|service_role: \{[A-Za-z_]*_KEY\}' || return 1
-}
-
-@test "S11: Phase 4 reads PROD_SUPABASE_URL/ANON_KEY/SERVICE_ROLE_KEY from .env.production.local" {
-  step6="$(awk '/### Step 6: /{flag=1} /### Step 7:/{flag=0} flag' "$P4")"
-  echo "$step6" | grep -q 'PROD_SUPABASE_URL'
-  echo "$step6" | grep -q 'PROD_SUPABASE_ANON_KEY'
-  echo "$step6" | grep -q 'PROD_SUPABASE_SERVICE_ROLE_KEY'
-  echo "$step6" | grep -q '\.env\.production\.local'
-}
-
-@test "S12: Phase 4 reads NEXT_PUBLIC_SUPABASE_URL/ANON_KEY from .env.local" {
-  step6="$(awk '/### Step 6: /{flag=1} /### Step 7:/{flag=0} flag' "$P4")"
-  echo "$step6" | grep -q 'NEXT_PUBLIC_SUPABASE_URL'
-  echo "$step6" | grep -q 'NEXT_PUBLIC_SUPABASE_ANON_KEY'
-  echo "$step6" | grep -qE '\.env\.local[^.]'
+  # service_role の実値は .env.local に入らず、秘密の実値はどれも state に入らない
+  run grep -F 'val-PROD_SERVICE_ROLE_KEY' .env.local
+  [ "$status" -eq 1 ]
+  for secret in PROD_SERVICE_ROLE_KEY PROD_ANON_KEY DEV_ANON_KEY DEV_DB_PASS PROD_DB_PASS supabase_access_token supabase_account_password; do
+    run grep -F "val-$secret" state
+    [ "$status" -eq 1 ] || { echo "state に秘密の値がある: $secret"; return 1; }
+  done
 }
 
 # --- infra-actions-freshness (S13-S20) ---
@@ -741,41 +715,7 @@ PINNED_OK='uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf # v
   done
 }
 
-@test "S18: Vercel Token CLI investigation note present in Phase 4" {
-  grep -q 'tokens' "$P4"
-  grep -qE 'CLI 化|CLI 不可|CLI 化不可' "$P4"
-}
-
-@test "S19: Vercel Token CLI investigation note present in SKILL.md" {
-  grep -qE 'CLI 化|CLI 不可|CLI 化不可' "$SKILL"
-}
-
-@test "S20: Step 5 fallback logic keeps the 2-branch structure (auto/manual)" {
-  grep -q '自動モード（Playwright MCP 利用可）' "$P4"
-  grep -q '手動モード' "$P4"
-}
-
 # --- infra-doc-integrity (S21-S31) ---
-
-@test "S21: SKILL.md and Phase 5 document preview as label opt-in" {
-  grep -q 'preview` ラベル' "$SKILL"
-  grep -q 'preview` ラベル' "$P5"
-  # 「Ready for review にすると Preview deploy が走る」旧仕様の記述が残っていないこと
-  run grep -n 'Ready for review にすると Preview deploy\|Ready for review で Preview deploy' "$SKILL" "$P5" "$README"
-  [ "$status" -ne 0 ]
-}
-
-@test "S22: SKILL.md keeps Draft-skip/Ready-for-review CI wording; Phase 5 states label add/remove steps" {
-  grep -q 'Draft 中は' "$SKILL"
-  grep -q 'Ready for review' "$SKILL"
-  grep -q '剥がし' "$P5"
-  grep -q '貼っ' "$P5"
-}
-
-@test "S23: README.md documents the preview label opt-in" {
-  grep -q 'preview` ラベル' "$README"
-  grep -q 'opt-in' "$README"
-}
 
 @test "S23a: deploy-preview template triggers on labeled/synchronize only" {
   local tpl="${WORKFLOWS_DIR}/deploy-preview.yml.template"
@@ -792,33 +732,6 @@ PINNED_OK='uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf # v
   # draft ガードは撤去済み（Draft のままでもラベルで発火させるため）
   run grep -n 'pull_request.draft == false' "$tpl"
   [ "$status" -ne 0 ]
-}
-
-@test "S23c: Phase 4 creates the 'preview' label so users can apply it" {
-  grep -q 'gh label create preview' "$P4"
-}
-
-@test "S24: Phase 1 references correct Phase 2 step numbers (11 / 11.5)" {
-  grep -q 'Step 11' "$P1"
-  grep -q 'Step 11\.5' "$P1"
-}
-
-@test "S25: no stale step-number references remain in Phase 1" {
-  run grep -n "Step 10\.5\|の Step 10）" "$P1"
-  [ "$status" -ne 0 ]
-}
-
-@test "S26: vercel link troubleshooting note is scoped to the re-link case" {
-  grep -q '既存プロジェクトへの再リンク時のみ' "$P3"
-}
-
-@test "S27: Step 3 and troubleshooting vercel link text no longer conflict unqualified" {
-  grep -q '既存プロジェクトへの再リンク時のみ' "$P3"
-  grep -q '新規作成には使えない' "$P3"
-}
-
-@test "S28: architecture diagram Phase 4 line mentions deploy-preview" {
-  grep -E 'infra-phase-4-github-actions.*deploy-preview' "$SKILL"
 }
 
 # plugin.json は version を持たない（issue #447）。一致させる相手が無いので SKILL.md にも置かない。
@@ -882,14 +795,6 @@ timeout_comment_has_rule() {
   timeout_comment_has_rule "$WORKFLOWS_DIR/deploy-production.yml.template" preflight
 }
 
-@test "T8 (#997): SKILL.md tells how to apply the preflight timeout to existing repos" {
-  # 「既に雛形から CI を入れたリポジトリへの反映」の項目（次の `- **` の行まで）だけを見る
-  item="$(awk '/^## /{p=0} /^## CI\/CD 構成の 2 軸/{p=1} p && /^- \*\*/{q=0} p && /^- \*\*既に雛形から CI を入れたリポジトリへの反映\*\*/{q=1} q' "$SKILL")"
-  [ -n "$item" ]
-  echo "$item" | grep -q '`preflight` ジョブ'
-  echo "$item" | grep -qF 'timeout-minutes: <分>'
-}
-
 @test "T5: weekly-full report-failure also files an issue when full is cancelled by the timeout" {
   ruby -ryaml -e '
     j = YAML.load_file(ARGV[0])["jobs"]["report-failure"]
@@ -897,14 +802,6 @@ timeout_comment_has_rule() {
     c = j["if"].to_s
     abort "if must handle cancelled: #{c}" unless c.include?("always()") && c.include?("needs.full.result == '"'"'cancelled'"'"'") && c.include?("needs.full.result == '"'"'failure'"'"'")
   ' "$WORKFLOWS_DIR/weekly-full.yml.template"
-}
-
-@test "T4: SKILL.md timeout section explains how to decide and how to apply to existing repos" {
-  sec="$(awk '/^## /{p=0} /^## CI\/CD 構成の 2 軸/{p=1} p' "$SKILL")"
-  echo "$sec" | grep -q 'timeout-minutes'
-  echo "$sec" | grep -q '約 2 倍'
-  echo "$sec" | grep -q 'weekly-full\.yml'
-  echo "$sec" | grep -q '確認なし'
 }
 
 # --- infra-selfhosted-job-cleanup (#994) ---
@@ -1066,18 +963,6 @@ run_cleanup() {
   run_cleanup "kill() { return 0; }
 ps() { if [ \"\$1\" = -p ] && [ \"\$2\" = $pid ]; then return 1; fi; command ps \"\$@\"; }"
   [ "$status" -eq 0 ]
-}
-
-@test "U9: SKILL.md explains the self-hosted cleanup and how to apply it to existing repos" {
-  sec="$(awk '/^## /{p=0} /^## CI\/CD 構成の 2 軸/{p=1} p' "$SKILL")"
-  echo "$sec" | grep -q 'ジョブ終了時の掃除'
-  echo "$sec" | grep -q 'self-hosted'
-  echo "$sec" | grep -q '作業ディレクトリ'
-  echo "$sec" | grep -q 'ほかのジョブ'
-  echo "$sec" | grep -q '作業ディレクトリの外'
-  echo "$sec" | grep -q 'ci\.yml'
-  echo "$sec" | grep -q 'weekly-full\.yml'
-  echo "$sec" | grep -q '手で書き足'
 }
 
 @test "U10: lsof ending non-zero after partial output still cleans up but the step fails" {

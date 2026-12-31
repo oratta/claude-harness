@@ -349,7 +349,7 @@ auto-merge によるマージと、PR の `Closes` による issue の自動ク�
 始めたとき（起動と再開。`/clear` と compact では動かない）に `マージ` / `issue クローズ` の行を積む。
 SessionStart の hook `scripts/backfill.sh` が裏のプロセス `scripts/backfill.py` を起こしてすぐ終わり、
 裏の処理が GitHub から前回見た時刻以降に閉じられた PR / issue の一覧を 1 回取って、行が無いものに積む。
-issue には合計の行も付く（上の「issue を閉じたときの合計の行」）。hook は何も出力しないので、会話には何も入らない。
+issue には合計の行も付く（上の「issue を閉じたときの合計の行」）。hook は標準出力に何も出さないので、会話には何も入らない。
 
 - **時刻と累計**: 行の時刻と累計は、GitHub が記録したマージ・クローズの時刻で切る（セッションを始めた時刻ではない）
 - **動く条件**: 台帳の場所が設定されていて（プラグイン設定の `LEDGER_PATH` を優先し、空なら `COST_LEDGER_PATH`。解決は下の「台帳」の節と同じ）、セッションを始めたディレクトリが origin のホストが github.com の
@@ -372,7 +372,9 @@ issue には合計の行も付く（上の「issue を閉じたときの合計�
 - **手で積んだ行との重なり**: 手で `gh pr merge` などを実行して既に行があるものには足さない。ただし手元の時計が
   GitHub より 300 秒を超えて遅れていると、手で積んだ行と後追いの行が 2 行並ぶ
 
-どの失敗でも元のコマンドは止めず、何も出力しない。規則の正本は openspec の spec `cost-ledger-timeline` と
+どの失敗でも元のコマンドは止めない。hook が裏の処理を起こすまでの故障（python3・`gh`・隣の `.py` が無い、入力を
+読めないなど）は、終了コード 1 と標準エラーの 1 行で画面に知らせる。切り離した裏の処理の失敗は何も出力しない。
+どちらも標準出力は空なので、会話の文脈には入らない。規則の正本は openspec の spec `cost-ledger-timeline` と
 `cost-ledger-gate-report`、後追いは `cost-ledger-backfill`、合計の定義は `cost-ledger-attribution`。
 
 ## 台帳（会話ログが消えたあとも残す）

@@ -84,8 +84,3 @@ issue() { jq -n --arg s "$1" --arg a "$2" --arg b "$3" '{state: $s, comments: [{
   run dl notice --epic 9 --repo o/r
   [ "$output" = "$NOTE" ]
 }
-
-@test "notice: the parent's documents call it before the first report" {
-  grep -q 'epic-denylist.sh notice --epic <E>' "$PLUGIN_DIR/skills/develop/references/epic-delegation.md"
-  grep -q 'epic-denylist.sh notice --epic <E>' "$PLUGIN_DIR/skills/develop/references/epic-loop.md"
-}

@@ -22,7 +22,7 @@
    このとき **`needs-approval` の要否も判断する** — 保留理由が解消しているなら
    `gh api -X DELETE repos/$R/issues/$N/labels/needs-approval` で外し、
    まだ主の許容待ちが残っているなら**付けたまま**にして手順6を続行する。黙って持ち越さない。
-2. **stale な `agent-review:passed` を必ず外す**（理由はこのファイルの「前提と理由」の stale passed）。外してからレビューを始める（合格なら手順5で付け直す）。
+2. **stale な `agent-review:passed` を外す**（理由はこのファイルの「前提と理由」の stale passed）。外してからレビューを始める（合格なら手順5で付け直す）。
    passed を外したら、PR が Draft でなければ `gh pr ready --undo` で Draft に戻す（手順5の合格処理で Ready にした PR に commit が積まれた取り直しのあいだ、周回ごとに CI を走らせないため。次の合格で Ready に戻る）。
    passed が付いていなかったとき（初回のゲート・failed からの再レビュー・保留からの再開）は Draft に戻さない（人間が非 Draft で作った PR を、failed や保留のまま Draft に残さないため）:
    ```bash

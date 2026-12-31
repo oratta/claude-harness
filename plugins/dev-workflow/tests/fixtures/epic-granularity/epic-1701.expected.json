@@ -27,7 +27,7 @@
     "reserve_tokens": 10000,
     "reserve_tokens_source": "comparison assumption: reference example; temporary generated edits, summaries, tool feedback and reasoning retained once per group; no transcript measurement",
     "startup_tokens": 40000,
-    "startup_tokens_source": "comparison assumption: current reference example; includes role instructions, issue body/conclusion and PR description from sources.json"
+    "startup_tokens_source": "comparison assumption: current reference example; includes role instructions, issue body/conclusion and PR description from sources.json (removed; see git 93e9cb2bd)"
   },
   "groups": [
     {

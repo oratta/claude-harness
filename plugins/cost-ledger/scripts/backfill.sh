@@ -21,10 +21,16 @@
 # 起こした裏のプロセスで行う（セッションの開始を待たせない）。COST_LEDGER_HOOK_FOREGROUND=1 の
 # ときは切り離さず、その場で最後まで実行する（テストと実測のため）。
 #
-# どの経路でも stdout・stderr に何も出さず終了コード 0。SessionStart の hook の stdout は会話の
-# 文脈に入るので、1 文字でも出すと毎セッションのトークンになる。
+# stdout には何も出さない。SessionStart の hook の stdout は会話の文脈に入るので、1 文字でも出すと
+# 毎セッションのトークンになる。部品が無い・入力を読めないときは、終了コード 1 と stderr の 1 行で知らせる
+# 決まり: plugins/dev-workflow/references/hook-failure.md。裏のプロセスの失敗は知らせない。
 set -u
-exec >/dev/null 2>&1
+exec 3>&2 >/dev/null 2>&1
+
+tell() {
+  echo "[cost-ledger backfill] 効いていない: マージと issue のクローズへのコストの後追い（${1:-原因は不明}）" >&3
+  exit 1
+}
 
 [ "${COST_LEDGER_GATE_REPORT:-on}" = "off" ] && exit 0
 [ "${COST_LEDGER_BACKFILL:-on}" = "off" ] && exit 0
@@ -35,18 +41,20 @@ write_repos="${COST_LEDGER_WRITE_REPOS_FILE:-${HOME:+$HOME/.config/cost-ledger/w
 [ -n "$write_repos" ] || exit 0
 [ -s "$write_repos" ] || exit 0
 
-command -v python3 >/dev/null 2>&1 || exit 0
-command -v gh >/dev/null 2>&1 || exit 0
+command -v python3 >/dev/null 2>&1 || tell "python3 が無い"
+command -v gh >/dev/null 2>&1 || tell "gh が無い"
 # backfill.py・gate_report.py・cost_ledger.py・write_allow.py は CLAUDE_PLUGIN_ROOT ではなくこのスクリプトの隣から引く。
 # dirname は使わない（PATH に無いと cd "" が成功してカレントディレクトリを引く。#854）。
 scripts_dir="${0%/*}"
 [ "$scripts_dir" != "$0" ] || exit 0
 scripts_dir="$(cd "$scripts_dir" 2>/dev/null && pwd)" || exit 0
-[ -f "$scripts_dir/backfill.py" ] || exit 0
-[ -f "$scripts_dir/write_allow.py" ] || exit 0
+for part in backfill write_allow gate_report cost_ledger; do
+  [ -f "$scripts_dir/$part.py" ] || tell "$part.py が無い"
+done
 
 # hook の JSON は stdin のまま渡す。
 # -E -s で起動し、PYTHON* の環境変数（PYTHONPATH など）とユーザー site を検索パスに使わない。-I は付けない:
 # -I はスクリプトのディレクトリも検索パスから外すので、隣の cost_ledger.py・write_allow.py を import できなくなる（#847）。
-python3 -E -s "$scripts_dir/backfill.py" >/dev/null 2>&1
+# 失敗したときの stderr は Traceback なので、原因のある最後の行だけを知らせる。
+err="$(python3 -E -s "$scripts_dir/backfill.py" 2>&1 >/dev/null 3>&-)" || tell "${err##*$'\n'}"
 exit 0

@@ -193,13 +193,20 @@ body_less_copy() {
   printf '%s' "$dst"
 }
 
-@test "#869: model-switch-recache-notice and owner-message-number-check stay silent with exit 0 when their body is empty or unreadable" {
+@test "#869: model-switch-recache-notice tells an empty or unreadable body and owner-message-number-check stays silent" {
   local h mode copy rc
   for h in model-switch-recache-notice owner-message-number-check; do
     for mode in empty unreadable; do
       copy="$(body_less_copy "$h" "$mode")"
       rc=0
       payload_for "$h" | /bin/bash "$copy" >|"${WORK}/stdout" 2>|"${WORK}/stderr" || rc=$?
+      if [ "$h" = model-switch-recache-notice ]; then
+        # exit 2 は切替を止めるので、1 で知らせる（#1641）
+        [ "$rc" -eq 1 ] && [ ! -s "${WORK}/stdout" ] && [ "$(wc -l <"${WORK}/stderr" | tr -d ' ')" = 1 ] \
+          && grep -q "^\[dev-workflow $h\] 効いていない: " "${WORK}/stderr" \
+          || { echo "$h $mode: exit=$rc"; cat "${WORK}/stdout" "${WORK}/stderr"; return 1; }
+        continue
+      fi
       [ "$rc" -eq 0 ] || { echo "$h $mode: exit=$rc"; return 1; }
       [ ! -s "${WORK}/stdout" ] || { echo "$h $mode: stdout=$(cat "${WORK}/stdout")"; return 1; }
       [ ! -s "${WORK}/stderr" ] || { echo "$h $mode: stderr=$(cat "${WORK}/stderr")"; return 1; }
@@ -225,19 +232,25 @@ body_less_copy() {
 }
 
 @test "#869: model-switch-recache-notice and subagent-stop-guard give the same output on Python 3.9 and on the default python3" {
-  local py h
+  local py h want rc
   py="$(python39)"
   [ -n "$py" ] || skip "Python 3.9 が無い（/usr/bin/python3・python3.9・python3 のどれも 3.9 でない）"
   mkdir -p "${WORK}/bin39"
   ln -s "$py" "${WORK}/bin39/python3"
   # model-switch-recache-notice: systemMessage が出る入力（model-switch-recache-notice.bats の BASE と同じ）。
-  # subagent-stop-guard: 本体が session_id を読めず stderr に 1 行出して通す入力（本体が実行された証拠になる）
+  # subagent-stop-guard: 本体が session_id を読めず stderr に 1 行出し、終了コード 1 で通す入力（本体が実行された証拠になる）
   printf '%s' '{"session_id":"abc123","transcript_path":"/tmp/t.jsonl","cwd":"/tmp","hook_event_name":"PreModelSwitch","from_model":"claude-sonnet-5","to_model":"claude-opus-5","requested_model":"opus","source":"command","context_tokens":182340,"prompt_cache_warm":true,"cache_ttl":"5m","estimated_cache_write_usd":1.1396,"pricing":"catalog"}' \
     >|"${WORK}/in.model-switch-recache-notice"
   payload_for subagent-stop-guard >|"${WORK}/in.subagent-stop-guard"
   for h in model-switch-recache-notice subagent-stop-guard; do
-    PATH="${WORK}/bin39:${PATH}" /bin/bash "${SCRIPTS}/${h}.sh" <"${WORK}/in.${h}" >|"${WORK}/out39" 2>&1
-    /bin/bash "${SCRIPTS}/${h}.sh" <"${WORK}/in.${h}" >|"${WORK}/outdef" 2>&1
+    want=0
+    [ "$h" != subagent-stop-guard ] || want=1
+    rc=0
+    PATH="${WORK}/bin39:${PATH}" /bin/bash "${SCRIPTS}/${h}.sh" <"${WORK}/in.${h}" >|"${WORK}/out39" 2>&1 || rc=$?
+    [ "$rc" -eq "$want" ] || { echo "$h: exit=$rc on 3.9"; return 1; }
+    rc=0
+    /bin/bash "${SCRIPTS}/${h}.sh" <"${WORK}/in.${h}" >|"${WORK}/outdef" 2>&1 || rc=$?
+    [ "$rc" -eq "$want" ] || { echo "$h: exit=$rc on the default python3"; return 1; }
     [ -s "${WORK}/out39" ] || { echo "$h: no output on 3.9"; return 1; }
     cmp "${WORK}/out39" "${WORK}/outdef" || { echo "$h: output differs between 3.9 and the default"; return 1; }
   done

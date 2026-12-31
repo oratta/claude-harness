@@ -1,6 +1,6 @@
 ---
 name: develop
-description: コード・スキル・コマンド・規範文書（openspec / docs / CLAUDE.md 等）を変えるときは必ず通す標準開発ワークフロー。記録先 → 仕様化判断 → 仕様レビュー → TDD 実装 → pr-review-gate を 1 ループで回す。issue 番号・issue URL・「この issue 対応して」等の自然文、issue の無い会話依頼・cron・エピックの子のいずれからでも起動する。人間依頼（interactive）と無人サイクル（`--unmanned`）の両対応。
+description: コード・スキル・コマンド・規範文書（openspec / docs / CLAUDE.md 等）を変えるときに通す標準開発ワークフロー。記録先 → 仕様化判断 → 仕様レビュー → TDD 実装 → pr-review-gate を 1 ループで回す。issue 番号・issue URL・「この issue 対応して」等の自然文、issue の無い会話依頼・cron・エピックの子のいずれからでも起動する。人間依頼（interactive）と無人サイクル（`--unmanned`）の両対応。
 version: 2.1.0
 ---
 
@@ -114,7 +114,7 @@ worktree は本体が用意する（[op:workspace-prepare](../../references/deve
 (3) W を [op:role-resume](../../references/develop-operations.md#op-role-resume) で再開（再開前に [op:context-refresh](../../references/develop-operations.md#op-context-refresh) の本体別対応で計測する）
       (3a) `段: implement`。仕様シナリオをテストにしてから実装 → `changed-tests-check.py` → return「工程完了: 実装＋verify」
            （検査コマンドと各 exit code、`changed-tests-check.py` の exit code、`画面確認:` の行）
-           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を必ず Read し、`request --request-kind visual-check` を通す。返った status で V を Claude か Codex（全部 Codex の構成）で起こす（起こし方はそのファイル）。起動不可も実行不能で、V を起こさず理由を (3b) の W に渡す（画面証拠は書かず保留経路へ）
+           `画面確認: 要る` なら `../../references/codex-develop-exceptions.md` を Read し、`request --request-kind visual-check` を通す。返った status で V を Claude か Codex（全部 Codex の構成）で起こす（起こし方はそのファイル）。起動不可も実行不能で、V を起こさず理由を (3b) の W に渡す（画面証拠は書かず保留経路へ）
            `区切り:` の行か `pr-token-measure.sh` の exit 2 があれば `references/epic-granularity.md`「動いている時の PR の区切り」を Read
       (3b) `段: finish`。紙に決まりを足す → PR を Draft のまま用意 → 仕様宣言を PR コメントに書く → return「工程完了: archive＋PR＋仕様宣言」
       (3) をこれより細かく切らない（手渡しごとに読み直しの固定分を払い、実装の途中で交代すると設計意図を再発明する）
@@ -151,9 +151,9 @@ W の起動・再開・手渡しの指示には `段: spec` / `段: implement` /
 
 `工程中断:` の return を受け取ったら、次の手渡し・spawn・サイクルの終了・worktree の撤去より先に、return に書かれた作業ツリー（強制停止なら hook の拒否理由の `cwd`）で `git -C <path> status --porcelain` を見て、残っている差分を本体が commit する。強制停止中のサブエージェントは `Bash` を拒否されて commit できず、手渡しが起きない経路では誰も拾わないため。return にレビュー結果が含まれていたら、本体が記録先に代理投稿する。
 
-W の空 return、または通常 return（`工程完了:` / `工程中断:`）を含む破壊的 git 操作の拒否報告を受けたら、再開や許可を書く前に必ず `references/worker-recovery.md` を Read して従う。
+W の空 return、または通常 return（`工程完了:` / `工程中断:`）を含む破壊的 git 操作の拒否報告を受けたら、再開や許可を書く前に `references/worker-recovery.md` を Read して従う。
 
-複数 change に割れたら、interactive では change ごとに worktree を分けて (1)〜(3) を回す（エピックの子は `references/epic-worker-slots.md` の枠に従う）。
+仕様段の分割判定で独立した複数の PR に分けると決まったら（同じ issue の区切りの PR は含まない）、interactive では PR ごとに worktree を分けて (1)〜(3) を回す（エピックの子は `references/epic-worker-slots.md` の枠に従う）。
 
 ## ループの終わり
 
@@ -169,7 +169,7 @@ W の空 return、または通常 return（`工程完了:` / `工程中断:`）�
 | R1（読んで判断する役） | 上位（`opus`） | マージ条件・層間契約・課金/法務に触れるときは `--pre-class` を渡し、返った `role: decider` で [op:role-start](../../references/develop-operations.md#op-role-start)（担当種別 `dev-workflow:decider`）として起こす（`general-purpose` に `model: fable` を付けない。聖域パスだけでは上げない） |
 | G（`dev-workflow:gate-runner`） | 中位（`sonnet`） | 上げない（G の仕事は照合とラベル操作で、欠陥探索はレビュアーが担う） |
 | V（画面確認役。`general-purpose`） | 中位（`sonnet`） | 上げない |
-| 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | 四象限どおりの側で起こす（Claude を使う構成は `dev-workflow:decider`、使わない構成は Codex の読み取り専用の判定役）。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く（判定役も確認役も起こさない） |
+| 引き継ぎの判定役・論点なしの確認役 | 上位（`opus`） | 残量モードで上げも下げもしない。四象限どおりの側で起こす（Claude を使う構成は `dev-workflow:decider`、使わない構成は Codex の読み取り専用の判定役）。`SHARED_BUDGET_MODE=depleted` では起こさず主に聞く（判定役も確認役も起こさない） |
 | G が要求するレビュアー | 上位（`opus`） | 既定は `dev-workflow:reviewer`。マージ条件・層間契約・課金/法務に触れるときは `--pre-class` で `dev-workflow:decider`。従来経路では G の `needs-reviewer` の推奨モデルに従い、adapter 経路では `request` が返した `model` を使う（推奨モデルは参考値） |
 
 Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う。失敗の判断側・実行側の分け方は `templates/escalation-tripwires.md`。コンテキスト上限は昇格の理由にならない。規模超過を W が return したら、本体が `references/epic-granularity.md` に従い、増えた作業が別のユーザー体験・別リポジトリ・承認待ち・段のあいだの実機の確認待ちのときだけ組み直す（容量・量の不明・個数では組み直さない）。
@@ -182,7 +182,7 @@ Fable（最上位）は決める役（`dev-workflow:decider`）でだけ使う�
 | **channel** | 印 `DEV_WORKFLOW_UNATTENDED` のあるセッション、またはチャンネルのメッセージで依頼 | そのセッション | チャンネルで聞く | (0)〜(4) 全部 |
 | **unmanned**（`--unmanned`） | loop-dev-agent の憲法 Step 3 から | 憲法のメイン自身 | 質問は本体が代理送信し終了（1 サイクル 1 仕事） | (0)〜(3)。(4) の G は起こさず、憲法 Step 1 が次サイクル以降で担う |
 
-unmanned で複数 change に割れたときは `references/roles/worker/spec.md`「分割判定」（曖昧なら W が質問文・理由を return し本体が代理送信）。unmanned でも仕様化判断の記録と仕様レビューは省かない。W・R1 の起動指示の実行モードには interactive と書く（channel でも主への質問は本体が行う）。
+unmanned で複数の PR に分けると決まったときは `references/roles/worker/spec.md`「分割判定」（曖昧なら W が質問文・理由を return し本体が代理送信）。unmanned でも仕様化判断の記録と仕様レビューは省かない。W・R1 の起動指示の実行モードには interactive と書く（channel でも主への質問は本体が行う）。
 
 unmanned で W の return に質問文・理由があれば、本体（憲法のメイン自身）が受け取り Discord へ代理送信し、needs-approval のままサイクルを終了する。
 

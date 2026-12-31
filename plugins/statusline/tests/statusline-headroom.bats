@@ -128,7 +128,7 @@ sp=importlib.util.spec_from_file_location('c','${PLUGIN_DIR}/scripts/statusline-
 JSON
 }
 
-# origin/main の statusline.sh を $WORK/old/ に取り出す（取り出せなければ skip。CI の shallow checkout では skip になる）
+# origin/main の statusline.sh を $WORK/old/ に取り出す（手元で origin/main が無ければ skip。CI は分割ジョブが main を取得し、取れなければそこで落ちる）
 old_sl() {
   mkdir -p "$WORK/old"
   git -C "$REPO_ROOT" show origin/main:plugins/statusline/scripts/statusline.sh > "$WORK/old/statusline.sh" 2>/dev/null \

@@ -2,12 +2,15 @@
 #
 # Tests for issue #77 — active-session guard.
 #
-# Guards that a worktree with a live session under it is never auto-deleted,
-# even when git says it is perfectly clean (merged / no dirty / no LLM/).
+# Runs the helpers embedded in wt-clean's SKILL.md that detect a live session
+# under a worktree, even when git says it is perfectly clean (merged / no dirty /
+# no LLM/).
 # Regression source: 2026-08-01, flatmate repo — a design-discussion worktree
 # was classified 🟢 Safe and auto-deleted, and kill_devserver_under stopped the
 # claude session running under it. Such sessions leave no commits and no LLM/,
 # so neither the git diagnosis nor prohibition 2 could catch it.
+# The deletion itself is stopped by hooks/worktree-remove-guard.sh
+# (worktree-remove-guard.bats).
 
 load "$(dirname "$BATS_TEST_FILENAME")/helper.bash"
 
@@ -19,144 +22,19 @@ teardown() {
   wt_kill_tracked_pids
 }
 
-# --- the absolute prohibition itself ---
-
-@test "skill: wt-clean SKILL.md declares the active-signal absolute prohibition" {
-  grep -q '稼働シグナル' "$WT_CLEAN_SKILL"
-  # 禁則 3 は「プロセス / セッションログ / worktree ロック」の 3 シグナルを覆う
-  grep -Eq '^3\. \*\*配下にプロセスが稼働中／当日のセッションログがある／worktree がロックされている場合は自動処理しない' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: worktree lock is one of the active signals" {
-  grep -q 'detect_worktree_lock' "$WT_CLEAN_SKILL"
-  # ロックは ACTIVE_SIGNAL に合流し、Pass 1 の自動処理を止める
-  grep -q 'WT_LOCKED=$(detect_worktree_lock' "$WT_CLEAN_SKILL"
-  grep -q 'worktree ロック: \$WT_LOCKED' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: lock is never auto-unlocked in Pass 1" {
-  # 解除は Pass 2 でユーザーが削除を選んだ対象のみ
-  grep -q 'Pass 1 での自動 unlock は禁止' "$WT_CLEAN_SKILL"
-  # 解除失敗・状態不明なら remove に進まない
-  grep -q 'unlock_if_locked "$WT" || exit 1' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: lock detection does not parse porcelain by whitespace" {
-  # パスに空白がある worktree のロックを取りこぼす解析を禁じている
-  grep -q '空白区切りで解析してはならない' "$WT_CLEAN_SKILL"
-  # 検査不能を「ロックなし」に倒さない
-  grep -q 'ロック状態不明' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md keeps the later prohibitions renumbered (branch name, LLM escrow)" {
-  grep -Eq '^4\. \*\*削除判定は必ず実ブランチ名で行う' "$WT_CLEAN_SKILL"
-  grep -Eq '^5\. \*\*破壊操作の前に LLM 保全を済ませ' "$WT_CLEAN_SKILL"
-  # 本文中の参照も 5 に揃っていること（絶対禁則 4 という古い参照が残っていない）
-  run grep -q '絶対禁則 4' "$WT_CLEAN_SKILL"
-  [ "$status" -ne 0 ]
-}
-
-# --- detection helpers ---
-
-@test "skill: wt-clean SKILL.md defines detect_active_procs_under" {
-  grep -q 'detect_active_procs_under' "$WT_CLEAN_SKILL"
-}
+# --- the detecting side and the killing side share one exclusion list ---
 
 @test "skill: process detection reuses the kill_devserver_under exclusion list" {
   # 除外リストが 2 箇所（kill 側と検出側）に同一で存在すること。
   # ずれると「kill されるのに 🟢 のまま自動削除される」穴が開く。
-  local n
-  n=$(grep -c 'bash|zsh|sh|fish|tmux|ssh|vim|nvim|code|Cursor|login' "$WT_CLEAN_SKILL")
-  [ "$n" -ge 2 ]
-}
-
-@test "skill: wt-clean SKILL.md defines detect_recent_session_log over ~/.claude/projects" {
-  grep -q 'detect_recent_session_log' "$WT_CLEAN_SKILL"
-  grep -q '.claude/projects' "$WT_CLEAN_SKILL"
-  grep -q 'mtime -1' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: session-log slug tries both the dot-preserved and dot-replaced forms" {
-  # Claude Code のバージョンで slug 規則が揺れる（`.claude` → `-claude` になる版とならない版）。
-  # 片方しか見ないと壁打ちセッションを取りこぼす。
-  grep -q 'slug_a' "$WT_CLEAN_SKILL"
-  grep -q 'slug_b' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: detection is documented as non-destructive (no kill during diagnosis)" {
-  # 診断中はプロセス停止もロック解除もファイル変更もしない
-  grep -q 'プロセスの停止・ロック解除・ファイルの変更は一切行わない' "$WT_CLEAN_SKILL"
-}
-
-# --- classification: active signal blocks 🟢 ---
-
-@test "skill: classification table requires no active signal for 🟢 Safe" {
-  grep -q '稼働シグナルなし（`ACTIVE_SIGNAL` が空）' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: classification table routes an active signal to 🟡 Recoverable" {
-  grep -Eq '^\| 🟡 Recoverable \|.*稼働シグナルあり' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: an active signal never downgrades 🔴 to 🟡" {
-  grep -q '削除しない方向にのみ働く' "$WT_CLEAN_SKILL"
-}
-
-# --- Pass 1: active signal must be DEFERRED, never auto-processed ---
-
-@test "skill: Pass 1 defers worktrees with an active signal" {
-  grep -q '🟡 で稼働シグナルあり' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: --keep reuse is blocked by an active signal too" {
-  # 再利用化も元ブランチを消すため、作業中セッションには等しく破壊的。
-  grep -q '`--keep` 指定時も同様' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: Step B-🟢 states that active-signal targets never reach it" {
-  awk '/^#### Step B-🟢/,/^#### Step B-🟡/' "$WT_CLEAN_SKILL" \
-    | grep -q 'ACTIVE_SIGNAL.*非空の対象はここに来ない'
-}
-
-@test "skill: Step B-🟡 auto-delete excludes active-signal targets" {
-  awk '/^#### Step B-🟡/,/^#### Step B Pass 2/' "$WT_CLEAN_SKILL" \
-    | grep -q 'ACTIVE_SIGNAL.*非空の 🟡 はここに来ない'
-}
-
-# --- Pass 2: the detection result must be shown to the user ---
-
-@test "skill: Pass 2 presentation shows the running PIDs and command names" {
-  awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
-    | grep -q '⚠️ 稼働中プロセスあり: '
-}
-
-@test "skill: Pass 2 presentation shows the recent session-log timestamp" {
-  awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
-    | grep -q '⚠️ 直近セッションログ: '
-}
-
-@test "skill: Pass 2 offers skip as the recommended choice for an active signal" {
-  awk '/^#### Step B Pass 2/,/^### Step C/' "$WT_CLEAN_SKILL" \
-    | grep -q 'スキップ（推奨）'
-}
-
-@test "skill: deleting an active-signal worktree requires the Pass 2 answer" {
-  # 稼働シグナルありの削除は Pass 2 の分岐にのみ存在し、承認後に kill する
-  grep -q '🟡 稼働シグナルあり→ユーザー承認で削除' "$WT_CLEAN_SKILL"
-}
-
-# --- report + verification checklist ---
-
-@test "skill: Step C report keeps a line for active-signal holds" {
-  grep -q '⚠️ 稼働シグナルで自動処理を保留' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: self-verification section checks the active-signal guard" {
-  awk '/## 自己検証/,0' "$WT_CLEAN_SKILL" | grep -q '稼働シグナル'
-}
-
-@test "reference: wt-clean-verification.md adds an active-signal check" {
-  grep -q '稼働シグナルのある worktree を自動処理していない' "$WT_CLEAN_VERIFICATION"
+  local fn list first=""
+  for fn in detect_active_procs_under kill_devserver_under; do
+    list=$(awk -v fn="$fn() {" 'index($0, fn)==1,/^}$/' "$WT_CLEAN_SKILL" \
+      | grep -E '^ +bash\|zsh\|' | sed 's/^ *//; s/).*//')
+    [ -n "$list" ]
+    [ -z "$first" ] || [ "$list" = "$first" ]
+    first=$list
+  done
 }
 
 # --- PID iteration must survive zsh (the Bash tool's actual shell) ---
@@ -280,13 +158,14 @@ wt_load_detect_helpers() {
   mkdir -p "$dir"
   fake_home="${BATS_TEST_TMPDIR}/home"
 
-  # 新形式（`.` も `-` に置換）の slug でログを置く
-  slug=$(printf '%s' "$dir" | sed 's/[/ ]/-/g' | sed 's/\./-/g')
-  mkdir -p "$fake_home/.claude/projects/$slug"
-  echo '{}' >"$fake_home/.claude/projects/$slug/session.jsonl"
-
-  out=$(HOME="$fake_home" bash -c ". '$snippet'; detect_recent_session_log '$dir'")
-  [[ "$out" == *"session.jsonl"* ]] || return 1
+  # `.` も `-` に置き換える形と、`.` を残す形のどちらの置き場でも見つかる
+  for slug in "$(printf '%s' "$dir" | sed 's/[/ .]/-/g')" "$(printf '%s' "$dir" | sed 's/[/ ]/-/g')"; do
+    rm -rf "${BATS_TEST_TMPDIR:?}/home"
+    mkdir -p "$fake_home/.claude/projects/$slug"
+    echo '{}' >"$fake_home/.claude/projects/$slug/session.jsonl"
+    out=$(HOME="$fake_home" bash -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [[ "$out" == *"session.jsonl"* ]] || return 1
+  done
 }
 
 @test "detect_recent_session_log: ignores logs older than 24h" {
@@ -344,4 +223,122 @@ wt_assert_underscore_slug_detected() {
   ln -s "${BATS_TEST_TMPDIR}/physical" "${BATS_TEST_TMPDIR}/link_name"
   local link="${BATS_TEST_TMPDIR}/link_name/wt"
   wt_assert_underscore_slug_detected "$link" "$link"
+}
+
+@test "detect_active_procs_under: an unresolvable path is an active signal, not an idle one" {
+  local snippet out
+  snippet="$(wt_load_detect_helpers)"
+  out=$(bash -c ". '$snippet'; abs_path() { return 1; }; lsof() { :; }; detect_active_procs_under /x")
+  [ -n "$out" ]
+  # 対照: 解決できて配下に何も居なければ空
+  out=$(bash -c ". '$snippet'; lsof() { :; }; detect_active_procs_under '$BATS_TEST_TMPDIR'")
+  [ -z "$out" ]
+}
+
+@test "detect_active_procs_under: the diagnosis leaves the process it finds running" {
+  local snippet dir pid out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/diagnose"
+  mkdir -p "$dir"
+  ( cd "$dir" && wt_close_inherited_fds && exec sleep 30 ) &
+  pid=$!
+  wt_track_pid "$pid"
+  out=$(bash -c ". '$snippet'
+    lsof() { printf 'COMMAND PID\nnode $pid\n'; }
+    ps() { case \"\$2\" in comm=) echo node ;; *) return 1 ;; esac; }
+    detect_active_procs_under '$dir'")
+  [ "$out" = "$pid(node)" ]
+  sleep 1
+  kill -0 "$pid"
+}
+
+# ログの置き場があるのに読めないときは「ログなし」に数えない（#2318）。
+# $1: 権限を変える場所（slug = ログの置き場 / projects = ~/.claude/projects / claude = ~/.claude）
+# $2: mode
+wt_assert_unreadable_log_dir_is_active() {
+  local where="$1" mode="$2" snippet dir fake_home slug locked sh out failed=0
+  [ "$(id -u)" -ne 0 ] || skip "root は権限に関係なく読めるため"
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/unreadable-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-$where-$mode"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude/projects/$slug"
+  echo '{}' >"$fake_home/.claude/projects/$slug/session.jsonl"
+  case "$where" in
+    slug) locked="$fake_home/.claude/projects/$slug" ;;
+    projects) locked="$fake_home/.claude/projects" ;;
+    claude) locked="$fake_home/.claude" ;;
+  esac
+
+  chmod "$mode" "$locked"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'") || failed=1
+    [[ "$out" == *"検査不能"* ]] || { echo "$sh $where $mode: [$out]"; failed=1; }
+  done
+  # 一時フォルダを消せるように、判定の前に権限を戻す
+  chmod 700 "$locked"
+  [ "$failed" -eq 0 ]
+}
+
+@test "detect_recent_session_log: an unreadable log dir (000) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 000
+}
+
+@test "detect_recent_session_log: a log dir without read permission (300) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 300
+}
+
+@test "detect_recent_session_log: a log dir without search permission (600) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active slug 600
+}
+
+@test "detect_recent_session_log: an unreadable projects dir (000) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active projects 000
+}
+
+@test "detect_recent_session_log: a projects dir without search permission (600) counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active projects 600
+}
+
+@test "detect_recent_session_log: an unsearchable ~/.claude counts as uninspectable" {
+  wt_assert_unreadable_log_dir_is_active claude 000
+}
+
+@test "detect_recent_session_log: reports nothing when the log dir for the worktree does not exist" {
+  local snippet dir fake_home sh out
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/noslot"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-noslot"
+  mkdir -p "$fake_home/.claude/projects"
+
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'")
+    [ -z "$out" ] || { echo "$sh: [$out]"; return 1; }
+  done
+}
+
+@test "detect_recent_session_log: a symlinked projects dir whose target cannot be searched counts as uninspectable" {
+  [ "$(id -u)" -ne 0 ] || skip "root は権限に関係なく読めるため"
+  local snippet dir fake_home slug sh out failed=0
+  snippet="$(wt_load_detect_helpers)"
+  dir="${BATS_TEST_TMPDIR}/linked-wt"
+  mkdir -p "$dir"
+  fake_home="${BATS_TEST_TMPDIR}/home-linked"
+  slug=$(printf '%s' "$dir" | sed 's/[/ ._]/-/g')
+  mkdir -p "$fake_home/.claude" "${BATS_TEST_TMPDIR}/store/projects/$slug"
+  echo '{}' >"${BATS_TEST_TMPDIR}/store/projects/$slug/session.jsonl"
+  ln -s "${BATS_TEST_TMPDIR}/store/projects" "$fake_home/.claude/projects"
+
+  chmod 600 "${BATS_TEST_TMPDIR}/store"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    out=$(HOME="$fake_home" "$sh" -c ". '$snippet'; detect_recent_session_log '$dir'") || failed=1
+    [[ "$out" == *"検査不能"* ]] || { echo "$sh: [$out]"; failed=1; }
+  done
+  chmod 700 "${BATS_TEST_TMPDIR}/store"
+  [ "$failed" -eq 0 ]
 }

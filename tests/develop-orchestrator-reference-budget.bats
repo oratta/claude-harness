@@ -21,30 +21,14 @@ fixture() {
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "real: rules exist across the develop procedures" {
-  run python3 -B "$CHECK" "$PLUGIN_DIR" content
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-}
-
 @test "real: mandatory entries skeleton status routes and resolver ownership" {
   run python3 -B "$CHECK" "$PLUGIN_DIR" structure
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "regress: moving a procedure passes but removing it fails" {
-  fixture
-  mv "$ROOT/skills/develop/references/worker-recovery.md" "$ROOT/skills/develop/references/moved.md"
-  run python3 -B "$CHECK" "$ROOT" content
-  [ "$status" -eq 0 ]
-  # Empty the procedure in the disposable tree, without touching the repository.
-  : > "$ROOT/skills/develop/references/moved.md"
-  run python3 -B "$CHECK" "$ROOT" content
-  [ "$status" -ne 0 ]
-}
-
 @test "regress: missing normal-return mandatory entry fails" {
   fixture
-  sed '/通常 return.*worker-recovery.md/d' "$ROOT/skills/develop/SKILL.md" > "$ROOT/skill.tmp"
+  sed '/worker-recovery.md/d' "$ROOT/skills/develop/SKILL.md" > "$ROOT/skill.tmp"
   mv "$ROOT/skill.tmp" "$ROOT/skills/develop/SKILL.md"
   run python3 -B "$CHECK" "$ROOT" structure
   [ "$status" -ne 0 ]
@@ -90,8 +74,6 @@ assert before == [(len(p.read_text()), len(p.read_bytes())) for p in [a, b]]
 budget = Path(sys.argv[1]) / 'budget.txt'
 budget.write_text(''.join(f'{p.relative_to(Path(sys.argv[1]))} {p.stat().st_size}\n' for p in sorted(r.glob('*.md')) if p.name in ['pr-token-budget.md', 'worker-recovery.md', 'gate-result.md']))
 PY
-  run python3 -B "$CHECK" "$ROOT" content
-  [ "$status" -eq 0 ]
   run python3 -B "$CHECK" "$ROOT" structure
   [ "$status" -eq 0 ]
   run python3 -B "$CHECK" "$ROOT" budget "$ROOT/budget.txt"

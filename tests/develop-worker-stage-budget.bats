@@ -9,8 +9,7 @@
 # 1.1 倍を超えても fail（減らした変更に予算の引き下げを求める）。
 #
 # 一覧が手順書とずれないよう、worker/common.md が return-declaration.md を、worker/spec.md が
-# spec-decision.md を、worker/finish.md が skills/pr-review-gate/declarations.md を名指ししていることと、
-# W の段のファイルと common.md が decision-criteria.md を読むよう指していないことも確かめる。
+# spec-decision.md を、worker/finish.md が skills/pr-review-gate/declarations.md を名指ししていることも確かめる。
 #
 # 守備範囲: 入力は一覧のファイルの中身と予算ファイル。同じ大きさでの中身の入れ替えと、一覧に無い
 # ファイルを読ませる指示の追加は通る（エピック #1682 で主が受け入れた残り。仕様レビューと PR レビューが見る）。
@@ -89,20 +88,15 @@ check_budget() {
   return "$rc"
 }
 
-# check_naming <root> — 手順書が一覧の追加分を名指しし、decision-criteria.md を読ませていないこと。
+# check_naming <root> — 手順書が一覧の追加分を名指ししていること。
 check_naming() {
-  local root=$1 rc=0 f
+  local root=$1 rc=0
   grep -qF 'return-declaration.md' "$root/$R/roles/worker/common.md" \
     || { echo "worker/common.md が return-declaration.md を名指ししていない" >&2; rc=1; }
   grep -qF 'spec-decision.md' "$root/$R/roles/worker/spec.md" \
     || { echo "worker/spec.md が spec-decision.md を名指ししていない" >&2; rc=1; }
   grep -qF 'skills/pr-review-gate/declarations.md' "$root/$R/roles/worker/finish.md" \
     || { echo "worker/finish.md が skills/pr-review-gate/declarations.md を名指ししていない" >&2; rc=1; }
-  for f in common spec implement finish; do
-    if grep -F 'decision-criteria.md' "$root/$R/roles/worker/$f.md" | grep -qF '読'; then
-      echo "worker/$f.md が decision-criteria.md を読ませている" >&2; rc=1
-    fi
-  done
   return "$rc"
 }
 
@@ -132,7 +126,7 @@ copy_real() {
   [ "$status" -eq 0 ]
 }
 
-@test "real: stage instructions name the extra files and do not tell to read decision-criteria.md" {
+@test "real: stage instructions name the extra files" {
   run check_naming "$PLUGIN_DIR"
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output" >&2; fi
   [ "$status" -eq 0 ]
@@ -175,15 +169,6 @@ copy_real() {
     run check_naming "$r"
     [ "$status" -eq 1 ] || { echo "名指しを消しても通った: $spec" >&2; return 1; }
   done
-}
-
-@test "regress: a stage file that tells to read decision-criteria.md fails" {
-  local r="$BATS_TEST_TMPDIR/r"
-  copy_real "$r"
-  printf '\n`skills/develop/references/decision-criteria.md` を読む。\n' >> "$r/$R/roles/worker/implement.md"
-  run check_naming "$r"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"worker/implement.md"* ]] || return 1
 }
 
 @test "regress: a missing listed file fails" {

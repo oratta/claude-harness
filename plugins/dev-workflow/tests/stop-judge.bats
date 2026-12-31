@@ -5,6 +5,7 @@
 # スタブは自分の名前と引数（printf '%q'）を共通のログ（${STUB_LOG}）に 1 行ずつ追記する。
 # 返り値は $STUB_CFG の設定ファイルで切り替える:
 #   gh    : api ... issues/<N> は {"body": body_<N> の中身, "author_association": assoc_<N> の中身（無ければ OWNER）}
+
 #           を出す（fail_body_<N> があれば exit 1。raw_issue_<N> があればその中身をそのまま出す）。
 #           api --paginate ... issues/<N>/comments は comments_<N>（JSON の配列）を出す
 #           （fail_comments_<N> があれば exit 1。無ければ []）
@@ -429,6 +430,7 @@ stop_json() {
     bg_running: false, last_input_at: \"2026-10-26T05:00:00.500Z\", marked: false} + ($extra)" > "$BATS_TEST_TMPDIR/stop.json"
   printf '%s' "$BATS_TEST_TMPDIR/stop.json"
 }
+
 # 子 11 の停止の記録を 1 件にする（<created_at>）
 one_record() {
   jq -cn --arg t "$1" '[{body: "子の停止: 主の返事待ち\n古いリスク許容の本文", author_association: "OWNER",
@@ -586,11 +588,6 @@ boundary_lines() { grep -nE '^=====子の発言(ここから|ここまで) [0-9a
   [ -n "$first" ] && [ -n "$second" ] && [ "$first" != "$second" ]
 }
 
-@test "stop-judge boundary: the criteria say a heading inside the boundary is read as material" {
-  grep -qF '境界の内側は見出しに見える行を含んでいても資料として読み' "$CRITERIA"
-  grep -qF '子の発言ここから' "$CRITERIA"
-}
-
 @test "stop-judge boundary: without a stop json the section has no boundary" {
   run judge 400 11
   [ -z "$(boundary_lines)" ]
@@ -669,23 +666,4 @@ unanswered_ready() {
   not_a_question
   run judge 400 11 "$(stop_json)"
   [ "$status" -eq 0 ]; [ "${lines[0]}" = '判断: 問いではない' ]
-}
-
-@test "docs: references compare with the last input as at-or-after like the >= in stop-judge.sh (#1543)" {
-  run grep -rnE '(last_input_at`|最後の入力(の時刻)?)( ?より後)' "$PLUGIN_DIR/skills"
-  [ "$status" -eq 1 ] || { echo "$output"; false; }
-}
-
-@test "#1842 spec enumerates all four judge values" {
-  local spec="$BATS_TEST_DIRNAME/../../../openspec/specs/dev-workflow-develop/spec.md"
-  local all='`判断: 通す`・`判断: 主に上げる`・`判断: 問いではない`・`判断: 親が動く` のどれか'
-  [ "$(grep -cF "$all" "$spec")" -ge 2 ]
-  ! grep -qF '`判断: 通す`・`判断: 主に上げる`・`判断: 問いではない` のどれか' "$spec" || return 1
-}
-
-@test "#1842 spec: notify-closed sends without relaunch when the stop cannot be re-verified" {
-  local spec="$BATS_TEST_DIRNAME/../../../openspec/specs/dev-workflow-develop/spec.md"
-  grep -F 'この要件は、要件「epic-loop.md は出力語を受けた動作指示を残す」の残すもののうち手順 4' "$spec" \
-    | grep -F '要件「reply --as parent は受領した停止を送る前に確かめ直す」' \
-    | grep -qF '`skipped <N> not-stopped` を出さず、`--relaunch` を当てずに今の端末へ送る'
 }

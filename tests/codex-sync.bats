@@ -6,6 +6,7 @@ setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export CODEX_HOME="$HOME/.codex"
   export CLAUDE_CONFIG_DIR="$HOME/.claude"
+  export HARNESS_SYNC_ALLOW_OUTSIDE=1 # 一時ディレクトリの複製を動かすため
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
   mkdir -p "$CODEX_HOME"
   FIXTURE="$BATS_TEST_TMPDIR/source"

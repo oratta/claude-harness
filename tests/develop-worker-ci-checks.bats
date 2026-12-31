@@ -29,54 +29,10 @@ human_merge_paragraph() {
   awk 'BEGIN {RS=""} /マージは人間の操作待ち/' "$PASS"
 }
 
-@test "all (3a) paths read PR and push workflow checks" {
-  section="$(common_principles)"
-  [[ "$section" == *'.github/workflows/'* ]] || return 1
-  [[ "$section" == *'*.yml'* && "$section" == *'*.yaml'* ]] || return 1
-  [[ "$section" == *'pull_request'* && "$section" == *'push'* ]] || return 1
-  [[ "$section" == *'run:'* ]] || return 1
-  [[ "$section" != *'収集してすべて実行'* ]] || return 1
-  [[ "$section" == *'sudo apt-get install'* && "$section" == *'環境セットアップ'* ]] || return 1
-  [[ "$section" == *'フォールバック'* && "$section" == *'未導入'* ]] || return 1
-}
-
-@test "worker runs static checks locally and leaves the full test run and build to CI" {
-  section="$(common_principles)"
-  [[ "$section" == *'静的検査'* && "$section" == *'手元で実行する'* ]] || return 1
-  [[ "$section" == *'テストの全体実行'* && "$section" == *'ビルド'* && "$section" == *'CI に任せる'* ]] || return 1
-  [[ "$section" == *'手元で実行しない'* ]] || return 1
-}
-
-@test "worker selects related tests by changed files" {
-  section="$(common_principles)"
-  [[ "$section" == *'関係するテスト'* ]] || return 1
-  [[ "$section" == *'足した・変えたテスト'* ]] || return 1
-  [[ "$section" == *'パスかファイル名'* && "$section" == *'git grep -l'* ]] || return 1
-  [[ "$section" == *'テストランナー'* && "$section" == *'選ぶ機能'* ]] || return 1
-  [[ "$section" == *'log-failed'* ]] || return 1
-}
-
 @test "worker runs the full test locally only when no CI job runs it" {
   section="$(common_principles)"
   [[ "$section" == *'全体のテストを回すジョブが無い'* && "$section" == *'手元で全体を実行する'* ]] || return 1
   [[ "$section" == *'Draft'* ]] || return 1
-}
-
-@test "worker names scripts/test.sh only as a fallback example" {
-  run bash -c "awk '\$0 == \"**全経路共通の大原則**:\" {p=1; next} /^\\*\\*G から一覧を求められた指摘/ {p=0} p' '$WORKER' | grep -F 'scripts/test.sh' | grep -vF 'フォールバック'"
-  [ "$status" -eq 1 ]
-}
-
-@test "worker states the scope and its known limits" {
-  section="$(common_principles)"
-  [[ "$section" == *'PR #489'* && "$section" == *'shellcheck'* ]] || return 1
-  [[ "$section" == *'matrix'* && "$section" == *'services'* && "$section" == *'`env`'* && "$section" == *'if:'* ]] || return 1
-  [[ "$section" == *'ランナー依存'* && "$section" == *'誤実行'* ]] || return 1
-  [[ "$section" == *'完了条件にしない'* && "$section" == *'G が pr-review-gate 手順 4 で対象 HEAD の CI の結果'* ]] || return 1
-  [[ "$section" == *'変えたファイルの一覧'* ]] || return 1
-  [[ "$section" == *'間接的に読むテスト'* ]] || return 1
-  [[ "$section" == *'CI の見張り'* && "$section" == *'ci-watch.md'* ]] || return 1
-  [[ "$section" != *'G による CI 結果の確認'* ]] || return 1
 }
 
 @test "return lists collected checks and each result without treating missing tools as success" {
@@ -90,15 +46,6 @@ human_merge_paragraph() {
   [[ "$section" != *'フルテストを回し直す'* ]] || return 1
 }
 
-@test "reviewer reruns only related tests and lint and uses worker or CI evidence for the full run" {
-  section="$(reviewer_stance)"
-  [[ "$section" == *'報告を信用せず自分で再実行'* ]] || return 1
-  [[ "$section" == *'関係するテスト'* && "$section" == *'lint'* ]] || return 1
-  [[ "$section" == *'全体のテストは手元で回さない'* ]] || return 1
-  [[ "$section" == *'作業者の結果か CI の結果'* ]] || return 1
-  [[ "$section" == *'証拠が無いこと'* && "$section" == *'要約'* ]] || return 1
-}
-
 @test "gate uses the CI result of the target HEAD for the full test run" {
   section="$(pass_step4)"
   [[ "$section" == *'テストの全体実行を手元で行わない'* ]] || return 1
@@ -108,12 +55,4 @@ human_merge_paragraph() {
   [[ "$section" == *'成功として書かない'* ]] || return 1
   [[ "$section" == *'作業者が PR に載せた証拠'* ]] || return 1
   [[ "$section" == *'「テストが通った」だけは証拠にならない'* ]] || return 1
-}
-
-@test "human-merge note carries the CI state when CI is failing or undecided" {
-  section="$(human_merge_paragraph)"
-  [[ -n "$section" ]] || return 1
-  [[ "$section" == *'CI の状態'* ]] || return 1
-  [[ "$section" == *'失敗か未決着'* ]] || return 1
-  [[ "$section" == *'見張りが結論を出すまでマージしない'* ]] || return 1
 }

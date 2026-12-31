@@ -21,15 +21,23 @@
 # さらに、その場所が <config>/plugins/installed_plugins.json に statusline の installPath として
 # 載っている（いまインストールされている版）ときだけ動く。プラグイン更新より前から開いている
 # セッションの CLAUDE_PLUGIN_ROOT は古い版のディレクトリを指したままなので、そこから走ったフックが
-# 新しい版に揃えたコピーを古い版に巻き戻さないため。installed_plugins.json が読めない・jq が無い
-# ときも何もしない。
+# 新しい版に揃えたコピーを古い版に巻き戻さないため。installed_plugins.json が読めないときも何もしない。
 #
-# どの失敗でも exit 0 で終わり、標準エラーには何も出さない（SessionStart の 0 以外の終了は画面に出る）。
+# コピーがあるのに jq かハッシュのコマンドが無いときは、終了コード 1 と標準エラーの 1 行で知らせる
+# （決まり: plugins/dev-workflow/references/hook-failure.md）。ほかは exit 0 で終わり、標準エラーには何も出さない。
 # 標準出力は、案内を出すときの JSON 1 行だけ（JSON 以外はモデルの文脈に入る）。python3 は起動しない。
 
-exec 2>/dev/null
+exec 3>&2 2>/dev/null
 
 CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+
+# $1 が無くて比べられない。利用者のコピーが無ければ対象外なので黙って終わる
+missing() {
+    [ -f "$CONFIG_DIR/statusline.sh" ] || [ -f "$CONFIG_DIR/statusline-codex.py" ] || exit 0
+    echo "[statusline statusline-update-hook] 効いていない: ステータスラインのコピーの更新（$1 が無い）" >&3
+    exit 1
+}
+
 ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 [ -n "$ROOT" ] || exit 0
 
@@ -42,7 +50,7 @@ case "$root_real/" in
 esac
 
 # いまインストールされている版か（installPath の実体のパスと比べる）
-command -v jq >/dev/null 2>&1 || exit 0
+command -v jq >/dev/null 2>&1 || missing jq
 current=""
 while IFS= read -r p; do
     [ -n "$p" ] || continue
@@ -66,7 +74,7 @@ sha256_of() {
         sha256sum "$1" | awk '{print $1}'
     fi
 }
-command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1 || exit 0
+command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1 || missing "shasum も sha256sum も"
 
 # 記録のうち、ファイル名 $1 の行のハッシュ（無ければ空）
 recorded_hash() {

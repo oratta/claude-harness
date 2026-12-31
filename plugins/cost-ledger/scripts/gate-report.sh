@@ -30,9 +30,15 @@
 # 待たせない）。COST_LEDGER_HOOK_FOREGROUND=1 のときは切り離さず、その場で最後まで実行する
 # （テストと実測のため）。
 #
-# どの経路でも stdout・stderr に何も出さず終了コード 0。hook の失敗でゲートを止めず、
-# 文脈にも何も入れないため。
+# stdout には何も出さない（文脈に何も入れないため）。部品が無い・入力を読めないときは、終了コード 1 と
+# stderr の 1 行で知らせる。ゲートは止まらない（決まり: plugins/dev-workflow/references/hook-failure.md）。
+# 裏のプロセスの失敗は知らせない。
 set -u
+
+tell() {
+  echo "[cost-ledger gate-report] 効いていない: PR・issue へのコストの記録（${1:-原因は不明}）" >&2
+  exit 1
+}
 
 [ "${COST_LEDGER_GATE_REPORT:-on}" = "off" ] && exit 0
 write_repos="${COST_LEDGER_WRITE_REPOS_FILE:-${HOME:+$HOME/.config/cost-ledger/write-repos}}"
@@ -56,18 +62,21 @@ case "$payload" in
   *) exit 0 ;;
 esac
 
-command -v python3 >/dev/null 2>&1 || exit 0
-command -v gh >/dev/null 2>&1 || exit 0
+command -v python3 >/dev/null 2>&1 || tell "python3 が無い"
+command -v gh >/dev/null 2>&1 || tell "gh が無い"
 # gate_report.py と cost_ledger.py は CLAUDE_PLUGIN_ROOT ではなくこのスクリプトの隣から引く。
 # dirname は使わない（PATH に無いと cd "" が成功してカレントディレクトリを引く。#854）。
 scripts_dir="${0%/*}"
 [ "$scripts_dir" != "$0" ] || exit 0
 scripts_dir="$(cd "$scripts_dir" 2>/dev/null && pwd)" || exit 0
-[ -f "$scripts_dir/gate_report.py" ] || exit 0
-[ -f "$scripts_dir/write_allow.py" ] || exit 0
+for part in gate_report write_allow cost_ledger; do
+  [ -f "$scripts_dir/$part.py" ] || tell "$part.py が無い"
+done
 
 # payload は stdin から読ませる。環境変数や引数に載せると長い出力で ARG_MAX を超えて hook が落ちる。
 # -E -s で起動し、PYTHON* の環境変数（PYTHONPATH など）とユーザー site を検索パスに使わない。-I は付けない:
 # -I はスクリプトのディレクトリも検索パスから外すので、隣の cost_ledger.py・write_allow.py を import できなくなる（#847）。
-printf '%s' "$payload" 2>/dev/null | python3 -E -s "$scripts_dir/gate_report.py" >/dev/null 2>&1
+# 失敗したときの stderr は Traceback なので、原因のある最後の行だけを知らせる。
+err="$(printf '%s' "$payload" 2>/dev/null | python3 -E -s "$scripts_dir/gate_report.py" 2>&1 >/dev/null)" \
+  || tell "${err##*$'\n'}"
 exit 0

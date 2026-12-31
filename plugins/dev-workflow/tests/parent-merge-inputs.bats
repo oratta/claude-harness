@@ -15,7 +15,6 @@ case "$*" in
   'pr diff '*) [ ! -f "$CFG/fail-diff" ] || exit 1; if [ -f "$CFG/diff" ]; then cat "$CFG/diff"; else echo 'diff --git a/old.sh b/new.sh'; fi ;;
   'api repos/{owner}/{repo}/issues/400') cat "$CFG/epic" ;;
   'api repos/other/child/issues/11') cat "$CFG/child" ;;
-  'api --paginate repos/{owner}/{repo}/issues/400/comments') cat "$CFG/epic-comments" ;;
   'api --paginate repos/other/child/issues/11/comments') cat "$CFG/child-comments" ;;
   'api --paginate repos/other/child/issues/99/comments') cat "$CFG/pr-comments" ;;
   'api --paginate repos/other/child/pulls/99/files') echo '[{"filename":"new.sh","previous_filename":"old.sh","status":"renamed"}]' ;;
@@ -33,7 +32,6 @@ STUB
   echo '{"body":"子本文","author_association":"MEMBER"}' > "$CFG/child"
   echo '{"body":"Refs #11\nCloses #22","labels":[{"name":"human-merge"}],"state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"release/v1","statusCheckRollup":[{"conclusion":"SUCCESS"}]}' > "$CFG/pr"
   echo '[{"body":"親エピックからの注意書き: trusted-note","author_association":"COLLABORATOR"},{"body":"親エピックからの注意書き: untrusted-note","author_association":"NONE"}]' > "$CFG/child-comments"
-  echo '[]' > "$CFG/epic-comments"
   echo '[]' > "$CFG/pr-comments"
   printf '%s\n' 'parent-merge-approved' '# >>> sacred-paths' 'SACRED=secret' '# <<< sacred-paths' '# >>> merge-condition-paths' 'MERGE_CONDITION=workflow' '# <<< merge-condition-paths' > "$CFG/workflow"
   printf '%s\n' '子の最後の全文' '止まった理由: PR のマージ待ち（human-merge）' > "$CFG/last"

@@ -262,12 +262,23 @@ PY
 
 # ---------- 止めない ----------
 
-@test "fail-soft: broken or unexpected input is silent with exit 0" {
+@test "fail-soft: broken input without a trigger word or an escape is silent with exit 0" {
   local p
-  for p in '' '{' '{"session_id":"s1"}' '{"prompt":123}' '{"prompt":null}' '[]' '{"prompt":"説明して' '{"prompt":"\u8aac\u660e'; do
+  for p in '' '{' '{"session_id":"s1"}' '{"prompt":123}' '{"prompt":null}' '[]'; do
     raw "$p"
     run_hook
     silent || { echo "payload=$p" >&2; return 1; }
+  done
+}
+
+@test "input with a trigger word whose prompt cannot be read: the prompt is not blocked and it is told" {
+  local p
+  for p in '{"prompt":"説明して' '{"prompt":"\u8aac\u660e' '["説明して"]' '{"prompt":["説明して"]}'; do
+    raw "$p"
+    run_hook
+    { [ "$status" -eq 1 ] && [ -z "$output" ] && [ "${#stderr_lines[@]}" -eq 1 ] \
+      && [[ "$stderr" == "[dev-workflow unclear-reply-rephrase] 効いていない: "* ]]; } \
+      || { echo "payload=$p status=$status stderr=$stderr" >&2; return 1; }
   done
 }
 

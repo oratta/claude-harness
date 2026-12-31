@@ -122,20 +122,23 @@ assert "offset" in c and "limit" in c, c
   done
 }
 
-@test "missing transcript prints nothing" {
+@test "missing transcript does not block the session and is told on stderr" {
   rm -f "$TP"
   run "$SCRIPT" < <(hook_input compact)
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "[dev-workflow develop-compact-reread] 効いていない: "* ]] || return 1
 }
 
-@test "stdin that is not JSON prints nothing" {
+@test "stdin that is not a JSON object does not block the session and is told on stderr" {
   run "$SCRIPT" <<<'not json'
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "[dev-workflow develop-compact-reread] 効いていない: "* ]] || return 1
+  run "$SCRIPT" <<<'["compact"]'
+  [ "$status" -eq 1 ]
+  [[ "$output" == "[dev-workflow develop-compact-reread] 効いていない: "* ]] || return 1
   run "$SCRIPT" </dev/null
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "[dev-workflow develop-compact-reread] 効いていない: "* ]] || return 1
 }
 
 @test "broken lines in the transcript are skipped" {

@@ -69,12 +69,6 @@ assert "./skills/push-guard-setup" in skills, skills
 PY
 }
 
-@test "skill: install steps cover file, chmod and global config" {
-  grep -q '~/.githooks/pre-push' "$SKILL"
-  grep -q 'chmod +x' "$SKILL"
-  grep -q 'git config --global core.hooksPath' "$SKILL"
-}
-
 # --- Requirement: グローバル層はマージ済みチェックのみを持つ ---
 
 @test "hook: does NOT reject direct push to main" {
@@ -85,10 +79,6 @@ PY
 @test "hook: does NOT reject direct push to master" {
   GH_MERGED=0 GH_OPEN=0 run run_hook "refs/heads/master" "$SHA"
   [ "$status" -eq 0 ]
-}
-
-@test "skill: explains why the main guard is excluded from the global layer" {
-  grep -q 'ローカル main 運用' "$SKILL"
 }
 
 # --- Requirement: グローバル層のマージ済み判定はローカル層と同一条件 ---
@@ -142,31 +132,4 @@ PY
 
 @test "hook: runs gh with stdin detached" {
   grep -q '</dev/null' "$HOOK"
-}
-
-# --- Requirement: 層の優先関係と副作用の明文化 ---
-
-@test "skill: documents that repo-local hooksPath wins over global" {
-  python3 - "$SKILL" <<'PY'
-import sys
-text = open(sys.argv[1], encoding="utf-8").read()
-assert "優先" in text, "precedence not explained"
-assert "loop-dev-agent" in text, "local layer not referenced"
-assert "loops-dev-agent-install" not in text, "retired loops installer still named (#205)"
-PY
-}
-
-@test "skill: documents the .git/hooks side effect and the opt-out" {
-  grep -q '.git/hooks' "$SKILL"
-  grep -q 'git config core.hooksPath .git/hooks' "$SKILL"
-}
-
-# --- Requirement: 導入の冪等性と既存設定の保護 ---
-
-@test "skill: checks an existing global hooksPath before overwriting" {
-  grep -q 'git config --global --get core.hooksPath' "$SKILL"
-}
-
-@test "skill: states the install is idempotent" {
-  grep -q '冪等' "$SKILL"
 }

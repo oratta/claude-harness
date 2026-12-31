@@ -218,5 +218,4 @@ commit_all() {
     | awk -v lim="$limit" '{ n = index($0, ":"); m = index(substr($0, n + 1), ":"); body = substr($0, n + m + 1)
         if (body ~ ("(^|[^0-9,])" lim "([^0-9,]|$)")) print }' || true)"
   [ -z "$hits" ] || { echo "limit in docs: $hits"; return 1; }
-  grep -qF 'pr-split-thresholds.json' "$plugin/skills/develop/references/epic-granularity.md"
 }

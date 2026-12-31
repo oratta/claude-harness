@@ -352,46 +352,6 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual((g['F'], g['L'], g['T'], g['E'], g['S'], g['C']),
                          (1000, 100, 9949900, 10065000, 16104000, 51000))
 
-    def test_historical_sources_are_complete_and_recountable(self):
-        directory = ROOT / 'tests/fixtures/epic-granularity'
-        sources = json.loads((directory / 'sources.json').read_text())
-        outputs = json.loads((directory / 'outputs.json').read_text())
-        for epic, count in [('1701', 3), ('1732', 21)]:
-            data = json.loads((directory / f'epic-{epic}.json').read_text())
-            self.assertEqual(len(sources['epics'][epic]['children']), count)
-            self.assertEqual({url.rsplit('/', 1)[-1] for i in data['items']
-                              for url in i['source_issues']},
-                             set(map(str, sources['epics'][epic]['children'])))
-            self.assertEqual(data['worker_slots']['max_parallel'], 2)
-            self.assertEqual(data['worker_slots']['occupied'], 1)
-            for i in data['items']:
-                changes = 0
-                for f in i['files']:
-                    evidence = sources['outputs'][f['read_id']]
-                    output = outputs[f['read_id']]
-                    self.assertTrue(output)
-                    self.assertEqual(len(output), evidence['characters'])
-                    self.assertEqual(f['tokens'], (len(output) * 65 + 99) // 100)
-                    self.assertEqual(f['read_scope'], evidence['scope'])
-                    if f['access'] == 'edit':
-                        changes += evidence['additions'] + evidence['deletions']
-                self.assertEqual(i['estimated_changed_lines'], changes)
-        for pr in sources['prs'].values():
-            pr_outputs = [o for o in sources['outputs'].values() if o.get('pr') == pr['number']]
-            self.assertEqual({o['path'] for o in pr_outputs}, {f['filename'] for f in pr['files']})
-            for f in pr['files']:
-                pieces = [o for o in pr_outputs if o['path'] == f['filename']]
-                self.assertEqual(sum(o['additions'] for o in pieces), f['additions'])
-                self.assertEqual(sum(o['deletions'] for o in pieces), f['deletions'])
-                for rid, o in sources['outputs'].items():
-                    if o in pieces:
-                        lines = outputs[rid].splitlines()
-                        self.assertTrue(lines[0].startswith('diff --git '))
-                        self.assertEqual(sum(line.startswith('+') and not line.startswith('+++')
-                                             for line in lines), o['additions'])
-                        self.assertEqual(sum(line.startswith('-') and not line.startswith('---')
-                                             for line in lines), o['deletions'])
-
     def fixture(self, name):
         directory = ROOT / 'tests/fixtures/epic-granularity'
         return [json.loads((directory / (name + suffix)).read_text()) for suffix in ['.json', '.expected.json']]

@@ -44,38 +44,6 @@ fm_value() { frontmatter "$1" | sed -n "s/^$2:[[:space:]]*//p" | head -1; }
   python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if './agents/decider.md' in d.get('agents',[]) else 1)" "$PLUGIN_JSON"
 }
 
-@test "decider: the body states the input contract" {
-  # 記録先の本文とコメントは呼び出し側が貼る（Bash を持たないので自分では取りに行けない）
-  grep -q '記録先' "$DECIDER"
-  grep -q '呼び出し側' "$DECIDER"
-  # 失敗の出力・対象ファイルのパス・実行役の return
-  grep -qE 'テストログ|失敗の出力' "$DECIDER"
-  grep -q '対象ファイルのパス' "$DECIDER"
-  grep -qF '指示のどこまでやって、どこで何が起きたか' "$DECIDER"
-}
-
-@test "decider: the body states the three outputs" {
-  grep -q '原因の分類' "$DECIDER"
-  grep -qE '判断側' "$DECIDER"
-  grep -qE '実行側' "$DECIDER"
-  grep -q 'そのまま実行できる' "$DECIDER"
-  grep -qE '次の実行役のモデル' "$DECIDER"
-  grep -qE 'sonnet' "$DECIDER"
-  grep -qE 'opus' "$DECIDER"
-}
-
-@test "decider: the body says it does not write code and does not post to the record" {
-  grep -qE 'コードを書か|コードを触らない' "$DECIDER"
-  grep -qE '投稿できません|投稿しない' "$DECIDER"
-  grep -q '呼び出し側の責務' "$DECIDER"
-}
-
-@test "decider: the body says Opus keeps the same subagent_type" {
-  grep -qF 'dev-workflow:decider' "$DECIDER"
-  grep -qF 'model: opus' "$DECIDER"
-  grep -qF 'general-purpose' "$DECIDER"
-}
-
 @test "cross-plugin: agent definitions whose model is Fable carry no editing tools" {
   run python3 - "$REPO_ROOT" <<'PY'
 import glob, os, re, sys

@@ -13,7 +13,7 @@
 
 引数なしの追加依頼でも各 phase で profile なしの request を使って自動選択する。明示 profile・旧形式を引き継ぐ場合は初回の設定を再推測せず、実行先オプションと account-home の対応の両方を改めて明示する。
 
-develop 開始コメントの本文は `develop 開始` で始める（読み取り側が本文の先頭で判定する）。このコメントには「実行モード」の節の `実行モード:` の行と、channel のときは channel.md の規則による `チャンネルの返事の確認:` の行を残す。開始・dispatch・消費の印を書く前に `skills/develop/references/pr-token-budget.md` を必ず Read し、起動アカウントの印 `[消費記録 アカウント=claude:<登録名>]` もその規約に従って記録する。
+develop 開始コメントの本文は `develop 開始` で始める（読み取り側が本文の先頭で判定する）。このコメントには「実行モード」の節の `実行モード:` の行と、channel のときは channel.md の規則による `チャンネルの返事の確認:` の行を残す。開始・dispatch・消費の印を書く前に `skills/develop/references/pr-token-budget.md` を Read し、起動アカウントの印 `[消費記録 アカウント=claude:<登録名>]` もその規約に従って記録する。
 
 `/dev-workflow:develop --profile hybrid-standard <issue URL または依頼>`
 
@@ -76,8 +76,8 @@ Codex への委譲をセッションをまたいで引き継ぐ仕組みはな�
 - 停止は Agent または起動した前景 command を止める。結果 JSON を受け取れず終了した場合は、記録先と worktree から同じ工程を fresh phase としてやり直す。
 - request は private directory に置く。worker は静的検証後、thread/start 前に model/list で系統名を解決するか完全 ID を照合し、そのモデルに対して effort を検証する。結果 JSON は要求値と実効値・観測元を分け、未観測値を推測しない。
 - G は通常経路の `codex exec`、companion、Claude reviewer を実行せず `needs-reviewer` を返す。本体は「起動と role 解決」で phase `review` を開始し、結果を新しい G に渡す。request は正本 `skills/develop/references/roles/gate-runner.md` と `skills/pr-review-gate/stages/reviewer-brief.md` を含み、fresh reviewer も手順 2-1 の三表を含む指示ブロックを参照する。G は return 前に着手確認と同一 PR/HEAD の重複防止を実施する。本体は手渡しの後任を含む G を段ごとに新しく起こし（Claude の G も再開しない）、起動指示に `レビュー経路: adapter` を書く。義務は `skills/develop/SKILL.md` の「Role profile の選択」節が、経路判別は `skills/develop/references/roles/gate-runner.md`「レビュー経路の判別」が正本。起動指示に行が無い G は従来経路とする（Claude の G は Codex を直接呼ぶ。Codex の G は prompt の禁止により呼ばない）。
-- 一時書き込みレビューと残る 3 例外を処理する前に `references/codex-develop-exceptions.md` を必ず Read し、通常レビューへの復帰と起動不可時の非起動・dispatch に従う。
-- `needs-reviewer` の補足要求と terminal `review-incomplete` は、処理前に `skills/develop/references/gate-result.md` の該当 Status を必ず Read して従う。
+- 一時書き込みレビューと残る 3 例外を処理する前に `references/codex-develop-exceptions.md` を Read し、通常レビューへの復帰と起動不可時の非起動・dispatch に従う。
+- `needs-reviewer` の補足要求と terminal `review-incomplete` は、処理前に `skills/develop/references/gate-result.md` の該当 Status を Read して従う。
 - burn 接続、全 account の配分、使用量集計は別 issue の範囲とする。
 - Codex が選ばれたことを理由に仕様を必須化しない。正本どおり W が理由付きで「仕様化判断: しない」を返した場合、本体は実装工程へ進む。仕様が必要な場合は正本の R1 承認条件を適用する。
 - G には操作結果の証拠を渡し、照合させる。

@@ -4,8 +4,13 @@
 
 ## 固定資料と収集方法
 
-- `tests/fixtures/epic-granularity/sources.json`: 元の親本文・権限コメント（投稿者 OWNER）、全24子の本文・状態・結論を含むコメント・閉鎖／相互参照履歴、対応22 PRの本文・base/head/merge SHA・変更ファイル・追加削除行数。#1777 の #1801 だけは未マージの計画対象であり、マージ済みと数えない。複数の対応マージPRがある子は今回の閉鎖参照検索ではなかった。
+2026-12-24 に次の 2 つのファイルを main から消した（#2308。計算器の動きを確かめるテストは読まないため）。元のデータはコミット `93e9cb2bd16123dae7234edebed426a8305fa5a8` の `plugins/dev-workflow/tests/fixtures/epic-granularity/` にあり、`git show <コミット>:<パス>` で読める。
+
+- `sources.json`: 元の親本文・権限コメント（投稿者 OWNER）、全24子の本文・状態・結論を含むコメント・閉鎖／相互参照履歴、対応22 PRの本文・base/head/merge SHA・変更ファイル・追加削除行数。#1777 の #1801 だけは未マージの計画対象であり、マージ済みと数えない。複数の対応マージPRがある子は今回の閉鎖参照検索ではなかった。
 - `outputs.json`: 読取予定の固定出力文字列398件。各 read_id の revision・行範囲／diff command・文字数・追加削除数は sources.outputs にある。JSON の文字列を復号した Unicode 文字数を数え、`ceil(chars × 0.65)` を使用する。行数から tokens を推定しない。
+
+main に残した計算器の入力（`epic-1701.json`・`epic-1732.json`）の収集方法は次のとおり。各ファイルの `source` は文字数と換算式だけにし、revision と範囲は `read_scope` にある。
+
 - PR は `gh api repos/oratta/claude-harness/pulls/<PR>` と `.../files?per_page=100` から取得（全件100未満）。子は GraphQL の ClosedEvent / CrossReferencedEvent から、mergedAt があり closingIssuesReferences に子番号がある全PRを抽出。comments / timelineItems の hasNextPage=false を確認した。
 - PR の `base` と `head` から `git merge-base <base> <head>` を求め、`git diff --no-ext-diff --no-renames --no-color --unified=3 <diff_base> <head> -- <path>` の完全出力を固定。各ファイルの追加・削除数は GitHub API の値と一致することを収集時に確認した。API patch は使わず、欠落や打切りを0で代用しない。
 - 各変更hunkのbase側の範囲を前後15行広げ、重なる範囲を併合して周辺読取を固定した。新規ファイルは完全diffが本文を含む。各担当は自分の変更ファイルのdiffと周辺範囲、同じPRの実装（scripts/bin/hooks）の完全diff、固定revisionの共通集約手順を読む。diffヘッダー・コンテキストもFに入る。追加＋削除だけをLに使う。
@@ -109,7 +114,7 @@
 
 ## 再実行記録
 
-2026-12-01、ネットワーク不要。次の各コマンドは exit 0。期待JSONとの一致・全項目保存・依存辺保存・DAG・境界・見込み回数・固定文字数とBash換算・PR別追加削除総数をunittestで検査する。
+2026-12-01、ネットワーク不要。次の各コマンドは exit 0。期待JSONとの一致・全項目保存・依存辺保存・DAG・境界・見込み回数をunittestで検査する。固定文字数とBash換算・PR別追加削除総数は、元のデータを消す前のコミット（上の節）のunittestが検査していた。
 
 ```sh
 python3 -B -m unittest discover -s plugins/dev-workflow/tests -p test_epic_granularity.py -v

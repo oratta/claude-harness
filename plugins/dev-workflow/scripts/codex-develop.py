@@ -885,7 +885,7 @@ Account is fixed by the worker. Work only in {state['cwd']}.
 {root_note}{scratch_note}Do not spawn agents, invoke Claude, codex exec, or codex-companion. If an independent role is needed,
 return needs-reviewer/needs-decider with the exact request; the coordinator dispatches a fresh thread.
 Canonical operation names resolve through references/develop-operations.md and the host mapping.
-Use repository CLI equivalents for openspec only where available; do not pretend a hook ran.
+Do not pretend a hook ran.
 {blocked_line}
 {SCREEN_CHECK_TRANSPORT if screen_check else WRITER_TRANSPORT if role in WRITER_ROLES else PR_REVIEW_TRANSPORT if role in ('review', 'impl-review') else READER_TRANSPORT}
 Never merge or enable auto-merge. Do not claim quality success from transport completion.

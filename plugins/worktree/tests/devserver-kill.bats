@@ -18,64 +18,6 @@ teardown() {
   wt_kill_tracked_pids
 }
 
-# --- detection ---
-
-@test "skill: wt-clean SKILL.md defines the kill_devserver_under helper" {
-  grep -q 'kill_devserver_under' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md detects processes via lsof +D" {
-  grep -q 'lsof +D' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md falls back to pgrep -f when lsof is unavailable" {
-  grep -q 'pgrep -f' "$WT_CLEAN_SKILL"
-  grep -q 'command -v lsof' "$WT_CLEAN_SKILL"
-}
-
-# --- signal escalation ---
-
-@test "skill: wt-clean SKILL.md sends SIGTERM before SIGKILL" {
-  grep -q 'kill -TERM' "$WT_CLEAN_SKILL"
-  grep -q 'kill -KILL' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md re-checks liveness before escalating to SIGKILL" {
-  grep -q 'kill -0' "$WT_CLEAN_SKILL"
-}
-
-# --- silent-kill prohibition ---
-
-@test "skill: wt-clean SKILL.md logs stopped PIDs (no silent kill)" {
-  grep -q '🔪' "$WT_CLEAN_SKILL"
-}
-
-@test "skill: wt-clean SKILL.md logs when no process is found" {
-  grep -q 'プロセス残留チェック' "$WT_CLEAN_SKILL"
-}
-
-# --- scope guard: don't kill shells/editors or other worktrees ---
-
-@test "skill: wt-clean SKILL.md excludes interactive shells/editors from kill" {
-  grep -q 'bash|zsh|sh|fish' "$WT_CLEAN_SKILL"
-  grep -q 'シェル/エディタと判定してスキップ' "$WT_CLEAN_SKILL"
-}
-
-# --- applied at every git worktree remove call site ---
-
-@test "skill: kill_devserver_under is called at least once per git worktree remove site" {
-  local removes calls
-  removes=$(grep -c 'git worktree remove' "$WT_CLEAN_SKILL")
-  calls=$(grep -c 'kill_devserver_under "\$WT"' "$WT_CLEAN_SKILL")
-  # 1 definition site + 1 call per removal call site (5 removal call sites)
-  [ "$calls" -ge 5 ]
-  [ "$removes" -ge 5 ]
-}
-
-@test "skill: 🔴 forced-remove section documents the process-stop step" {
-  awk '/## 🔴 Active worktree の強制破棄/,0' "$WT_CLEAN_SKILL" | grep -q 'kill_devserver_under\|プロセス'
-}
-
 # --- zsh compatibility (issue #66) ---
 #
 # The Bash tool runs zsh on macOS, and this skill is executed by reading SKILL.md
@@ -107,11 +49,6 @@ teardown() {
   run grep -Eq '^[[:space:]]+local comm$' "$snippet"
   [ "$status" -ne 0 ]
   grep -q 'local killed=() skipped=() comm' "$snippet"
-}
-
-@test "skill: documents that the embedded snippets must also run under zsh" {
-  grep -q 'zsh' "$WT_CLEAN_SKILL"
-  grep -Eq 'bad pattern|zsh 前提|zsh も含む' "$WT_CLEAN_SKILL"
 }
 
 wt_run_kill_snippet() {
@@ -179,16 +116,6 @@ DRIVER
   [ "$norm_bash" = "$norm_zsh" ]
 }
 
-# --- verification checklist ---
-
-@test "reference: wt-clean-verification.md adds a process-residue check" {
-  grep -q 'プロセス残留' "$WT_CLEAN_VERIFICATION"
-}
-
-@test "skill: self-verification section references the process-residue check" {
-  awk '/## 自己検証/,0' "$WT_CLEAN_SKILL" | grep -q 'プロセス'
-}
-
 # --- login shells must survive (2026-08-27) ---
 #
 # macOS の `ps -o comm=` は argv[0] を返すため、ターミナルのタブは `-/bin/zsh` になる。
@@ -245,19 +172,6 @@ wt_comm_side_violations() {
     echo "ps must not be called directly in the function"; return 1
   fi
   return 0
-}
-
-@test "skill: comm extraction does not shell out to basename" {
-  # basename は (a) 先頭ハイフンをオプション扱いし (b) 最小 PATH で command not found になる。
-  run grep -q 'xargs -I{} basename' "$WT_CLEAN_SKILL"
-  [ "$status" -ne 0 ]
-}
-
-@test "skill: comm extraction strips a leading dash before taking the basename" {
-  local lines
-  lines=$(wt_skill_fn proc_comm)
-  [[ "$lines" == *'comm=${comm#-}'* ]] || return 1
-  [[ "$lines" == *'comm=${comm##*/}'* ]] || return 1
 }
 
 @test "skill: ps -o comm= is called only inside proc_comm" {
@@ -503,4 +417,72 @@ wt_build_comm_normaliser() {
   # 非シェルは従来どおり停止される（issue #39 のガードを緩めていない）
   [ "$victim_alive" = "0" ]
   [[ "$out" == *"${victim_pid}(perl)"* ]] || return 1
+}
+
+# --- 止める相手の範囲 ---
+
+# 実プロセスを 1 個立てて PID を FAKE_PID に入れる（$1 = cwd）
+wt_spawn_sleep() {
+  mkdir -p "$1"
+  ( cd "$1" && wt_close_inherited_fds && exec sleep 60 ) &
+  FAKE_PID=$!
+  wt_track_pid "$FAKE_PID"
+}
+
+# SIGTERM で終わったプロセスを回収してから生死を見る（回収前のゾンビは kill -0 に応える）
+wt_is_dead() {
+  wait "$1" 2>/dev/null || true
+  if kill -0 "$1" 2>/dev/null; then return 1; fi
+}
+
+wt_kill_helpers() {
+  { wt_skill_fn abs_path; wt_skill_fn proc_comm; wt_skill_fn kill_devserver_under; } >"$1"
+  grep -q '^kill_devserver_under() {' "$1"
+}
+
+@test "kill_devserver_under: stops the process under the path and leaves the one outside running" {
+  wt_require_process_listing
+  command -v lsof >/dev/null 2>&1 || skip "lsof unavailable"
+  local snippet="${BATS_TEST_TMPDIR}/kill-scope.sh" inside outside
+  wt_kill_helpers "$snippet"
+  # 名前が前方一致する隣の worktree も対象の外
+  wt_spawn_sleep "${BATS_TEST_TMPDIR}/wt-a"; inside=$FAKE_PID
+  wt_spawn_sleep "${BATS_TEST_TMPDIR}/wt-a-next"; outside=$FAKE_PID
+  sleep 1
+  bash -c ". '$snippet'; kill_devserver_under '${BATS_TEST_TMPDIR}/wt-a'"
+  kill -0 "$outside"
+  wt_is_dead "$inside"
+}
+
+@test "kill_devserver_under: leaves editors, ssh and tmux running" {
+  local snippet="${BATS_TEST_TMPDIR}/kill-editors.sh" dir="${BATS_TEST_TMPDIR}/editors" name keep="" victim cases=""
+  wt_kill_helpers "$snippet"
+  for name in vim nvim code Cursor ssh tmux; do
+    wt_spawn_sleep "$dir"
+    keep="$keep $FAKE_PID"
+    cases="$cases $FAKE_PID) echo $name ;;"
+  done
+  wt_spawn_sleep "$dir"; victim=$FAKE_PID
+  bash -c ". '$snippet'
+    lsof() { echo HEADER; for p in $keep $victim; do echo \"x \$p\"; done; }
+    ps() { case \"\$4\" in $cases *) echo node ;; esac; }
+    kill_devserver_under '$dir'"
+  for name in $keep; do kill -0 "$name"; done
+  wt_is_dead "$victim"
+}
+
+@test "kill_devserver_under: without lsof it warns and searches by the absolute path with pgrep -f" {
+  local snippet="${BATS_TEST_TMPDIR}/kill-nolsof.sh" dir="${BATS_TEST_TMPDIR}/nolsof" log="${BATS_TEST_TMPDIR}/pgrep.log" abs victim
+  wt_kill_helpers "$snippet"
+  wt_spawn_sleep "$dir"; victim=$FAKE_PID
+  abs="$(cd "$dir" && pwd -P)"
+  run bash -c ". '$snippet'
+    command() { [ \"\$2\" = lsof ] && return 1; builtin command \"\$@\"; }
+    pgrep() { printf '%s\n' \"\$*\" >>'$log'; echo $victim; }
+    ps() { echo node; }
+    cd '$BATS_TEST_TMPDIR' && kill_devserver_under nolsof"
+  [ "$status" -eq 0 ]
+  grep -q 'lsof が見つかりません' <<<"$output"
+  [ "$(cat "$log")" = "-f $abs" ]
+  wt_is_dead "$victim"
 }

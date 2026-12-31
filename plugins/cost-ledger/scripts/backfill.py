@@ -19,8 +19,8 @@
 候補の探し方と「どこまで見たか」の控えだけ。GitHub に書いてよいリポジトリかの判定は
 `write_allow.py` が持ち（spec `cost-ledger-write-allowlist`）、ここには一覧の読み方を書き写さない。
 
-どの経路でも stdout・stderr に何も出さず終了コード 0（SessionStart の hook の stdout は会話の
-文脈に入る）。
+stdout には何も出さない（SessionStart の hook の stdout は会話の文脈に入る）。裏の処理の失敗は無出力で
+終了コード 0、同期部分の失敗は例外のまま終了コード 1 で返す。
 """
 import calendar, fcntl, json, os, subprocess, sys, tempfile, time
 
@@ -38,17 +38,25 @@ LIST_JQ = ('.[] | {number, state, updated_at, closed_at, is_pr: has("pull_reques
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
 
+def quiet_work(job):
+    """裏の処理。失敗しても何も出さない。"""
+    try:
+        work(job)
+    except BaseException:
+        pass
+
+
 def main():
     payload = json.loads(sys.stdin.read())
+    if isinstance(payload, dict) and payload.get("source") in SKIP_SOURCES:
+        return
     if not isinstance(payload, dict) or not isinstance(payload.get("cwd"), str):
-        return
-    if payload.get("source") in SKIP_SOURCES:
-        return
+        raise ValueError("入力から cwd を読めない")
     if os.environ.get("GH_HOST", "").lower() not in ("", "github.com"):
         return  # 引き継いだ GH_HOST が github.com 以外。積む対象は github.com だけ（gate_report.build_job と同じ）
     job = {"cwd": payload["cwd"]}
     if os.environ.get("COST_LEDGER_HOOK_FOREGROUND") == "1":
-        work(job)
+        quiet_work(job)
         return
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "--work", json.dumps(job)],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -281,11 +289,7 @@ def work(job):
 
 
 if __name__ == "__main__":
-    try:
-        if len(sys.argv) >= 3 and sys.argv[1] == "--work":
-            work(json.loads(sys.argv[2]))
-        else:
-            main()
-    except BaseException:
-        pass
-    sys.exit(0)
+    if len(sys.argv) >= 3 and sys.argv[1] == "--work":
+        quiet_work(json.loads(sys.argv[2]))
+    else:
+        main()  # ここまでの例外は終了コード 1 で返し、backfill.sh が 1 行にして知らせる

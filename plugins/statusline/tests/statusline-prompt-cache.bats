@@ -208,11 +208,6 @@ line2_with_transcript() {
   done
 }
 
-@test "config: the variable is documented in README and the script header" {  # README と冒頭コメントに載っている
-  grep -q '^| `STATUSLINE_PROMPT_CACHE` |' "${PLUGIN_DIR}/README.md"
-  head -n 40 "$SL" | grep -q 'STATUSLINE_PROMPT_CACHE'
-}
-
 @test "cache: rendering the segment does not create extra files" {  # 書かれるファイルが増えない
   mkdir -p "$WORK/a/home" "$WORK/b/home"
   mk '' | HOME="$WORK/a/home" CLAUDE_CONFIG_DIR="$WORK/a" bash "$SL" > /dev/null

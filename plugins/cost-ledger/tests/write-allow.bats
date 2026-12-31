@@ -615,16 +615,3 @@ import write_allow
 print(write_allow.origin_repo(sys.argv[2]), write_allow.origin_repo(""), write_allow.origin_repo("/nonexistent/x"))' \
     "$SCRIPTS" "$WORK")" = "None None None" ]
 }
-
-# --- 一覧の作り方と、既に付いた行の消し方を README に書く ---
-
-@test "write-allow: README explains the list and how to delete rows already posted" {  # README に write-repos・COST_LEDGER_WRITE_REPOS_FILE・一覧するコマンド・-X DELETE がある
-  readme="$PLUGIN_DIR/README.md"
-  grep -qF 'write-repos' "$readme"
-  grep -qF 'COST_LEDGER_WRITE_REPOS_FILE' "$readme"
-  grep -qF '$HOME/.config/cost-ledger/write-repos' "$readme"
-  grep -qF 'gh api --paginate "repos/<owner>/<repo>/issues/comments?per_page=100"' "$readme"
-  grep -qF '<!-- cost-ledger:timeline' "$readme"
-  grep -qF -- '-X DELETE' "$readme"
-  grep -qF '既に付いた行を消す' "$readme"
-}

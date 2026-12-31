@@ -11,7 +11,22 @@ Claude Code が実行時に読むのは `~/.claude/plugins/cache/<marketplace>/<
 
 `~/.claude/rules/claude-harness/` 配下の `*.md`（別の Harness を重ねた場合は `~/.claude/rules/claude-harness/<名前>/` の下も）は marketplace dir 配下のファイルを指す symlink（`scripts/sync.sh` が張る）。別の Harness を重ねるには、`~/.claude/harness-overlays` にその marketplace のディレクトリ名を 1 行書く（書いていない marketplace は張られない。書いた行を消せば、次の sync.sh の実行で張った symlink も消える。詳細は `rules/README.md` の「導入・更新」）。ルールを直すときも symlink の実体ではなく開発用 clone 側の `rules/*.md` を編集し、マージしてから **marketplace dir 側の** `scripts/sync.sh`（`~/.claude/plugins/marketplaces/oratta-claude-harness/scripts/sync.sh`）で追随させる。
 
-開発用 clone や worktree の `scripts/sync.sh` は実行しない。sync.sh は自分自身の位置からリポジトリを決めるので、symlink が既にある PC では「harness 外を指す symlink」として rc=1 で失敗し、まだ無い PC ではマージ前の feature ブランチの rules が全セッションのグローバルルールとして張られる。
+開発用 clone や worktree の `scripts/sync.sh` は実行しない。sync.sh は自分自身の位置からリポジトリを決め、公開側の配線は marketplace を指す symlink も張り替える。そのため実行すると、マージ前の rules と output style が全セッションに読まれる。これを防ぐため、次のどちらでもない置き場の sync.sh は、何もせず非 0 で終わる。テストで偽の `HOME` に向けて動かすときだけ `HARNESS_SYNC_ALLOW_OUTSIDE=1` を付ける。
+
+- marketplace の clone そのもの（`<CLAUDE_CONFIG_DIR か ~/.claude>/plugins/marketplaces/<名前>/`。その中に切った作業ツリーは含まない）
+- 前の版に戻した PC の固定版の複製（`~/.claude/flatmate-harness/pinned/<名前>/`）
+
+## symlink が作業ツリーを向いてしまったとき
+
+正規の `sync.sh` は、作業ツリーを指す symlink を直さないことがある（marketplace の外を指すものと、marketplace の中の作業ツリーで足したファイルを指すもの）。手で戻す。
+
+先に 2 つを決める。「設定先」は `CLAUDE_CONFIG_DIR`（未設定なら `~/.claude`）。「配布元」はその PC がいま使っている置き場で、上の一覧のどちらか（公開版の clone の名前は `oratta-claude-harness`。設定先に clone が無ければ `~/.claude` の側）。
+
+1. 向き先を見る。`ls -l <設定先>/rules/claude-harness/ <設定先>/output-styles/`
+2. 作業ツリーを指している symlink だけを直す。それ以外の場所を指すものは手で張ったものかもしれないので触らない
+   - 配布元に同じファイルがある: `ln -sfn <配布元>/rules/<ファイル名> <設定先>/rules/claude-harness/<ファイル名>`（output style は `output-styles/` 同士）
+   - 配布元に無い（作業ツリーで足したもの）: 向き先を確かめてから symlink を消す
+3. `<配布元>/scripts/sync.sh` を実行して終了コード 0 を確かめ、直した symlink が配布元を指すことを 1 本ずつ見る
 
 ## 開発用 clone の場所（他プロジェクトで作業中に harness を直したくなったとき）
 

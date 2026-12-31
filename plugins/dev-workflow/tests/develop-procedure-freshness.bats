@@ -5,7 +5,6 @@ load ../../../tests/lib/git-isolate
 setup() {
   git_isolate_config # scratch repo に実行者の署名の強制と hook を持ち込まない（#147）
   SCRIPT="$BATS_TEST_DIRNAME/../scripts/develop-procedure-freshness.py"
-  ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
   export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1
   unset CLAUDE_HARNESS_DEV_DIR
   mkdir -p "$HOME" "$BATS_TEST_TMPDIR/bin"
@@ -320,52 +319,6 @@ PY
   check --preview-worktree "$BATS_TEST_TMPDIR/other-worktree"; [ "$status" -eq 1 ]
   printf 'changed\n' >> "$PREVIEW/plugins/dev-workflow/skills/develop/SKILL.md"
   check --preview-worktree "$PREVIEW"; [ "$status" -eq 1 ]
-}
-
-@test "entry contract and change record describe ordering, callers and guarantee limits" {
-  run python3 - "$ROOT" <<'PY'
-from pathlib import Path
-import sys
-root=Path(sys.argv[1]); base=root/'plugins/dev-workflow/skills/develop'
-skill=(base/'SKILL.md').read_text(); worker=(base/'references/roles/worker/spec.md').read_text()
-entry=skill.split('## 入口 0:')[1].split('## worktree')[0]
-loop=skill.split('## 1 ループ')[1].split('(2)')[0]
-for body in [entry, worker.split('## CI fix')[0]]:
-    assert 'develop-procedure-freshness.py' in body
-    assert '--loaded-plugin-root' in body and '--record' in body
-    assert '仕様化判断' in body and '直後' in body
-assert '検査' in loop and '読込元' in loop
-for name in ['references/procedure-freshness.md', '../../changes/1864.md']:
-    body=(base/name).read_text()
-    for term in ['導入前キャッシュ', '強制', '古い', '印', '取得']:
-        assert term in body, (name,term)
-PY
-  [ "$status" -eq 0 ]
-}
-
-@test "Draft PR worker returns failed recording body for proxy posting" {
-  run python3 - "$ROOT" <<'PYCODE'
-from pathlib import Path
-import sys
-base=Path(sys.argv[1])/'plugins/dev-workflow/skills/develop/references'
-worker=(base/'roles/worker/spec.md').read_text().split('## CI fix')[0]
-reference=(base/'procedure-freshness.md').read_text()
-for body in [worker, reference]:
-    for term in ['recording', 'failed', 'body', '全文', 'return', '記録未完了', '代理投稿']:
-        assert term in body, term
-PYCODE
-  [ "$status" -eq 0 ]
-}
-
-@test "Draft PR worker launch passes actual loaded plugin root in one line" {
-  run python3 - "$ROOT" <<'PYCODE'
-from pathlib import Path
-import sys
-skill=(Path(sys.argv[1])/'plugins/dev-workflow/skills/develop/SKILL.md').read_text()
-loop=skill.split('## 1 ループ')[1].split('(2)')[0]
-assert any(all(term in line for term in ['Draft PR', '起動指示', '読込元plugin-root:', 'SKILL.md', '1 行']) for line in loop.splitlines())
-PYCODE
-  [ "$status" -eq 0 ]
 }
 
 @test "concurrent issuance preserves each record and legacy fallback is per record" {

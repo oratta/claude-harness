@@ -38,5 +38,5 @@ sessions/
 __pycache__/
 *.pyc
 
-# claude plugin eval の結果（実行のたびに増える。要点は PR 本文に貼る）
-**/evals/results/
+# claude plugin eval のお題と結果（手元の一時のもの。docs/plugin-evals.md）
+plugins/*/evals/

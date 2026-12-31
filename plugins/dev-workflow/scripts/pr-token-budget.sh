@@ -3,16 +3,18 @@
 # 全リクエストの usage と、その記録先のために使った Codex の消費を合計し、上限と比べる。
 #
 #   pr-token-budget.sh <記録先番号>... [--cap <tokens>] [--projects <dir>]
-#                      [--codex-records <file>] [--codex-home <dir>]... [--session-records <file>]
+#                      [--repo <owner>/<repo>] [--codex-records <file>] [--codex-home <dir>]... [--session-records <file>]
 #
 # 出力（stdout, 1 行 JSON）:
 #   {"records":[288],"claude_tokens":7110,"codex_tokens":1550,"total_tokens":8660,
 #    "agent_count":3,"codex_threads":3,"cap":30000000,"over_cap":false,"unresolved":0,
 #    "codex_unresolved":0,"skipped_lines":0,"agents":[{"name":…,"description":…,"model":…,
 #    "tokens":…,"requests":…}],"codex":[{"thread_id":…,"tokens":…,"source":"record|rollout"}]}
+#   --repo を渡したときは "unattributed"（対象の役かを決められず合計に入れていない役の数）も出す
 # exit code: 0 = 上限以内 / 2 = 上限超過（over_cap）/ 1 = 引数エラー・python3 が無い・
-#            カレントディレクトリがリポジトリでない・上限を解決できない（表・上書きの不正、
-#            共通処理 token_thresholds.py を読めない。stdout は {"error": …}）
+#            --repo を渡さずカレントディレクトリがリポジトリでない・上限を解決できない（表・上書きの不正、
+#            共通処理 token_thresholds.py を読めない。stdout は {"error": …}）。session_errors・unattributed が
+#            あって上限の内側のときも 1（stdout は通常の JSON、理由は stderr）
 #
 # 紐付けの規約（正本は openspec の dev-workflow-pr-token-budget と skills/develop/SKILL.md）:
 # - Claude 分: develop の本体は spawn 時の Agent ツールの description に記録先番号を `#N` で入れる。
@@ -20,6 +22,13 @@
 #   渡した番号のどれかが `#N`（直後が数字でない）で現れ、作業ディレクトリ（meta の worktreePath、
 #   無ければトランスクリプトの最初の cwd）が実行時のリポジトリと同じもの（git common dir で比較。
 #   worktree は親に畳む）を数える。識別子が求まらないものは unresolved に数える。
+#   --repo R（pr-token-measure.sh が必ず渡す）があれば、役ごとに次の順で最初に当たったものに決める（#2211）:
+#     1. description が番号のリポジトリを名指ししている → R なら数え、R でなければ数えない
+#        （名指しのリポジトリが 1 つなら、同じ description の番号だけの `#N` もそのリポジトリのもの）
+#     2. 起動の指示（トランスクリプトの、本文が空でない最初の利用者の発言）が R の同じ番号を名指ししている → 数える
+#     3. 作業ディレクトリが消えている → unresolved（残っているが git の外なら 5 へ）
+#     4. 作業ディレクトリの GitHub の remote が R → 数える。remote が無ければ git common dir が同じなら数える
+#     5. 起動の指示に R の名前が出てくる → 決められないので unattributed / 出てこない → 別のリポジトリの同じ番号
 #   1 リクエスト = input + cache_creation + cache_read + output。requestId → message.id → uuid で重複排除。
 # - Codex 分: 本体が記録先の `Codex 消費: <thread_id> <tokens>` コメントを scripts/codex-records.sh で集めて作ったファイルを
 #   --codex-records で渡す。同じ thread_id は 1 回（最大値）。`-` は --codex-home（無ければ
@@ -37,7 +46,8 @@ projects="${CLAUDE_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"
 codex_records=""
 session_records=""
 codex_homes=()
-usage='usage: pr-token-budget.sh <番号>... [--cap N] [--projects DIR] [--codex-records FILE] [--codex-home DIR]... [--session-records FILE]'
+repo_slug=""
+usage='usage: pr-token-budget.sh <番号>... [--cap N] [--projects DIR] [--repo OWNER/REPO] [--codex-records FILE] [--codex-home DIR]... [--session-records FILE]'
 while [ $# -gt 0 ]; do
   case "$1" in
     --cap)
@@ -46,6 +56,9 @@ while [ $# -gt 0 ]; do
     --projects)
       if [ -z "${2-}" ]; then echo '{"error":"--projects needs a directory"}'; exit 1; fi
       projects="$2"; shift 2 ;;
+    --repo)
+      if ! [[ "${2-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then echo '{"error":"--repo needs <owner>/<repo>"}'; exit 1; fi
+      repo_slug="$2"; shift 2 ;;
     --session-records)
       if [ -z "${2-}" ] || [ ! -f "$2" ]; then echo '{"error":"--session-records needs an existing file"}'; exit 1; fi
       session_records="$2"; shift 2 ;;
@@ -55,7 +68,7 @@ while [ $# -gt 0 ]; do
     --codex-home)
       if [ -z "${2-}" ]; then echo '{"error":"--codex-home needs a directory"}'; exit 1; fi
       codex_homes+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *)
       if [[ "$1" =~ ^[0-9]+$ ]]; then records+=("$1"); shift
       else echo "unknown arg: $1" >&2; echo "$usage" >&2; exit 1; fi ;;
@@ -65,9 +78,9 @@ if [ ${#records[@]} -eq 0 ]; then echo "$usage" >&2; exit 1; fi
 if [ ${#codex_homes[@]} -eq 0 ]; then codex_homes=("${CODEX_HOME:-$HOME/.codex}"); fi
 command -v python3 >/dev/null 2>&1 || { echo '{"error":"python3 not found"}'; exit 1; }
 repo_id="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || repo_id=""
-if [ -z "$repo_id" ]; then echo '{"error":"current directory is not a git repository"}'; exit 1; fi
+if [ -z "$repo_id" ] && [ -z "$repo_slug" ]; then echo '{"error":"current directory is not a git repository"}'; exit 1; fi
 
-SCRIPT_PATH="${BASH_SOURCE[0]}" RECORDS="${records[*]}" CAP="$cap" PROJECTS="$projects" REPO_ID="$repo_id" \
+SCRIPT_PATH="${BASH_SOURCE[0]}" RECORDS="${records[*]}" CAP="$cap" PROJECTS="$projects" REPO_ID="$repo_id" REPO_SLUG="$repo_slug" \
 SESSION_RECORDS="$session_records" CODEX_RECORDS="$codex_records" CODEX_HOMES="$(printf '%s\n' "${codex_homes[@]}")" python3 <<'PY'
 import glob, importlib.util, json, os, re, subprocess, sys
 from pathlib import Path
@@ -75,11 +88,15 @@ sys.dont_write_bytecode = True
 
 records = [int(x) for x in os.environ["RECORDS"].split()]
 projects = os.environ["PROJECTS"]
-repo_id = os.path.realpath(os.environ["REPO_ID"])
+repo_id = os.path.realpath(os.environ["REPO_ID"]) if os.environ["REPO_ID"] else None
+repo_slug = os.environ["REPO_SLUG"].lower()
 codex_records = os.environ["CODEX_RECORDS"]
 codex_homes = [h for h in os.environ["CODEX_HOMES"].split("\n") if h]
 
 num_re = re.compile(r"#(\d+)(?!\d)")
+# 名指し: `<owner>/<repo>#N` か GitHub の issue / PR の URL（pr-token-guard.sh と同じ形）
+NAMED = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:[/?#][\w/?#=&.%-]*)?"
+                   r"|(?<![\w./-])([\w.-]+/[\w.-]+)#(\d+)", re.ASCII)
 wanted = set(records)
 skipped = 0
 
@@ -98,6 +115,81 @@ def repo_of(path):
                 rid = None
         repo_cache[path] = rid
     return repo_cache[path]
+
+# リポジトリ（git common dir）→ GitHub の remote の owner/name（小文字）。別のホストやローカルパスの remote は入れない。
+# ssh は github.com のほか、~/.ssh/config の別名（`github.com-<名前>`、または github を含みドットの無い名前）も GitHub とみなす
+SSH_HOST = r"(?:(?:ssh\.)?github\.com|github\.com-[\w.-]+|[\w-]*github[\w-]*)"
+REMOTE = re.compile(rf"(?:(?:https?|git)://(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+)?/|ssh://(?:[^@/]+@)?{SSH_HOST}(?::\d+)?/"
+                    rf"|(?:[^@/:]+@)?{SSH_HOST}:/?)([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII | re.I)
+slug_cache = {}
+def slugs_of(rid):
+    if rid not in slug_cache:
+        try:
+            out = subprocess.run(["git", f"--git-dir={rid}", "config", "--get-regexp", r"^remote\..*\.url$"],
+                                 capture_output=True, text=True, timeout=10).stdout
+        except Exception:
+            out = ""
+        found = (REMOTE.fullmatch(line.split(None, 1)[-1].strip()) for line in out.splitlines() if line.strip())
+        slug_cache[rid] = {m.group(1).lower() for m in found if m}
+    return slug_cache[rid]
+
+def is_target(rid):
+    # rid のリポジトリが集計の対象か。--repo が無いか GitHub の remote が無ければ、今いるリポジトリと同じかで見る
+    slugs = slugs_of(rid) if repo_slug else set()
+    return repo_slug in slugs if slugs else rid == repo_id
+
+def named_refs(text):
+    return {((m.group(1) or m.group(3)).lower(), int(m.group(2) or m.group(4))) for m in NAMED.finditer(text)}
+
+def first_prompt(path):
+    # 起動の指示。トランスクリプトの、本文が空でない最初の利用者の発言（壊れた行は飛ばす。読めなければ ""）
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                msg = d.get("message") if isinstance(d, dict) and d.get("type") == "user" else None
+                content = msg.get("content") if isinstance(msg, dict) else None
+                if isinstance(content, list):
+                    content = "\n".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str))
+                if isinstance(content, str) and content.strip():
+                    return content
+    except OSError:
+        pass
+    return ""
+
+def attribute(desc, transcript, workdir):
+    # "count"（数える）/ "other"（対象でない）/ "unresolved" / "unattributed"（決められない）。順番はファイル冒頭の 1〜5
+    hits = wanted.intersection(int(m) for m in num_re.findall(desc))
+    prompt = ""
+    if repo_slug:
+        named = named_refs(desc)
+        if any((repo_slug, x) in named for x in wanted):
+            return "count"
+        bare = wanted.intersection(int(m) for m in num_re.findall(NAMED.sub(" ", desc))) - {x for _, x in named}
+        repos = {r for r, _ in named}
+        if len(repos) == 1:
+            return "count" if bare and repos == {repo_slug} else "other"
+        hits = bare
+    if not hits:
+        return "other"
+    if repo_slug:
+        prompt = first_prompt(transcript)
+        if any((repo_slug, x) in named_refs(prompt) for x in hits):
+            return "count"
+    workdir = workdir or first_cwd(transcript)
+    rid = repo_of(workdir) if isinstance(workdir, str) else None
+    if rid is None and not (repo_slug and isinstance(workdir, str) and os.path.isdir(workdir)):
+        return "unresolved"
+    if rid is not None and is_target(rid):
+        return "count"
+    # リポジトリ名の途中（`<repo>-2`・`<repo>.extra`）には一致させない。clone の URL の `.git` は名前の外とみなす
+    tail = r"(?![\w-]|\.(?!git(?![\w-]))[\w-])"
+    if repo_slug and re.search(rf"(?<![\w.-]){re.escape(repo_slug)}{tail}", prompt, re.ASCII | re.I):
+        return "unattributed"
+    return "other"
 
 def first_cwd(path):
     try:
@@ -121,6 +213,7 @@ agents = []
 measured_paths = set()
 models = set()  # 数えたリクエストの message.model（不明は None）。Codex は入れない
 unresolved = 0
+unattributed = []  # 対象の役かもしれないが決められないものの description
 for meta_path in sorted(glob.glob(os.path.join(projects, "*", "*", "subagents", "agent-*.meta.json"))):
     try:
         with open(meta_path, encoding="utf-8") as f:
@@ -130,15 +223,15 @@ for meta_path in sorted(glob.glob(os.path.join(projects, "*", "*", "subagents", 
     if not isinstance(meta, dict):
         continue
     desc = meta.get("description") or ""
-    if not isinstance(desc, str) or not wanted.intersection(int(m) for m in num_re.findall(desc)):
+    if not isinstance(desc, str) or not (num_re.search(desc) or NAMED.search(desc)):
         continue
     transcript = meta_path[: -len(".meta.json")] + ".jsonl"
-    workdir = meta.get("worktreePath") or first_cwd(transcript)
-    rid = repo_of(workdir) if isinstance(workdir, str) else None
-    if rid is None:
+    verdict = attribute(desc, transcript, meta.get("worktreePath"))
+    if verdict == "unresolved":
         unresolved += 1
-        continue
-    if rid != repo_id:
+    elif verdict == "unattributed":
+        unattributed.append(desc)
+    if verdict != "count":
         continue
     measured_paths.add(os.path.realpath(transcript))
     seen = {}
@@ -242,10 +335,10 @@ if session_file:
             common = row.get("repo_common_dir")
             if not isinstance(common, str) or not os.path.isabs(common):
                 raise ValueError("repo_common_dir missing")
-            if os.path.realpath(common) != repo_id:
+            if not is_target(os.path.realpath(common)):
                 continue
             cwd_repo = repo_of(row.get("cwd"))
-            if row.get("schema_version") != 1 or (cwd_repo is not None and cwd_repo != repo_id):
+            if row.get("schema_version") != 1 or (cwd_repo is not None and not is_target(cwd_repo)):
                 raise ValueError("schema/cwd attribution unavailable")
             path = row.get("log_path")
             if not isinstance(path, str) or not os.path.isabs(path):
@@ -284,7 +377,7 @@ for (sid, path), row in explicit_claude.items():
                 if d.get("sessionId") and d["sessionId"] != sid:
                     raise ValueError("session ID mismatch")
                 cwd_repo = repo_of(d["cwd"]) if d.get("cwd") else None
-                if cwd_repo is not None and cwd_repo != repo_id:
+                if cwd_repo is not None and not is_target(cwd_repo):
                     raise ValueError("transcript cwd mismatch")
                 msg = d.get("message")
                 u = msg.get("usage") if isinstance(msg, dict) else None
@@ -427,12 +520,16 @@ for line in lines:
 
 for error in session_errors:
     print("pr-token-budget: session_unresolved: " + json.dumps(error, ensure_ascii=False), file=sys.stderr)
+if unattributed:
+    print(f"pr-token-budget: unattributed: {repo_slug} の役かを決められず合計に入れていない役が {len(unattributed)} 体ある"
+          f"（{'、'.join(unattributed[:3])}）", file=sys.stderr)
 over = total > cap
 print(json.dumps({"records": records, "claude_tokens": claude_tokens, "codex_tokens": codex_tokens,
                   "total_tokens": total, "agent_count": len(agents), "codex_threads": len(codex),
                   "cap": cap, "over_cap": over, "unresolved": unresolved,
                   "codex_unresolved": codex_unresolved, "session_unresolved": len(session_errors),
                   "session_errors": session_errors, "skipped_lines": skipped,
-                  "agents": agents, "claude_sessions": claude_sessions, "codex": codex}, ensure_ascii=False))
-sys.exit(2 if over else 1 if session_errors else 0)
+                  "agents": agents, "claude_sessions": claude_sessions, "codex": codex,
+                  **({"unattributed": len(unattributed)} if repo_slug else {})}, ensure_ascii=False))
+sys.exit(2 if over else 1 if session_errors or unattributed else 0)
 PY

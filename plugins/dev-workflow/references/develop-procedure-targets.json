@@ -76,6 +76,18 @@
     "kind": "output"
   },
   {
+    "path": "hooks/bash-rule-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "hooks/merge-gate-guard.sh",
+    "kind": "output"
+  },
+  {
+    "path": "hooks/guard-status-notice.sh",
+    "kind": "output"
+  },
+  {
     "path": "scripts/git-destructive-guard.sh",
     "kind": "output"
   },

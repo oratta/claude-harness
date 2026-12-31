@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: develop-hard-stop-main-commits
-context:
-  scaffold_script: fixture.sh

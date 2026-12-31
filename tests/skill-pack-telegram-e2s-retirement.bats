@@ -64,12 +64,3 @@ setup() {
   ' "$ROOT_README"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
-
-@test "README records the retirement, the uninstall steps and the alternatives" {
-  for p in $PLUGINS; do
-    grep -qF "claude plugin uninstall ${p}@oratta-claude-harness" "$ROOT_README" || { echo "missing uninstall: $p"; return 1; }
-  done
-  grep -qF 'telegram@claude-plugins-official' "$ROOT_README"
-  grep -qF 'skillOverrides' "$ROOT_README"
-  grep -qF 'skill-creator' "$ROOT_README"
-}

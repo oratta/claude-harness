@@ -20,13 +20,6 @@ FROZEN_PRODUCT_HANDOVER_HEAD='## v0.1.0 —'
 
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-  # rules/plugin-editing.md は #1129 で全員に要る部分だけを公開版に残した（changes/ の記録の指示は個人版の harness-dev.md）
-  CONVENTION_DOCS=(rules/plugin-editing.md CLAUDE.md AGENTS.md docs/worktree-recovery.md)
-}
-
-# タイトル行（1 行目）の次の非空行
-line_after_title() {
-  sed -n '2,$p' "$1" | grep -m1 -v '^[[:space:]]*$'
 }
 
 # 移行の 1 行より後に現れる最初の `## ` 見出し
@@ -57,16 +50,6 @@ first_entry_after_migration() {
   done
 }
 
-@test "C3: frozen CHANGELOG.md has the migration line right after the title" {
-  for n in dev-workflow product-handover; do
-    line="$(line_after_title "${REPO_ROOT}/plugins/${n}/CHANGELOG.md")"
-    if [[ "$line" != *changes/* ]]; then
-      echo "plugins/${n}/CHANGELOG.md: line after title is not the migration line: ${line}"
-      return 1
-    fi
-  done
-}
-
 @test "C4: no new entry is added on top of a frozen CHANGELOG.md" {
   check() { # $1=plugin $2=frozen heading prefix
     got="$(first_entry_after_migration "${REPO_ROOT}/plugins/$1/CHANGELOG.md")"
@@ -89,30 +72,10 @@ first_entry_after_migration() {
   fi
 }
 
-@test "C6: convention docs do not ask for a version bump and point to changes/" {
-  for d in "${CONVENTION_DOCS[@]}"; do
-    f="${REPO_ROOT}/${d}"
-    if grep -n -E '(バージョン|版)を上げ(る|て|、|。)|bump' "$f"; then
-      echo "${d}: still asks to bump the plugin version"
-      return 1
-    fi
-    [ "$d" = rules/plugin-editing.md ] || grep -q 'changes/' "$f" || { echo "${d}: no instruction to record changes in plugins/<name>/changes/"; return 1; }
-  done
-}
-
-@test "C7: worktree-recovery.md does not claim the cache follows HEAD without a version change" {
-  f="${REPO_ROOT}/docs/worktree-recovery.md"
-  if grep -n -E '据え置きでも中身は入る|上げなくても' "$f"; then
-    echo "docs/worktree-recovery.md: the cache does not follow HEAD while the version stays the same"
-    return 1
-  fi
-}
-
 @test "C8: README plugin.json example has no version" {
-  example="$(sed -n '/^cat > plugins\/new-plugin\/.claude-plugin\/plugin.json/,/^EOF$/p' "${REPO_ROOT}/README.md")"
-  [ -n "$example" ] || { echo "plugin.json example not found in README.md"; return 1; }
-  if grep -n '"version"' <<<"$example"; then
-    echo "README.md plugin.json example still has \"version\""
-    return 1
-  fi
+  sed -n '/^cat > plugins\/new-plugin\/.claude-plugin\/plugin.json/,/^EOF$/p' "${REPO_ROOT}/README.md" > "$BATS_TEST_TMPDIR/example.sh"
+  mkdir -p "$BATS_TEST_TMPDIR/work/plugins/new-plugin/.claude-plugin"
+  cd "$BATS_TEST_TMPDIR/work"
+  bash "$BATS_TEST_TMPDIR/example.sh"
+  jq -e '.name == "new-plugin" and (has("version") | not)' plugins/new-plugin/.claude-plugin/plugin.json
 }

@@ -4,6 +4,8 @@
 rules/README.md:flatmate:=経緯（flatmate#599 / #608）
 # 出典
 scripts/sync.sh:flatmate:=なぜ存在するか（flatmate#362）
+# 互換
+scripts/sync.sh:flatmate:=$HOME/.claude/flatmate-harness/pinned
 # 出典
 plugins/infra/agents/infra-phase-1-hearing.md:suimei:=2026-07 に suimei で
 # 出典

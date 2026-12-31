@@ -19,7 +19,8 @@
 # マーカー付き役でない呼び出し）も子と同じく止める（親の許可がこのセッションにも効くので、自分で置く書き方を止める）。
 #
 # マーカー付き役以外は DEV_WORKFLOW_GIT_GUARD=off で全許可（git ガードと同じ逃げ道）。
-# fail-open: python3 が無い・payload が読めない・3 つのツール以外・書き先が文字列でないときは何も出さず exit 0。
+# 3 つのツール以外は何も出さず exit 0。python3 を起動したあとに payload か書き先を読めない・想定外の例外では、終了コード 1 と
+# stderr の 1 行で知らせて通す（references/hook-failure.md）。python3 が無いことは team-mode-warning.sh が知らせる。
 set -uo pipefail
 
 # 独立した役は off でも対象。実在する子の off は Python の識別後に保つ。
@@ -59,11 +60,29 @@ import json, os, sys
 BASE_NAME = "dev-workflow-git-guard"
 FIELDS = {"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path"}
 
+
+def tell(what, cause):
+    if isinstance(cause, BaseException):
+        cause = f"{type(cause).__name__}: {cause}"
+    print(f"[dev-workflow git-guard-base-write-guard] 効いていない: {what}（{' '.join(str(cause).split())}）", file=sys.stderr)
+    sys.exit(1)
+
+def unexpected(kind, error, tb):
+    try:
+        tell("許可の置き場所への書き込みの判定が途中で落ちた", error)
+    except SystemExit:
+        pass  # この受け口を通ると終了コードは 1 になる
+
+sys.excepthook = unexpected
+
+
 try:
     payload = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
-if not isinstance(payload, dict) or payload.get("tool_name") not in FIELDS:
+except Exception as e:
+    tell("許可の置き場所への書き込みの判定。入力を読めない", e)
+if not isinstance(payload, dict):
+    tell("許可の置き場所への書き込みの判定。入力を読めない", "JSON のオブジェクトでない")
+if payload.get("tool_name") not in FIELDS:
     sys.exit(0)
 agent_id = payload.get("agent_id")
 is_child = isinstance(agent_id, str) and agent_id != ""
@@ -77,10 +96,10 @@ is_epic_main = (not is_child and not is_role
 if not (is_child or is_role or is_epic_main):
     sys.exit(0)  # ほかの主の呼び出しは止めない
 inp = payload.get("tool_input")
-if not isinstance(inp, dict):
-    sys.exit(0)
-path = inp.get(FIELDS[payload["tool_name"]])
-if not isinstance(path, str) or path == "":
+path = inp.get(FIELDS[payload["tool_name"]]) if isinstance(inp, dict) else None
+if not isinstance(path, str):
+    tell("許可の置き場所への書き込みの判定", "書き先のパスが文字列でない")
+if path == "":
     sys.exit(0)
 cwd = payload.get("cwd")
 if not os.path.isabs(path) and isinstance(cwd, str) and cwd != "":
@@ -127,5 +146,5 @@ if [ -z "$PY_SRC" ]; then
   echo "git-guard-base-write-guard: 判定の本体を読めなかったため、判定していない" >&2
   exit 1
 fi
-printf '%s' "$payload" | python3 -I -c "$PY_SRC"
+printf '%s' "$payload" | python3 -I -c "$PY_SRC" || exit 1  # exit 2 は書き込みを止めるので、失敗はどれも 1 にする
 exit 0

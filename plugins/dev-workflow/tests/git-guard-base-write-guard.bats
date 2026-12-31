@@ -72,6 +72,12 @@ expect_silent() {
   [ -z "$output" ] || { echo "unexpected output: [$output]"; return 1; }
 }
 
+expect_told() {  # 通すが、判定できなかったことを終了コード 1 と 1 行で知らせる（#1641）
+  [ "$status" -eq 1 ] && [ "${#lines[@]}" -eq 1 ] \
+    && [[ "$output" == "[dev-workflow git-guard-base-write-guard] 効いていない: "* ]] \
+    || { echo "status=$status output=[$output]"; return 1; }
+}
+
 @test "script: is executable" {
   [ -x "$SCRIPT" ]
 }
@@ -123,11 +129,11 @@ expect_silent() {
   run "$SCRIPT" <<<'{"tool_name":"Bash","tool_input":{"command":"x dev-workflow-git-guard"},"agent_id":"a1"}'
   expect_silent
   run "$SCRIPT" <<<'not json agent_id dev-workflow-git-guard'
-  expect_silent
+  expect_told
   run "$SCRIPT" <<<'["agent_id"]'
-  expect_silent
+  expect_told
   run "$SCRIPT" <<<'{"tool_name":"Write","tool_input":{"file_path":7},"agent_id":"a1"}'
-  expect_silent
+  expect_told
   [ -z "$(ls -A "$T")" ] || { ls -la "$T"; return 1; }
 }
 

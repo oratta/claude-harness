@@ -2,7 +2,11 @@
 # SessionStart hook: 昇格トリップワイヤーの常駐ルール + Fable 残量モード（自動導出）を
 # セッション文脈に注入する。メモリ索引が閾値を超えていれば memory-tripwire.sh の 1 行を先頭に足す。
 # 本文の single source of truth は templates/escalation-tripwires.md（複製を持たない）。
-# テンプレート欠損・節の抽出失敗時は無出力・exit 0（セッション開始をブロックしない）。
+# 中で失敗したとき（references/hook-failure.md）: テンプレートの欠損・節の抽出の失敗は、終了コード 1 と stderr の 1 行
+# （セッション開始は止まらない）。文脈を出せるときの失敗（usage_view.py を読めない等）は同じ JSON の systemMessage。
+# 画面に知らせを出せないサブエージェントの中だけで働く hook の部品（git-guard-scratchpad.py・
+# token_thresholds.py とその表）も、ここで確かめて知らせる。
+# python3 が無いことは team-mode-warning.sh が知らせるので、ここでは黙って抜ける。
 #
 # TRIPWIRES_SCOPE=subagent-budget（subagent-start-context.sh が使う）のときは、残量モードの
 # ブロック（「## Fable 残量モード（自動導出）」から共有枠モードの効果の行まで）だけを JSON でなく
@@ -35,12 +39,16 @@ fi
 SNAPSHOT="${USAGE_SNAPSHOT:-$HOME/.claude/.usage-snapshot}"
 MEMORY_NOTICE=""
 
+command -v python3 >/dev/null 2>&1 || exit 0
+
 if [ "$SCOPE" = "session" ]; then
   # CLAUDE_PLUGIN_ROOT が空のときは、テンプレートが無いときと同じく何も出さない。空のまま進むと
   # "${ROOT}/templates/…" と "${ROOT}/scripts/…" がファイルシステムのルート直下を指す（#847）。
   [ -n "$ROOT" ] || exit 0
-  # テンプレートが無ければ従来どおり fail-soft（残量ブロックも出さない）。
-  [ -f "$TEMPLATE" ] || exit 0
+  if [ ! -f "$TEMPLATE" ]; then
+    echo "[dev-workflow session-tripwires] 効いていない: 昇格の規則と残量モードの差し込み（${TEMPLATE} が無い）" >&2
+    exit 1
+  fi
 
   # usage-probe を best-effort 実行（失敗しても snapshot は壊れず、導出は conserve 既定に倒れる）。
   PROBE="${ROOT}/scripts/usage-probe.sh"
@@ -58,6 +66,35 @@ import json, os, re, sys, time
 
 SCOPE = os.environ.get("SCOPE", "session")
 
+failures = []  # 効いていないもの。出力の JSON の systemMessage で知らせる
+
+
+def failed(what, cause):
+    if isinstance(cause, BaseException):
+        cause = f"{type(cause).__name__}: {cause}"
+    failures.append(f"{what}（{' '.join(str(cause).split())}）")
+
+
+def failure_notice():
+    return "[dev-workflow session-tripwires] 効いていない: " + "／".join(failures)
+
+
+def unexpected(kind, error, tb):
+    failed("昇格の規則と残量モードの差し込みが途中で落ちた", error)
+    print(failure_notice(), file=sys.stderr)
+
+
+sys.excepthook = unexpected
+
+
+def emit(context):
+    # Claude Code が SessionStart の文脈に足すのは hookSpecificOutput の形だけ（トップレベルの
+    # additionalContext は hook の記録に残るだけで文脈に入らない。#1673）
+    out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+    if failures:
+        out["systemMessage"] = failure_notice()
+    print(json.dumps(out, ensure_ascii=False))
+
 # --- トリップワイヤー節の抽出（single source of truth） ---
 tripwire = ""
 if SCOPE == "session":
@@ -65,10 +102,13 @@ if SCOPE == "session":
         text = open(os.environ["TEMPLATE"], encoding="utf-8").read()
         m = re.search(r"^## 昇格トリップワイヤー.*", text, flags=re.S | re.M)
         tripwire = m.group(0).strip() if m else ""
-    except Exception:
-        tripwire = ""
+        cause = "「## 昇格トリップワイヤー」の節が無い"
+    except Exception as e:
+        cause = e
     if not tripwire:
-        raise SystemExit(0)  # 節が抽出できなければ fail-soft（無出力）
+        failed("昇格の規則と残量モードの差し込み", cause)
+        print(failure_notice(), file=sys.stderr)
+        raise SystemExit(1)
 
 now = os.environ.get("USAGE_PROBE_NOW")
 now = int(now) if (now and now.lstrip("-").isdigit()) else int(time.time())
@@ -84,15 +124,18 @@ try:
     import usage_view
     details = usage_view.budget_mode_details  # 読めなければ明示 env も読まない（優先の判定も式の一部）
     elapsed_of = usage_view.elapsed_pct
-except Exception:
+except Exception as e:
     usage_view = None
+    failed("残量モードの導出（既定値の conserve / ok を使う）", e)
 try:
     if usage_view is None:
         raise RuntimeError("usage_view.py unavailable")
     view = usage_view.build_view(snapshot_path=os.environ["SNAPSHOT"], now=now)
     slot = view["accounts"].get(view["active"]) or {}
-except Exception:
+except Exception as e:
     slot = {}
+    if usage_view is not None:
+        failed("残量モードの導出に使う使用量の読み取り", e)
 
 DEFAULTS = {"fable": {"mode": "conserve", "shown": "conserve", "source": UNREADABLE},
             "shared": {"mode": "ok", "shown": "ok", "source": UNREADABLE}}
@@ -100,9 +143,49 @@ try:
     if usage_view is None:
         raise RuntimeError("usage_view.py unavailable")
     modes = details(slot, now)
-except Exception:
+except Exception as e:
+    if usage_view is not None:
+        failed("残量モードの導出（既定値の conserve / ok を使う）", e)
     modes, slot = DEFAULTS, {}
     elapsed_of = lambda resets_epoch, now: None
+
+# --- サブエージェントの中だけで働く hook の部品（そこで失敗しても主の画面に出ないので、ここで確かめる） ---
+if os.environ["FORMAT"] == "json":
+    try:
+        if not os.environ["USAGE_VIEW_DIR"]:
+            raise RuntimeError("no script dir")
+        path = os.path.join(os.environ["USAGE_VIEW_DIR"], "git-guard-scratchpad.py")
+        with open(path, encoding="utf-8") as fh:
+            src = fh.read()
+        part = {"__name__": "git_guard_scratchpad"}
+        exec(compile(src, path, "exec"), part)
+        # 2 つの hook の load_common() が要求する関数の和集合。1 つでも欠けると、その hook は部品を使わない
+        lacking = [name for name in ("key_of", "check", "check_rm", "is_rm_command", "append_log", "check_base",
+                                     "write_json_atomic", "write_text_atomic", "read_json_nofollow", "read_int_nofollow")
+                   if not callable(part.get(name))]
+        if lacking:
+            raise RuntimeError("git-guard-scratchpad.py に関数が無い: " + "、".join(lacking))
+    except Exception as e:
+        failed("サブエージェントの操作の許可の判定（git-destructive-guard・rm-permission-guard）", e)
+    if os.environ.get("DEV_WORKFLOW_CONTEXT_TRIPWIRE") != "off":
+        try:
+            if not os.environ["USAGE_VIEW_DIR"]:
+                raise RuntimeError("no script dir")
+            import token_thresholds
+            # 確かめるのは部品だけ。しきい値の環境変数の不正は context-tripwire.sh が動いたときに知らせる
+            resolve = token_thresholds.resolve_thresholds
+            resolve(None, {})  # 表が無い・壊れているときは、ここで理由つきの例外になる
+            with open(token_thresholds.TABLE_PATH, encoding="utf-8") as fh:
+                rows = [None, *json.load(fh)["models"]]
+            # 共通処理は CLI のために 0 を許すが、context-tripwire.sh は両方の上限に正の整数を求める
+            for row in rows:
+                limits = resolve(row, {})["thresholds"]
+                for metric in ("context_cap", "context_hard_cap"):
+                    value = limits[metric]["value"]
+                    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                        raise ValueError(f"表の {row or 'fallback'} の {metric} が正の整数でない: {value!r}")
+        except Exception as e:
+            failed("サブエージェントのコンテキストの上限の判定（context-tripwire）", e)
 
 pct = slot.get("fable_weekly_pct")
 all_pct = slot.get("weekly_all_pct")
@@ -151,8 +234,7 @@ if SCOPE == "subagent-budget":
     if os.environ["FORMAT"] == "text":
         print(body)
     else:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                                 "additionalContext": body}}, ensure_ascii=False))
+        emit(body)
     raise SystemExit(0)
 lines.append("- サブエージェントのコンテキスト上限: W を op:role-resume で再開する前に "
              "op:context-refresh の本体別対応で測る（欠測時は再開しない）"
@@ -168,9 +250,5 @@ budget = "\n".join(lines)
 notice = (os.environ.get("MEMORY_NOTICE") or "").strip()
 head = notice + "\n\n" if notice else ""
 
-# Claude Code が SessionStart の文脈に足すのは hookSpecificOutput の形だけ（トップレベルの
-# additionalContext は hook の記録に残るだけで文脈に入らない。#1673）
-print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                         "additionalContext": head + budget + "\n\n" + tripwire}},
-                 ensure_ascii=False))
+emit(head + budget + "\n\n" + tripwire)
 PY

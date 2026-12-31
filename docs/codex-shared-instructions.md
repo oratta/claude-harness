@@ -21,6 +21,7 @@ python3 -B scripts/codex-shared-instructions.py check
 task_home=$(mktemp -d)
 mkdir -p "$task_home/registered" "$task_home/current"
 HOME="$task_home" CLAUDE_CONFIG_DIR="$task_home/.claude" CODEX_HOME="$task_home/current" \
+  HARNESS_SYNC_ALLOW_OUTSIDE=1 \
   sh scripts/sync.sh --no-pull --codex --account-home "current=$task_home/registered"
 ```
 

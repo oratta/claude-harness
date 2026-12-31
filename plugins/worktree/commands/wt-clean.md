@@ -4,9 +4,9 @@ description: Git worktree の安全なクリーンアップ（`wt-clean` スキ�
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 ---
 
-`wt-clean` スキルの薄いラッパー。診断分類・squash マージ検出・破壊操作の絶対禁則を含む**実行フローの正は `skills/wt-clean/SKILL.md` の 1 箇所にのみ存在する**。このコマンドはそれを Read tool で読み込み、その指示に従ってメインセッションでインライン実行する。
+`wt-clean` スキルの薄いラッパー。診断分類・squash マージ検出・破壊操作の禁則を含む**実行フローの正は `skills/wt-clean/SKILL.md` の 1 箇所にのみ存在する**。このコマンドはそれを Read tool で読み込み、その指示に従ってメインセッションでインライン実行する。
 
-**Skill tool は使わないこと。** この command は既に「ユーザーが起動した slash command」という起動コンテキストを持つ。ここから Skill tool で同名 skill を再起動すると、AskUserQuestion のターン制御（回答到着後の別ターンで破壊操作を実行する絶対禁則）に余計な間接層を挟む。Read tool で SKILL.md 本文を読み込み、この command の frontmatter（`allowed-tools`）配下でそのままインライン実行する。
+**Skill tool は使わないこと。** この command は既に「ユーザーが起動した slash command」という起動コンテキストを持つ。ここから Skill tool で同名 skill を再起動すると、AskUserQuestion のターン制御（回答到着後の別ターンで破壊操作を実行する禁則）に余計な間接層を挟む。Read tool で SKILL.md 本文を読み込み、この command の frontmatter（`allowed-tools`）配下でそのままインライン実行する。
 
 ## ファイル特定
 

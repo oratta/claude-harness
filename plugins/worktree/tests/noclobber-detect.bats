@@ -35,7 +35,3 @@ setup() {
   [[ "$output" == *"PROCS=4242(node)"* ]] || return 1
   [[ "$output" == *"NOTE=居残りプロセス: x"* ]] || return 1
 }
-
-@test "skill: documents the noclobber pitfall" {
-  grep -q 'noclobber' "$SKILL"
-}

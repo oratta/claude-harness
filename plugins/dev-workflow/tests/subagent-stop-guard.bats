@@ -64,12 +64,15 @@ PY
 
 # payload を作る。$1=background_tasks の JSON 配列（"-" でキーごと出さない）
 # 環境変数 NO_AGENT=1 で agent_id を出さない。ATP=<path> で agent_transcript_path を出す。
+# MSG=<本文> で最後の発言を差し替え、NO_MSG=1 でキーごと出さない。
 payload() {
   BT="$1" SESS="$SESS" TP="$TRANSCRIPT_PATH" AID="$AGENT_ID" python3 - <<'PY'
 import json, os
 d = {"session_id": os.environ["SESS"], "transcript_path": os.environ["TP"], "cwd": "/tmp/x",
      "hook_event_name": "SubagentStop", "stop_hook_active": os.environ.get("SHA") == "1",
-     "last_assistant_message": "完了を待ちます"}
+     "last_assistant_message": os.environ.get("MSG", "完了を待ちます")}
+if os.environ.get("NO_MSG") == "1":
+    del d["last_assistant_message"]
 if os.environ.get("NO_AGENT") != "1":
     d["agent_id"] = os.environ["AID"]
     d["agent_type"] = "general-purpose"
@@ -105,6 +108,27 @@ assert_block() {
 assert_silent() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+# JSON を出さず、終了コード 1 と stderr の 1 行だけで知らせた: $@=その行が含む語
+told() {
+  [ "$status" -eq 1 ] || return 1
+  [ -z "$output" ] || return 1
+  [ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" -eq 1 ] || { echo "$stderr"; return 1; }
+  is_notice "$stderr" "$@"
+}
+
+# 拒否の JSON の systemMessage で知らせた: $@=その行が含む語
+noticed() {
+  assert_block || return 1
+  [ -z "$stderr" ] || return 1
+  is_notice "$(echo "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("systemMessage", ""))')" "$@"
+}
+
+is_notice() {  # $1=知らせの行  $2..=含む語
+  local line="$1" word; shift
+  [[ "$line" == '[dev-workflow subagent-stop-guard] 効いていない: '*（*） ]] || { echo "$line"; return 1; }
+  for word in "$@"; do [[ "$line" == *"$word"* ]] || { echo "$word が無い: $line"; return 1; }; done
 }
 
 reason() {
@@ -276,6 +300,35 @@ reason() {
   reason | grep -qF '1/3'
 }
 
+# 見送り・解除で通したときは、拒否回数を消さずに続きから数える（issue #1419）
+@test "counter: kept when the judgment is skipped, then a later refusal continues at 2/3" {
+  new_transcript; add_launch bushn690g
+  p="$(payload "$(bt_running bushn690g)")"
+  run_hook "$p"; assert_block
+  reason | grep -qF '1/3'
+
+  mv "$TRANSCRIPT" "${TRANSCRIPT}.saved"
+  run_hook "$p"
+  told トランスクリプト
+
+  mv "${TRANSCRIPT}.saved" "$TRANSCRIPT"
+  run_hook "$p"; assert_block
+  reason | grep -qF '2/3'
+}
+
+@test "counter: kept when DEV_WORKFLOW_STOP_GUARD=off passes, then a later refusal continues at 2/3" {
+  new_transcript; add_launch bushn690g
+  p="$(payload "$(bt_running bushn690g)")"
+  run_hook "$p"; assert_block
+  reason | grep -qF '1/3'
+
+  DEV_WORKFLOW_STOP_GUARD=off run_hook "$p"
+  assert_silent
+
+  run_hook "$p"; assert_block
+  reason | grep -qF '2/3'
+}
+
 @test "limit: another agent_id is counted separately" {
   new_transcript; add_launch bushn690g
   p="$(payload "$(bt_running bushn690g)")"
@@ -341,43 +394,90 @@ reason() {
   [ -z "$stderr" ]
 }
 
-@test "fail-open: a broken payload is silent" {
+@test "fail-open: a broken payload tells" {
   run_hook '{"agent_id": "a1", not json'
-  assert_silent
-  [ -z "$stderr" ]
+  told 入力を読めない JSONDecodeError
   run_hook '["agent_id"]'
-  assert_silent
+  told オブジェクトでない
 }
 
-@test "fail-open: a missing transcript passes with one stderr line" {
+@test "fail-open: a missing transcript tells and passes" {
   run_hook "$(payload "$(bt_running bushn690g)")"
-  assert_silent
-  [ -n "$stderr" ]
+  told トランスクリプト
 }
 
-@test "fail-open: a counter directory that cannot be created passes with one stderr line" {
+@test "fail-open: a counter directory that cannot be created tells and passes" {
   new_transcript; add_launch bushn690g
   : > "$COUNTER_DIR"    # 同名のファイルがあるとディレクトリを作れない
   run_hook "$(payload "$(bt_running bushn690g)")"
-  assert_silent
-  [ -n "$stderr" ]
+  told "$COUNTER_DIR"
 }
 
-@test "fail-open: an unreadable counter passes with one stderr line" {
+@test "fail-open: an unreadable counter tells and passes" {
   new_transcript; add_launch bushn690g
   mkdir -p "$COUNTER_DIR"
   printf 'garbage' > "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count"
   run_hook "$(payload "$(bt_running bushn690g)")"
-  assert_silent
-  [ -n "$stderr" ]
+  told "${SESS}-${AGENT_ID}.count"
 }
 
-@test "fail-open: a payload without background_tasks passes with one stderr line" {
+@test "fail-open: a payload without background_tasks tells and passes" {
   new_transcript; add_launch bushn690g
   run_hook "$(payload -)"
+  told background_tasks
+}
+
+# ---------- 失敗の知らせ（references/hook-failure.md、issue #1641） ----------
+
+@test "failure: a child or role payload that cannot be read tells, the main session stays silent" {
+  for body in '' 'not json' '[]' '{"session_id": "s"'; do
+    run_hook "$body"
+    assert_silent
+    [ -z "$stderr" ]
+    DEVELOP_ROLE=worker run_hook "$body"
+    told 入力を読めない
+  done
+  run_hook '{"agent_id": broken'
+  told 入力を読めない
+  for aid in '""' 7 null; do                  # agent_id の型違いだけなら、メインとして通す
+    run_hook "{\"agent_id\": ${aid}, \"background_tasks\": 1}"
+    assert_silent
+    [ -z "$stderr" ]
+  done
+  for sid in '""' 7 null '"a/b"' '"."' '".."'; do
+    run_hook "{\"agent_id\": \"a1\", \"session_id\": ${sid}, \"background_tasks\": []}"
+    told session_id
+  done
+  for aid in a/b . ..; do
+    run_hook "{\"agent_id\": \"${aid}\", \"session_id\": \"s\", \"background_tasks\": []}"
+    told agent_id
+  done
+}
+
+@test "failure: transcript_path is only needed once a task is running" {
+  run_hook '{"agent_id": "a1", "session_id": "s", "background_tasks": []}'
   assert_silent
-  [ -n "$stderr" ]
-  [ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" -eq 1 ]
+  [ -z "$stderr" ]
+  run_hook '{"agent_id": "a1", "session_id": "s", "background_tasks": [{"id": "b1", "status": "running"}]}'
+  told トランスクリプト
+}
+
+@test "failure: a transcript or a counter that cannot be opened tells" {
+  new_transcript; add_launch bushn690g
+  p="$(payload "$(bt_running bushn690g)")"
+  chmod 000 "$TRANSCRIPT"
+  run_hook "$p"
+  chmod 600 "$TRANSCRIPT"
+  told 読めない
+  run_hook "$p"; assert_block
+  chmod 400 "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count"
+  run_hook "$p"
+  told 書けない
+}
+
+@test "failure: an unexpected exception tells in one line" {
+  run_hook '{"agent_id": "a1", "session_id": "a\u0000b", "background_tasks": []}'
+  told 途中で落ちた ValueError
 }
 
 # ---------- 2.7 対象トランスクリプトの解決 ----------
@@ -408,7 +508,7 @@ reason() {
   deep="${SUBAGENTS}/a/b/c/agent-${AGENT_ID}.jsonl"
   new_transcript "$deep"; add_launch bushn690g "$deep"
   run_hook "$(payload "$(bt_running bushn690g)")"
-  assert_silent
+  told トランスクリプト
 }
 
 @test "resolve: the search gives up past the entry budget (same bound as context-tripwire.sh)" {
@@ -417,7 +517,7 @@ reason() {
   nested="${SUBAGENTS}/deep/agent-${AGENT_ID}.jsonl"
   new_transcript "$nested"; add_launch bushn690g "$nested"
   run_hook "$(payload "$(bt_running bushn690g)")"
-  assert_silent
+  told トランスクリプト
 }
 
 # ---------- 2.8 性能 ----------
@@ -483,21 +583,8 @@ PY
 
 # ---------- 2.10 文言検査の素通りと実行時の検査の対 ----------
 
-@test "paired: a paraphrased wait-by-ending-the-turn passes subagent-waiting.bats, and the hook refuses it" {
-  # (1) 文言検査は素通りする: プラグインを丸ごと複製し、複製の worker/implement.md に禁止語を使わずに
-  #     言い換えた違反を差し込んで、複製に対して既存の subagent-waiting.bats を実際に走らせる。
-  #     既存の禁止 1 行は消さずに足す（構造検査を満たし続けるため）。禁止語のリストはここに写さない。
-  copy="${BATS_TEST_TMPDIR}/plugin-copy"
-  cp -R "$PLUGIN_DIR" "$copy"
-  worker="${copy}/skills/develop/references/roles/worker/implement.md"
-  violation='- フルテストは run_in_background で起動し、結果の知らせが届くまでいったん手を止めてこのターンを締める'
-  printf '\n%s\n' "$violation" >> "$worker"
-  grep -qF -- "$violation" "$worker"
-  run bats "${copy}/tests/subagent-waiting.bats"
-  echo "$output" | tail -n 5
-  [ "$status" -eq 0 ]
-
-  # (2) 実行時の検査は止める: 同じ違反どおりに動いたトランスクリプト（背景起動 1 件・終了せず）と
+@test "paired: a paraphrased wait-by-ending-the-turn is refused by the hook" {
+  # 禁止語を使わない言い換えに従って動いたトランスクリプト（背景起動 1 件・終了せず）と
   #     payload（同じ ID が running）で、hook が停止を拒否する。
   new_transcript; add_launch bfulltest1
   printf '{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"結果の知らせが届くまで手を止めます"}]}}\n' >> "$TRANSCRIPT"
@@ -613,11 +700,10 @@ role_stop() {
   role_stop "$bt"; assert_block
   for condition in ledger off log; do
     case "$condition" in
-      ledger) role_stop - ;;
-      off) DEV_WORKFLOW_STOP_GUARD=off role_stop "$bt" ;;
-      log) mv "$TRANSCRIPT_PATH" "$TRANSCRIPT_PATH.saved"; role_stop "$bt" ;;
+      ledger) role_stop -; told background_tasks ;;
+      off) DEV_WORKFLOW_STOP_GUARD=off role_stop "$bt"; assert_silent ;;
+      log) mv "$TRANSCRIPT_PATH" "$TRANSCRIPT_PATH.saved"; role_stop "$bt"; told トランスクリプト ;;
     esac
-    assert_silent
     [ "$(cat "$counter")" = 1 ]
   done
   mv "$TRANSCRIPT_PATH.saved" "$TRANSCRIPT_PATH"
@@ -634,9 +720,9 @@ role_stop() {
   local bt='[{"id":"own","status":"running"}]' sid
   role_stop "$bt"; assert_silent
   rm -f "$TRANSCRIPT_PATH"
-  role_stop "$bt"; assert_silent
+  role_stop "$bt"; told トランスクリプト
   for sid in '' . .. bad/path; do
-    SESS="$sid" role_stop "$bt"; assert_silent
+    SESS="$sid" role_stop "$bt"; told session_id
   done
 }
 @test "role: unmarked empty and body-only main stay silent while valid subagent retains output" {
@@ -671,13 +757,266 @@ CHECK
   mkdir -p "$COUNTER_DIR/role-sessions"
   echo invalid > "$counter"
   role_stop '[{"id":"own","status":"running"}]'
-  assert_silent
-  [[ "$stderr" == *見送る* ]] || return 1
+  told 見送る
   [ "$(cat "$counter")" = invalid ]
   rm -f "$counter"
   rmdir "$COUNTER_DIR/role-sessions"
   echo blocked > "$COUNTER_DIR/role-sessions"
   role_stop '[{"id":"own","status":"running"}]'
+  told 見送る
+}
+
+# ---------- 強制停止のあとの報告の 1 行目（#2334） ----------
+# 印は手で置かず、context-tripwire.sh を実際に強制停止させて作る（2 本の hook の取り決めごと確かめる）。
+
+# 途中計測の hook を 1 回動かす。$1=コンテキスト量 $2=event（省略時 PreToolUse） $3=tool（省略時 Edit）
+# NO_AGENT=1 なら役のセッション（自分のトランスクリプトを測る）
+tripwire() {
+  local ctx="$1" ev="${2:-PreToolUse}" tool="${3:-Edit}" f="$TRANSCRIPT"
+  [ "${NO_AGENT:-}" = 1 ] && f="$TRANSCRIPT_PATH"
+  mkdir -p "$(dirname "$f")"
+  printf '{"type":"assistant","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":%s,"output_tokens":1}}}\n' "$ctx" >> "$f"
+  payload '[]' | EV="$ev" TOOL="$tool" python3 -c '
+import json, os, sys
+d = json.load(sys.stdin)
+d.update(hook_event_name=os.environ["EV"], tool_name=os.environ["TOOL"], tool_input={})
+print(json.dumps(d))' > "${BATS_TEST_TMPDIR}/tool.json"
+  run --separate-stderr env DEV_WORKFLOW_CONTEXT_CAP=150000 DEV_WORKFLOW_CONTEXT_HARD_CAP=220000 \
+    "${PLUGIN_DIR}/scripts/context-tripwire.sh" < "${BATS_TEST_TMPDIR}/tool.json"
+  [ "$status" -eq 0 ]
+}
+
+hard_stop() {
+  tripwire 300000
+  [[ "$output" == *'"permissionDecision": "deny"'* ]] || return 1
+}
+
+# 報告を書いて止まる: $1=最後の発言 $2=background_tasks（省略時は背景タスクなし）
+report() {
+  run_hook "$(MSG="$1" payload "${2:-$(bt_running)}")"
+}
+
+marker() { echo "${TMPDIR}/dev-workflow-context-tripwire/hard-stop-${SESS}-${1:-$AGENT_ID}.count"; }
+
+@test "report: after a hard stop a wrong first line is sent back with what to write and the count" {
+  new_transcript
+  for msg in '工程完了: 実装＋verify' '編集したファイルは 3 つ' '工程中断:' '工程中断:   ' $'工程中断: \xc2\xa0' '工程中断: 　' '**工程中断: 上限**' '' $'まとめ\n工程中断: 上限'; do
+    rm -f "$(marker)"
+    hard_stop
+    report "$msg"
+    assert_block || { echo "passed: [$msg]"; return 1; }
+    r="$(reason)"
+    [[ "$r" == *'工程中断: <理由>'* && "$r" == *全文* && "$r" == *'1/3'* ]] || { echo "$r"; return 1; }
+  done
+}
+
+@test "report: after a hard stop the right first line passes and clears the mark" {
+  new_transcript; hard_stop
+  report '工程完了: 実装'
+  assert_block
+  report $'\n  \n工程中断: 強制停止\n残作業: テスト'
   assert_silent
-  [[ "$stderr" == *見送る* ]] || return 1
+  [ -z "$stderr" ]
+  [ ! -e "$(marker)" ]
+  report '工程完了: 実装'
+  assert_silent
+}
+
+@test "report: without a hard stop the first line is not checked" {
+  new_transcript
+  tripwire 200000 PostToolUse Read          # 上限超の通知だけ
+  [[ "$output" == *途中計測* ]] || return 1
+  tripwire 200000                            # 強制停止の線の手前
+  [ -z "$output" ]
+  report '工程完了: 実装'
+  assert_silent
+  [ -z "$stderr" ]
+  AGENT_ID=a0000000000000001 TRANSCRIPT="${SUBAGENTS}/agent-a0000000000000001.jsonl" hard_stop
+  SESS=99999999-0000-0000-0000-000000000000 \
+    TRANSCRIPT="${PARENT_DIR}/99999999-0000-0000-0000-000000000000/subagents/agent-${AGENT_ID}.jsonl" hard_stop
+  report '工程完了: 実装'
+  assert_silent
+}
+
+@test "report: sent back up to 3 times across repeated hard stops, then passed and counted anew" {
+  new_transcript; hard_stop
+  for n in 1 2 3; do
+    report '工程完了: 実装'
+    assert_block
+    [[ "$(reason)" == *"${n}/3"* ]] || return 1
+    hard_stop                                 # 差し戻しのあとの拒否で回数は戻らない
+  done
+  report '工程完了: 実装'
+  assert_silent
+  [ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" -eq 1 ]
+  [ -n "$stderr" ]
+  [ ! -e "$(marker)" ]
+  hard_stop
+  report '工程完了: 実装'
+  assert_block
+  [[ "$(reason)" == *'1/3'* ]] || return 1
+}
+
+@test "report: with an unfinished task too, 3 task refusals then 3 send-backs, then passed" {
+  new_transcript; add_launch bushn690g; hard_stop
+  bt="$(bt_running bushn690g)"
+  for n in 1 2 3; do
+    report '工程完了: 実装' "$bt"
+    assert_block
+    [[ "$(reason)" == *"停止の拒否 ${n}/3"* ]] || return 1
+  done
+  for n in 1 2 3; do
+    report '工程完了: 実装' "$bt"
+    assert_block
+    [[ "$(reason)" == *"報告の差し戻し ${n}/3"* ]] || { reason; return 1; }
+  done
+  report '工程完了: 実装' "$bt"
+  assert_silent
+  [ ! -e "$(marker)" ]
+  [ ! -e "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count" ]
+}
+
+@test "report: the first line is still checked when the task check is skipped" {
+  new_transcript; hard_stop
+  report '工程完了: 実装' -
+  noticed background_tasks
+  [[ "$(reason)" == *"報告の差し戻し 1/3"* ]] || return 1
+}
+
+# 強制停止の拒否は $1 と同じで、印を書けなかったことが systemMessage に増えている
+same_denial_with_notice() {
+  HOOK_OUT="$output" python3 - "$1" <<'PY'
+import json, os, sys
+d = json.loads(os.environ["HOOK_OUT"])
+message = d.pop("systemMessage")
+assert message.startswith("[dev-workflow context-tripwire] 効いていない: ") and "強制停止" in message, message
+assert d == json.loads(sys.argv[1]), d
+PY
+}
+
+@test "report: a mark that cannot be written is told in the denial, which stays as is" {
+  new_transcript
+  hard_stop; expected="$output"
+  rm -rf "${TMPDIR}/dev-workflow-context-tripwire"
+  mkdir "${WORK}/elsewhere"
+  ln -s "${WORK}/elsewhere" "${TMPDIR}/dev-workflow-context-tripwire"
+  hard_stop
+  same_denial_with_notice "$expected"
+  [ -z "$(ls -A "${WORK}/elsewhere")" ]
+  report '工程完了: 実装'
+  assert_silent
+  TMPDIR="${WORK}/missing" hard_stop
+  same_denial_with_notice "$expected"
+}
+
+@test "report: a mark path blocked by something that is not a regular file is told in the denial" {
+  new_transcript
+  hard_stop; expected="$output"
+  local kind
+  for kind in directory link broken-link; do
+    rm -rf "$(marker)"
+    case "$kind" in
+      directory) mkdir "$(marker)" ;;
+      link) echo 2 > "${WORK}/count"; ln -s "${WORK}/count" "$(marker)" ;;
+      broken-link) ln -s "${WORK}/nowhere" "$(marker)" ;;
+    esac
+    hard_stop
+    same_denial_with_notice "$expected" || { echo "$kind"; return 1; }
+  done
+  [ "$(cat "${WORK}/count")" = 2 ]
+  [ ! -e "${WORK}/nowhere" ]
+  # 既にある通常ファイルは回数を保ち、知らせない
+  rm "$(marker)"; printf 2 > "$(marker)"
+  hard_stop
+  [ "$output" = "$expected" ]
+  [ "$(cat "$(marker)")" = 2 ]
+}
+
+@test "report: a mark that cannot be removed tells and passes" {
+  new_transcript
+  hard_stop
+  chmod 500 "$(dirname "$(marker)")"
+  report '工程中断: 正常報告'
+  chmod 700 "$(dirname "$(marker)")"
+  told 消せない PermissionError
+  [ -f "$(marker)" ]
+}
+
+@test "counter: a count that cannot be removed tells and passes" {
+  new_transcript; add_launch bushn690g
+  run_hook "$(payload "$(bt_running bushn690g)")"; assert_block
+  chmod 500 "$COUNTER_DIR"
+  run_hook "$(payload '[]')"
+  chmod 700 "$COUNTER_DIR"
+  told 消せない PermissionError
+}
+
+@test "counter: a negative count is told in the refusal and counted anew as the first one" {
+  new_transcript; add_launch bushn690g
+  mkdir -p "$COUNTER_DIR"
+  printf '%s' -1 > "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count"
+  run_hook "$(payload "$(bt_running bushn690g)")"
+  noticed "${SESS}-${AGENT_ID}.count"
+  [[ "$(reason)" == *'1/3'* ]] || return 1
+  [ "$(cat "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count")" = 1 ]
+}
+
+@test "report: an unreadable or unwritable count, or a payload without the message, tells and passes" {
+  new_transcript
+  for bad in garbage -1 ''; do
+    hard_stop
+    printf '%s' "$bad" > "$(marker)"
+    report '工程完了: 実装'
+    told "$(marker)"
+  done
+  hard_stop
+  chmod 400 "$(marker)"
+  report '工程完了: 実装'
+  told "$(marker)"
+  hard_stop
+  chmod 600 "$(dirname "$(marker)")"          # 印があるかも確かめられない
+  report '工程完了: 実装'
+  chmod 700 "$(dirname "$(marker)")"
+  told 確かめられない
+  hard_stop
+  run_hook "$(NO_MSG=1 payload "$(bt_running)")"
+  told last_assistant_message
+}
+
+@test "report: DEV_WORKFLOW_STOP_GUARD=off passes a wrong first line" {
+  new_transcript; hard_stop
+  DEV_WORKFLOW_STOP_GUARD=off report '工程完了: 実装'
+  assert_silent
+  [ -z "$stderr" ]
+}
+
+@test "report: a role session is checked on Stop, the main session is not" {
+  export NO_AGENT=1
+  DEVELOP_ROLE=worker hard_stop
+  report '工程完了: 実装'
+  assert_silent
+  DEVELOP_ROLE=worker report '工程完了: 実装'
+  assert_block
+  [[ "$(reason)" == *'1/3'* ]] || return 1
+  DEVELOP_ROLE=worker report '工程中断: 強制停止'
+  assert_silent
+  [ ! -e "$(marker role)" ]
+}
+
+@test "report: two failures in one stop are told in one line" {
+  new_transcript; hard_stop
+  run_hook "$(NO_MSG=1 payload -)"
+  told background_tasks last_assistant_message
+}
+
+@test "report: a failure is told on the first line, before the line about the limit" {
+  new_transcript; add_launch bushn690g; hard_stop
+  mkdir -p "$COUNTER_DIR"
+  echo 3 > "${COUNTER_DIR}/${SESS}-${AGENT_ID}.count"
+  run_hook "$(NO_MSG=1 payload "$(bt_running bushn690g)")"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" -eq 2 ]
+  is_notice "$(printf '%s\n' "$stderr" | sed -n 1p)" last_assistant_message
+  [[ "$(printf '%s\n' "$stderr" | sed -n 2p)" == *上限* ]] || return 1
 }

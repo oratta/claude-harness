@@ -6,16 +6,16 @@
 # continue は返さない（切替を止めず、本体の確認画面も飛ばさない）。
 #
 # この event では exit 2 と時間切れが切替を止め、0 と 2 以外の終了コードは標準エラーが画面に出る。
-# だから、どの失敗でも無出力・exit 0・標準エラー空にする。待ちが発生しないよう、stdin だけを読み、
+# だから、中で失敗したら exit 1 と標準エラーの 1 行で知らせ、切替は止めない（references/hook-failure.md）。待ちが発生しないよう、stdin だけを読み、
 # ネットワークにもファイルにも触らない（入力の transcript_path は開かない）。
 #
 # 出さない条件: prompt_cache_warm が false／context_tokens が 0／伝える数字が無い／
-# hook_event_name が PreModelSwitch でない／入力が読めない／python3 が無い。
+# hook_event_name が PreModelSwitch でない／python3 が無い（team-mode-warning.sh が知らせる）。
 # 仕様: openspec の dev-workflow-model-switch-recache-notice
 set -uo pipefail
 
 # ファイルサイズ上限（ulimit -f）が小さい環境では、ヒアドキュメントの一時ファイルへの書き込みで SIGXFSZ が飛び、
-# シェルごと signal 終了（exit 153）になる。無視して書き込みの失敗（エラー）に落とし、下の空チェックで exit 0 にする。
+# シェルごと signal 終了（exit 153）になる。無視して書き込みの失敗（エラー）に落とし、下の空チェックで知らせる。
 trap '' XFSZ
 
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -29,6 +29,20 @@ PY_SRC=""
 { IFS= read -r -d '' PY_SRC <<'PY' || true
 import json, math, sys
 
+
+def tell(what, cause):
+    if isinstance(cause, BaseException):
+        cause = f"{type(cause).__name__}: {cause}"
+    print(f"[dev-workflow model-switch-recache-notice] 効いていない: {what}（{' '.join(str(cause).split())}）", file=sys.stderr)
+    sys.exit(1)
+
+def unexpected(kind, error, tb):
+    try:
+        tell("モデルの切り替えの費用の知らせが途中で落ちた", error)
+    except SystemExit:
+        pass  # この受け口を通ると終了コードは 1 になる
+
+sys.excepthook = unexpected
 
 def number(v):
     # 真偽値は数値とみなさない。NaN・無限大も弾く。
@@ -54,8 +68,6 @@ PRICING = {
 
 
 def build(d):
-    if not isinstance(d, dict):
-        return None
     if d.get("hook_event_name") != "PreModelSwitch":
         return None
     warm = d.get("prompt_cache_warm")
@@ -91,20 +103,23 @@ def build(d):
 
 
 try:
-    msg = build(json.loads(sys.stdin.buffer.read()))
-    if msg:
-        out = json.dumps({"systemMessage": msg}, ensure_ascii=False) + "\n"
-        sys.stdout.buffer.write(out.encode("utf-8"))
-        sys.stdout.buffer.flush()
-except Exception:
-    pass
+    data = json.loads(sys.stdin.buffer.read())
+except Exception as e:
+    tell("モデルの切り替えの費用の知らせ。入力を読めない", e)
+if not isinstance(data, dict):
+    tell("モデルの切り替えの費用の知らせ。入力を読めない", "JSON のオブジェクトでない")
+msg = build(data)
+if msg:
+    out = json.dumps({"systemMessage": msg}, ensure_ascii=False) + "\n"
+    sys.stdout.buffer.write(out.encode("utf-8"))
+    sys.stdout.buffer.flush()
 PY
 } 2>/dev/null
 if [ -z "$PY_SRC" ]; then
   # 本体を読めなかった（ヒアドキュメントの一時ファイルを作れない等）。空の本体を python3 に渡すと
-  # rc=0・無出力で終わるだけなので渡さない。この hook はどの環境でも exit 0 で終え、stderr に何も書かない
-  # （spec dev-workflow-model-switch-recache-notice）。読み込みの失敗も上の 2>/dev/null で黙らせている。
-  exit 0
+  # rc=0・無出力で終わって黙るので、渡さずに知らせる。シェルのエラー文は、知らせが 1 行目になるように上の 2>/dev/null で消す。
+  echo "[dev-workflow model-switch-recache-notice] 効いていない: モデルの切り替えの費用の知らせ（判定の本体を読めない）" >&2
+  exit 1
 fi
-python3 -I -c "$PY_SRC" 2>/dev/null || true
+python3 -I -c "$PY_SRC" || exit 1  # exit 2 は切替を止めるので、失敗はどれも 1 にする
 exit 0
