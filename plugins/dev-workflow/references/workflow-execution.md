@@ -10,9 +10,9 @@ develop スキルの 1 ループ（W → R1 → W → G）で収まらない規�
 
 | フェーズ | 誰が何をするか | ティア（`references/model-tiers.md`） |
 |---|---|---|
-| **Review** | 実装前に計画（change の artifact）を別コンテキストが審査する — **Build Contract レビュー**。develop では R1（`skills/develop/references/roles/spec-reviewer.md`）が担う工程で、Workflow 内では reviewer agent を立てる。APPROVE が出るまで Build に入らない | `fable` |
+| **Review** | 実装前に計画（change の artifact）を別コンテキストが審査する — **Build Contract レビュー**。develop では R1（`skills/develop/references/roles/spec-reviewer.md`）が担う工程で、Workflow 内では reviewer agent を立てる。APPROVE が出るまで Build に入らない | `fable`（`agentType: 'dev-workflow:decider'`。`model` は書かない） |
 | **Build** | change / タスク単位で builder が TDD 実装する。1 タスク 1 コンテキスト。完了レポートは `schema` で型を固定する（コミットハッシュ・テスト結果・完了タスク） | `sonnet` から出発。失敗ループ（トリップワイヤー 2）で 1 段ずつ昇格 |
-| **Verify** | builder が作ったものを**自分が作っていない立場**で壊しに行く。テスト・lint・型・ビルドを自分で再実行する（builder の自己申告を信用しない） | `fable`（checkpoint の再ランクと最終判定） |
+| **Verify** | builder が作ったものを**自分が作っていない立場**で壊しに行く。テスト・lint・型・ビルドを自分で再実行する（builder の自己申告を信用しない） | 再実行は `opus`。checkpoint の再ランクと最終判定は `fable`（渡し方は Review と同じ） |
 
 Build Contract レビューを Workflow で行った場合、develop の仕様レビュー（R1）と二重にはレビューしない（どちらか一方で足りる）。
 

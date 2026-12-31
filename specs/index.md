@@ -33,11 +33,14 @@
   - [hook が中で失敗したときの知らせ方](dev-workflow-hook-failure.md)
   - [dev-workflow の PR トークン上限の判断](dev-workflow-pr-token-cap.md)
   - [dev-workflow の PR の CI の見張り](dev-workflow-ci-watch.md)
+  - [CI の Bats の分割と結果の集約](ci-bats-shards.md)
   - [dev-workflow の引き継ぎからの再開](dev-workflow-resume-handover.md)
   - [dev-workflow の usage-probe が観測に付けるアカウントの印](dev-workflow-usage-probe.md)
   - [テストの増えすぎを止める検査](dev-workflow-test-growth.md)
   - [毎回読み込まれる文の量と禁止句の検査](dev-workflow-injection-budget.md)
   - [dev-workflow の別プロジェクトのプロセスの停止を止める hook](dev-workflow-other-project-process.md)
+  - [レビューゲートに合格していない PR の直接マージを止める hook](dev-workflow-merge-gate-guard.md)
+  - [Workflow に直接書かれた Fable の指定を止める hook](dev-workflow-workflow-fable.md)
   - [守りが設定で切れていることの、開始時の知らせ](dev-workflow-guard-status-notice.md)
 - infra — plugins/infra/
   - [infra の `supabase start` と鍵の載る `git add` を止める hook](infra-command-guard.md)
@@ -49,3 +52,4 @@
   - 仕様書はまだない
 - worktree — plugins/worktree/
   - [worktree の `.claude` を丸ごと消す操作を止める hook](worktree-claude-dir-guard.md)
+  - [作業中のワークツリーの削除を止める hook](worktree-remove-guard.md)

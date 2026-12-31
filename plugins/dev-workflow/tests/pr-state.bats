@@ -205,10 +205,14 @@ no_gh_called() {
 }
 
 @test "observe: a job cut off at its time limit is job-timeout and retryable" {  # observe: 上限時間で打ち切られたジョブは job-timeout
-  jq -cn --arg m "$TIMED_OUT" --arg c "$CANCELED" '{annotations_by_job: {"77": [$m, $c]}}' > "${WORK}/hints.json"
-  run observe_of "$(view MERGEABLE "[$(actions_check test CANCELLED 700 77)]" h)" --hints "${WORK}/hints.json"
-  [ "$status" -eq 0 ]
-  [ "$(jq -c '[.checks[0].cause, .retry]' <<<"$output")" = '["job-timeout",true]' ]
+  local message
+  for message in "$TIMED_OUT" 'The job has exceeded the maximum execution time of 40m0s'; do
+    jq -cn --arg m "$message" --arg c "$CANCELED" '{annotations_by_job: {"77": [$m, $c]}}' > "${WORK}/hints.json"
+    run observe_of "$(view MERGEABLE "[$(actions_check test CANCELLED 700 77)]" h)" --hints "${WORK}/hints.json"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.checks[0].cause, .retry]' <<<"$output")" = '["job-timeout",true]' ] ||
+      { echo "$message: $output"; return 1; }
+  done
   no_gh_called
 }
 

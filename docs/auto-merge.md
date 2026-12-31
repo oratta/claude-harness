@@ -140,7 +140,7 @@ CI 完了の実行が始まった時点で、GitHub の側でその CI の suite
 ## 聖域パス（人間がマージする。例外は下の「親の判断で human-merge を外す」）
 
 **パスベース判定**であり、内容の意味判定（LLM・レビューエージェント）には一切委ねない。
-聖域は**エージェントの権限とマージの条件を決めるファイル**だけ（権限の設定・ガードの hooks・マージの条件）。
+聖域は、エージェントの権限やガードの配布、マージの条件、常時注入の予算を決めるファイル。
 エージェントが自分の縛りを緩める変更を自分でマージに通すことを防ぐのが目的で、`CLAUDE.md`（どの階層でも）・
 `rules/`・`docs/agent-loop*`・`.claude/skills/`・`.claude/commands/`・`.claude/casting/`・`plugins/*/skills/`・
 `plugins/*/commands/` などの指示文・スキル・手順書は普通のファイルとして通す。ただし下の表の場所の下にあるもの
@@ -157,6 +157,9 @@ CI 完了の実行が始まった時点で、GitHub の側でその CI の suite
 | `.github/workflows/`（**ディレクトリ丸ごと**） | **マージ条件そのもの**。判定ルールをエージェントが書き換えて main に入れる経路を塞ぐ（自己参照的な保護）。ci.yml も新規に足した workflow もすべて含む |
 | `.claude/settings*.json` | 権限の設定（`permissions.deny` など）。エージェントが使える操作の範囲そのもの |
 | `.claude/hooks/` | ガードの hooks。実行前に操作を止める仕組みの実体 |
+| `.claude-plugin/marketplace.json`（ルート直下） | **claude-harness 固有**。プラグインの配布元を変えると、配布されるガードが変わる |
+| `plugins/<name>/.claude-plugin/plugin.json`（`<name>` は 1 階層） | **claude-harness 固有**。プラグインの設定を変えると、配布されるガードが変わる |
+| `.mcp.json`（ルート直下） | **claude-harness 固有**。エージェントが接続する MCP サーバーと、そこから使えるツールが変わる |
 | `plugins/*/hooks/` | **claude-harness 固有**。セッションで自動実行されるフックの定義 |
 | `plugins/dev-workflow/skills/pr-review-gate/` | **claude-harness 固有**。`agent-review:passed` を発行するレビューゲートの定義そのもの（マージ条件の一部） |
 | `plugins/dev-workflow/templates/auto-merge/` | **claude-harness 固有**。各リポに展開されるマージロボットの原本 |
@@ -271,8 +274,8 @@ compare API が 3 回続けて失敗した・ファイルの一覧が無い・30
 | `plugins/dev-workflow/skills/pr-review-gate/` | `agent-review:passed` を発行するレビューゲートの定義 |
 | `plugins/dev-workflow/templates/auto-merge/` | 各リポに展開されるマージロボットの原本 |
 
-`.claude/settings*.json`・`.claude/hooks/`・`plugins/*/hooks/`・hook の本体のスクリプト・`tests/injection-budget.txt` などほかの聖域は、
-マージ条件そのものではないので、親の判断の印で `human-merge` を外せる。
+ルート直下の `.claude-plugin/marketplace.json` と `.mcp.json`、`plugins/<name>/.claude-plugin/plugin.json` は、
+`.claude/settings*.json` やガードの hooks、常時注入の予算と同じく、親の判断の印で `human-merge` を外せる聖域に含まれる。
 
 **親の判断からも外したい PR には `human-only` か `needs-approval` を付ける。** 聖域に触れる PR に
 人が手で付けた `human-merge` は、ロボットが付けたものと区別できないので、印があれば外れる。

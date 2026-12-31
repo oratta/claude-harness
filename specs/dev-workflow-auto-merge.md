@@ -11,6 +11,7 @@
 - テンプレートの既定の SACRED は `.github/workflows/`・`.claude/settings*.json`・`.claude/hooks/` に一致し、`CLAUDE.md`・`docs/agent-loop*`・`.claude/skills/` に一致しない。テスト: plugins/dev-workflow/tests/automerge-templates.bats「self-test: bundled attack-reproduction suite passes against the template tree」
 - harness の SACRED は CLAUDE.md・`rules/`・`docs/agent-loop*`・`.claude/skills/` だけの差分に一致せず、`.github/workflows/auto-merge.yml`・`plugins/dev-workflow/scripts/git-destructive-guard.sh`・`.claude/settings.json`・`tests/injection-budget.bats` に一致する。テスト: plugins/dev-workflow/tests/automerge-templates.bats「sacred: deployed workflow matches only agent-authority and merge-condition paths」
 - 聖域とマージ条件の判定は大文字小文字を区別しない（`.claude/Settings.json`・`.Claude/hooks/x.sh` も聖域）。テスト: plugins/dev-workflow/tests/automerge-templates.bats「sacred: deployed workflow matches only agent-authority and merge-condition paths」 テスト: plugins/dev-workflow/tests/automerge-templates.bats「self-test: bundled attack-reproduction suite passes against the template tree」
+- harness の SACRED は、実差分（改名元を含む）のうちルート直下の `.claude-plugin/marketplace.json` と `.mcp.json`、および `plugins/` 直下 1 階層の `plugins/<name>/.claude-plugin/plugin.json` に一致する。3 種とも、今の HEAD への有効な親の判断の印で `human-merge` を外せる聖域に含まれる。テスト: scripts/test-auto-merge-workflow.sh「(1) 聖域パス判定」
 - 未完了の check-run が 1 つでもあれば、前回の CI の success が残っていてもマージしない（自動マージ自身のジョブは除く）。check-run は既定の `filter=latest` で全ページを読み、前の回の success を拾わない。テスト: scripts/test-auto-merge-workflow.sh「CI: 前回の成功が残っていても、未完了の check-run があればマージしない」 テスト: scripts/test-auto-merge-workflow.sh「CI: 未完了の check-run が 2 ページ目にあってもマージしない」 テスト: scripts/test-auto-merge-workflow.sh「CI: 全ジョブの再実行の直後（check-run が 0 件）は、前の回の成功を拾わない」
 - 自分のジョブ以外の check-run を持つ GitHub Actions の check-suite が未完了なら、見える check-run が全部終わっていてもマージしない。check-run が 0 件の suite と自分のジョブだけの suite は数えない。テスト: scripts/test-auto-merge-workflow.sh「CI: check-run が全部終わっていても、suite が未完了ならマージしない」 テスト: scripts/test-auto-merge-workflow.sh「CI: 自分のジョブの未完了と、check-run が 0 件の未完了の suite は数えない」 テスト: scripts/test-auto-merge-workflow.sh「自分のジョブ名の定数が自動マージのジョブの name: と一致する」
 - 必須チェックは、開始時刻が最も新しい同名の check-run が全部 success のときだけ通す（同じ時刻のものが複数あれば、返る順で決めない）。 テスト: scripts/test-auto-merge-workflow.sh「CI: 必須チェックの最新の結果が success でなければマージしない」 テスト: scripts/test-auto-merge-workflow.sh「CI: 同じ時刻に始まった同名の必須チェックが」
@@ -44,7 +45,8 @@
 - 自動マージのジョブと同じ名前を付けた、ほかの CI ジョブの未完了
 - ラベルを付けたあと理由のコメントの投稿に失敗した `human-merge` を自動で外すこと（人が見て外す）
 - 指示文（CLAUDE.md・rules/・スキル・コマンド）の書き換えや、その frontmatter（`allowed-tools`・`tools:`・`hooks:`・`permissionMode`）で振る舞いや権限を変える経路（PR レビューで見る。`permissions.deny` と PreToolUse のガードの hooks が先に効く）
-- `.mcp.json`（未決）
+- 配布・プラグイン・MCP の設定に似た入れ子の同名ファイル、バックアップ、サンプル。これらは追加した 3 種のパスに一致しない。テスト: scripts/test-auto-merge-workflow.sh「(1) 聖域パス判定」
+- 配布・プラグイン・MCP 設定の JSON の内容や参照先を追って判定すること
 
 ## 入口
 

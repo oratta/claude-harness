@@ -24,12 +24,14 @@ MARKET = "@oratta-claude-harness"
 # 守りの hook を切る環境変数（値が off のとき切れる）。hook に足したらここにも足す（テストが漏れを見つける）
 SWITCHES = {
     "DEV_WORKFLOW_GIT_GUARD": "破壊的な git 操作の確認と、git ガードの記録先への書き込みの拒否",
-    "DEV_WORKFLOW_MODEL_GUARD": "サブエージェントのモデルの検査",
+    "DEV_WORKFLOW_MODEL_GUARD": "サブエージェントのモデルと、Workflow の中の Fable の指定の検査",
+    "DEV_WORKFLOW_MERGE_GUARD": "レビューゲートに合格していない PR の直接マージの検査",
     "DEV_WORKFLOW_PROCESS_GUARD": "別プロジェクトのプロセスを止める操作の拒否",
     "DEV_WORKFLOW_STOP_GUARD": "サブエージェントの停止の検査",
     "DEV_WORKFLOW_CONTEXT_TRIPWIRE": "サブエージェントのコンテキスト上限",
     "DEV_WORKFLOW_OWNER_NUMBER_CHECK": "主への依頼の文面の検査",
     "WORKTREE_CLAUDE_DIR_GUARD": ".claude を丸ごと消す操作の拒否",
+    "WORKTREE_REMOVE_GUARD": "作業中のワークツリーの削除の拒否",
     "INFRA_GUARD": "infra の禁止操作の拒否",
     "CAPABILITY_REGISTRY_SECRET_GUARD": "秘密の値の表示の拒否",
 }

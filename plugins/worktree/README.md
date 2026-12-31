@@ -11,7 +11,7 @@ Git worktree の作成時セットアップ（`/wt-setup`）と安全な後片�
 plugin.json の `description` は /plugin メニューに出るため 1 文に短縮した。以下は短縮前の説明を文ごとに分けて移したもの。
 
 - Git worktreeのセットアップとクリーンアップ。
-- hooks: WorktreeCreate で worktree 作成そのものを置き換え、作成と同時に wt-setup（.claude/ symlink + .worktreeinclude コピー）まで済ませる。 `hooks/claude-dir-guard.sh` は `.claude` を丸ごと消す・移す操作を実行の前に止める。
+- hooks: WorktreeCreate で worktree 作成そのものを置き換え、作成と同時に wt-setup（.claude/ symlink + .worktreeinclude コピー）まで済ませる。 `hooks/claude-dir-guard.sh` は `.claude` を丸ごと消す・移す操作を、`hooks/worktree-remove-guard.sh` は作業中のワークツリーの削除（`git worktree remove`・`orca worktree rm`）を、実行の前に止める。
 - `--worktree` / Agent の isolation:"worktree" / background session が対象で、並列サブエージェントが worktree で走る場合も取りこぼさない。
 - 既定の配置規約（`.claude/worktrees/<name>`・branch `worktree-<name>`・locked）は踏襲する。
 - SessionStart（wt-setup-guard）は手で `git worktree add` した worktree の取りこぼしを初回だけ拾い、済みマーカー（`<gitdir>/wt-setup-done`）以降とメインリポ・git 外では完全に無出力。

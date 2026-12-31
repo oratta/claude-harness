@@ -1,7 +1,7 @@
 ---
 name: wt-clean
 description: Git worktree の安全なクリーンアップ（自動処理 → 判断バッチのみ対話の 2 パス）。`wt-clean [<path|branch>…] [--keep] [--no-sync] [--unattended] [--repo <path>]`。「worktree整理」「ワークツリークリーン」「worktree削除」「worktree再利用」「PRマージ後の整理」「プルリク後の片付け」「未マージworktreeのマージ」「worktree消したのにdevサーバーが残っている」「worktreeが溜まっている」「worktreeの定期掃除」で起動。
-version: 3.7.2
+version: 3.8.0
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 ---
 
@@ -101,13 +101,15 @@ zsh で実際に事故になった書き方（そのままコピーしないこ�
 
 3. **配下にプロセスが稼働中／当日のセッションログがある／worktree がロックされている場合は自動処理しない（稼働シグナル）**
 
-   2026-08-01 に flatmate リポで、壁打ち（設計議論）作業中の worktree を 🟢 Safe と誤判定して自動削除する事故が発生した。git 診断は完全にクリーン（マージ済み・dirty なし・`LLM/` なし）で、**稼働中の claude セッションのプロセスまで `kill_devserver_under` が停止した**。壁打ちセッションは commit も `LLM/` も残さないため、禁則 2 も git ベースの診断も効かない。
+   2026-08-01 に flatmate リポで、壁打ち（設計議論）中の worktree を、動いている claude ごと消した事故がある（issue #77）。壁打ちは commit も `LLM/` も残さないので、git の診断では作業中と分からない。
+
+   しるしのある対象の `git worktree remove`・`orca worktree rm` は、`hooks/worktree-remove-guard.sh` が実行の前に止める（未コミットの変更も見る）。ここでの検出は、止まる前に Pass 2 へ回すためのもの。
 
    そこで削除の可否は git 状態だけで決めず、**「今そこで誰かが作業しているか」を示す稼働シグナル**を併せて見る:
 
    - **配下プロセス**: 削除対象パス配下で稼働中の**非シェルプロセス**（`claude` / `node` / `next` など）。判定は `lsof +D` と `kill_devserver_under` と**同一の除外基準**で行う（Step B-共通の `detect_active_procs_under`）。「`kill_devserver_under` が停止する対象が居るなら、それは自動削除してよい worktree ではない」という対応関係を崩さない。
    - **当日のセッションログ**: `~/.claude/projects/<worktree-path-slug>/` に 24 時間以内に更新された `.jsonl` がある。プロセスが一時的に落ちている壁打ちセッションもこれで拾える。置き場があるのに読めないときは検査不能とし、稼働シグナルに数える。
-   - **worktree ロック**: `git worktree list --porcelain` が当該 worktree に `locked` を出している。ロックは「別のセッション／エージェントがこの worktree を所有している」という**最も強い所有権の表明**で、しかも git 側が既に持っている情報なので追加コストがゼロである。wt-setup の hooks が作る worktree（`--lock` 付き）や並列サブエージェントの worktree がこれに当たる。`git worktree remove --force`（`-f` 1 個）はロック済み worktree を拒否するため、ロックを無視して自動削除しようとすると Pass 1 が `fatal: cannot remove a locked working tree` で落ちる。**ロックの解除（`git worktree unlock`）は Pass 2 でユーザーが削除を選んだ場合にのみ行う**（SHALL NOT: Pass 1 での自動 unlock）。
+   - **worktree ロック**: `git worktree list --porcelain` が当該 worktree に `locked` を出している。ロックは「別のセッション／エージェントがこの worktree を所有している」という表明である。wt-setup の hooks が作る worktree（`--lock` 付き）や並列サブエージェントの worktree がこれに当たる。`git worktree remove --force`（`-f` 1 個）はロック済み worktree を拒否するため、ロックを無視して自動削除しようとすると Pass 1 が `fatal: cannot remove a locked working tree` で落ちる。ロックの解除（`git worktree unlock`）は、Pass 2 でユーザーが削除を選んだ対象にだけ行う。
 
    **配下プロセスの例外 — 居残り（孤児）プロセスは稼働シグナルに数えない**（issue #98）。次の **2 条件を両方**満たすプロセスだけを稼働シグナルから外す:
 
@@ -868,6 +870,10 @@ detect_worktree_lock() {
 
 **`kill_devserver_under` が失敗（非 0）したら `git worktree remove` に進んではならない**（SHALL NOT）。非 0 は停止の処理を実行できなかったこと（`abs_path` が解決できない・`proc_comm` が未定義）を表す。呼び出しは `kill_devserver_under "$WT" || exit 1` の形で書き、止まったら Step -1 のヘルパを読み込み直してからやり直す。
 
+**削除は 1 回の Bash で 1 件だけ打ち、先頭に `WT=/絶対パス` と `MAIN_REPO=/絶対パス` を文字で書く。** `hooks/worktree-remove-guard.sh` が、コマンドの文字から対象を読んで作業中のしるしを調べるため。`while read` などで受け取る変数やコマンドの出力から渡すと、対象を読めずに止まる。
+
+Pass 1 の削除がこの hook に止められたら、診断のあとにしるしが付いたということなので、確認番号は使わず `DEFERRED` に回して次の対象へ進む。
+
 ```bash
 kill_devserver_under() {
   local target="$1"
@@ -1067,6 +1073,8 @@ Pass 1 が全対象を処理し終えた後にのみ実行する。`DEFERRED` �
 - **🟡 稼働シグナルあり（dirty なし）**: 「1) スキップ（推奨） / 2) 削除する（稼働中プロセスも停止される）」の 2 択。**推奨をスキップ側に置く**（禁則 3 — 判断がつかないまま削除する方が損失が大きい）。稼働中プロセスの PID・コマンド名を選択肢の説明に含める
 
 回答を受け取ったら、**別ターンで**回答がどの worktree を指すか読み直して再確定し、選択ごとに逐次実行する（禁則 1）。
+
+しるしのある対象の削除は、1 回目は `hooks/worktree-remove-guard.sh` に止められ、しるしの中身と確認番号が出る。オーナーが削除を選んだ対象（破棄削除・変更を破棄して削除・マージのあとの削除を含む）で、中身が答えをもらったときに見せたものと変わらなければ、同じコマンドの `git` の直前に `WORKTREE_REMOVE_CONFIRM=<番号>` を付けて打ち直す。新しいしるしが増えていたら、見せて聞き直す。しるしの種類は同じで番号だけが変わり続けるのは、まだ動いているため。プロセスの停止までオーナーが承認した対象なら、`kill_devserver_under "$WT"` だけを先に打ち、そのあとの削除で出た番号を使う。
 
 > ℹ️ **ロック済み worktree の削除にはロック解除が要る**。`git worktree remove --force`（`-f` 1 個）はロック済み worktree を `fatal: cannot remove a locked working tree` で拒否する。ユーザーが Pass 2 で削除を選んだ対象がロックされている場合に限り、削除の直前に `git -C "$MAIN_REPO" worktree unlock "$WT"` を実行してよい。**Pass 1 での自動 unlock は禁止**（SHALL NOT）。以下の削除分岐はいずれも次の `unlock_if_locked` を通す。
 
@@ -1279,15 +1287,15 @@ cron から定期実行するためのモード。**「危ないものだけを�
 | Step | `--unattended` での挙動 |
 |---|---|
 | Step -1 / Step 0 / Step A | 通常どおり（`--repo` と併用されることが多い） |
-| Pass 1（🟢・🟡 の自動処理） | **通常どおり実行する**。ここは元々確認なしの分岐であり、無人でも判定基準は 1 ミリも変えない |
-| Pass 2 | 状況を表示したら **`AskUserQuestion` を呼ばずに終了**。`DEFERRED` は全件 `SKIPPED` 扱い |
+| Pass 1（🟢・🟡 の自動処理） | 通常どおり実行する。判定基準も同じ。削除が hook に止められた対象だけを `DEFERRED` に回し、ほかの対象は続ける |
+| Pass 2 | 状況を表示したら **`AskUserQuestion` を呼ばずに終了**。`DEFERRED` は全件 `SKIPPED` 扱い。確認番号は使わない |
 | Step C | 通常のレポート + 「判断が必要な残件」の一覧 |
 
 ### SHALL NOT（無人モード固有）
 
 - `--unattended` 実行中に **`AskUserQuestion` を呼んではならない**（Pass 2 の判断バッチ・サニティ FAIL 後の継続確認を含め、例外なく）
 - Pass 2 の破壊分岐（dirty 破棄・🔴 破棄削除・🔴 マージ）を**実行してはならない**。「無人だから自動で判断する」は禁則 1 の違反
-- 禁則 3（稼働シグナル）のガードを**無人だからといって緩めてはならない**。むしろ人間の目が入らない実行形態なので、このガードが最後の砦になる
+- 禁則 3（稼働シグナル）のガードを**無人だからといって緩めてはならない**
 - Pass 1 の判定基準（squash 3 重検証・LLM 退避検証・無害 dirty の判定）を**無人だからといって甘くしてはならない**
 
 ### 完了レポート（無人モード）

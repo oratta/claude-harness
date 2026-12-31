@@ -49,9 +49,9 @@ set -uo pipefail
 
 # 実行マシンの通信切れを示す annotation の文言（GitHub が変えたらここだけ直す）
 RUNNER_LOST_MSG='The self-hosted runner lost communication with the server'
-# ジョブが上限時間（timeout-minutes）で打ち切られたことを示す annotation の文言。全文は
-# "The job running on runner <名前> has exceeded the maximum execution time of <N> minutes." の形で
-# ランナー名と分数が入るので、変わらない部分だけを見る（GitHub が変えたらここだけ直す）
+# ジョブが上限時間で打ち切られたときの annotation。観測した 2 形式の共通部分を見る。
+# The job running on runner <名前> has exceeded the maximum execution time of <N> minutes.
+# The job has exceeded the maximum execution time of 40m0s
 JOB_TIMEOUT_MSG='maximum execution time'
 
 PR_STATE_JQ='

@@ -68,12 +68,6 @@ ready_section() {
 
 # --- develop の SKILL.md ---
 
-@test "skill: the old no-auto-merge sentence is gone and direct merges stay forbidden" {
-  ! grep -qF '本体は自動でマージしない' "$SKILL" || return 1
-  r="$(run_section)"
-  printf '%s\n' "$r" | grep -F '直接マージしない' | grep -qF 'gh pr merge'
-}
-
 @test "skill: the parent passes collected inputs to the decider with the criteria" {
   p="$(merge_para)"
   printf '%s\n' "$p" | grep -qF 'dev-workflow:decider'

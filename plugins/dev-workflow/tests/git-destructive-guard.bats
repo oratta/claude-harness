@@ -1019,7 +1019,7 @@ raw_command() {
 import json, sys
 d = json.load(open(sys.argv[1]))
 pre = d["hooks"]["PreToolUse"]
-assert pre[0]["matcher"] == "Agent", pre[0]
+assert pre[0]["matcher"] == "Agent|Workflow", pre[0]
 e = pre[-1]
 assert e["matcher"] == "Bash", e
 assert "if" not in e, e

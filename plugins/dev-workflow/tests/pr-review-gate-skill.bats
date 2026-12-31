@@ -59,12 +59,6 @@ no_point_section() { awk '/^#### 6-0\. 論点なしの宣言の確認/{f=1;print
   jq -e '.skills | index("./skills/pr-review-gate")' "$MANIFEST" >/dev/null
 }
 
-@test "portability: direct merge by LLM remains forbidden" {
-  # gh pr merge / merge API の直叩き禁止が明文化されている
-  grep -q 'gh pr merge' "${PASS_STAGE}"
-  grep -q '禁止' "${DECLARATIONS}"
-}
-
 # --- Requirement: flatmate issue #240 の収束ルールが織り込まれている ---
 
 @test "convergence: risk-acceptance link authenticity check with gh api author probe" {

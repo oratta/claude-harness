@@ -609,7 +609,7 @@ assert any("session-tripwires.sh" in h["command"]
 assert any("prompt-tripwires-refresh.sh" in h["command"]
            for e in d["UserPromptSubmit"] for h in e["hooks"]), d["UserPromptSubmit"]
 guard = [e for e in d["PreToolUse"] if any("agent-model-guard.sh" in h["command"] for h in e["hooks"])]
-assert len(guard) == 1 and guard[0]["matcher"] == "Agent", d["PreToolUse"]
+assert len(guard) == 1 and guard[0]["matcher"] == "Agent|Workflow", d["PreToolUse"]
 PY
 }
 
