@@ -575,6 +575,10 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
             add(s[i + 1] if i + 1 < n else "\\", quoted=True)
             i += 2
             continue
+        if s.startswith("$$'", i):  # $$（プロセス番号）の直後の引用。2 つ目の $ を $'...' の始まりと読まない
+            add("$$")
+            i += 2
+            continue
         if ch == "'" or (ch == "$" and s.startswith("$'", i)):
             j = i + 1 if ch == "'" else i + 2
             if ch == "'" or not DOLLAR_QUOTE_ESCAPES[0]:
@@ -844,7 +848,7 @@ def bare_words(cmd):
             bare = strip_holes(w)
             if not bare and not out:
                 continue
-            if bare and not re.match(r"-[A-Za-z]\Z", bare) and not re.search(r"\s", bare):
+            if bare and not re.match(r"-[A-Za-z]+\Z", bare) and not re.search(r"\s", bare):
                 w = bare
         out.append(w)
     return out

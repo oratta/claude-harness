@@ -294,6 +294,8 @@ NINE_KINDS=(
   expect_stopped $'(( x << 2 ))\ngit reset --hard'
   expect_stopped $'let y=1<<2\ngit reset --hard'
   expect_stopped "echo \$'it\\'s'; git reset --hard"
+  # $$ の直後の引用は $'...' ではない
+  expect_stopped "echo \$\$'\\'; git reset --hard # don't"
   # 区切り語の行がある本物のヒアドキュメントの本文は今までどおり止めない
   expect_silent $'cat <<EOF\ngit reset --hard\nEOF'
   # 終端のないヒアドキュメントでも、本文の置換の中は判定する（# の後ろでも bash は置換を実行する）
@@ -316,6 +318,7 @@ NINE_KINDS=(
   expect_stopped "\$(\$'\\''y"$'\n'") git push -f"
   expect_stopped "\$(git reset --hard\$("$'\n'"\$'\\''(( x << 2 ))"
   # 置換を除いた語の判定で、ふつうの置換を含む無害なコマンドを止めない
+  expect_silent 'git clean -fe"$(date)" -n'
   expect_silent 'git push -o "$(date)" -n origin main'
   expect_silent 'git push -o$(date) -n origin main'
   expect_silent 'git restore --source "$(git merge-base HEAD origin/main)" --staged f'
