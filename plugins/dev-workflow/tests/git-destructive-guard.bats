@@ -310,6 +310,19 @@ NINE_KINDS=(
   expect_stopped "\$(echo \$'\\'\$'}\$'(( x << 2 ))git reset --hard"
 }
 
+@test "shell syntax: a substitution glued to a git word does not hide the operation (#981)" {
+  expect_stopped "git reset --hard\$( \$'\\'')"
+  expect_stopped "\$(git reset --hard\$'\\''\\))git reset --hard"
+  expect_stopped "\$(\$'\\''y"$'\n'") git push -f"
+  expect_stopped "\$(git reset --hard\$("$'\n'"\$'\\''(( x << 2 ))"
+  # 置換を除いた語の判定で、ふつうの置換を含む無害なコマンドを止めない
+  expect_silent 'git push -o "$(date)" -n origin main'
+  expect_silent 'git push -o$(date) -n origin main'
+  expect_silent 'git restore --source "$(git merge-base HEAD origin/main)" --staged f'
+  expect_silent 'git push origin HEAD:$(git branch --show-current)'
+  expect_silent 'bash -c "git push -o $(date) -n origin main"'
+}
+
 @test "shell syntax: substitutions in a quoted heredoc body are not judged (F10)" {
   expect_silent $'cat <<\'EOF\'\n$(git reset --hard)\nEOF'
   expect_silent $'cat <<"EOF"\n`git reset --hard`\nEOF'

@@ -283,8 +283,10 @@ class TooMuch(Exception):
 # 浅いほど多くを拾い、結果は和集合でしか上に渡らないので、読み直しで拾えるものは外側がすべて拾っている。
 # 外側の読みが引用符の不一致で捨てられるときは、その中で呼ばれた読み直しの結果も一緒に捨てられる。
 class Word(str):
-    """読み済みの置換の範囲（始まりの位置 → 終わりの位置）を持つ語。閉じずに終わった置換は語の末尾まで。"""
+    """読み済みの置換の範囲（始まりの位置 → 終わりの位置）を持つ語。閉じずに終わった置換は語の末尾まで。
+    holes は語の中のすべての置換（$(...) とバッククォート。控えに入れないものも含む）の範囲の並び。"""
     spans = None
+    holes = None
 
 
 def join_words(words):
@@ -407,12 +409,12 @@ def subst(s, i, subs, cmds, memo=None):
 
 def double_quoted(s, i, subs, cmds, term='"', memo=None):
     """二重引用符の中（term=None ならヒアドキュメントの引用されていない本文）を読む。
-    (文字列, 次の位置, 文字列の中の読み済みの置換の範囲の並び)。ジェネレータ（run で進める）。"""
-    out, n, pos, spans = [], len(s), 0, []
+    (文字列, 次の位置, 読み済みの置換の範囲の並び, すべての置換の範囲の並び)。ジェネレータ（run で進める）。"""
+    out, n, pos, spans, holes = [], len(s), 0, [], []
     while i < n:
         ch = s[i]
         if term is not None and ch == term:
-            return "".join(out), i + 1, spans
+            return "".join(out), i + 1, spans, holes
         if ch == "\\" and i + 1 < n:
             nxt = s[i + 1]
             if nxt == "\n":  # 行継続
@@ -427,6 +429,7 @@ def double_quoted(s, i, subs, cmds, term='"', memo=None):
             end, plain = yield subst(s, i, subs, cmds, memo)
             if plain:
                 spans.append((pos, pos + end - i))
+            holes.append((pos, pos + end - i))
             charge_copy(end - i)  # 二重引用符の中の置換を文字列に複写する分
             out.append(s[i:end])
             pos += end - i
@@ -435,6 +438,7 @@ def double_quoted(s, i, subs, cmds, term='"', memo=None):
         if ch == "`":
             inner, end = backquote(s, i)
             subs.append(inner)
+            holes.append((pos, pos + end - i))
             out.append(s[i:end])
             pos += end - i
             i = end
@@ -444,7 +448,7 @@ def double_quoted(s, i, subs, cmds, term='"', memo=None):
         i += 1
     if term is not None:
         raise Unclosed()
-    return "".join(out), n, spans
+    return "".join(out), n, spans, holes
 
 
 def read_heredocs(s, i, pending, subs, cmds, in_subst):
@@ -522,6 +526,7 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
     cur, pending = [], []
     word, st = [], {"has": False, "quoted": False, "redirect": False, "delim": None, "len": 0}
     spans = []  # 読んでいる語の中の、読み済みの置換の範囲
+    holes = []  # 読んでいる語の中の、すべての置換の範囲（judge_simple が置換を除いた語でも判定する）
     paren, n = 0, len(s)
 
     def end_word():
@@ -530,10 +535,14 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
         w = "".join(word)
         charge_copy(len(w))  # 語を 1 つの文字列につなぐ分の複写
         word.clear()
-        if spans:
+        if spans or holes:
             w = Word(w)
-            w.spans = dict(spans)
+            if spans:
+                w.spans = dict(spans)
+            if holes:
+                w.holes = list(holes)
             spans.clear()
+            holes.clear()
         st["len"] = 0
         if st["delim"] is not None:
             pending.append((w, st["delim"], st["quoted"]))
@@ -583,14 +592,16 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
             i = k + 1
             continue
         if ch == '"':
-            text, i, inner = yield double_quoted(s, i + 1, subs, cmds, memo=memo)
+            text, i, inner, inner_holes = yield double_quoted(s, i + 1, subs, cmds, memo=memo)
             spans.extend((st["len"] + a, st["len"] + b) for a, b in inner)
+            holes.extend((st["len"] + a, st["len"] + b) for a, b in inner_holes)
             add(text, quoted=True)
             continue
         if ch == "$" and s.startswith("$(", i):
             end, plain = yield subst(s, i, subs, cmds, memo)
             if plain:
                 spans.append((st["len"], st["len"] + end - i))
+            holes.append((st["len"], st["len"] + end - i))
             charge_copy(end - i)  # 置換の文字列を語に複写する分（入れ子の段ごとに外側の長さ分の複写が起きる）
             add(s[i:end])
             i = end
@@ -598,6 +609,7 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
         if ch == "`":
             inner, end = backquote(s, i)
             subs.append(inner)
+            holes.append((st["len"], st["len"] + end - i))
             add(s[i:end])
             i = end
             continue
@@ -810,7 +822,45 @@ def env_opt_takes_next(opt):
     return False
 
 
+def strip_holes(w):
+    """語から置換の範囲を取り除いた文字列（置換が空を出力したときに bash が渡す語）。"""
+    out, pos = [], 0
+    for a, b in sorted(w.holes):
+        if a >= pos:
+            out.append(w[pos:a])
+            pos = b
+    out.append(w[pos:])
+    return "".join(out)
+
+
+def bare_words(cmd):
+    """置換が空を出力した場合の語の並び（git reset --hard$(true) は --hard）。丸ごと置換の語は、コマンド名の位置
+    （残った語がまだ無いとき）では bash と同じに落とし、引数の位置では元の語のまま残す（落とすと
+    git push -o "$(x)" -n の -n が -o の値に化ける）。短いオプションに付いた値（-o"$(x)"）も同じ理由で残す。
+    空白が残る語は bash -c / eval の文字列かメッセージで、読み直しが中の置換を自分で扱うので元のまま残す。"""
+    out = []
+    for w in cmd:
+        if getattr(w, "holes", None):
+            bare = strip_holes(w)
+            if not bare and not out:
+                continue
+            if bare and not re.match(r"-[A-Za-z]\Z", bare) and not re.search(r"\s", bare):
+                w = bare
+        out.append(w)
+    return out
+
+
 def judge_simple(cmd, depth):
+    # 置換を含む語があれば、置換を除いた語でも判定して結果を合わせる（止める側にしか倒れない）
+    kinds = judge_simple_words(cmd, depth)
+    if any(getattr(w, "holes", None) for w in cmd):
+        bare = bare_words(cmd)
+        if bare != cmd:
+            kinds = kinds | judge_simple_words(bare, depth)
+    return kinds
+
+
+def judge_simple_words(cmd, depth):
     i = 0
     while i < len(cmd):
         t = cmd[i]
