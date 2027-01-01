@@ -77,7 +77,7 @@ pkg_runner() {
     done
 }
 
-# Rate snapshot writer contract: openspec/specs/rate-snapshot.
+# Rate snapshot writer contract: openspec/specs/rate-snapshot; redraws: specs/statusline-rate-snapshot.md (takes precedence).
 # A separate file per host lets the shared copy coexist with other PCs.
 resolve_rate_share_dir() {
     local dir conf tilde='~' have_dir=""

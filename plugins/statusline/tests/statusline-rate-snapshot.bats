@@ -266,3 +266,12 @@ age_snapshot() {
   run jq -e --argjson now "$NOW" '.session_id == "b" and .seven_day_pct == 30 and .observed_at == $now' "$SNAP"
   [ "$status" -eq 0 ]
 }
+
+@test "stale redraw: without a memory the same session and values keep observed_at" {
+  render "$(as_session b 30)" > /dev/null
+  age_snapshot
+  rm -f "$CLAUDE_CONFIG_DIR/.usage-sessions/.sessions/"*
+  render "$(as_session b 30)" > /dev/null
+  run jq -e --argjson now "$NOW" '.observed_at == 1 and .ts == 1 and .written_at == $now' "$SNAP"
+  [ "$status" -eq 0 ]
+}

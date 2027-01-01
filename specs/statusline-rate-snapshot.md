@@ -19,7 +19,7 @@
 - 値が変わっていない描画で残せるファイルがあれば、`written_at` だけを今にして中身を残し、共有ファイルにも同じ本文を書く。書いたセッションが終わったあとも `written_at` は進む。 テスト: plugins/statusline/tests/statusline-rate-snapshot.bats「stale redraw: an unchanged session keeps the newer body locally and in the share」
 - 新しい値を受け取ったセッションは、値が下がっていても自分の値で上書きし、`observed_at` を今にする。 テスト: plugins/statusline/tests/statusline-rate-snapshot.bats「stale redraw: a session that received a new value overwrites, even when lower」
 - 値が変わっていない描画でも、残せるファイルが無ければ自分の値を書く。 テスト: plugins/statusline/tests/statusline-rate-snapshot.bats「stale redraw: without a keepable file the session writes its own values」
-- 記憶が無い・一致しない描画は自分の値を書く。`observed_at` は、ファイルの値・`storage_binding`・`session_id` が今回と同じときだけ継ぎ、それ以外は今にする。 テスト: plugins/statusline/tests/statusline-rate-snapshot.bats「stale redraw: without a memory the session writes as before」「writer A-D: values and timestamps distinguish redraw from a new observation」
+- 記憶が無い・一致しない描画は自分の値を書く。`observed_at` は、ファイルの値・`storage_binding`・`session_id` が今回と同じときだけ継ぎ、それ以外は今にする。 テスト: plugins/statusline/tests/statusline-rate-snapshot.bats「stale redraw: without a memory the session writes as before」「stale redraw: without a memory the same session and values keep observed_at」
 
 ## 守らないもの
 
@@ -27,3 +27,5 @@
 - 古い値を初めて描くセッションと、別アカウントに切り替えた直後の描き直し
 - 読み取りと書き戻しの間に別のセッションが書いた場合（ロックは取らない）
 - snapshot の書き込みだけが失敗して記憶は更新された場合（次に新しい値を受け取るまで書き直さない）
+
+これらで古い値が書かれると、どれかのセッションが前回と違う値を受け取るまで残る（同じ値の描き直しでは戻らない）。
