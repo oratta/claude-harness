@@ -8,6 +8,10 @@
 
 この紙は、古い仕様 `openspec/specs/rate-snapshot`（更新を止めてある）の「再表示は観測時刻を新鮮に見せかけない」の要件と「値または出所が変わる」の場面を置き換える。
 
+## 入口
+
+- plugins/statusline/scripts/statusline.sh
+
 ## 壊してはいけない決まり
 
 「値が変わっていない描画」は、そのセッションの記憶が今回の使用率とリセット時刻の組と一致する描画。「残せるファイル」は、ローカル snapshot が JSON のオブジェクトとして読め、`storage_binding` と `account_id`（無しは無しどうし）が今の描画と一致し、`observed_at` が数値のもの。
