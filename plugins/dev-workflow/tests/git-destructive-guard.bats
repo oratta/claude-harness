@@ -290,6 +290,45 @@ NINE_KINDS=(
   expect_silent $'cat <<END-TAG\nEND\ngit reset --hard\nEND-TAG'
 }
 
+@test "shell syntax: arithmetic << and an escaped quote in dollar-quote do not hide later commands (#981)" {
+  expect_stopped $'(( x << 2 ))\ngit reset --hard'
+  expect_stopped $'let y=1<<2\ngit reset --hard'
+  expect_stopped "echo \$'it\\'s'; git reset --hard"
+  # $$ の直後の引用は $'...' ではない
+  expect_stopped "echo \$\$'\\'; git reset --hard # don't"
+  # zsh は $$'...' の中の \' も飛ばす。$ が奇数個なら bash でも最後が $'...'
+  expect_stopped "echo \$\$'it\\'s'; git reset --hard"
+  expect_stopped "echo \$\$\$'\\''; git reset --hard # '"
+  # 区切り語の行がある本物のヒアドキュメントの本文は今までどおり止めない
+  expect_silent $'cat <<EOF\ngit reset --hard\nEOF'
+  # 終端のないヒアドキュメントでも、本文の置換の中は判定する（# の後ろでも bash は置換を実行する）
+  expect_stopped $'cat <<EOF\n# $(git reset --hard)'
+  # 本文が閉じていなくても（読めた置換は判定し、通常の読みは止めない）
+  expect_stopped $'cat <<EOF\n# $(git reset --hard)\n$(echo'
+  expect_stopped $'cat <<EOF\n$(echo "a\n$(git reset --hard)'
+  expect_stopped $'(( x << 2 ))\n# $(\')\ngit reset --hard'
+  # 本文の置換が閉じずに、読みかけの単純コマンドが判定されないまま終わるとき（粗い読みの結果も合わせる）
+  expect_stopped $'cat <<EOF\n# $(git reset --hard $(echo $\''
+  # 本文を通常のコマンドとして読み直すと ' で止まるとき（本文の中で見つけた判定を捨てない）
+  expect_stopped $'cat <<EOF\n\' ; x $(git reset --hard'
+  # $'...' の \' を飛ばす読み方で引用が閉じなくなるとき（以前の読み方でも読んで合わせる）
+  expect_stopped "\$(echo \$'\\'\$'}\$'(( x << 2 ))git reset --hard"
+}
+
+@test "shell syntax: a substitution glued to a git word does not hide the operation (#981)" {
+  expect_stopped "git reset --hard\$( \$'\\'')"
+  expect_stopped "\$(git reset --hard\$'\\''\\))git reset --hard"
+  expect_stopped "\$(\$'\\''y"$'\n'") git push -f"
+  expect_stopped "\$(git reset --hard\$("$'\n'"\$'\\''(( x << 2 ))"
+  # 置換を除いた語の判定で、ふつうの置換を含む無害なコマンドを止めない
+  expect_silent 'git clean -fe"$(date)" -n'
+  expect_silent 'git push -o "$(date)" -n origin main'
+  expect_silent 'git push -o$(date) -n origin main'
+  expect_silent 'git restore --source "$(git merge-base HEAD origin/main)" --staged f'
+  expect_silent 'git push origin HEAD:$(git branch --show-current)'
+  expect_silent 'bash -c "git push -o $(date) -n origin main"'
+}
+
 @test "shell syntax: substitutions in a quoted heredoc body are not judged (F10)" {
   expect_silent $'cat <<\'EOF\'\n$(git reset --hard)\nEOF'
   expect_silent $'cat <<"EOF"\n`git reset --hard`\nEOF'
