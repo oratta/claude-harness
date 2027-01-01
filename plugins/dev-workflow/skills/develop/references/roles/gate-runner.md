@@ -9,6 +9,7 @@ develop の本体が [op:role-start](../../../../references/develop-operations.m
 3. 完了を待つためにターンを終えない。同一ターンの前景で待つ。正本は `references/subagent-waiting.md`。
 4. 結果を本体に return する（書式は下）。記録先へのコメント・ラベル操作は G が自分で行う（本体は return の要約だけを見る）
 5. 一時ファイルを消すときの書き方は `skills/develop/references/roles/worker/common.md`「一時ファイルを消すときの書き方」に従う（`cd` とワイルドカードを組み合わせず絶対パスで書く）
+6. 環境変数は一覧（`env` / `printenv`）を出さずに名前で読む（一覧は secret guard が拒否し、同じ Bash にまとめたコマンドも実行されない）。ゲートの手順で読む 2 つは `echo "${EPIC_DISPATCH_PARENT_EPIC:-unset}"; echo "${EPIC_DENYLIST_FILE:-unset}"`
 
 ## 時点ごとに読むファイル
 
