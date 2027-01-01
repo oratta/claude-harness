@@ -50,19 +50,19 @@ assert_updated_before() {
   [ "$last_update" -lt "$first_open" ]
 }
 
-@test "tmux の start は子を開く前に 同じ marketplace の user スコープのプラグインだけを更新し stdout に足さない" {
+@test "tmux start updates only user-scope plugins of the same marketplace before opening the child and adds nothing to stdout" { # tmux の start は子を開く前に 同じ marketplace の user スコープのプラグインだけを更新し stdout に足さない
   run --separate-stderr bash "$SCRIPTS/epic-launch-tmux.sh" start "$WT" claude prompt '#1'
   [ "$output" = "failed terminal" ]
   assert_updated_before '^tmux new-window'
 }
 
-@test "tmux の起動し直す deliver も更新する" {
+@test "tmux deliver that relaunches the child updates too" { # tmux の起動し直す deliver も更新する
   stub tmux '[ "$1" = list-panes ] && exit 0; exit 1'
   run bash "$SCRIPTS/epic-launch-tmux.sh" deliver "$WT" 1 text claude prompt
   assert_updated_before '^tmux new-window'
 }
 
-@test "Orca の start と起動し直す deliver は子を開く前に更新する" {
+@test "Orca start and relaunching deliver update before opening the child" { # Orca の start と起動し直す deliver は子を開く前に更新する
   run bash "$SCRIPTS/epic-launch-orca.sh" start "$WT" claude prompt '#1'
   assert_updated_before '^orca terminal create'
   : > "$STUB_LOG"
@@ -70,27 +70,27 @@ assert_updated_before() {
   assert_updated_before '^orca terminal create'
 }
 
-@test "更新が非 0 でも起動へ進み 失敗が stderr に残る" {
+@test "a non-zero update still launches the child and leaves the failure on stderr" { # 更新が非 0 でも起動へ進み 失敗が stderr に残る
   CLAUDE_EXIT=1 run --separate-stderr bash "$SCRIPTS/epic-launch-tmux.sh" start "$WT" claude prompt '#1'
   [ "$output" = "failed terminal" ]
   [[ "$stderr" == *"plugin update failed (the child is started anyway): claude plugin marketplace update mine: exit 1 boom"* ]] || return 1
   grep -q '^tmux new-window' "$STUB_LOG"
 }
 
-@test "更新が時間切れでも起動へ進み 失敗が stderr に残る" {
+@test "a timed-out update still launches the child and leaves the failure on stderr" { # 更新が時間切れでも起動へ進み 失敗が stderr に残る
   CLAUDE_SLEEP=30 EPIC_PLUGIN_UPDATE_TIMEOUT=1 run --separate-stderr bash "$SCRIPTS/epic-launch-tmux.sh" start "$WT" claude prompt '#1'
   [[ "$stderr" == *"claude plugin marketplace update mine timed out"* ]] || return 1
   grep -q '^tmux new-window' "$STUB_LOG"
 }
 
-@test "同時に呼んでも更新は重ならない" {
+@test "concurrent calls do not overlap updates" { # 同時に呼んでも更新は重ならない
   export CLAUDE_SLEEP=0.3
   bash "$SCRIPTS/epic-plugin-update.sh" & bash "$SCRIPTS/epic-plugin-update.sh" & wait
   # 呼び出しの開始と終了が交互に並ぶ
   [ "$(awk '{ print ($1 == "claude") ? "s" : "e" }' "$STUB_LOG" | tr -d '\n')" = "sesesesesese" ]
 }
 
-@test "キャッシュの外から読まれたときと子が Codex のときは何もしない" {
+@test "does nothing when run outside the cache or when the child is Codex" { # キャッシュの外から読まれたときと子が Codex のときは何もしない
   run bash "$PLUGIN_DIR/scripts/epic-plugin-update.sh"
   [ "$status" -eq 0 ]
   EPIC_DISPATCH_CHILD_CLI=codex run bash "$SCRIPTS/epic-plugin-update.sh"
