@@ -55,32 +55,58 @@ setup() {
 
 # --- change 2 behaviour: two real repos, one cwd ---
 
+# パスに空白があっても切れないこと（#2410）。コードは SKILL.md から取り出して実行する。
+wt_load_path_snippets() {
+  local dir="$BATS_TEST_TMPDIR"
+  grep '^MAIN_REPO=\$(' "$WT_CLEAN_SKILL" >"$dir/main.sh"
+  grep '^OTHER_CHECKOUT=\$(' "$WT_CLEAN_SKILL" >"$dir/other.sh"
+  awk '/^abs_path\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" >"$dir/resolve.sh"
+  awk '/^resolve_token\(\) \{/,/^}$/' "$WT_CLEAN_SKILL" >>"$dir/resolve.sh"
+  awk '/^git -C "\$MAIN_REPO" worktree list --porcelain \| awk /,/^done$/' "$WT_CLEAN_SKILL" >"$dir/list.sh"
+  [ -s "$dir/main.sh" ] && [ -s "$dir/other.sh" ] && [ -s "$dir/list.sh" ] &&
+    grep -q '^resolve_token' "$dir/resolve.sh"
+}
+
 @test "repo resolution: lists worktrees of a repo other than cwd" {
+  wt_load_path_snippets
   local repo_a repo_b wt out
   repo_a="$(wt_make_repo repoA)"
-  repo_b="$(wt_make_repo repoB)"
-  wt="${BATS_TEST_TMPDIR}/wt-b"
+  repo_b="$(cd "$(wt_make_repo 'repo B')" && pwd -P)"
+  wt="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/wt b"
   git -C "$repo_b" worktree add -q -b feat-b "$wt" >/dev/null 2>&1
 
-  # cwd = repo_a のまま repo_b の worktree が見えること
-  out=$(cd "$repo_a" && git -C "$repo_b" worktree list --porcelain | awk '/^worktree /{print $2}')
-  [[ "$out" == *"$(basename "$wt")"* ]] || return 1
-
-  # repo_a 側には worktree が無いこと（取り違えの検出）
-  local out_a
-  out_a=$(git -C "$repo_a" worktree list --porcelain | grep -c '^worktree ')
-  [ "$out_a" -eq 1 ]
+  out=$(cd "$repo_a" && MAIN_REPO="$repo_b" bash "$BATS_TEST_TMPDIR/list.sh")
+  [[ "$out" == "  $wt  (feat-b, "* ]] || return 1
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 1 ]
 }
 
 @test "repo resolution: a worktree path resolves back to its main repo" {
-  local repo wt resolved
-  repo="$(wt_make_repo mainrepo)"
-  wt="${BATS_TEST_TMPDIR}/wt-main"
+  wt_load_path_snippets
+  local repo wt out
+  repo="$(cd "$(wt_make_repo 'main repo')" && pwd -P)"
+  wt="${BATS_TEST_TMPDIR}/wt main"
   git -C "$repo" worktree add -q -b feat-m "$wt" >/dev/null 2>&1
 
-  # SKILL.md の解決ロジックそのもの: worktree list の 1 行目 = メイン worktree
-  resolved=$(git -C "$wt" worktree list --porcelain | awk '/^worktree /{print $2; exit}')
-  [ "$(realpath -m "$resolved")" = "$(realpath -m "$repo")" ]
+  out=$(REPO_ARG="$wt" bash -c '. "$1"; printf %s "$MAIN_REPO"' _ "$BATS_TEST_TMPDIR/main.sh")
+  [ "$out" = "$repo" ]
+}
+
+@test "paths with spaces: path, branch name and main-in-use lookups keep the whole path" {
+  wt_load_path_snippets
+  local repo wt out
+  repo="$(cd "$(wt_make_repo 'main repo')" && pwd -P)"
+  git -C "$repo" branch -M main
+  git -C "$repo" checkout -q -b side
+  wt="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/wt 2"
+  git -C "$repo" worktree add -q "$wt" main >/dev/null 2>&1
+
+  for token in "$wt" main; do
+    out=$(MAIN_REPO="$repo" bash -c '. "$1"; resolve_token "$2"' _ "$BATS_TEST_TMPDIR/resolve.sh" "$token")
+    [ "$out" = "$wt" ] || return 1
+  done
+
+  out=$(MAIN_REPO="$repo" MAIN_BRANCH=main bash -c '. "$1"; printf %s "$OTHER_CHECKOUT"' _ "$BATS_TEST_TMPDIR/other.sh")
+  [ "$out" = "$wt" ]
 }
 
 # --- change 3 behaviour: run classify_dirty against real porcelain output ---
