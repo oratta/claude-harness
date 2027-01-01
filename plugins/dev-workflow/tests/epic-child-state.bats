@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # Child turn hooks: real git, isolated HOME/state/transcript; no terminal operations.
+bats_require_minimum_version 1.5.0
 setup() {
   PLUGIN_DIR="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   HOOK="$PLUGIN_DIR/scripts/epic-child-state.sh"
@@ -1341,4 +1342,79 @@ child_hook_on_11() {
     [ "$(rec_get 11 stop)" = '' ]
     [ "$(calls '^orca terminal send')" -eq 0 ]; [ "$(calls '^judge ')" -eq 0 ]
   done
+}
+
+# --- es_find_by_worktree: one jq for all records (#2403) ---
+
+# Put a jq shim on PATH that logs each call. $1=fail-batch makes only the batch read fail.
+jq_shim() {
+  REAL_JQ="$(command -v jq)"; JQ_CALLS="$BATS_TEST_TMPDIR/jq.calls"
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  {
+    echo '#!/usr/bin/env bash'
+    printf 'echo x >> %q\n' "$JQ_CALLS"
+    [ "${1-}" != fail-batch ] || echo 'for a in "$@"; do [ "$a" != --rawfile ] || exit 2; done'
+    printf 'exec %q "$@"\n' "$REAL_JQ"
+  } > "$BATS_TEST_TMPDIR/shim/jq"
+  chmod +x "$BATS_TEST_TMPDIR/shim/jq"
+}
+find_counted() {
+  : > "$JQ_CALLS"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" es_find_by_worktree "$1"
+}
+new_rec() { es_new_record o/r 1 o/r "$1" orca /parent "$2" child main running "" ; }
+
+@test "find: zero, one and several matches keep paths with spaces, Japanese, quotes and backslashes" {
+  ES_ROOT="$BATS_TEST_TMPDIR/st a te \"q\" 'q' \\b 日本語"
+  wt="/tmp/work tree \"q\" 'q' \\n 日本語"
+  mkdir -p "$ES_ROOT/o.r-1" "$ES_ROOT/o.r-9"
+  new_rec 2 "$wt" > "$ES_ROOT/o.r-1/o.r-2.json"
+  new_rec 3 /elsewhere > "$ES_ROOT/o.r-1/o.r-3.json"
+  jq . "$ES_ROOT/o.r-1/o.r-2.json" > "$ES_ROOT/o.r-9/o.r-2.json"
+  run es_find_by_worktree /no-such
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  run es_find_by_worktree /elsewhere
+  [ "$output" = "$ES_ROOT/o.r-1/o.r-3.json" ]
+  run es_find_by_worktree "$wt"
+  [ "$output" = "$ES_ROOT/o.r-1/o.r-2.json"$'\n'"$ES_ROOT/o.r-9/o.r-2.json" ]
+}
+
+@test "find: broken records are reported on stderr and do not hide other matches" {
+  ES_ROOT="$EPIC_STATE_ROOT"
+  d="$ES_ROOT/o.r-1"
+  printf '{"schema":1,"status":' > "$d/a-truncated.json"
+  : > "$d/b-empty.json"
+  jq '.number = "2"' "$REC" > "$d/c-type.json"
+  printf '[1]\n' > "$d/d-array.json"
+  cp "$REC" "$d/z-match.json"
+  cp "$REC" "$d/e-noperm.json"; chmod 000 "$d/e-noperm.json"
+  run --separate-stderr es_find_by_worktree "$WORK"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$d/o.r-2.json"$'\n'"$d/z-match.json" ]
+  for n in a-truncated b-empty c-type d-array; do
+    [[ "$stderr" == *"unreadable state record (skipped): $d/$n.json"* ]] || return 1
+  done
+  [ "$(id -u)" -eq 0 ] || [[ "$stderr" == *"unreadable state record (skipped): $d/e-noperm.json"* ]] || return 1
+}
+
+@test "find: the number of jq calls does not grow with the number of records" {
+  ES_ROOT="$EPIC_STATE_ROOT"
+  jq_shim
+  find_counted /no-such
+  one="$(wc -l < "$JQ_CALLS" | tr -d ' ')"
+  for i in $(seq 3 40); do new_rec "$i" "/w/$i" > "$ES_ROOT/o.r-1/o.r-$i.json"; done
+  run find_counted /w/40
+  [ "$output" = "$ES_ROOT/o.r-1/o.r-40.json" ]
+  [ "$(wc -l < "$JQ_CALLS" | tr -d ' ')" = "$one" ]
+  [ "$one" = 1 ]
+}
+
+@test "find: a failed batch read falls back to reading record by record" {
+  ES_ROOT="$EPIC_STATE_ROOT"
+  : > "$ES_ROOT/o.r-1/b-empty.json"
+  jq_shim fail-batch
+  run --separate-stderr find_counted "$WORK"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REC" ]
+  [[ "$stderr" == *"unreadable state record (skipped): $ES_ROOT/o.r-1/b-empty.json"* ]] || return 1
 }

@@ -160,16 +160,52 @@ es_new_record() {
 }
 
 # 今のワークツリー（<パス>）を worktree に持つ読める記録のパスを、全エピックのディレクトリから 1 行ずつ出す。
-# 読めない記録は候補から外し、stderr にパスを出す
+# 読めない記録は候補から外し、stderr にパスを出す。
+# hook がターンのたびに呼ぶので、記録の数だけ jq を起動せず ES_BATCH 件ずつ 1 回の jq で読む
 es_find_by_worktree() {
-  local f rec
+  local f batch=()
   [ -n "$1" ] || return 0
   for f in "$ES_ROOT"/*/*.json; do
     [ -f "$f" ] || continue
+    if [ ! -r "$f" ]; then
+      echo "unreadable state record (skipped): $f" >&2; continue
+    fi
+    batch+=("$f")
+    [ "${#batch[@]}" -lt "$ES_BATCH" ] || { es_match_worktree "$1" "${batch[@]}"; batch=(); }
+  done
+  [ "${#batch[@]}" -eq 0 ] || es_match_worktree "$1" "${batch[@]}"
+  return 0
+}
+
+# 1 回の jq の引数の長さが OS の上限に届かない件数
+ES_BATCH=1000
+
+# <パス> <記録>... を 1 回の jq で照合する。中身は --rawfile で文字列として受けて 1 件ずつ読むので、
+# 壊れた記録があっても残りは読める。まとめ読みが失敗したら（途中で消えた記録など）1 件ずつ読み直す
+es_match_worktree() {
+  local want="$1" f out rec line i=0 args=()
+  shift
+  for f in "$@"; do args+=(--rawfile "r$i" "$f"); i=$(( i + 1 )); done
+  if out="$(jq -rn --arg want "$want" "${args[@]}" '
+      $ARGS.positional | to_entries[] | .value as $path
+      | ($ARGS.named["r\(.key)"]
+         | try (fromjson | if ('"$ES_VALID"') then . else null end) catch null) as $rec
+      | if $rec == null then "bad \($path)"
+        elif $rec.worktree == $want then "ok \($path)"
+        else empty end' --args "$@" 2>/dev/null)"; then
+    while IFS= read -r line; do
+      case "$line" in
+        "ok "*) printf '%s\n' "${line#ok }" ;;
+        "bad "*) echo "unreadable state record (skipped): ${line#bad }" >&2 ;;
+      esac
+    done <<< "$out"
+    return 0
+  fi
+  for f in "$@"; do
     if ! rec="$(es_read "$f")"; then
       echo "unreadable state record (skipped): $f" >&2; continue
     fi
-    printf '%s' "$rec" | jq -e --arg p "$1" '.worktree == $p' >/dev/null 2>&1 && printf '%s\n' "$f"
+    printf '%s' "$rec" | jq -e --arg p "$want" '.worktree == $p' >/dev/null 2>&1 && printf '%s\n' "$f"
   done
   return 0
 }
