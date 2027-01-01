@@ -507,6 +507,8 @@ START_RESULT=""
 start_session() {
   local wt="$1" cmd="$2" prompt="$3" pane tries i cmdname
   START_RESULT=""
+  # 起動コマンドを送る前にプラグインを更新する（失敗しても起動は続ける）
+  bash "${BASH_SOURCE[0]%/*}/epic-plugin-update.sh" || true
   [ "$child_cli" = codex ] || cmd+=" --prompt-suggestions false"
   if ! pane="$(tmux new-window -d -P -F '#{pane_id}' -c "$wt")" || [ -z "$pane" ]; then
     echo "tmux new-window failed in $wt" >&2
