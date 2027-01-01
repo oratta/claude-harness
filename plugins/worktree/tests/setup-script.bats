@@ -354,3 +354,60 @@ wt_run_setup_issue320() {
   [ ! -e "$wt/sibling-wt" ]
   [ ! -e "$wt/dest-wt" ]
 }
+
+# --- issue #2407: worktree が多いリポジトリ・空白を含むパス ---
+
+# .env.local を持つメインリポジトリ（$1 がディレクトリ名）と、その worktree を作る。
+wt_make_main_with_env() {
+  local main
+  main="$(wt_make_repo "$1")"
+  (
+    cd "$main" || exit 1
+    printf '.env.local\n' >.gitignore
+    printf '.env.local\n' >.worktreeinclude
+    git add -A && git commit -qm include
+    printf 'SECRET=s3cret\n' >.env.local
+    git worktree add -q -b wt2407 "${BATS_TEST_TMPDIR}/wt2407" HEAD
+  ) >/dev/null 2>&1
+  echo "$main"
+}
+
+@test "script: a worktree list larger than the pipe buffer does not abort the setup" {
+  wt_make_main_with_env main2407 >/dev/null
+  local real_git bin="${BATS_TEST_TMPDIR}/bin"
+  real_git="$(command -v git)"
+  mkdir -p "$bin"
+  # `worktree list` の出力だけを 64KB より大きくする git
+  awk 'BEGIN { for (i = 0; i < 3000; i++) printf "worktree /nonexistent/wt-%d\nHEAD %040d\ndetached\n\n", i, 0 }' \
+    >"$bin/extra"
+  [ "$(wc -c <"$bin/extra")" -gt 65536 ]
+  cat >"$bin/git" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" worktree list "*) "$real_git" "\$@" && exec cat "$bin/extra" ;;
+esac
+exec "$real_git" "\$@"
+SH
+  chmod +x "$bin/git"
+  cd "${BATS_TEST_TMPDIR}/wt2407"
+  PATH="$bin:$PATH" run bash "$WT_SETUP_SH"
+  [ "$status" -eq 0 ]
+  [ "$(cat .env.local)" = "SECRET=s3cret" ]
+}
+
+@test "script: a main repo path containing a space is copied from" {
+  wt_make_main_with_env "main repo 2407" >/dev/null
+  cd "${BATS_TEST_TMPDIR}/wt2407"
+  run bash "$WT_SETUP_SH"
+  [ "$status" -eq 0 ]
+  [ "$(cat .env.local)" = "SECRET=s3cret" ]
+}
+
+@test "script: running inside the main repo is an error with exit 1" {
+  local main
+  main="$(wt_make_main_with_env "main err 2407")"
+  cd "$main"
+  run bash "$WT_SETUP_SH"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ERROR: メインリポジトリ内で実行されています"* ]] || return 1
+}
