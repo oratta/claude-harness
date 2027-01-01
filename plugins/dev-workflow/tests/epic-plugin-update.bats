@@ -73,13 +73,13 @@ assert_updated_before() {
 @test "更新が非 0 でも起動へ進み 失敗が stderr に残る" {
   CLAUDE_EXIT=1 run --separate-stderr bash "$SCRIPTS/epic-launch-tmux.sh" start "$WT" claude prompt '#1'
   [ "$output" = "failed terminal" ]
-  [[ "$stderr" == *"plugin update failed (the child is started anyway): claude plugin marketplace update mine: exit 1 boom"* ]]
+  [[ "$stderr" == *"plugin update failed (the child is started anyway): claude plugin marketplace update mine: exit 1 boom"* ]] || return 1
   grep -q '^tmux new-window' "$STUB_LOG"
 }
 
 @test "更新が時間切れでも起動へ進み 失敗が stderr に残る" {
   CLAUDE_SLEEP=30 EPIC_PLUGIN_UPDATE_TIMEOUT=1 run --separate-stderr bash "$SCRIPTS/epic-launch-tmux.sh" start "$WT" claude prompt '#1'
-  [[ "$stderr" == *"claude plugin marketplace update mine timed out"* ]]
+  [[ "$stderr" == *"claude plugin marketplace update mine timed out"* ]] || return 1
   grep -q '^tmux new-window' "$STUB_LOG"
 }
 
