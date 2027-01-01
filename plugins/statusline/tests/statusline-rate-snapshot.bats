@@ -208,3 +208,61 @@ shared_file() { printf '%s/%s.json' "$1" "$(jq -r .host "$SNAP")"; }
   CLAUDE_RATE_SHARE_CONF="$WORK/nc" FLATMATE_RATE_SHARE_DIR='  ' render "$(payload 22 35)" > /dev/null
   [ ! -e "$WORK/viaconf" ]
 }
+
+# --- 値が変わっていない描画は、他のセッションが書いた中身を戻さない（#2413）---
+
+as_session() { payload 10 "$2" | jq -c --arg s "$1" '.session_id=$s'; }
+age_snapshot() {
+  jq '.observed_at=1 | .ts=1 | .written_at=1' "$SNAP" > "$WORK/old"
+  mv "$WORK/old" "$SNAP"
+}
+
+@test "stale redraw: an unchanged session keeps the newer body locally and in the share" {
+  export CLAUDE_RATE_SHARE_DIR="$WORK/share"
+  render "$(as_session b 30)" > /dev/null
+  render "$(as_session a 46)" > /dev/null
+  age_snapshot
+  jq -S 'del(.written_at)' "$SNAP" > "$WORK/expected"
+  render "$(as_session b 30)" > /dev/null
+  [ "$(jq -r '.session_id, .seven_day_pct' "$SNAP" | paste -sd' ' -)" = "a 46" ]
+  [ "$(jq -r .written_at "$SNAP")" = "$NOW" ]
+  jq -S 'del(.written_at)' "$SNAP" | cmp - "$WORK/expected"
+  cmp "$SNAP" "$(shared_file "$WORK/share")"
+}
+
+@test "stale redraw: a session that received a new value overwrites, even when lower" {
+  render "$(as_session b 30)" > /dev/null
+  render "$(as_session a 46)" > /dev/null
+  age_snapshot
+  render "$(as_session b 31)" > /dev/null
+  run jq -e --argjson now "$NOW" '.session_id == "b" and .seven_day_pct == 31 and .observed_at == $now' "$SNAP"
+  [ "$status" -eq 0 ]
+}
+
+@test "stale redraw: without a keepable file the session writes its own values" {
+  render "$(as_session b 30)" > /dev/null
+  for broken in missing garbage binding account observed; do
+    render "$(as_session a 46)" > /dev/null
+    case "$broken" in
+      missing) rm "$SNAP" ;;
+      garbage) printf '{"session_id":' > "$SNAP" ;;
+      binding) jq '.storage_binding="other"' "$SNAP" > "$WORK/t" && mv "$WORK/t" "$SNAP" ;;
+      account) jq '.account_id="other"' "$SNAP" > "$WORK/t" && mv "$WORK/t" "$SNAP" ;;
+      observed) jq 'del(.observed_at)' "$SNAP" > "$WORK/t" && mv "$WORK/t" "$SNAP" ;;
+    esac
+    render "$(as_session b 30)" > /dev/null
+    [ "$(jq -r '.session_id, .seven_day_pct' "$SNAP" | paste -sd' ' -)" = "b 30" ] || { echo "$broken"; return 1; }
+    rm -f "$CLAUDE_CONFIG_DIR/.usage-sessions/.sessions/"*
+    render "$(as_session b 30)" > /dev/null
+  done
+}
+
+@test "stale redraw: without a memory the session writes as before" {
+  render "$(as_session b 30)" > /dev/null
+  render "$(as_session a 46)" > /dev/null
+  rm -f "$CLAUDE_CONFIG_DIR/.usage-sessions/.sessions/"*
+  age_snapshot
+  render "$(as_session b 30)" > /dev/null
+  run jq -e --argjson now "$NOW" '.session_id == "b" and .seven_day_pct == 30 and .observed_at == $now' "$SNAP"
+  [ "$status" -eq 0 ]
+}

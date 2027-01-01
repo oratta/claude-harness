@@ -47,7 +47,7 @@
 - product-handover — plugins/product-handover/
   - 仕様書はまだない
 - statusline — plugins/statusline/
-  - 仕様書はまだない
+  - [statusline の利用枠の snapshot が古い値に巻き戻らないこと](statusline-rate-snapshot.md)
 - tool-defer — plugins/tool-defer/
   - 仕様書はまだない
 - worktree — plugins/worktree/

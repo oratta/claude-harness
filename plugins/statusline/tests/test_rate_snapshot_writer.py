@@ -65,7 +65,13 @@ def check_writer_redraw_source_and_relogin_limit(writer):
         altered = dict(other, observed_at=1, ts=1)
         altered[field] = "different" if field != "session_id" else "writer-old"
         snap.write_text(json.dumps(altered))
-        assert run(session="writer-b")["observed_at"] > 1
+        redrawn = run(session="writer-b")
+        if field == "storage_binding":
+            assert redrawn["observed_at"] > 1
+        else:
+            # writer-b's values did not change, so it leaves the file's body alone (#2413).
+            assert redrawn["observed_at"] == 1
+            assert redrawn[field] == altered[field]
 
 
 def check_writer_records_account_id_only_when_valid(writer, value, valid):
