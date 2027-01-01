@@ -23,6 +23,8 @@
 #       組の割り当て（issue #1028）: スイートごとの (@test の件数 + 1) を重みにして、重い順
 #       （同数は `git ls-files` の一覧の順）に、その時点でいちばん軽い組（同点は番号の
 #       小さい組）へ順に配る。組ごとのテスト件数がそろうので、所要時間もそろいやすい。
+#       例外（issue #2417）: tests/python-suites.bats は件数でなく固定値 550 を件数として扱う。
+#       中で Python のテストをまとめて流すので、件数（9 件）に対して時間が長いため。
 #       組の割り当てはフィルタと TEST_EXCLUDE を当てる前の一覧で決めるので、
 #       あるスイートがどの組に入るかはフィルタや除外の指定で変わらない
 #       （フィルタに一致するスイートが別の組にしか無ければ、対象が空で失敗する）。
@@ -113,6 +115,7 @@ fi
 ALL_SUITES=$(git -C "$ROOT" ls-files -- '*.bats' ':(exclude)_longruns/')
 
 # TEST_SHARD: 組の割り当て（issue #1028）。スイートごとの (@test の件数 + 1) を重みにして、
+# （tests/python-suites.bats だけは件数を固定値 550 とする。issue #2417）
 # 重い順（同数は一覧の順）に、その時点でいちばん軽い組（同点は番号の小さい組）へ順に配る。
 # 入力は追跡下の一覧とファイルの中身だけで決まるので、どの組のジョブでも同じ割り当てになる。
 # フィルタと除外より先に、一覧全体に対して決める。SHARD_MEMBERS は組 K に入るパスを改行で並べたもの。
@@ -122,7 +125,11 @@ if [ -n "$SHARD_N" ]; then
     idx=0
     for f in $ALL_SUITES; do
       idx=$((idx + 1))
-      weight=$(grep -c '^@test' "$ROOT/$f" 2>/dev/null) || weight=0
+      case "$f" in
+        # 中で Python のテストをまとめて流すので、件数では時間を表せない（約 4.6 分）
+        (tests/python-suites.bats) weight=550 ;;
+        (*) weight=$(grep -c '^@test' "$ROOT/$f" 2>/dev/null) || weight=0 ;;
+      esac
       printf '%s\t%s\t%s\n' "$weight" "$idx" "$f"
     done | sort -t "$(printf '\t')" -k1,1nr -k2,2n | awk -F '\t' -v n="$SHARD_N" -v k="$SHARD_K" '
       {

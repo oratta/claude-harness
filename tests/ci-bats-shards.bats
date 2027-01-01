@@ -997,3 +997,33 @@ check_shard_execution() {
   inner_test_isolated "$copy" tests/test-runner-role-env.bats || return 1
   inner_test_isolated "$copy" plugins/dev-workflow/tests/related-tests.bats
 }
+
+# ══ 時間のかかるスイートの固定の重み（issue #2417）══════════════
+
+@test "shard: tests/python-suites.bats is weighed by a fixed value, not by its @test count" {
+  make_repo 3
+  mkdir -p "$REPO/tests"
+  printf '%s "py passes" {\n  true\n}\n' '@test' >"$REPO/tests/python-suites.bats"
+  # 件数では s1（3 件）がいちばん重い。固定の重みが効けば python-suites が 1 組を占める。
+  printf '%s "s1 extra a" {\n  true\n}\n%s "s1 extra b" {\n  true\n}\n' '@test' '@test' >>"$REPO/t/s1.bats"
+  git -C "$REPO" add -A
+  run shard_run "$REPO" "1/2" ""
+  [ "$status" -eq 0 ] || { echo "$output"; cat "$ERR"; return 1; }
+  [ "$(printf '%s\n' "$output" | listed_suites | tr '\n' ' ')" = "tests/python-suites.bats " ] || {
+    echo "$output"; return 1
+  }
+}
+
+@test "shard: epic-dispatch and python-suites land in different shards of the real repository" {
+  local k list heavy=0 python=0
+  for k in 1 2 3 4; do
+    run shard_run "$ROOT" "$k/4" ""
+    [ "$status" -eq 0 ] || { echo "$output"; cat "$ERR"; return 1; }
+    list=$(printf '%s\n' "$output" | listed_suites)
+    if grep -qxF plugins/dev-workflow/tests/epic-dispatch.bats <<<"$list"; then heavy=$k; fi
+    if grep -qxF tests/python-suites.bats <<<"$list"; then python=$k; fi
+  done
+  [ "$heavy" -ne 0 ] && [ "$python" -ne 0 ] && [ "$heavy" -ne "$python" ] || {
+    echo "epic-dispatch: shard $heavy / python-suites: shard $python"; return 1
+  }
+}
