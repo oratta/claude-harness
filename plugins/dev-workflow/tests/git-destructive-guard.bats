@@ -296,6 +296,9 @@ NINE_KINDS=(
   expect_stopped "echo \$'it\\'s'; git reset --hard"
   # $$ の直後の引用は $'...' ではない
   expect_stopped "echo \$\$'\\'; git reset --hard # don't"
+  # zsh は $$'...' の中の \' も飛ばす。$ が奇数個なら bash でも最後が $'...'
+  expect_stopped "echo \$\$'it\\'s'; git reset --hard"
+  expect_stopped "echo \$\$\$'\\''; git reset --hard # '"
   # 区切り語の行がある本物のヒアドキュメントの本文は今までどおり止めない
   expect_silent $'cat <<EOF\ngit reset --hard\nEOF'
   # 終端のないヒアドキュメントでも、本文の置換の中は判定する（# の後ろでも bash は置換を実行する）

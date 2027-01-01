@@ -317,6 +317,8 @@ WORK_LIMIT = max(2000000, 32 * len(command))
 # $'...' の \' を引用の終わりとみなさないか。False は \ を飛ばさずに次の ' で閉じる以前の読み方で、
 # 引用が閉じずに読めなかったときの読み直しに使う（judge_uncached）
 DOLLAR_QUOTE_ESCAPES = [True]
+# $$' の読み方。真なら bash と同じ $$ とただの引用、偽なら zsh と同じ $'...' と同じ閉じ方（どちらでも判定して合わせる）
+PID_QUOTE = [True]
 HEREDOCS = [0]  # 読んだヒアドキュメントの数（置換の中にヒアドキュメントがあったかを前後の差で見る）
 
 
@@ -575,7 +577,7 @@ def lex_body(s, i, in_subst, cmds, subs, memo):
             add(s[i + 1] if i + 1 < n else "\\", quoted=True)
             i += 2
             continue
-        if s.startswith("$$'", i):  # $$（プロセス番号）の直後の引用。2 つ目の $ を $'...' の始まりと読まない
+        if PID_QUOTE[0] and s.startswith("$$'", i):  # $$（プロセス番号）の直後の引用。2 つ目の $ を $'...' の始まりと読まない
             add("$$")
             i += 2
             continue
@@ -1015,6 +1017,10 @@ def judge_push(longs, short_set, positional):
 
 try:
     kinds = judge(command)
+    if "$$'" in command:
+        PID_QUOTE[0] = False
+        JUDGE_MEMO.clear()
+        kinds = kinds | judge(command)
 except TooMuch:
     kinds = None  # 判定しきれなかった。破壊的操作を含むものとして止める
 # 親は子の確認画面に応答できず、子が止まっていることも分からないので、子には ask を返さない。
