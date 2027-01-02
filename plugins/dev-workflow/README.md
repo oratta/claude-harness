@@ -205,3 +205,4 @@ plugin.json の `description` は /plugin メニューに出るため 1 文に�
 - fail-open はスロット単位で、失敗したスロットは前回値と取得時刻を保持する（refresh_token でのトークン更新は本体との競合を避けるため意図的に非対応）。
 - scripts/subagent-context-audit.sh は同じコンテキスト量の定義で母集団（直近 N 日の subagents/agent-*.jsonl）を集計し、初回・最終の中央値と上限超の割合を 1 行 JSON とキャッシュ（SUBAGENT_CONTEXT_AUDIT_CACHE、TTL 既定 6 時間）に出す観測専用のスクリプトで、読み方の正本は docs/usage-audit.md（強制は加えず、SessionStart にも注入しない）。
 -  memory-refresh: メモリ索引の肥大を検知し（scripts/memory-tripwire.sh、session-tripwires.sh 経由で SessionStart ごとに閾値判定）、削除・統合・短縮・維持に分類して主の承認を得てから手で整理するスキル（/memory-refresh）。
+- procedure-diet: 手順書（既定は develop の手順書）の見直しを、測定・公式仕様の調査・範囲ごとの並列調査・足かせの調査・進行中の PR との先後・子 issue への分割の順で計画し、主の OK を受けてからエピックと子 issue を作るスキル（/procedure-diet。見直しは実行せず、定期実行も hook も無い）。
