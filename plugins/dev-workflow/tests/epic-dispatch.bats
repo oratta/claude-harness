@@ -12166,6 +12166,30 @@ SH
   cmp -s "$STUB_CFG/sent_term-11" <(printf '\r')
 }
 
+@test "Codex terminal: Orca submits only CR below an unindented wrapped title" {
+  make_stub orca
+  codex_orca_fixture
+  export EPIC_DISPATCH_CHILD_CLI=codex EPIC_DISPATCH_SUBMIT_WAIT=2
+  echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
+  echo '{"ok":true,"result":{"stages":["input_accepted"]}}' > "$STUB_CFG/send_json_term-11"
+  orca_screen $'› reply\n\n  GPT-6.2-Sol default · /work · fix the\nesc to cancel\n  ⚠ 2 warnings · f2 to view'
+  mv "$STUB_CFG/screen" "$STUB_CFG/retained"
+  orca_screen "$(codex_wrapped_screen titled-unindented)"
+  cat > "$STUB_CFG/hook_send_term-11" <<'SH'
+if cmp -s "$STUB_CFG/sent_term-11" <(printf '\r'); then
+  bash "$STUB_CFG/codex-input" "$(cat "$STUB_CFG/pending")"
+else
+  cp "$STUB_CFG/sent_term-11" "$STUB_CFG/pending"
+  cp "$STUB_CFG/retained" "$STUB_CFG/screen"
+fi
+SH
+  run orca_keepalive deliver /work/issue-11 0 reply cdx launch
+  [ "$status" -eq 0 ]; [ "$output" = sent ]
+  [ "$(calls '^orca terminal send .*--text reply --enter --json$')" -eq 1 ]
+  [ "$(calls '^orca terminal send ')" -eq 2 ]
+  cmp -s "$STUB_CFG/sent_term-11" <(printf '\r')
+}
+
 @test "Codex terminal: Orca acceptance or turn_started alone cannot confirm reply or keepalive" {
   keepalive_orca_setup
   source "$PLUGIN_DIR/tests/fixtures/epic-codex-launch.bash"
@@ -12334,7 +12358,7 @@ codex_ready_retry() {
   codex_orca_fixture
   export EPIC_DISPATCH_CHILD_CLI=codex CODEX_PROCESS_CASE=coexist EPIC_DISPATCH_SUBMIT_WAIT=1
   echo '{"result":{"terminals":[{"handle":"term-11","agentIdentity":"codex"}]}}' > "$STUB_CFG/tlist_json_11"
-  for screen in titled-single titled titled-long; do
+  for screen in titled-single titled titled-long titled-unindented; do
     orca_screen "$(codex_wrapped_screen "$screen")"
     run orca_keepalive keepalive /work/issue-11 reserved
     [ "$status" -eq 0 ]; [ "$output" = sent ]
@@ -12344,7 +12368,7 @@ codex_ready_retry() {
     run orca_keepalive deliver /work/issue-11 0 reply cdx launch
     [ "$status" -eq 1 ]; [ "$output" = 'failed send' ]
   done
-  [ "$(calls '^orca terminal send ')" -eq 4 ]
+  [ "$(calls '^orca terminal send ')" -eq 5 ]
 }
 
 # #1953 / #1998: 親が送った入力（reply --as parent の本文、または reply を通さず端末へ直接送った同じ頭の本文）から
