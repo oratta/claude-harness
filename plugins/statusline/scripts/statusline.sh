@@ -77,7 +77,7 @@ pkg_runner() {
     done
 }
 
-# Rate snapshot writer contract: openspec/specs/rate-snapshot.
+# Rate snapshot writer contract: openspec/specs/rate-snapshot; redraws: specs/statusline-rate-snapshot.md (takes precedence).
 # A separate file per host lets the shared copy coexist with other PCs.
 resolve_rate_share_dir() {
     local dir conf tilde='~' have_dir=""
@@ -128,6 +128,28 @@ write_rate_snapshot_atomic() {
 has_rate=""
 if [ -n "$five_h_pct" ] || [ -n "$seven_d_pct" ]; then has_rate=1; fi
 
+sessions_dir="${USAGE_SESSIONS_DIR:-$CONFIG_DIR/.usage-sessions}"
+# observed_at は「そのセッションが値を新しく受け取った時刻」（#643）。Claude Code は API 応答以外
+# （モード切り替え・キャッシュ期限切れ等）でも描き直し、そのときの rate_limits は前に受け取った値の
+# ままなので、セッションごとに前回書いた値の署名を .sessions/<session_id を JSON 文字列として引用符付きのまま sha256 した先頭 16 桁> に
+# 覚え、同じなら書かない。記録ファイルの中身とは比べない（他セッションが上書きした新しい値を、
+# 止まっていたセッションの古い値で潰さないため。.rate-limit-snapshot の obs_sig と同じ考え方）。
+# session_id が無い・ハッシュが取れないときは覚える先が無いので毎回書く。
+# 下の snapshot の処理も同じ判定を使う（#2413）。覚え直すのは記録を書いたあとなので、ここで先に読む。
+# rate_limits の無い描画は記録を書かないので、ハッシュも取らない（使わない shasum と cut を起動しない。#648）。
+_rec_sig="${five_h_pct:-null}|${five_h_resets:-null}|${seven_d_pct:-null}|${seven_d_resets:-null}"
+_rec_memo=""
+if [ -n "$has_rate" ] && [ -n "$session_id" ]; then
+    # ハッシュ対象は jq -c の引用符付き JSON 文字列のまま。python3 を起動しない
+    _rec_sid_hash="$( { printf '%s' "$session_id" | shasum -a 256 2>/dev/null \
+        || printf '%s' "$session_id" | sha256sum 2>/dev/null; } | cut -c1-16)"
+    [[ "$_rec_sid_hash" =~ ^[0-9a-f]{16}$ ]] && _rec_memo="$sessions_dir/.sessions/$_rec_sid_hash"
+fi
+_rec_unchanged=""
+if [ -n "$_rec_memo" ] && [ -f "$_rec_memo" ] && [ "$(cat "$_rec_memo" 2>/dev/null)" = "$_rec_sig" ]; then
+    _rec_unchanged=1
+fi
+
 # The default account alone owns the local and shared rate snapshot.
 if [ -n "$has_rate" ] && [ -n "$session_id" ] && [ -z "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-}" ]; then
     snap_local="$CONFIG_DIR/.rate-limit-snapshot"
@@ -139,14 +161,6 @@ if [ -n "$has_rate" ] && [ -n "$session_id" ] && [ -z "${CLAUDE_SECURESTORAGE_CO
     storage_binding="storage-v1:default"
     obs_sig="${snap_5p}|${snap_5r}|${snap_7p}|${snap_7r}"
     observed_at="$now_epoch"
-    if [ -f "$snap_local" ]; then
-        prev_obs=$(jq -r --arg sig "$obs_sig" --arg binding "$storage_binding" \
-            --argjson session "$session_id" \
-            'select(.obs_sig == $sig and .storage_binding == $binding and .session_id == $session) |
-             .observed_at | select(type == "number")' "$snap_local" 2>/dev/null)
-        [ -z "$prev_obs" ] || observed_at="$prev_obs"
-    fi
-
     snap_host=$(hostname -s 2>/dev/null) || snap_host=""
     snap_host_key=$(printf '%s' "$snap_host" | jq -Rr 'gsub("[^A-Za-z0-9._-]"; "_")' 2>/dev/null)
     [ -n "$snap_host_key" ] || snap_host_key="unknown"
@@ -160,17 +174,37 @@ if [ -n "$has_rate" ] && [ -n "$session_id" ] && [ -z "${CLAUDE_SECURESTORAGE_CO
             select(length > 0 and length <= 256 and (test("[\r\n]") | not))
         ' "$HOME/.claude.json" 2>/dev/null)
     fi
-    snap_body=$(jq -cn --arg account "$account_id" \
-        --argjson observed "$observed_at" --argjson written "$now_epoch" \
-        --arg sig "$obs_sig" --arg host "$snap_host_key" \
-        --arg binding "$storage_binding" --argjson session "$session_id" \
-        --argjson five_pct "$snap_5p" --argjson five_resets "$snap_5r" \
-        --argjson seven_pct "$snap_7p" --argjson seven_resets "$snap_7r" \
-        '{ts:$observed,observed_at:$observed,written_at:$written,obs_sig:$sig,
-          host:$host,storage_binding:$binding,session_id:$session,
-          five_hour_pct:$five_pct,five_hour_resets_at:$five_resets,
-          seven_day_pct:$seven_pct,seven_day_resets_at:$seven_resets}
-         + (if $account == "" then {} else {account_id:$account} end)' 2>/dev/null)
+    # 値が変わっていない描画は、ほかのセッションが書いた新しい値を戻さないよう、
+    # ファイルの中身を残して written_at だけを進める（#2413）。残せなければ下で自分の値を書く。
+    snap_body=""
+    if [ -n "$_rec_unchanged" ] && [ -f "$snap_local" ]; then
+        snap_body=$(jq -ce --arg binding "$storage_binding" --arg account "$account_id" \
+            --argjson written "$now_epoch" \
+            'select(type == "object" and .storage_binding == $binding and
+                    (.account_id // "") == $account and (.observed_at | type) == "number") |
+             .written_at = $written' "$snap_local" 2>/dev/null) || snap_body=""
+    fi
+    if [ -z "$snap_body" ]; then
+        if [ -f "$snap_local" ]; then
+            prev_obs=$(jq -r --arg sig "$obs_sig" --arg binding "$storage_binding" \
+                --argjson session "$session_id" \
+                'select(.obs_sig == $sig and .storage_binding == $binding and .session_id == $session) |
+                 .observed_at | select(type == "number")' "$snap_local" 2>/dev/null)
+            [ -z "$prev_obs" ] || observed_at="$prev_obs"
+        fi
+
+        snap_body=$(jq -cn --arg account "$account_id" \
+            --argjson observed "$observed_at" --argjson written "$now_epoch" \
+            --arg sig "$obs_sig" --arg host "$snap_host_key" \
+            --arg binding "$storage_binding" --argjson session "$session_id" \
+            --argjson five_pct "$snap_5p" --argjson five_resets "$snap_5r" \
+            --argjson seven_pct "$snap_7p" --argjson seven_resets "$snap_7r" \
+            '{ts:$observed,observed_at:$observed,written_at:$written,obs_sig:$sig,
+              host:$host,storage_binding:$binding,session_id:$session,
+              five_hour_pct:$five_pct,five_hour_resets_at:$five_resets,
+              seven_day_pct:$seven_pct,seven_day_resets_at:$seven_resets}
+             + (if $account == "" then {} else {account_id:$account} end)' 2>/dev/null)
+    fi
 
     if [ -n "$snap_body" ]; then
         mkdir -p "$(dirname "$snap_local")" 2>/dev/null
@@ -193,26 +227,6 @@ if [ -n "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-}" ]; then
 import hashlib, os, unicodedata
 print(hashlib.sha256(unicodedata.normalize("NFC", os.environ["SECURE"]).encode("utf-8")).hexdigest()[:8])
 ' 2>/dev/null)"
-fi
-sessions_dir="${USAGE_SESSIONS_DIR:-$CONFIG_DIR/.usage-sessions}"
-# observed_at は「そのセッションが値を新しく受け取った時刻」（#643）。Claude Code は API 応答以外
-# （モード切り替え・キャッシュ期限切れ等）でも描き直し、そのときの rate_limits は前に受け取った値の
-# ままなので、セッションごとに前回書いた値の署名を .sessions/<session_id を JSON 文字列として引用符付きのまま sha256 した先頭 16 桁> に
-# 覚え、同じなら書かない。記録ファイルの中身とは比べない（他セッションが上書きした新しい値を、
-# 止まっていたセッションの古い値で潰さないため。.rate-limit-snapshot の obs_sig と同じ考え方）。
-# session_id が無い・ハッシュが取れないときは覚える先が無いので毎回書く。
-# rate_limits の無い描画は記録を書かないので、ハッシュも取らない（使わない shasum と cut を起動しない。#648）。
-_rec_sig="${five_h_pct:-null}|${five_h_resets:-null}|${seven_d_pct:-null}|${seven_d_resets:-null}"
-_rec_memo=""
-if [ -n "$has_rate" ] && [ -n "$session_id" ]; then
-    # ハッシュ対象は jq -c の引用符付き JSON 文字列のまま。python3 を起動しない
-    _rec_sid_hash="$( { printf '%s' "$session_id" | shasum -a 256 2>/dev/null \
-        || printf '%s' "$session_id" | sha256sum 2>/dev/null; } | cut -c1-16)"
-    [[ "$_rec_sid_hash" =~ ^[0-9a-f]{16}$ ]] && _rec_memo="$sessions_dir/.sessions/$_rec_sid_hash"
-fi
-_rec_unchanged=""
-if [ -n "$_rec_memo" ] && [ -f "$_rec_memo" ] && [ "$(cat "$_rec_memo" 2>/dev/null)" = "$_rec_sig" ]; then
-    _rec_unchanged=1
 fi
 if [ -n "$has_rate" ] && [ -n "$session_key" ] && [ -z "$_rec_unchanged" ] && mkdir -p "$sessions_dir" 2>/dev/null; then
     # 一時ファイルに書いてから mv で置き換える（読み手に書きかけを見せない）。失敗は無視する
