@@ -129,7 +129,7 @@ CLI 実行→記録先へ入力・出力を保存→代表子の作成の順。�
 
 W の return の `区切りのきっかけ:` に `段の切れ目` があれば、ほかのきっかけが無くても出す。上限の数値は `plugins/dev-workflow/references/pr-split-thresholds.json` にだけ置く。
 
-**確かめ方**: W の return に `区切り:` の行があったら、本体は worktree で `bash scripts/pr-split-check.sh`（dev-workflow の scripts） を走らせ直す（終了コードは 0 = きっかけなし／2 = きっかけあり／1 = 測れない）。切れる区切りは、出力の `head_is_boundary` が true・`impl_lines` が 0 より大きい・残りの項目がある、の 3 つがそろうこと。そろわなければ区切りの PR は出さない。待ちなら今までどおり主に問う。実装の差分が上限（`impl_lines_limit`）を超えているなら W を進めず、親（エピックの外は主）の `続ける` か `範囲外として閉じる` の返事を待って止まる（`references/pr-token-budget.md`「上限超」の手順）。それ以外は W を残りの項目へ進める。
+**確かめ方**: W の return に `区切り:` の行があったら、本体は worktree で `bash scripts/pr-split-check.sh`（dev-workflow の scripts） を走らせ直す（終了コードは 0 = きっかけなし／2 = きっかけあり／1 = 測れない）。切れる区切りは、出力の `head_is_boundary` が true・`impl_lines` が 0 より大きい・残りの項目がある、の 3 つがそろうこと。そろわなければ区切りの PR は出さない。待ちなら今までどおり主に問う。実装の差分が上限（`impl_lines_limit`）を超えて切れる区切りが無く、同じ子に対する親（エピックの外は主）の `続ける` の返事がまだ無いときは、PR トークン上限の計測の結果によらず止まる（W を進めず、`references/pr-token-budget.md`「exit 2」の止まる手順で `続ける` か `範囲外として閉じる` の返事を待つ）。それ以外は W を残りの項目へ進める。
 
 **区切らない記録先**: 軽い通し方・記録先が Draft PR のときは、段の切れ目の印や `区切りのきっかけ:` の行があっても区切らない。きっかけが `待ち` なら今までどおり主に問い、それ以外なら W を残りの項目へ進める（Draft PR の記録先には `Refs #<issue>` を書く issue が無く、同じブランチから 2 本目の PR も作れないため）。
 
