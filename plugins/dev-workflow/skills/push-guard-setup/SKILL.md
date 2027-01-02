@@ -26,7 +26,7 @@ allowed-tools: Read, Write, Edit, Bash
 loop-dev-agent を導入済みのリポジトリでは、従来どおり厳しい方（main 拒否込み）のローカル層が
 使われ、このスキルの導入によって緩くなることはない。片方を無効化する仕組みは不要である。
 
-**グローバル層に main/master 直 push 拒否を入れない理由**: `~/.claude/rules/git-commit-policy.md` の
+**グローバル層に main/master 直 push 拒否を入れない理由**: `~/.claude/rules/claude-harness/git-commit-policy.md` の
 **ローカル main 運用**のリポジトリでは、承認後の `git push origin main` が正常系である。これを全
 リポジトリで拒否すると正当な操作を壊す。main の封鎖は「PR 運用」と決めたリポジトリのローカル層に閉じる。
 
