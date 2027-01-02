@@ -25,6 +25,17 @@ python3 <plugin-root>/scripts/develop-procedure-freshness.py check \
 
 stdout は結果 JSON。`check` は同一・有効な印・判定不能・取得不能（投稿失敗含む）で exit 0、古い版で 1、CLI 不正・読込元 SKILL 欠落／読取不能等の入力不備で 2。1 は develop を停止し、2 は入力を直してから進む。
 
+## 古い版で止まったときの操作
+
+exit 1 で止まったら、読込元の marketplace 名（`~/.claude/plugins/cache/<marketplace>/dev-workflow/<版>` の `<marketplace>`）で次を実行する。
+
+```bash
+claude plugin marketplace update <marketplace>
+claude plugin update dev-workflow@<marketplace> --scope user
+```
+
+更新は動いているセッションに反映されないので、そのあと `/reload-plugins` を打つか、セッションを開き直してから `/develop` をもう一度起動する。エピックの子は起動の直前に起動部品が `scripts/epic-plugin-update.sh` で同じ更新を呼ぶ。この検査は、その更新が失敗した場合と、起動後に main が進んだ場合に止める。
+
 ## マージ前の印
 
 対象手順書を commit した後、意図して検証する候補を指定する。

@@ -518,6 +518,8 @@ cmd_start() {
   argc 4 "$#"
   local child="$1" agent_cmd="$2" prompt="$3" label="$4" handle="" shell_rc=0 stage="" out rc sent
   [ "$child_cli" = codex ] || agent_cmd+=" --prompt-suggestions false"
+  # 起動コマンドを送る前にプラグインを更新する（失敗しても起動は続ける）
+  bash "${BASH_SOURCE[0]%/*}/epic-plugin-update.sh" || true
   shell_start "$child" "$agent_cmd" || shell_rc=$?
   if [ "$shell_rc" -eq 0 ]; then
     handle="$SHELL_HANDLE"
@@ -606,6 +608,7 @@ cmd_deliver() {
     echo "failed no-terminal"; exit 1
   fi
   # 端末が無いか relaunch 1: 古いセッションを残したまま二重に起動しないよう、先に全部閉じてから作る
+  bash "${BASH_SOURCE[0]%/*}/epic-plugin-update.sh" || true
   if [ "$tcount" -gt 0 ]; then
     orca terminal close --worktree "path:$path" --all --json >&2 || { echo "failed close"; exit 1; }
   fi
