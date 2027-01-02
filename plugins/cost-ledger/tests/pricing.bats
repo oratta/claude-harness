@@ -86,6 +86,47 @@ PY
   [[ "$output" != *"未知モデル"* ]] || return 1
 }
 
+@test "pricing: claude-opus-5-6 resolves to its own row, not claude-opus-5" {  # claude-opus-5-6 は claude-opus-5 の前方一致に食われず、自分の行の input + output + cache_read の単価で引かれる
+  cl_mini_log mini claude-opus-5-6 '{"input_tokens":1000000,"output_tokens":1000000,"cache_read_input_tokens":1000000}'
+  run python3 "$CL" branch mini
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'$24.20'* ]] || return 1
+  [[ "$output" != *'$30.50'* ]] || return 1   # claude-opus-5 の単価に食われると $30.50 になる
+  [[ "$output" != *"未知モデル"* ]] || return 1
+}
+
+@test "pricing: claude-sonnet-5-6 resolves to its own row, not claude-sonnet-5" {  # claude-sonnet-5-6 は claude-sonnet-5 の前方一致に食われず、自分の行の input + output + cache_read の単価で引かれる
+  cl_mini_log mini claude-sonnet-5-6 '{"input_tokens":1000000,"output_tokens":1000000,"cache_read_input_tokens":1000000}'
+  run python3 "$CL" branch mini
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'$12.10'* ]] || return 1
+  [[ "$output" != *'$12.20'* ]] || return 1   # claude-sonnet-5 の単価に食われると $12.20 になる
+  [[ "$output" != *"未知モデル"* ]] || return 1
+}
+
+@test "pricing: claude-fable-5-2 resolves to its own row, not claude-fable-5" {  # claude-fable-5-2 は claude-fable-5 の前方一致に食われず、自分の行の input + output + cache_read の単価で引かれる
+  cl_mini_log mini claude-fable-5-2 '{"input_tokens":1000000,"output_tokens":1000000,"cache_read_input_tokens":1000000}'
+  run python3 "$CL" branch mini
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'$48.20'* ]] || return 1
+  [[ "$output" != *'$61.00'* ]] || return 1   # claude-fable-5 の単価に食われると $61.00 になる
+  [[ "$output" != *"未知モデル"* ]] || return 1
+}
+
+@test "pricing: the rows for opus-5-6, sonnet-5-6 and fable-5-2 hold all five rates" {  # 3 モデルの行が 5 種の単価（上の金額に出ない書込 5 分・1 時間を含む）を持つ
+  run python3 - "$PRICING" <<'PY'
+import json, sys
+models = json.load(open(sys.argv[1], encoding="utf-8"))["models"]
+keys = ("input", "output", "cache_write_5m", "cache_write_1h", "cache_read")
+for name, want in (("claude-opus-5-6", (4, 20, 5, 8, 0.2)),
+                   ("claude-sonnet-5-6", (2, 10, 2.5, 4, 0.1)),
+                   ("claude-fable-5-2", (8, 40, 10, 16, 0.2))):
+    got = tuple(models[name][k] for k in keys)
+    assert got == want, (name, got)
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "pricing: claude-haiku-5-5 has its own row, not unknown and not claude-haiku-4-5" {  # claude-haiku-5-5 は未知扱いにならず、自分の行の単価（input 0.1 + output 0.5 + cache_read 0.01）で引かれる
   # プロンプト長（入力 + キャッシュ読み）を閾値 100,000 以下にして、閾値以下の単価の行を確かめる
   cl_mini_log mini claude-haiku-5-5 '{"input_tokens":40000,"output_tokens":1000000,"cache_read_input_tokens":40000}'
