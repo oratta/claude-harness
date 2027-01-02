@@ -39,7 +39,7 @@ description がリポジトリを名指ししていれば（1 つだけ。2 つ�
 
 **exit 2（上限超）**: 主にも親にも問う前に、worktree で `bash scripts/pr-split-check.sh`（dev-workflow の scripts） を走らせ、切れる区切り（`head_is_boundary` が true・`impl_lines` が 0 より大きい・残りの項目がある）があるかを見る。あれば `needs-approval` も付けず、`references/epic-granularity.md`「動いている時の PR の区切り」で区切りの PR を出し、下の「区切りで基準を移す」のコメントを投稿して続ける。無いときは、spawn / [op:role-resume](../../../references/develop-operations.md#op-role-resume) / Codex への委譲をせず、次のとおり決める（エピックの子かどうか・サブエージェント方式か別セッション方式かによらない）。
 
-- `triggers` に `impl_lines` があり、同じ子に対する親か主の `続ける` の返事がまだ無いとき: 止まる。PR があれば PR、無ければ記録先に `needs-approval` を付け、`references/handover.md` どおり引き継ぎを残す。エピックの子は `止まった理由: 実装の差分の上限（<行数> / 上限 <値>）: 続けるか、範囲外として閉じるか` で親に知らせる（親は `references/epic-stop.md` の **実装の差分の上限の子** で決める。サブエージェント方式では親を兼ねる本体が決める）。エピックの外は主に知らせる。主への報告は `~/.claude/rules/communication-style.md` の 3 番目の型で、`論点:` は「続けるか、範囲外として閉じるか」、推奨と根拠は `parent-pass-criteria.md` の上限の判断基準の 4 条件を照らした結果（実物の行つき）で書く。親か主が `続ける` を返したら、子の記録先に `親の判断: 続ける — <理由>` の行を残す。unmanned も止まり、記録先にコメントしてサイクルを終える
+- `triggers` に `impl_lines` があり、同じ子に対する親か主の `続ける` の返事がまだ無いとき: 止まる。PR があれば PR、無ければ記録先に `needs-approval` を付け、`references/handover.md` どおり引き継ぎを残す。エピックの子は `止まった理由: 実装の差分の上限（<行数> / 上限 <値>）: 続けるか、範囲外として閉じるか` で親に知らせる（親は `references/epic-stop.md` の **実装の差分の上限の子** で決める。サブエージェント方式では親を兼ねる本体が決める）。エピックの外は主に知らせる。主への報告は `rules/communication-style.md` の 3 番目の型で、`論点:` は「続けるか、範囲外として閉じるか」、推奨と根拠は `parent-pass-criteria.md` の上限の判断基準の 4 条件を照らした結果（実物の行つき）で書く。親か主が `続ける` を返したら、子の記録先に `親の判断: 続ける — <理由>` の行を残す。unmanned も止まり、記録先にコメントしてサイクルを終える
 - それ以外（`impl_lines` が無い、または `続ける` の返事が既にある）: 本体が `references/parent-pass-criteria.md` の上限の判断基準の節に、実物（G の仕分け欄の周ごとの止める指摘の数・テスト結果・実装の差分の行数・残りの工程）で照らして決め、主にも親にも聞かない。全モデル週次枠が depleted でも止まらない
 
 決めたあとの動き:
