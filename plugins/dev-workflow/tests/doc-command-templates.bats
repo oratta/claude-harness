@@ -23,7 +23,7 @@ case "$*" in
   *'.head.sha') echo '1111111111111111111111111111111111111111' ;;
   *'.draft') echo "$GH_DRAFT" ;;
   *'.labels[].name') [ "$GH_PASSED" != yes ] || echo 'agent-review:passed' ;;
-  *'.body')
+  *'.body'|*'.body // ""')
     case "$*" in
       *pulls*) if [ "$GH_MODE" = no-issue ]; then echo 'PR acceptance criteria'; else echo 'Closes #558'; fi ;;
       *issues/558*) echo 'issue acceptance criteria' ;;
@@ -200,9 +200,9 @@ install_fixture() {
   GH_MODE=no-issue run bash "$SNIP"
   [ "$status" -eq 0 ]
   [ "$output" = 'PR acceptance criteria' ]
-  grep -qx 'api repos/fixture/repo/pulls/42 --jq .body' "$CALLS"
-  # Two reads of PR body in the fallback invocation (discovery and criteria).
-  [ "$(grep -c 'pulls/42 --jq .body' "$CALLS")" -eq 3 ]
+  [ "$(cat "$CALLS")" = 'api repos/fixture/repo/pulls/42 --jq .body // ""
+api repos/fixture/repo/issues/558 --jq .body // ""
+api repos/fixture/repo/pulls/42 --jq .body // ""' ]
 }
 
 @test "prepare head block captures the fixed review SHA" {
