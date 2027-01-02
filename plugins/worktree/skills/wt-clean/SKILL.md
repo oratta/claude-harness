@@ -220,7 +220,7 @@ fi
 
 # worktree list の 1 行目は常にメイン worktree。
 # --repo に worktree のパスを渡されてもここでメイン側へ正規化される。
-MAIN_REPO=$(git -C "$REPO_ARG" worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+MAIN_REPO=$(git -C "$REPO_ARG" worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')
 
 if [ -z "$MAIN_REPO" ]; then
   echo "❌ $REPO_ARG のメイン worktree を解決できませんでした"
@@ -332,12 +332,12 @@ resolve_token() {
   local abs
   abs=$(abs_path "$token")
   local matches
-  matches=$(git -C "$MAIN_REPO" worktree list --porcelain | awk '/^worktree /{print $2}' | grep -Fx "$abs")
+  matches=$(git -C "$MAIN_REPO" worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | grep -Fx "$abs")
 
   # 2. パス一致しなければブランチ名として逆引き
   if [ -z "$matches" ]; then
     matches=$(git -C "$MAIN_REPO" worktree list --porcelain | awk '
-      /^worktree /{wt=$2}
+      /^worktree /{wt=substr($0, 10)}
       /^branch /{sub("refs/heads/","",$2); if($2=="'"$token"'") print wt}
     ')
   fi
@@ -376,7 +376,7 @@ resolve_token() {
 ```bash
 # メインリポ自身は対象外。各 worktree のブランチ名と最終コミット日（相対）を表示
 git -C "$MAIN_REPO" worktree list --porcelain | awk '
-  /^worktree /{wt=$2}
+  /^worktree /{wt=substr($0, 10)}
   /^branch /{sub("refs/heads/","",$2); print wt"\t"$2}
   /^detached/{print wt"\t(detached HEAD)"}
 ' | while IFS=$'\t' read -r WT BR; do
@@ -977,7 +977,7 @@ PROCESSED+=("$BRANCH_NAME (🟢 削除)")
 
 ```bash
 # 他の worktree が既に MAIN_BRANCH をチェックアウトしているか
-OTHER_CHECKOUT=$(git -C "$MAIN_REPO" worktree list | awk -v b="[$MAIN_BRANCH]" '$NF==b {print $1}' | grep -v "^$MAIN_REPO$" | head -1)
+OTHER_CHECKOUT=$(git -C "$MAIN_REPO" worktree list --porcelain | awk -v b="branch refs/heads/$MAIN_BRANCH" '/^worktree /{wt=substr($0, 10)} $0==b {print wt}' | grep -Fxv "$MAIN_REPO" | head -1)
 
 if [ -n "$OTHER_CHECKOUT" ]; then
   echo "⚠️ $MAIN_BRANCH は $OTHER_CHECKOUT で既にチェックアウト中 → $WT の再利用化をスキップ"
