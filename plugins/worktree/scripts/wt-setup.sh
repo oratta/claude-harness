@@ -51,7 +51,10 @@ fi
 
 # worktree内かどうか判定（判定は TOPLEVEL と MAIN_REPO の一致で行う）
 TOPLEVEL=$(git rev-parse --show-toplevel 2>/dev/null)
-MAIN_REPO=$(git worktree list | head -1 | awk '{print $1}')
+# 一覧は最後まで読んでから 1 行目を取る。`head -1` で先に閉じると、worktree が多いリポでは
+# git が SIGPIPE で終わり、pipefail でスクリプト全体が 141 になる（#2407）。
+# `--porcelain` の行は `worktree <パス>` なので、空白を含むパスも途中で切れない。
+MAIN_REPO=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 
 if [ "$TOPLEVEL" = "$MAIN_REPO" ]; then
   echo "ERROR: メインリポジトリ内で実行されています。worktree内で実行してください。"
