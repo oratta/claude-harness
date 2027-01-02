@@ -11,6 +11,10 @@
 #   accounts.sh codex list|on <id>|off <id>   Codex の一覧・個別オン/オフ
 #   accounts.sh codex add <id> --home <absolute-path> [--label <label>]
 #                                           home を登録するだけで、中身を変更しない
+#   accounts.sh codex prefer on [--until <時刻>]|off|status
+#                                           期限まで自動選択を Codex に寄せる（codex.prefer_until）。
+#                                           時刻は ISO 8601（時差が無ければこの端末の時刻）。省くと、いちばん早く
+#                                           切れる Codex のリセット券の期限。券が無い・読めないときは何も書かない
 #
 # accounts-init.sh との使い分け:
 #   accounts-init.sh は「いま居るシェルの CLAUDE_SECURESTORAGE_CONFIG_DIR の実値を登録する」手段で、
@@ -37,6 +41,7 @@ usage() {
 usage: accounts.sh codex list
        accounts.sh codex add <id> --home <absolute-path> [--label <label>]
        accounts.sh codex on|off <id>
+       accounts.sh codex prefer on [--until <time>]|off|status
        accounts.sh list
        accounts.sh add <id> [--label <label>]
        accounts.sh off <id>
@@ -69,6 +74,7 @@ CMD="$1"; shift
 CODEX_PLACE=""
 ID=""
 LABEL=""
+UNTIL=""
 
 case "$CMD" in
   -h|--help) usage; exit 0 ;;
@@ -115,14 +121,31 @@ case "$CMD" in
       esac
     fi
     ;;
+  prefer)
+    [ "$PROVIDER" = codex ] || die_usage "prefer is for codex"
+    [ $# -ge 1 ] || die_usage "prefer requires on|off|status"
+    ID="$1"; shift
+    case "$ID" in
+      on)
+        if [ $# -gt 0 ]; then
+          [ "$1" = --until ] || die_usage "unknown option: $1"
+          [ $# -eq 2 ] && [ -n "$2" ] || die_usage "--until requires one value"
+          UNTIL="$2"
+        fi
+        ;;
+      off|status) [ $# -eq 0 ] || die_usage "unexpected argument: $1" ;;
+      *) die_usage "prefer requires on|off|status" ;;
+    esac
+    ;;
   *) die_usage "unknown subcommand: $CMD" ;;
 esac
 
-PROVIDER="$PROVIDER" CODEX_PLACE="$CODEX_PLACE" ACCOUNTS_FILE="$ACCOUNTS_FILE" ACCOUNTS_HOME="$ACCOUNTS_HOME" CMD="$CMD" SLOT_ID="$ID" SLOT_LABEL="$LABEL" \
+PROVIDER="$PROVIDER" CODEX_PLACE="$CODEX_PLACE" ACCOUNTS_FILE="$ACCOUNTS_FILE" ACCOUNTS_HOME="$ACCOUNTS_HOME" CMD="$CMD" SLOT_ID="$ID" SLOT_LABEL="$LABEL" PREFER_UNTIL="$UNTIL" \
 python3 - "$(cd "$(dirname "$0")" && pwd)" <<'PY'
-import json, os, shutil, sys, tempfile
+import datetime, importlib.util, json, os, shutil, sys, tempfile, time
+sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
-from usage_view import codex_entry_error
+from usage_view import codex_entry_error, read_codex_accounts, read_codex_enabled
 
 path = os.environ["ACCOUNTS_FILE"]
 cmd = os.environ["CMD"]
@@ -132,30 +155,34 @@ def err(msg, code):
     sys.stderr.write(msg + "\n")
     raise SystemExit(code)
 
-doc = {"schema": 1, "accounts": []}
-exists = os.path.exists(path)
-if exists:
-    try:
-        with open(path, encoding="utf-8") as fh:
-            loaded = json.load(fh)
-    except Exception:
-        err("registry is not valid JSON (nothing written): %s" % path, 1)
-    if not isinstance(loaded, dict) or not isinstance(loaded.get("accounts"), list):
-        err('registry is not an object with an "accounts" array (nothing written): %s' % path, 1)
-    doc = loaded
-elif cmd in ("on", "off"):
-    err("no such id in registry: %s (%s does not exist)" % (sid, path), 2)
+def load():
+    doc = {"schema": 1, "accounts": []}
+    exists = os.path.exists(path)
+    if exists:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                loaded = json.load(fh)
+        except Exception:
+            err("registry is not valid JSON (nothing written): %s" % path, 1)
+        if not isinstance(loaded, dict) or not isinstance(loaded.get("accounts"), list):
+            err('registry is not an object with an "accounts" array (nothing written): %s' % path, 1)
+        doc = loaded
+    elif cmd in ("on", "off"):
+        err("no such id in registry: %s (%s does not exist)" % (sid, path), 2)
 
-provider = os.environ["PROVIDER"]
-if provider == "codex":
-    codex = doc.get("codex", {})
-    if not isinstance(codex, dict) or not isinstance(codex.get("accounts", []), list):
-        err("invalid codex registry (nothing written)", 1)
-    accounts = codex.get("accounts", [])
-    doc["codex"] = codex
-    codex["accounts"] = accounts
-else:
-    accounts = doc["accounts"]
+    provider = os.environ["PROVIDER"]
+    if provider == "codex":
+        codex = doc.get("codex", {})
+        if not isinstance(codex, dict) or not isinstance(codex.get("accounts", []), list):
+            err("invalid codex registry (nothing written)", 1)
+        accounts = codex.get("accounts", [])
+        doc["codex"] = codex
+        codex["accounts"] = accounts
+    else:
+        accounts = doc["accounts"]
+    return doc, exists, provider, accounts
+
+doc, exists, provider, accounts = load()
 
 def find(i, valid_only=False):
     for idx, s in enumerate(accounts):
@@ -183,7 +210,81 @@ def write(d):
             pass
         raise
 
-if cmd == "list":
+def develop():
+    # The reader and the reset-ticket probe live in codex-develop.py.
+    spec = importlib.util.spec_from_file_location("codex_develop", os.path.join(sys.argv[1], "codex-develop.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def local(epoch):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(epoch))
+    except (OverflowError, ValueError, OSError):
+        return "epoch %d" % epoch
+
+def parse_until(text):
+    try:
+        value = datetime.datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+        return int(value.timestamp())
+    except (ValueError, OverflowError, OSError):
+        err("--until must be an ISO 8601 time such as 2026-12-26T15:18 (nothing written): %s" % text, 2)
+
+def earliest_ticket(now):
+    hint = "; pass --until <time> (nothing written)"
+    dev = develop()
+    mapping = {a["id"]: a["home"] for a in read_codex_accounts(path) if a["enabled"]}
+    mapping = mapping or dev.default_automatic_account_home()
+    if not mapping:
+        err("no Codex account to read reset tickets from" + hint, 1)
+    config_dir = dev.usage_paths()[0]
+    values = dev.read_codex_usages(mapping, str(config_dir), now, require_fresh=True)
+    expires = []
+    for name, value in values.items():
+        resets = value.get("resets") if isinstance(value, dict) else None
+        if resets is None:
+            err("cannot read the reset tickets of Codex account %s%s" % (name, hint), 1)
+        expires += [e for e in resets["expires_at"] if e is not None and e > now]
+    if not expires:
+        err("no Codex reset ticket with a coming expiry" + hint, 1)
+    return min(expires)
+
+if cmd == "prefer":
+    codex = doc["codex"]
+    now = int(time.time())
+    enabled = read_codex_enabled(path)
+    off_note = "Codex is off (codex.enabled is false): the preference has no effect\n"
+    if sid == "status":
+        until = develop().read_codex_prefer_until(path, now)
+        stored = codex.get("prefer_until")
+        if until is not None:
+            print("codex prefer: on until %s" % local(until))
+        elif type(stored) is int and stored > 0:
+            print("codex prefer: off (expired at %s)" % local(stored))
+        else:
+            print("codex prefer: off")
+        if not enabled:
+            sys.stderr.write(off_note)
+    elif sid == "off":
+        if "prefer_until" in codex:
+            del codex["prefer_until"]
+            write(doc)
+        print("codex prefer: off")
+    else:
+        text = os.environ["PREFER_UNTIL"]
+        until = parse_until(text) if text else earliest_ticket(now)
+        if until <= now:
+            err("--until is not in the future (nothing written): %s" % local(until), 2)
+        # Reading the tickets can take a while: read the registry again so that a change made
+        # meanwhile (add, on, off) is not written over.
+        doc, exists, _, _ = load()
+        codex = doc["codex"]
+        codex["prefer_until"] = until
+        write(doc)
+        print("codex prefer: on until %s" % local(until))
+        if not enabled:
+            sys.stderr.write(off_note)
+elif cmd == "list":
     for s in accounts:
         if not isinstance(s, dict):
             continue

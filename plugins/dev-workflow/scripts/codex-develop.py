@@ -193,7 +193,26 @@ def likely_spare(row, now, multiplier):
     return multiplier <= ceil(max_multiplier) and Fraction(multiplier) <= max_multiplier
 
 
-def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claude_available):
+def read_codex_prefer_until(path, now):
+    """The deadline (epoch seconds) of the user's "prefer Codex" setting while it is running.
+
+    accounts.json "codex"."prefer_until", written by `accounts.sh codex prefer`. None when it is
+    absent or past. A value that is not a positive integer also reads as None, with the reason on
+    stderr. A missing or unreadable registry is None, as in the other readers.
+    """
+    codex = (usage_view._read_json(path) or {}).get('codex')
+    if not isinstance(codex, dict) or 'prefer_until' not in codex:
+        return None
+    value = codex['prefer_until']
+    if type(value) is not int or value <= 0:
+        sys.stderr.write('codex registry: ignored "codex"."prefer_until": '
+                         'it must be a positive integer (epoch seconds)\n')
+        return None
+    return value if now < value else None
+
+
+def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claude_available,
+                         codex_preferred=False):
     claude_margin = claude['margin']
     codex_margin = codex['margin'] if codex is not None else None
     headroom_multiplier = Decimal('1')
@@ -202,6 +221,8 @@ def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claud
             reason = 'Codex is off'
         elif codex_margin is None:
             reason = 'Codex margin is missing (or no registered account)'
+        elif codex_preferred:
+            return 'codex-standard', 'codex-preferred'
         elif not likely_spare(codex, now, headroom_multiplier):
             reason = 'Codex margin is negative'
         else:
@@ -216,6 +237,9 @@ def select_configuration(claude, codex, *, now, codex_enabled, multiplier, claud
     # retry are what keep an exhausted side from running.
     if codex_margin is None:
         return 'claude-default', 'codex-headroom-unavailable'
+    # The user's time-limited preference comes before the headroom table and nothing above it.
+    if codex_preferred:
+        return 'codex-standard', 'codex-preferred'
     if claude_margin is None:
         return 'codex-standard', 'claude-headroom-unavailable'
     claude_spare = likely_spare(claude, now, multiplier)
@@ -452,9 +476,12 @@ def automatic_selection_inputs(mapping, now=None, *, claude_available=True):
              'fetched_at': best[3]['observed_at'] if best else None}
     if not codex_enabled:
         codex['enabled'] = False
+    # Off wins over the preference, so an off registry is not even checked for a broken value.
+    preferred = codex_enabled and read_codex_prefer_until(
+        usage_view.default_paths()['accounts_file'], now) is not None
     selected, reason = select_configuration(
         claude, best[3] if best else None, now=now, codex_enabled=codex_enabled, multiplier=multiplier,
-        claude_available=claude_available)
+        claude_available=claude_available, codex_preferred=preferred)
     return selected, {'selection_mode': 'automatic', 'configuration': selected,
         'reason': reason,
         'claude': {'account': claude['account'], 'margin': claude['margin'],

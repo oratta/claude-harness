@@ -52,6 +52,7 @@ Codex を呼ぶ、または呼び方を書いている手順書・スクリプ�
 | `plugins/dev-workflow/docs/provider-compat-update.md` | Claude / Codex の更新時の確認手順。呼び出しの語は手順の説明に出るだけ（#325） | 言及のみ |
 | `plugins/worktree/references/wt-clean-orphan-detection.md` | 居残りプロセスの判定。`ps` の出力例に `codex app-server` が出る | 言及のみ |
 | `specs/dev-workflow-role-selection.md` | 自動選択の仕様から実装を参照 | 言及のみ |
+| `plugins/dev-workflow/scripts/accounts.sh` | 登録簿の操作。`codex prefer on` で `--until` を省いたときだけ、`codex-develop.py` を読み込んでリセット券の期限を読む（使用量の取得で App Server が起動する） | 委譲外 |
 | `plugins/statusline/scripts/statusline-codex.py` | ステータスラインの Codex 行。使用量の取得で App Server を起動する | 委譲外 |
 | `scripts/poc/codex-appserver/poc.py` | App Server の読み取りだけの試作 | 委譲外 |
 

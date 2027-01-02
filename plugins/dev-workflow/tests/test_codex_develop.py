@@ -1897,6 +1897,172 @@ class ForegroundRequest(RequestFixture, unittest.TestCase):
         self.assertEqual(set(outcomes[0]['codex']), {'account', 'margin', 'fetched_at'})
 
 
+class CodexPreference(RequestFixture, unittest.TestCase):
+    """accounts.json "codex"."prefer_until" and `accounts.sh codex prefer` (#2378)."""
+    NOW = 2_000_000
+    ACCOUNTS = SCRIPT.parent / 'accounts.sh'
+
+    def registry(self, codex=None):
+        path = self.root / 'registry.json'
+        document = {'schema': 1, 'accounts': [{'id': 'default', 'securestorage': None}]}
+        if codex is not None:
+            document['codex'] = codex
+        path.write_text(json.dumps(document))
+        os.environ['CLAUDE_ACCOUNTS_FILE'] = str(path)
+        return path
+
+    def select(self, claude_margin=None, codex_usable=True, claude_used=3, codex_used=1, **kwargs):
+        def row(used):
+            return {'margin': 0 - used if claude_margin is None else claude_margin,
+                    'used_pct': used, 'weekly_reset_at': self.NOW + 7 * 86400}
+        return m.select_configuration(
+            row(claude_used), row(codex_used) if codex_usable else None, now=self.NOW,
+            multiplier=m.SPARE_PACE_DEFAULT,
+            **{'codex_enabled': True, 'claude_available': True, **kwargs})
+
+    def request(self, codex):
+        self.registry(codex)
+        self.out.unlink(missing_ok=True)
+        snapshot = self.root / 'prefer-snapshot.json'
+        week = self.NOW + 7 * 86400
+        snapshot.write_text(json.dumps({'schema': 2, 'active': 'default', 'accounts': {
+            'default': {'five_hour_pct': 0, 'five_hour_resets_epoch': self.NOW + 18000,
+                        'weekly_all_pct': 3, 'weekly_resets_epoch': week,
+                        'fetched_at': self.NOW}}}))
+        usage = {'fetched_at': self.NOW, 'windows': [
+            {'minutes': 10080, 'used_percent': 1, 'reset_at': week}]}
+        err = io.StringIO()
+        with patch.dict(os.environ, {'USAGE_SNAPSHOT': str(snapshot)}), \
+                patch.object(m, '_run_usage_probe'), patch.object(m.time, 'time', return_value=self.NOW), \
+                patch.object(m, 'read_codex_usages', return_value={'a': usage}), \
+                patch('sys.stderr', err):
+            selection = self.call_automatic(accounts=('a',))['selection']
+        return (selection['configuration'], selection['reason']), err.getvalue()
+
+    SAME = ('claude-write-codex-review', 'providers-have-same-spare-outlook')
+
+    def test_preference_in_time_selects_codex(self):
+        self.assertEqual(self.request({}), (self.SAME, ''))
+        self.assertEqual(self.request({'prefer_until': self.NOW + 60}),
+                         (('codex-standard', 'codex-preferred'), ''))
+
+    def test_expired_preference_is_the_usual_selection(self):
+        for until in (self.NOW, self.NOW - 60):
+            self.assertEqual(self.request({'prefer_until': until}), (self.SAME, ''))
+
+    def test_broken_preference_is_ignored_with_a_reason(self):
+        for value in ('2026-12-31', True, 3_000_000.5, 0, -1, None):
+            with self.subTest(value=value):
+                outcome, err = self.request({'prefer_until': value})
+                self.assertEqual(outcome, self.SAME)
+                self.assertIn('prefer_until', err)
+
+    def test_off_and_unreadable_codex_come_before_the_preference(self):
+        self.assertEqual(self.select(codex_preferred=True, codex_enabled=False),
+                         ('claude-default', 'codex-off'))
+        self.assertEqual(self.select(codex_preferred=True, codex_usable=False),
+                         ('claude-default', 'codex-headroom-unavailable'))
+        with self.assertRaises(RuntimeError):
+            self.select(codex_preferred=True, codex_usable=False, claude_available=False)
+        self.assertEqual(self.select(codex_preferred=True, claude_available=False, codex_used=100),
+                         ('codex-standard', 'codex-preferred'))
+
+    def test_explicit_profile_comes_before_the_preference(self):
+        self.registry({'prefer_until': int(time.time()) + 3600})
+        result = self.call('--account-home', 'mapped=' + str(self.home))
+        self.assertEqual(result['selection']['reason'], 'explicit-profile')
+
+    def prefer(self, *args):
+        return subprocess.run(['bash', str(self.ACCOUNTS), 'codex', 'prefer', *args],
+                              capture_output=True, text=True,
+                              env={**os.environ, 'TZ': 'UTC', 'CODEX_HOME': str(self.root / 'absent')})
+
+    def stored(self, path):
+        return json.loads(path.read_text()).get('codex', {}).get('prefer_until')
+
+    def test_command_on_status_off(self):
+        path = self.registry()
+        result = self.prefer('on', '--until', '2999-01-02T03:04')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored(path), 32472241440)
+        self.assertEqual(self.prefer('status').stdout,
+                         'codex prefer: on until 2999-01-02 03:04 UTC\n')
+        self.assertEqual(self.prefer('off').returncode, 0)
+        self.assertIsNone(self.stored(path))
+        self.assertEqual(self.prefer('status').stdout, 'codex prefer: off\n')
+
+    def test_command_status_of_an_expired_and_a_broken_value(self):
+        self.registry({'prefer_until': 60})
+        self.assertEqual(self.prefer('status').stdout,
+                         'codex prefer: off (expired at 1970-01-01 00:01 UTC)\n')
+        self.registry({'prefer_until': 'soon'})
+        result = self.prefer('status')
+        self.assertEqual(result.stdout, 'codex prefer: off\n')
+        self.assertIn('prefer_until', result.stderr)
+
+    def test_command_refuses_a_bad_or_past_time_and_no_ticket_source(self):
+        path = self.registry({})
+        before = path.read_text()
+        for args in (('on', '--until', 'tomorrow'), ('on', '--until', '2000-01-01T00:00'), ('on',)):
+            with self.subTest(args=args):
+                self.assertNotEqual(self.prefer(*args).returncode, 0)
+                self.assertEqual(path.read_text(), before)
+
+    def on_without_until(self, resets, during=lambda path: None):
+        # The command's Python is run in-process so that the Codex probe can be replaced.
+        path = self.registry({'accounts': [{'id': name, 'home': str(self.root / name)}
+                                           for name in ('a', 'b')]})
+        before = path.read_text()
+        source = self.ACCOUNTS.read_text().split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+        values = {name: None if value is None else {'resets': value}
+                  for name, value in zip(('a', 'b'), resets)}
+        env = {'PROVIDER': 'codex', 'CMD': 'prefer', 'SLOT_ID': 'on', 'PREFER_UNTIL': '',
+               'ACCOUNTS_FILE': str(path)}
+        loader = importlib.util.module_from_spec
+        def load(found):
+            module = loader(found)
+            found.loader.exec_module(module)
+            module.read_codex_usages = lambda *a, **k: during(path) or values
+            found.loader = type('Loaded', (), {'exec_module': staticmethod(lambda _: None)})
+            return module
+        code = 0
+        with patch.dict(os.environ, env), patch.object(sys, 'argv', ['-', str(SCRIPT.parent)]), \
+                patch.object(sys, 'path', list(sys.path)), patch('importlib.util.module_from_spec', load), \
+                patch('sys.stdout', io.StringIO()), patch('sys.stderr', io.StringIO()):
+            try:
+                exec(compile(source, 'accounts.sh', 'exec'), {'__name__': '__main__'})
+            except SystemExit as exc:
+                code = exc.code
+        return code, path, before
+
+    def test_command_takes_the_earliest_coming_ticket_expiry(self):
+        far = 32_000_000_000
+        code, path, _ = self.on_without_until(
+            ({'expires_at': [far + 5, None, 60]}, {'expires_at': [far]}))
+        self.assertEqual((code, self.stored(path)), (0, far))
+
+    def test_command_keeps_a_change_made_while_reading_the_tickets(self):
+        def add(path):
+            document = json.loads(path.read_text())
+            document['accounts'].append({'id': 'added', 'securestorage': '/added'})
+            path.write_text(json.dumps(document))
+        far = 32_000_000_000
+        code, path, _ = self.on_without_until(
+            ({'expires_at': [far]}, {'expires_at': []}), during=add)
+        self.assertEqual((code, self.stored(path)), (0, far))
+        self.assertEqual([a['id'] for a in json.loads(path.read_text())['accounts']],
+                         ['default', 'added'])
+
+    def test_command_without_a_readable_ticket_leaves_the_registry(self):
+        empty = {'available_count': 0, 'expires_at': []}
+        for resets in ((empty, empty), ({'expires_at': [32_000_000_000]}, None),
+                       ({'expires_at': [None]}, empty)):
+            with self.subTest(resets=resets):
+                code, path, before = self.on_without_until(resets)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(path.read_text(), before)
+
+
 class LimitStop(RequestFixture, unittest.TestCase):
     # #2092: a role the automatic selection sent somewhere that stopped at a usage limit is
     # requested again with --stopped/--stop-reason and moves to an account that passes the
